@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import platform
 import subprocess
+import time
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -107,6 +108,41 @@ def test_cmd_reports_all_requested_sites_with_full_horizon_and_original_control_
     inclusive = sum(final) * dt_seconds
     trapezoid = (sum(final) - (final[0] + final[-1]) / 2) * dt_seconds
     assert inclusive > trapezoid > 0
+
+
+def test_compact_cmd_preserves_paired_nonlinear_peaks_and_clock(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Authored 200-hour nonlinear case; no native or private study input.
+    model = _multiple_prints()
+    parameters = replace(
+        model.parameters, routing=(replace(model.parameters.routing[0], m=Decimal("0.8")),)
+    )
+    model = replace(
+        model,
+        parameters=parameters,
+        storm=replace(model.storm, timestep_hours=Decimal(1), calculation_increments=200),
+    )
+    project = _project(tmp_path, model)
+    event = ProjectEvent("long-event")
+    selected = EngineSelection.for_engine("python-cmd")
+    start = time.perf_counter()
+    full = next(iter_project_events(project, (event,), selection=selected))
+    full_elapsed = time.perf_counter() - start
+    start = time.perf_counter()
+    compact = next(iter_project_events(project, (event,), selection=selected, _detailed_cmd_diagnostics=False))
+    compact_elapsed = time.perf_counter() - start
+    assert full.status == "computed_unvalidated"
+    assert len(full.hydrographs) == 2
+    assert len(full.physical_time_hours) == 201
+    assert all(len(site.discharge_m3_s) == 201 for site in full.hydrographs)
+    assert full.python_diagnostics is not None
+    assert full.python_diagnostics["reaches"]
+    assert compact.python_diagnostics == {}
+    assert replace(full, python_diagnostics={}) == compact
+    # Timings are observations, not machine-dependent pass thresholds.
+    with capsys.disabled():
+        print(f"Compact CMD authored receipt: full_s={full_elapsed:.6f} compact_s={compact_elapsed:.6f}")
 
 
 def test_default_engine_preserves_two_requested_sites_without_cmd_fallback(tmp_path: Path) -> None:
@@ -231,8 +267,9 @@ def test_cmd_rejects_invalid_numeric_print_ordinates_before_exposing_any_site(
         ("negative", "cmd_print_values"),
     ],
 )
+@pytest.mark.parametrize("detailed_diagnostics", [True, False])
 def test_prepared_geometry_keeps_fault_injection_and_later_batch_events(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str, error_code: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str, error_code: str, detailed_diagnostics: bool
 ) -> None:
     """Exercise every output guard through the real cached geometry dispatcher."""
     path = _project(tmp_path, _multiple_prints())
@@ -269,6 +306,7 @@ def test_prepared_geometry_keeps_fault_injection_and_later_batch_events(
             path,
             (ProjectEvent("before"), ProjectEvent("damaged"), ProjectEvent("after")),
             selection=EngineSelection.for_engine("python-cmd"),
+            _detailed_cmd_diagnostics=detailed_diagnostics,
         )
     )
     assert tuple(item.status for item in outcomes) == (

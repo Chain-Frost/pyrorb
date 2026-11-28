@@ -134,6 +134,7 @@ def _python_cmd(
     native_config: NativeConfiguration | None,
     *,
     prepared: PreparedCmdModel | None = None,
+    detailed_diagnostics: bool = True,
 ) -> EngineOutcome:
     """Run only the selected CMD profile; never reuse the improved engine."""
 
@@ -142,7 +143,9 @@ def _python_cmd(
     if base.effective_selection.numerical_profile != CMD_PROFILE:
         return _failure(base, "unavailable_engine", "cmd_profile", "Only the cmd-6.44 Python profile is implemented")
     try:
-        computed = run_cmd_model(loaded, base.implementation_revision or "unattributed", prepared=prepared)
+        computed = run_cmd_model(
+            loaded, base.implementation_revision or "unattributed", prepared=prepared, detailed_diagnostics=detailed_diagnostics
+        )
     except CmdBoundaryError as exc:
         return _failure(base, exc.status, exc.code, str(exc))
     return replace(
@@ -165,6 +168,7 @@ def execute_loaded_engine(
     prepared_python: PreparedCatchment | None = None,
     prepared_cmd: PreparedCmdModel | None = None,
     materialize_native_event: bool = False,
+    detailed_cmd_diagnostics: bool = True,
 ) -> EngineOutcome:
     """Dispatch an already verified, in-memory S1 event using its attributed outcome.
 
@@ -180,7 +184,9 @@ def execute_loaded_engine(
             return _failure(base, "invalid_input", "unused_native_config", "Native configuration requires rorb-cmd")
         return _python(loaded, base, prepared=prepared_python)
     if effective.engine == "python-cmd":
-        return _python_cmd(loaded, base, native_config, prepared=prepared_cmd)
+        return _python_cmd(
+            loaded, base, native_config, prepared=prepared_cmd, detailed_diagnostics=detailed_cmd_diagnostics
+        )
     if native_config is None:
         return _failure(
             base,

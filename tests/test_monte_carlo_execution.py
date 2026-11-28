@@ -11,10 +11,11 @@ from dataclasses import replace
 from decimal import ROUND_DOWN, ROUND_HALF_EVEN, ROUND_UP, Decimal, Inexact, localcontext
 from fractions import Fraction
 from pathlib import Path
-from typing import cast
+from typing import Never, cast
 
 import pytest
 
+from runoff_routing._cmd644.native_diagnostics import TargetOperands
 from runoff_routing.arr_patterns import PatternSet, parse_pattern_csv, read_pattern_file
 from runoff_routing.engine_types import EngineSelection
 from runoff_routing.monte_carlo_effective import (
@@ -215,7 +216,9 @@ def test_areal_mc_pattern_must_match_arr2019_size_bin() -> None:
         materialise(areal_source("1000", "frequent"))
 
 
-def test_materialise_once_and_replay_matches_existing_event_runner(tmp_path: Path) -> None:
+def test_materialise_once_and_replay_matches_existing_event_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     project, request, events = _input(tmp_path)
     _, digest = validate_effective_request(request)
     assert len(digest) == 64
@@ -234,8 +237,17 @@ def test_materialise_once_and_replay_matches_existing_event_runner(tmp_path: Pat
     assert sample.event.storm["depths_mm"] == [str(expected_areal_depth)]
     assert sample.event.losses["initial_loss_mm"] == "5"
     direct = run_project_events(project, (sample.event,), selection=CMD).outcomes[0]
+    assert direct.python_diagnostics is not None
+    assert direct.python_diagnostics["reaches"]
+
+    def unexpected_diagnostics(_operands: TargetOperands) -> Never:
+        message = "Compact MC must not expand per-step reporting diagnostics"
+        raise AssertionError(message)
+
     ledger = tmp_path / "ledger.jsonl"
-    report = execute_mc_request(project, request, ledger)
+    with monkeypatch.context() as compact:
+        compact.setattr("runoff_routing.cmd_engine.target_diagnostic", unexpected_diagnostics)
+        report = execute_mc_request(project, request, ledger)
     assert report.complete
     site_records = cast("list[dict[str, object]]", _rows(ledger)[1]["sites"])
     assert site_records[0]["peak_m3_s"] == max(direct.hydrographs[0].discharge_m3_s)
@@ -247,6 +259,7 @@ def test_materialise_once_and_replay_matches_existing_event_runner(tmp_path: Pat
     assert replayed.outcomes[0].model_sha256 == direct.model_sha256
     assert replayed.outcomes[0].hydrographs == direct.hydrographs
     assert replayed.outcomes[0].physical_time_hours == direct.physical_time_hours
+    assert replayed.outcomes[0].python_diagnostics == direct.python_diagnostics
     assert (tmp_path / "selected.json").is_file()
     assert (tmp_path / "selected.csv").is_file()
     assert (tmp_path / "selected.txt").is_file()

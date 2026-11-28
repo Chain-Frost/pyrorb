@@ -232,9 +232,16 @@ def _code11_flows(loaded: LoadedProject, result: CandidateResult) -> tuple[Engin
 
 
 def run_cmd_model(
-    loaded: LoadedProject, implementation_revision: str, *, prepared: PreparedCmdModel | None = None
+    loaded: LoadedProject,
+    implementation_revision: str,
+    *,
+    prepared: PreparedCmdModel | None = None,
+    detailed_diagnostics: bool = True,
 ) -> CmdComputed:
-    """Calculate each fresh CMD event with optional invariant prepared geometry."""
+    """Calculate fresh CMD events; compact callers may omit unused detailed reporting.
+
+    The calculation, physical print validation and code-11 checks are identical.
+    """
 
     event = adapt_event(loaded)
     if prepared is not None and (
@@ -269,6 +276,21 @@ def run_cmd_model(
         )
     if result.network.prints[-1].q != result.network.outlet:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_final_print", "Final print does not match connected outlet")
+    diagnostics = _detailed_cmd_diagnostics(loaded, event, result) if detailed_diagnostics else {}
+    return CmdComputed(
+        tuple(
+            EngineHydrograph(location.identifier, location.label, record.q)
+            for location, record in zip(print_locations, result.network.prints, strict=True)
+        ),
+        tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1)),
+        diagnostics,
+        _code11_flows(loaded, result),
+    )
+
+
+def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: CandidateResult) -> dict[str, object]:
+    """Build full report-only diagnostics after numerical and output checks."""
+    print_locations = loaded.run.catchment.print_locations
     reach_ids = tuple(item.identifier for item in loaded.run.catchment.reaches)
     per_reach: list[dict[str, object]] = []
     for reach, reach_id in zip(result.network.reaches, reach_ids, strict=True):
@@ -314,7 +336,7 @@ def run_cmd_model(
         }
         for crossing in result.preparation.crossings
     )
-    diagnostics: dict[str, object] = {
+    return {
         "cmd_profile": CMD_PROFILE,
         "loss_model": event.loss_model,
         "continuing_loss_mm_h_stored": event.cl.stored if event.loss_model == 1 else None,
@@ -346,12 +368,3 @@ def run_cmd_model(
         "reaches": per_reach,
         "native_reporting_and_physical_conservation": "not_assessed_for_this_public_source_or_wheel",
     }
-    return CmdComputed(
-        tuple(
-            EngineHydrograph(location.identifier, location.label, record.q)
-            for location, record in zip(print_locations, result.network.prints, strict=True)
-        ),
-        tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1)),
-        diagnostics,
-        _code11_flows(loaded, result),
-    )
