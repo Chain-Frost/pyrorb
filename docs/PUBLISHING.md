@@ -3,9 +3,7 @@
 **Status: preliminary publication complete; final MVP release remains gated.** [preliminary v26.11.24.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.24.1) was published from the exact #220 merge `72d0d72154da7f63e5e7c907e1efce435afcac17`. [successful upload, release and publisher-disable run](https://github.com/Chain-Frost/pyrorb/actions/runs/45392180579) passed. #215 preparation, #230 metadata separation and #233 reader transfer are merged. [Issue #213](https://github.com/Chain-Frost/pyrorb/issues/213) owns remaining release work under [#10](https://github.com/Chain-Frost/pyrorb/issues/10).
 
 The first-project implementation of `publish.yml` was consumed and disabled.
-The owner has selected a normal manual replacement at the **same filename** in #254.
-Do not enable the historical workflow or reuse its vacancy trigger or old enable variable.
-After the replacement is reviewed and merged, enable the updated workflow once.
+The owner selected a normal replacement at the **same filename** in #254 and subsequently authorised automatic initiation after successful current-main quality. Do not enable the historical workflow or reuse its vacancy trigger or old enable variable. After the automatic replacement is reviewed and merged, enable the updated workflow once if it remains disabled.
 The [old inert template](../packaging/pypi/publish.yml.in) is historical only.
 
 ## Agreed identity
@@ -32,41 +30,52 @@ Qualify the migrated canonical source, wheel and sdist reader APIs (including me
 
 The preliminary run qualified and uploaded its exact wheel/sdist, including isolated installs and protected OIDC upload. For the final MVP, select the integrated revision and supported claims; review dependency APIs/extras, licence/provenance, contents and exact artifact metadata, clean index-backed installation, source/installed-wheel evidence and supported platform/interpreter boundaries. Ordinary PRs run Python 3.11; main runs 3.11 and 3.14 before release; 3.12/3.13 remain supported. Obtain separate owner approval for any new reviewed publishing policy and release. The [compatibility qualifications](COMPATIBILITY.md), [feature matrix](CMD_FEATURE_MATRIX.md) and [status](STATUS.md) define the bounded numerical scope.
 
-## Normal manual release (#254)
+## Normal automatic release
 
-The owner selected the simplest route: reuse the existing PyPI Trusted Publisher
-(`Chain-Frost` / `pyrorb` / `publish.yml` / `pypi`) and the calendar
-YY.M.D.N version allocator. No new publisher, secret, enable variable or manual version,
-commit or CI-run input is needed. The existing publisher registration and protected
-`pypi` environment must still be present; no new setup is expected. See
-[PyPI publisher identity](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
+The owner selected reuse of the existing PyPI Trusted Publisher
+(`Chain-Frost` / `pyrorb` / `publish.yml` / `pypi`) and Australia/Perth
+YY.M.D.N calendar version allocator. The existing owner-protected deployment
+approval remains required. No new publisher, secret, enable variable or manual
+version, commit or CI-run input is needed.
 
-After the reviewed replacement is merged and the current main has passed both Python
-3.11 and 3.14 quality checks:
+Once the reviewed workflow is merged and enabled, a completed successful
+`Windows quality` main-push run automatically initiates publication. Both
+Python 3.11 and 3.14 lanes and their required aggregate must pass for the exact
+current main revision. Only a completed PR merge into main is eligible; failed,
+cancelled, fork/PR, stale and direct-push runs do not release. The workflow
+checks the upstream run identity and selects that exact source, rather than
+using the default-branch SHA alone or consuming artifacts from another run.
 
-1. In GitHub Actions, enable the **updated** Publish PyRORB workflow once if it remains
-   disabled from the historical release. Never enable the old implementation.
-2. Run the workflow on main. It selects the current exact main commit, requires its
-   successful main-push quality and allocates the next available calendar version
-   using Australia/Perth and both existing tags and PyPI versions.
-3. Review the build receipt and approve the existing protected pypi deployment.
+To opt out, apply the **`skip-release`** label to the PR before merging or include
+**`[skip release]`** in its final merge commit message (case-insensitive).
+The workflow checks these before build, tag and upload. A label applied after
+upload cannot undo publication. The immutable merge-commit marker is the durable
+opt-out. Manual dispatch on main remains an optional recovery/initialisation
+entry point under the same current-main, merged-PR, opt-out, quality and
+duplicate-source checks; it is not required for normal releases and does not
+override a skip. Enable the reviewed replacement once if disabled by the
+historical one-shot release. If its first CI completion occurred while disabled,
+dispatch once on the eligible current main after enabling, or allow the next
+eligible merge to initiate automatically. Do not backfill previous commits.
 
-The build uses existing wheel/sdist metadata and installed-package checks, including
-the new rainfall export API, base and all published extras and the separately pinned
-writer. Full source/installed-wheel probe records must agree. Only the checked
-distribution pair reaches the protected OIDC upload job. The workflow creates a new
-tag at the checked main commit before the upload; if main moves or protection,
-identity or version checks fail, upload stops. A GitHub Release follows successful
-PyPI upload. No automatic trigger or repeat upload on rerun. A failed upload may
-leave a reserved tag; inspect both the tag and PyPI before a fresh manual dispatch.
-Do not delete or reuse published version identities. The first-project variable
-is not used by the replacement.
+The build checks wheel/sdist metadata, independently installed base and extras,
+direct-depth STM controls and rainfall export, the separately pinned writer,
+and complete source/installed-wheel regression reports. Only the checked
+distribution pair reaches the protected OIDC upload job. Release tags are
+allocated from the unused calendar version history and created at the exact
+checked source. Existing calendar tags on the same source prevent duplicate
+allocation, including if a prior upload failed; inspect the reserved tag and
+PyPI before authorising any separate recovery. Main/source, CI, opt-out,
+environment and version checks fail closed before upload. Approve the protected
+`pypi` deployment after inspecting build receipts. A GitHub Release follows
+successful PyPI upload. No automatic retry or re-upload on workflow rerun; the
+concurrency group serialises publication. If main advances during a run, the
+stale candidate does not upload.
 
-The next bounded software release includes merged #252 direct-depth STM and #253
-rainfall export. Main at preparation was `8c8a36fd88ea71b29311028719dc11a63ac0e828`. Its exact future integrated
-revision is selected at dispatch after successful main CI. Final scientific or full-CMD
-MVP acceptance is not implied. Subsequent ryan-tools migration requires the verified
-published API, not a Git URL.
+The next bounded software release includes merged #252 direct-depth STM and
+#253 rainfall export. Final scientific/full-CMD MVP acceptance remains distinct;
+subsequent ryan-tools migration requires the verified published API, not a Git
+URL.
 
 ## Offline readiness check
 
@@ -103,16 +112,16 @@ The source-only mode explicitly reports that artifacts were not checked. The sou
 
 ## Historical one-shot automated PyPI test release (#220, completed)
 
-The one-shot release was eligible only for the first-attempt successful main quality run of the exact #220 squash merge with its original four Python lanes, protected `pypi` environment, configured Trusted Publisher, explicit enable variable and first-project vacancy. The successful publishing run built and independently installed the wheel/sdist, created the selected tag, uploaded with OIDC, created the GitHub Release after upload and disabled the publisher. The earlier first-project activation procedure is historical; do not execute it. Subsequent main merges were permanently ineligible under that historical implementation. The replacement is manual only; no general publication-on-main policy is authorised.
+The one-shot release was eligible only for the first-attempt successful main quality run of the exact #220 squash merge with its original four Python lanes, protected `pypi` environment, configured Trusted Publisher, explicit enable variable and first-project vacancy. The successful publishing run built and independently installed the wheel/sdist, created the selected tag, uploaded with OIDC, created the GitHub Release after upload and disabled the publisher. The earlier first-project activation procedure is historical; do not execute it. Subsequent main merges were permanently ineligible under that historical implementation. The subsequent normal publisher is separately authorised to initiate after eligible current-main quality; historical first-project gates remain retired.
 
-The approved identity was PyRORB / Chain-Frost / pyrorb / publish.yml / pypi. The historical protected environment required the sole owner reviewer and exactly the main branch. The manual replacement reuses this identity, not the first-project trigger. The workflow source and protected deployment require review before publication. The original preparation and workflow history remain available in #215/#220 and the dated work records.
+The approved identity was PyRORB / Chain-Frost / pyrorb / publish.yml / pypi. The historical protected environment required the sole owner reviewer and exactly the main branch. The normal replacement reuses this identity, not the first-project trigger. The workflow source and protected deployment require review before publication. The original preparation and workflow history remain available in #215/#220 and the dated work records.
 
 ## Authoritative references
 
 - [PyPI: using a Trusted Publisher](https://docs.pypi.org/trusted-publishers/using-a-publisher/) describes OIDC, environment matching and job-scoped `id-token: write`.
 - [PyPI: creating a project through OIDC](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) describes pending publishers and first publication.
 - [PyPA publishing action](https://github.com/pypa/gh-action-pypi-publish) documents separate build/upload jobs, Linux support and artifact publishing.
-- [GitHub: `workflow_dispatch`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch) describes manual workflow execution and default-branch availability.
+- [GitHub: `workflow_run`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) documents completion events, default-branch identity and privileged-trigger risks. [Manual dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch) remains an optional guarded entry point.
 - [GitHub: secure use](https://docs.github.com/en/actions/reference/security/secure-use) describes least privilege, pinned action revisions and safe handling of workflow inputs.
 - [Setuptools: direct URL dependencies](https://setuptools.pypa.io/en/latest/userguide/dependency_management.html#direct-url-dependencies) explains why direct Git/archive requirements are excluded from uploaded metadata.
 
