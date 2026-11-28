@@ -144,7 +144,10 @@ def _python_cmd(
         return _failure(base, "unavailable_engine", "cmd_profile", "Only the cmd-6.44 Python profile is implemented")
     try:
         computed = run_cmd_model(
-            loaded, base.implementation_revision or "unattributed", prepared=prepared, detailed_diagnostics=detailed_diagnostics
+            loaded,
+            base.implementation_revision or "unattributed",
+            prepared=prepared,
+            detailed_diagnostics=detailed_diagnostics,
         )
     except CmdBoundaryError as exc:
         return _failure(base, exc.status, exc.code, str(exc))

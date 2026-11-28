@@ -115,9 +115,7 @@ def test_compact_cmd_preserves_paired_nonlinear_peaks_and_clock(
 ) -> None:
     # Authored 200-hour nonlinear case; no native or private study input.
     model = _multiple_prints()
-    parameters = replace(
-        model.parameters, routing=(replace(model.parameters.routing[0], m=Decimal("0.8")),)
-    )
+    parameters = replace(model.parameters, routing=(replace(model.parameters.routing[0], m=Decimal("0.8")),))
     model = replace(
         model,
         parameters=parameters,
