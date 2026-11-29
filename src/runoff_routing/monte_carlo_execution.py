@@ -423,9 +423,7 @@ def _count_ledger_record(record: dict[str, object], counts: Counter[str]) -> int
     if (
         status == _STATUS_OK
         and sites_list
-        and all(
-            isinstance(site, dict) and cast("dict[str, object]", site).get("peak_m3_s") == 0 for site in sites_list
-        )
+        and all(isinstance(site, dict) and cast("dict[str, object]", site).get("peak_m3_s") == 0 for site in sites_list)
     ):
         return 1
     return 0
@@ -745,7 +743,9 @@ def execute_mc_request(
     summary = (
         summarise_ledger(ledger_path, request_path, header)
         if resume
-        else _summarise_fresh_ledger(ledger_path, request_header.event_count, counts, zeros, expected_ledger.hexdigest())
+        else _summarise_fresh_ledger(
+            ledger_path, request_header.event_count, counts, zeros, expected_ledger.hexdigest()
+        )
     )
     metrics.aggregation_seconds = time.perf_counter() - started
     return summary
