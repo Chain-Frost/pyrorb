@@ -1,4 +1,4 @@
-"""Export printed RORB interval depths as metric TUFLOW STEPPED rainfall boundaries."""
+"""Export printed or prepared interval depths as metric TUFLOW STEPPED rainfall boundaries."""
 
 from __future__ import annotations
 
@@ -6,9 +6,10 @@ import argparse
 import csv
 import io
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from decimal import Decimal, DecimalException, Inexact, localcontext
+from decimal import ROUND_HALF_EVEN, Context, Decimal, DecimalException, Inexact, localcontext
+from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 from typing import Literal
@@ -57,12 +58,44 @@ class RainfallBoundary:
 
     def to_csv(self) -> str:
         """Return a single-header, comma-delimited TUFLOW boundary data file."""
-        stream = io.StringIO(newline="")
-        writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow((_TIME_COLUMN, *self.columns))
-        for row in self.rows:
-            writer.writerow(format(value, "f") for value in (row.time_hours, *row.depths_mm))
-        return stream.getvalue()
+        return _to_csv(self.columns, self.rows)
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedRainfallBoundary:
+    """Prepared gross depths; the exact physical clock excludes any boundary-only tail."""
+
+    columns: tuple[str, ...]
+    time_edges_seconds: tuple[int, ...]
+    rows: tuple[RainfallRow, ...]
+    totals_mm: tuple[Decimal, ...]
+    trailing_zero_added: bool
+    kind: Literal["gross"] = "gross"
+
+    def to_csv(self) -> str:
+        """Serialize with the same BC data writer as a printed report boundary."""
+        return _to_csv(self.columns, self.rows)
+
+    def write_csv(self, output: Path) -> None:
+        """Create a new BC data CSV; never overwrite an existing file."""
+        if output.suffix.lower() != ".csv":
+            msg = "TUFLOW boundary data output must have a .csv extension"
+            raise RainfallExportError(msg)
+        _write_csv(output, self.to_csv())
+
+
+def _to_csv(columns: tuple[str, ...], rows: tuple[RainfallRow, ...]) -> str:
+    stream = io.StringIO(newline="")
+    writer = csv.writer(stream, lineterminator="\n")
+    writer.writerow((_TIME_COLUMN, *columns))
+    for row in rows:
+        writer.writerow(format(value, "f") for value in (row.time_hours, *row.depths_mm))
+    return stream.getvalue()
+
+
+def _write_csv(output: Path, payload: str) -> None:
+    with output.open("x", encoding="utf-8", newline="") as stream:
+        stream.write(payload)
 
 
 def _decimal(value: Decimal) -> Decimal:
@@ -196,20 +229,112 @@ def _collect_columns(
 
 
 def _boundary_rows(
-    selected: tuple[tuple[Decimal, ...], ...], step: Decimal, start: int, finish: int
+    selected: tuple[tuple[Decimal, ...], ...], time_at_increment: Callable[[int], Decimal], start: int, finish: int
 ) -> tuple[tuple[RainfallRow, ...], bool]:
     zeros = (_ZERO,) * len(selected)
-    rows = [RainfallRow(step * start, zeros)]
+    rows = [RainfallRow(time_at_increment(start), zeros)]
     rows.extend(
-        RainfallRow(step * end, tuple(depths)) for end, depths in enumerate(zip(*selected, strict=True), start + 1)
+        RainfallRow(time_at_increment(end), tuple(depths))
+        for end, depths in enumerate(zip(*selected, strict=True), start + 1)
     )
     trailing = any(rows[-1].depths_mm)
     if trailing:
-        rows.append(RainfallRow(step * (finish + 1), zeros))
+        rows.append(RainfallRow(time_at_increment(finish + 1), zeros))
     if any(float(a.time_hours) >= float(b.time_hours) for a, b in pairwise(rows)):
         msg = "Rainfall clock cannot be represented as distinct floating-point timestamps"
         raise RainfallExportError(msg)
     return tuple(rows), trailing
+
+
+def _prepared_column(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and value == value.strip()
+        and value.isascii()
+        and value.isprintable()
+        and "," not in value
+        and '"' not in value
+        and value.casefold() != _TIME_COLUMN.casefold()
+    )
+
+
+def _prepared_decimal(value: object) -> Decimal:
+    if not isinstance(value, Decimal):
+        msg = "Prepared interval depths must be Decimal values in mm"
+        raise RainfallExportError(msg)
+    return _decimal(value)
+
+
+def _prepared_clock(edges: tuple[int, ...]) -> int:
+    if (
+        len(edges) < 2
+        or any(type(edge) is not int for edge in edges)
+        or edges[0] != 0
+        or any(start >= end for start, end in pairwise(edges))
+    ):
+        msg = "Prepared rainfall requires increasing integer-second edges starting at zero"
+        raise RainfallExportError(msg)
+    step = edges[1] - edges[0]
+    if any(end - start != step for start, end in pairwise(edges)):
+        msg = "Nonuniform prepared rainfall clock is not supported; no resampling"
+        raise RainfallExportError(msg)
+    return step
+
+
+def _seconds_to_hours(seconds: int) -> Decimal:
+    """Round each absolute edge, not the step; retain integer seconds in the receipt."""
+    with localcontext(Context(prec=100, rounding=ROUND_HALF_EVEN)):
+        hours = (Decimal(seconds) / Decimal(3600)).quantize(Decimal("0.000000000000001")).normalize()
+    # Guard binary64 consumption as well as decimal text precision.
+    if abs(Fraction.from_float(float(hours)) * 3600 - seconds) > Fraction(1, 1_000_000):
+        msg = "Prepared rainfall time cannot be represented within one microsecond"
+        raise RainfallExportError(msg)
+    return hours
+
+
+def build_prepared_tuflow_rainfall(
+    *,
+    kind: RainfallKind,
+    columns: Sequence[str],
+    time_edges_seconds: Sequence[int],
+    depths_mm: Sequence[Sequence[Decimal]],
+) -> PreparedRainfallBoundary:
+    """Build a gross metric STEPPED boundary from prepared column-major interval depths.
+
+    Only a uniform integer-second clock starting at zero is admitted. The
+    receipt retains the exact edges; CSV timestamps are absolute simulation
+    hours rounded to 15 decimal places, with a binary64 precision guard.
+    No source report, reported totals, scaling or loss transform is inferred.
+    """
+    if kind != "gross":
+        msg = "Prepared rainfall export requires explicitly selected gross rainfall"
+        raise RainfallExportError(msg)
+    requested = tuple(columns)
+    if (
+        isinstance(columns, str)
+        or not requested
+        or not all(_prepared_column(column) for column in requested)
+        or len({column.casefold() for column in requested}) != len(requested)
+    ):
+        msg = "Prepared rainfall requires unique, nonreserved printable ASCII column names"
+        raise RainfallExportError(msg)
+    edges = tuple(time_edges_seconds)
+    step = _prepared_clock(edges)
+    selected = tuple(tuple(_prepared_decimal(depth) for depth in series) for series in depths_mm)
+    finish = len(edges) - 1
+    if len(selected) != len(requested) or any(len(series) != finish for series in selected):
+        msg = "Prepared rainfall depth dimensions must match columns and intervals"
+        raise RainfallExportError(msg)
+    try:
+        with localcontext(Context(prec=100)) as context:
+            context.traps[Inexact] = True
+            rows, trailing = _boundary_rows(selected, lambda increment: _seconds_to_hours(step * increment), 0, finish)
+            totals = tuple(sum(series, _ZERO) for series in selected)
+    except (DecimalException, OverflowError) as exc:
+        msg = "Prepared rainfall totals or clock exceed supported decimal precision"
+        raise RainfallExportError(msg) from exc
+    return PreparedRainfallBoundary(requested, edges, rows, totals, trailing)
 
 
 def build_tuflow_rainfall(
@@ -245,7 +370,7 @@ def build_tuflow_rainfall(
                 msg = f"Unknown rainfall column; available columns: {tuple(values)}"
                 raise RainfallExportError(msg)
             selected = tuple(values[column] for column in requested)
-            rows, trailing = _boundary_rows(selected, step, start, finish)
+            rows, trailing = _boundary_rows(selected, lambda increment: step * increment, start, finish)
             totals = tuple(sum(depths, _ZERO) for depths in selected)
     except (DecimalException, StopIteration, KeyError) as exc:
         msg = "Invalid or unsupported canonical rainfall source tokens or clock"
@@ -283,9 +408,7 @@ def export_tuflow_rainfall(
     result = build_tuflow_rainfall(
         read_rorb_file(source), kind=kind, columns=columns, section=section, exact_step_hours=exact_step_hours
     )
-    payload = result.to_csv()
-    with output.open("x", encoding="utf-8", newline="") as stream:
-        stream.write(payload)
+    _write_csv(output, result.to_csv())
     return result
 
 
