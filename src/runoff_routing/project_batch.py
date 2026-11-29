@@ -18,7 +18,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, replace
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, TypeVar, cast
@@ -400,12 +400,12 @@ def _event_preparation(
 
 
 @dataclass(slots=True)
-class _RoutingTiming:
+class RoutingTiming:
     seconds: float = 0.0
 
 
 @dataclass(slots=True)
-class _PreparedProjectEvents:
+class PreparedProjectEvents:
     """One attributed project snapshot and geometry cache per execution context."""
 
     project_path: Path
@@ -415,11 +415,11 @@ class _PreparedProjectEvents:
     source_kind: str
     native_config: NativeConfiguration | None
     detailed_cmd_diagnostics: bool
-    python_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCatchment] = field(default_factory=dict)
-    cmd_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCmdModel] = field(default_factory=dict)
+    python_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCatchment]
+    cmd_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCmdModel]
 
     def iter_events(
-        self, events: Iterable[object], *, routing_timing: _RoutingTiming | None = None
+        self, events: Iterable[object], *, routing_timing: RoutingTiming | None = None
     ) -> Iterator[EngineOutcome]:
         """Execute one ordered cohort; geometry survives across cohorts."""
         project_path = self.project_path
@@ -487,7 +487,7 @@ class _PreparedProjectEvents:
             yield outcome
 
 
-def _prepare_project_events(
+def prepare_project_events(
     project_path: Path,
     *,
     selection: EngineSelection | None = None,
@@ -496,7 +496,7 @@ def _prepare_project_events(
     wheel_artifact: Path | None = None,
     _loaded_project: LoadedProject | None = None,
     _detailed_cmd_diagnostics: bool = True,
-) -> _PreparedProjectEvents:
+) -> PreparedProjectEvents:
     loaded = load_project(project_path) if _loaded_project is None else _loaded_project
     effective = loaded.project.engine if selection is None else selection
     if _loaded_project is not None and effective.engine == "rorb-cmd":
@@ -508,8 +508,8 @@ def _prepare_project_events(
     source: SelectionSource = "project" if selection is None else selection_source
     attributed = attribute_engine_outcome(create_engine_outcome_base(loaded, effective, source), wheel_artifact)
     source_kind = "embedded-run" if isinstance(loaded.project.model_source, EmbeddedRun) else "rorb-files"
-    return _PreparedProjectEvents(
-        project_path, loaded, effective, attributed, source_kind, native_config, _detailed_cmd_diagnostics
+    return PreparedProjectEvents(
+        project_path, loaded, effective, attributed, source_kind, native_config, _detailed_cmd_diagnostics, {}, {}
     )
 
 
@@ -536,7 +536,7 @@ def iter_project_events(
     _detailed_cmd_diagnostics is internal-only: compact MC consumers can omit
     report-only data without changing the calculation or physical output checks.
     """
-    prepared = _prepare_project_events(
+    prepared = prepare_project_events(
         project_path,
         selection=selection,
         selection_source=selection_source,

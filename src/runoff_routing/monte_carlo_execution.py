@@ -45,12 +45,12 @@ from .monte_carlo_effective import (
 )
 from .monte_carlo_frequency_bridge import write_mc_frequency
 from .project_batch import (
+    PreparedProjectEvents,
     ProjectBatchReport,
     ProjectEvent,
-    _prepare_project_events,
-    _PreparedProjectEvents,
-    _RoutingTiming,
+    RoutingTiming,
     iter_project_events,
+    prepare_project_events,
     run_project_events,
     write_batch_results,
 )
@@ -469,8 +469,8 @@ def _prepare_mc_worker(
     selected: EngineSelection,
     wheel_artifact: Path | None,
     header: dict[str, object],
-) -> _PreparedProjectEvents:
-    prepared = _prepare_project_events(
+) -> PreparedProjectEvents:
+    prepared = prepare_project_events(
         project_path,
         selection=selected,
         wheel_artifact=wheel_artifact,
@@ -490,7 +490,7 @@ def _prepare_mc_worker(
 
 
 # A spawned process owns exactly one independent prepared snapshot.
-_WORKER_BATCH: _PreparedProjectEvents | None = None
+_worker_batch: PreparedProjectEvents | None = None
 
 
 def _init_mc_worker(
@@ -501,16 +501,18 @@ def _init_mc_worker(
     header: dict[str, object],
     decimal_context: Context,
 ) -> None:
-    global _WORKER_BATCH  # noqa: PLW0603 - process-local initializer, not shared state
+    global _worker_batch  # noqa: PLW0603 - process-local initializer, not shared state
     setcontext(decimal_context)
-    _WORKER_BATCH = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header)
+    _worker_batch = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header)
 
 
-def _route_chunk(prepared: _PreparedProjectEvents, chunk: tuple[EffectiveMCEvent, ...]) -> _ChunkResult:
+def _route_chunk(prepared: PreparedProjectEvents, chunk: tuple[EffectiveMCEvent, ...]) -> _ChunkResult:
     started = time.perf_counter()
-    routing = _RoutingTiming()
+    routing = RoutingTiming()
     compact = 0.0
     rows: list[dict[str, object]] = []
+    for record in chunk:
+        _fixed_parameters(record, prepared.loaded)
     outcomes = prepared.iter_events((record.event for record in chunk), routing_timing=routing)
     for record, outcome in zip(chunk, outcomes, strict=True):
         if outcome.event_id != record.event.event_id:
@@ -524,10 +526,10 @@ def _route_chunk(prepared: _PreparedProjectEvents, chunk: tuple[EffectiveMCEvent
 
 
 def _worker_chunk(chunk: tuple[EffectiveMCEvent, ...]) -> _ChunkResult:
-    if _WORKER_BATCH is None:
+    if _worker_batch is None:
         message = "MC worker was not initialized"
         raise MCRunError(message)
-    return _route_chunk(_WORKER_BATCH, chunk)
+    return _route_chunk(_worker_batch, chunk)
 
 
 def _event_chunks(events: Iterator[EffectiveMCEvent], size: int) -> Iterator[tuple[EffectiveMCEvent, ...]]:
@@ -696,19 +698,17 @@ def iter_verified_mc_results(
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
 ) -> Iterator[dict[str, object]]:
-    """Yield hash-checked results, including incomplete positive-weight events."""
+    """Yield hash-checked rows; exhaust before publishing any derived report."""
     _, request_sha = validate_effective_request(request_path)
     loaded = load_project(project_path)
     _project_subset(loaded)
     selected = loaded.project.engine if selection is None else selection
     header = _header(loaded, request_sha, selection=selected, wheel_artifact=wheel_artifact, request_path=request_path)
-    _existing_prefix(ledger_path, header, request_path)
     before = sha256_file(ledger_path)
-    rows = _read_ledger(ledger_path)
-    next(rows)
-    yield from rows
-    if sha256_file(ledger_path) != before:
-        message = "MC ledger changed during verified frequency processing"
+    for row, _ in _checked_rows(ledger_path, header, request_path):
+        yield row
+    if sha256_file(request_path) != request_sha or sha256_file(ledger_path) != before:
+        message = "MC request or ledger changed during verified frequency processing"
         raise MCRunError(message)
 
 

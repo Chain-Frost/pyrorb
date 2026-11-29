@@ -18,6 +18,7 @@ from runoff_routing.arr_patterns import read_pattern_file
 from runoff_routing.engine_types import EngineSelection
 from runoff_routing.monte_carlo_effective import (
     EffectiveMCEvent,
+    MCAllocation,
     MCPopulation,
     MCRequestHeader,
     materialise_arr_sample,
@@ -108,6 +109,7 @@ def _prepare(directory: Path, count: int) -> tuple[Path, Path]:
         populations=(MCPopulation("benchmark", DURATION_MIN, Decimal(1)),),
         event_count=count,
         preparation_model_sha256=preparation_model_sha256(model),
+        strata=(MCAllocation("benchmark", DURATION_MIN, "h1", Decimal(1), count),),
     )
     synthetic_source = hashlib.sha256(b"authored synthetic depth, not BoM evidence").hexdigest()
 
@@ -136,7 +138,16 @@ def _prepare(directory: Path, count: int) -> tuple[Path, Path]:
     return project, request
 
 
-def _measure(project: Path, request: Path, *, workers: int, chunk_size: int, checkpoint_size: int) -> dict[str, object]:
+def _measure(
+    project: Path,
+    request: Path,
+    *,
+    workers: int,
+    chunk_size: int,
+    checkpoint_size: int,
+    wheel_artifact: Path | None,
+    preparation_seconds: float,
+) -> dict[str, object]:
     stem = f"w{workers}-sync{checkpoint_size}"
     ledger = project.parent / f"{stem}.jsonl"
     timings = MCRunTimings()
@@ -148,10 +159,11 @@ def _measure(project: Path, request: Path, *, workers: int, chunk_size: int, che
         workers=workers,
         chunk_size=chunk_size,
         checkpoint_batch_size=checkpoint_size,
+        wheel_artifact=wheel_artifact,
         timings=timings,
     )
     execution_seconds = perf_counter() - started
-    if not summary.complete or summary.zero_peak_events == 0:
+    if not summary.complete or not 0 < summary.zero_peak_events < summary.recorded:
         message = f"Authored benchmark has missing/failed events or no zero-flow control: {summary.to_text()}"
         raise ValueError(message)
     started = perf_counter()
@@ -161,20 +173,30 @@ def _measure(project: Path, request: Path, *, workers: int, chunk_size: int, che
         ledger,
         project.parent / f"{stem}-frequency",
         target_aeps=(0.1, 0.02),
+        wheel_artifact=wheel_artifact,
         read_rows=iter_verified_mc_results,
     )
     frequency_seconds = perf_counter() - started
+    if result.scopes != 2 or not result.point_results_complete:
+        message = "Authored benchmark frequency output did not complete both physical sites"
+        raise ValueError(message)
+    total_seconds = preparation_seconds + execution_seconds + frequency_seconds
     return {
         "workers": workers,
         "chunk_size": chunk_size,
         "checkpoint_batch_size": checkpoint_size,
         "events": summary.recorded,
+        "status_counts": summary.status_counts,
         "zero_peak_events": summary.zero_peak_events,
+        "positive_peak_events": summary.recorded - summary.zero_peak_events,
         "ledger_sha256": summary.ledger_sha256,
         "ledger_bytes": ledger.stat().st_size,
         "stages": asdict(timings),
         "execute_wall_seconds": execution_seconds,
         "frequency_wall_seconds": frequency_seconds,
+        "preparation_execute_frequency_wall_seconds": total_seconds,
+        "frequency_output_bytes": sum(path.stat().st_size for path in result.paths),
+        "end_to_end_events_per_second": summary.recorded / total_seconds,
         "frequency_scopes": result.scopes,
         "frequency_point_results_complete": result.point_results_complete,
         "execute_events_per_second": summary.recorded / execution_seconds,
@@ -182,26 +204,38 @@ def _measure(project: Path, request: Path, *, workers: int, chunk_size: int, che
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="new directory, never an existing study")
     parser.add_argument("--events", type=int, default=40)
     parser.add_argument("--workers", nargs="+", type=int, default=[1, 2, 4])
     parser.add_argument("--chunk-size", type=int, default=4)
     parser.add_argument("--checkpoint-batch-size", type=int, default=256)
-    args = parser.parse_args()
+    parser.add_argument("--compare-serial", action="store_true", help="also run the per-event sync baseline")
+    parser.add_argument("--wheel-artifact", type=Path)
+    args = parser.parse_args(argv)
     worker_counts: list[int] = args.workers
     checkpoint_size: int = args.checkpoint_batch_size
-    if min(args.events, args.chunk_size, checkpoint_size, *worker_counts) < 1:
-        parser.error("Event count, workers, chunk size and checkpoint size must be positive")
+    if args.events < 2 or min(args.chunk_size, checkpoint_size, *worker_counts) < 1:
+        parser.error("At least two events and positive worker, chunk and checkpoint sizes are required")
     output: Path = args.output.absolute()
     output.mkdir(parents=True, exist_ok=False)
     started = perf_counter()
     project, request = _prepare(output, args.events)
     preparation_seconds = perf_counter() - started
-    configs = dict.fromkeys([(1, 1), *((workers, checkpoint_size) for workers in worker_counts)])
+    configs = dict.fromkeys((workers, checkpoint_size) for workers in worker_counts)
+    if args.compare_serial:
+        configs = {(1, 1): None, **configs}
     receipts = [
-        _measure(project, request, workers=workers, chunk_size=args.chunk_size, checkpoint_size=checkpoint)
+        _measure(
+            project,
+            request,
+            workers=workers,
+            chunk_size=args.chunk_size,
+            checkpoint_size=checkpoint,
+            wheel_artifact=args.wheel_artifact,
+            preparation_seconds=preparation_seconds,
+        )
         for workers, checkpoint in configs
     ]
     if len({receipt["ledger_sha256"] for receipt in receipts}) != 1:
@@ -214,6 +248,11 @@ def main() -> int:
         "python": sys.version,
         "platform": platform.platform(),
         "logical_cpus": os.cpu_count(),
+        "processor": platform.processor(),
+        "wheel_sha256": sha256_file(args.wheel_artifact) if args.wheel_artifact is not None else None,
+        "implementation": "reference",
+        "full_benchmark_wall_seconds_before_receipt": perf_counter() - started,
+        "output_directory_bytes_before_receipt": sum(path.stat().st_size for path in output.iterdir() if path.is_file()),
         "sources": 11,
         "reaches": 17,
         "sites": 2,

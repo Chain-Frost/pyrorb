@@ -411,6 +411,29 @@ def test_parallel_mc_exact_order_and_partial_tail_recovery(tmp_path: Path, capsy
     assert replay.succeeded
 
 
+def test_authored_mc_benchmark_frequency_smoke(tmp_path: Path) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "benchmark_mc_execution", ROOT / "repo-scripts" / "benchmark_mc_execution.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    output = tmp_path / "authored-benchmark"
+    assert module.main(["--output", str(output), "--events", "2", "--workers", "2", "--chunk-size", "1"]) == 0
+    receipt = json.loads((output / "benchmark.json").read_text(encoding="utf-8"))
+    assert len(receipt["runs"]) == 1
+    run = receipt["runs"][0]
+    assert run["events"] == 2
+    assert run["status_counts"] == {"computed_unvalidated": 2}
+    assert run["zero_peak_events"] == run["positive_peak_events"] == 1
+    assert run["frequency_scopes"] == 2
+    assert run["frequency_point_results_complete"] is True
+    assert receipt["inclusive_ordinates"] == 201
+    rows = _rows(output / "w2-sync256.jsonl")
+    assert all(len(cast("list[object]", row["sites"])) == 2 for row in rows[1:])
+
+
 def test_parallel_mc_failure_records_match_serial(tmp_path: Path) -> None:
     project, request, _ = _input(tmp_path, count=3, bad=True)
     serial = tmp_path / "serial.jsonl"
