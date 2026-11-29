@@ -131,6 +131,35 @@ def test_pooled_reader_failure_propagates_without_partial_result() -> None:
         mc.pool_paired_cohorts(_scope(mc), (_identity(1), _identity(2)), records())
 
 
+def test_source_paired_scope_requires_commit_and_matching_runtime() -> None:
+    mc = _research()
+    a = cast("Any", _pair(mc, 1, _rows("a")))
+    b = cast("Any", _pair(mc, 2, _rows("b")))
+    scope = a.scope._replace(
+        wheel_sha256=None,
+        source_commit="a" * 40,
+        implementation_revision=f"package-code-v1-sha256:{_identity(2000)}",
+        cmd_implementation="numba",
+        cmd_runtime=(("cmd_implementation", "numba"), ("cmd_numba_version", "0.65.1")),
+    )
+    ids = (_identity(1), _identity(2))
+    pooled = mc.pool_paired_cohorts(scope, ids, [a._replace(scope=scope), b._replace(scope=scope)])
+    assert all(curve.unknown_mass == 0 for curve in pooled)
+    for changed in (
+        scope._replace(source_commit="b" * 40),
+        scope._replace(implementation_revision=f"package-code-v1-sha256:{_identity(2001)}"),
+        scope._replace(cmd_runtime=(("cmd_implementation", "numba"), ("cmd_numba_version", "different"))),
+    ):
+        with pytest.raises(ValueError, match="Mismatched paired cohort"):
+            mc.pool_paired_cohorts(scope, ids, [a._replace(scope=scope), b._replace(scope=changed)])
+    with pytest.raises(ValueError, match="pinned source commit"):
+        mc.pool_paired_cohorts(scope._replace(source_commit=None), ids, [])
+    with pytest.raises(ValueError, match="package-code fingerprint"):
+        mc.pool_paired_cohorts(scope._replace(implementation_revision=None), ids, [])
+    with pytest.raises(ValueError, match="either wheel or source"):
+        mc.pool_paired_cohorts(scope._replace(wheel_sha256=_identity(1001)), ids, [])
+
+
 def test_rectangle_classifier_exhaustive_integer_controls() -> None:
     mc = _research()
     intervals = tuple(combinations_with_replacement(range(5), 2))
