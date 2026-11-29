@@ -34,7 +34,60 @@ or apply RORB losses again in TUFLOW when the intended input is already net of t
 The source report is read-only. The destination must have a CSV extension and an existing
 parent directory; an existing file is not overwritten.
 
-### Reports with rounded timestep labels
+## Prepared gross interval-depth input (Python API)
+
+For externally prepared storms (e.g. PMP Toolkit), use the same canonical writer
+without creating a synthetic RORB report or inventing printed-source provenance:
+
+```python
+from decimal import Decimal
+from pathlib import Path
+
+from runoff_routing.tuflow_rainfall import build_prepared_tuflow_rainfall
+
+boundary = build_prepared_tuflow_rainfall(
+    kind="gross",
+    columns=("Rain_A_mm", "Rain_B_mm"),
+    time_edges_seconds=(0, 450, 900, 1350),
+    depths_mm=(
+        (Decimal("3.00"), Decimal(0), Decimal("1.25")),
+        (Decimal("1.25"), Decimal(0), Decimal("5.50")),
+    ),
+)
+boundary.write_csv(Path("prepared-rain.csv"))
+assert boundary.totals_mm == (Decimal("4.25"), Decimal("6.75"))
+assert boundary.time_edges_seconds[-1] == 1350
+```
+
+Each column is an explicitly identified series of finite nonnegative Decimal
+interval depths in mm, not intensity, and the integer-second clock starts at zero.
+Column names must be nonblank, printable ASCII without surrounding whitespace,
+commas, quotes, case-insensitive duplicates or the reserved Time_hours header.
+The caller owns the physical column-to-boundary mapping and the original storm,
+climate/ARF selection and spatial provenance. This entry point accepts **gross
+only**. It neither derives losses nor accepts rainfall excess as gross.
+
+Only a uniform timestep is currently admitted; a shorter final or other
+nonuniform interval is refused rather than resampled. Each absolute time edge
+(including any needed boundary-only tail) is converted to hours rounded to 15
+decimal places (half-even, redundant trailing zeros omitted). This avoids
+accumulated rounding for e.g. five-minute steps; binary64 consumption must
+preserve each timestamp within one microsecond and distinct times. Exact source
+integer seconds stay in the receipt. Decimal depths retain their original
+numeric values. The same STEPPED zero-anchor, interval-end and conditional dry
+tail implementation and CSV serialization are used for both source kinds. The
+dry tail, when necessary, is not a physical rainfall interval and does not
+change the source duration or totals. The prepared receipt deliberately has
+no OUT hash, printed totals or printed-step fields. This is a Python API only;
+the report-derived CLI and receipts are unchanged.
+
+The existing native fixed-step 450-second two-series control in #253 is
+supporting evidence for this format. Synthetic tests independently compare
+the new writer's numeric rows with the established control and check the
+recurring five-minute clock. No new native solver run is claimed. See
+[the work record](work/2026-11-29-issue257-prepared-tuflow-rainfall.md) for limits.
+
+## Reports with rounded timestep labels
 
 The default clock uses the printed timestep and checks it against available OUT time labels.
 Some real reports print a rounded value (e.g. 0.12 h for a source STM specifying 0.125 h).

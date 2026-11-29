@@ -374,15 +374,28 @@ def test_resume_exact_prefix_without_rerouting_or_weight_change(tmp_path: Path) 
     assert summarise_ledger(ledger, request, _rows(ledger)[0]).complete
 
 
-def test_parallel_mc_exact_order_and_partial_tail_recovery(tmp_path: Path) -> None:
+def test_parallel_mc_exact_order_and_partial_tail_recovery(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     project, request, _ = _input(tmp_path, count=5, b_ids=True)
     serial = tmp_path / "serial.jsonl"
     parallel = tmp_path / "parallel.jsonl"
+    serial_metrics = MCRunTimings()
     metrics = MCRunTimings()
-    assert execute_mc_request(project, request, serial, workers=1, chunk_size=2, checkpoint_batch_size=1).complete
-    assert execute_mc_request(
+    serial_summary = execute_mc_request(
+        project, request, serial, workers=1, chunk_size=2, checkpoint_batch_size=1, timings=serial_metrics
+    )
+    parallel_summary = execute_mc_request(
         project, request, parallel, workers=2, chunk_size=2, checkpoint_batch_size=3, timings=metrics
-    ).complete
+    )
+    assert serial_summary.complete
+    assert parallel_summary.complete
+    with capsys.disabled():
+        print(
+            f"MC258 5-event synthetic smoke: serial={serial_metrics}; spawn2={metrics}; "
+            f"ledger_bytes={parallel.stat().st_size}",
+            flush=True,
+        )
     original = serial.read_bytes()
     assert parallel.read_bytes() == original
     assert metrics.worker_routing_seconds > 0
@@ -391,9 +404,10 @@ def test_parallel_mc_exact_order_and_partial_tail_recovery(tmp_path: Path) -> No
     assert metrics.aggregation_seconds > 0
     lines = original.splitlines(keepends=True)
     parallel.write_bytes(b"".join(lines[:3]) + lines[3][: len(lines[3]) // 2])
-    assert execute_mc_request(
+    resumed = execute_mc_request(
         project, request, parallel, resume=True, workers=2, chunk_size=1, recover_partial_tail=True
-    ).complete
+    )
+    assert resumed.complete
     assert parallel.read_bytes() == original
     replay = replay_mc_event(project, request, parallel, "mc:0123456789abcdef:h1:00000003", tmp_path / "replay")
     assert replay.succeeded
@@ -424,9 +438,7 @@ def test_recovery_refuses_corrupt_complete_row(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("workers", "chunk_size", "checkpoint_batch_size"), [(0, 1, 1), (1, 0, 1), (1, 1, 0)])
-def test_mc_invalid_execution_sizes(
-    tmp_path: Path, workers: int, chunk_size: int, checkpoint_batch_size: int
-) -> None:
+def test_mc_invalid_execution_sizes(tmp_path: Path, workers: int, chunk_size: int, checkpoint_batch_size: int) -> None:
     ledger = tmp_path / "ledger.jsonl"
     with pytest.raises(MCRunError, match="positive integers"):
         execute_mc_request(
