@@ -136,9 +136,7 @@ def _prepare(directory: Path, count: int) -> tuple[Path, Path]:
     return project, request
 
 
-def _measure(
-    project: Path, request: Path, *, workers: int, chunk_size: int, checkpoint_size: int
-) -> dict[str, object]:
+def _measure(project: Path, request: Path, *, workers: int, chunk_size: int, checkpoint_size: int) -> dict[str, object]:
     stem = f"w{workers}-sync{checkpoint_size}"
     ledger = project.parent / f"{stem}.jsonl"
     timings = MCRunTimings()

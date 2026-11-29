@@ -374,9 +374,7 @@ def test_resume_exact_prefix_without_rerouting_or_weight_change(tmp_path: Path) 
     assert summarise_ledger(ledger, request, _rows(ledger)[0]).complete
 
 
-def test_parallel_mc_exact_order_and_partial_tail_recovery(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_parallel_mc_exact_order_and_partial_tail_recovery(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     project, request, _ = _input(tmp_path, count=5, b_ids=True)
     serial = tmp_path / "serial.jsonl"
     parallel = tmp_path / "parallel.jsonl"
