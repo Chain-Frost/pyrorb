@@ -23,7 +23,13 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
-from .cmd_engine import CmdBoundaryError, PreparedCmdModel, prepare_cmd_model
+from .cmd_engine import (
+    CmdBoundaryError,
+    CmdImplementation,
+    PreparedCmdModel,
+    cmd_implementation_identity,
+    prepare_cmd_model,
+)
 from .engine_execution import (
     SelectionSource,
     attribute_engine_outcome,
@@ -415,6 +421,7 @@ class PreparedProjectEvents:
     source_kind: str
     native_config: NativeConfiguration | None
     detailed_cmd_diagnostics: bool
+    cmd_implementation: CmdImplementation
     python_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCatchment]
     cmd_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCmdModel]
 
@@ -481,6 +488,7 @@ class PreparedProjectEvents:
                 prepared_cmd=prepared_cmd,
                 materialize_native_event=effective.engine == "rorb-cmd" and override != "none",
                 detailed_cmd_diagnostics=self.detailed_cmd_diagnostics,
+                cmd_implementation=self.cmd_implementation,
             )
             if routing_timing is not None:
                 routing_timing.seconds += time.perf_counter() - started
@@ -496,6 +504,7 @@ def prepare_project_events(
     wheel_artifact: Path | None = None,
     _loaded_project: LoadedProject | None = None,
     _detailed_cmd_diagnostics: bool = True,
+    cmd_implementation: CmdImplementation = "reference",
 ) -> PreparedProjectEvents:
     loaded = load_project(project_path) if _loaded_project is None else _loaded_project
     effective = loaded.project.engine if selection is None else selection
@@ -507,9 +516,22 @@ def prepare_project_events(
         raise BatchConfigError(message)
     source: SelectionSource = "project" if selection is None else selection_source
     attributed = attribute_engine_outcome(create_engine_outcome_base(loaded, effective, source), wheel_artifact)
+    if cmd_implementation != "reference":
+        attributed = replace(
+            attributed, effective_inputs={**attributed.effective_inputs, **cmd_implementation_identity(cmd_implementation)}
+        )
     source_kind = "embedded-run" if isinstance(loaded.project.model_source, EmbeddedRun) else "rorb-files"
     return PreparedProjectEvents(
-        project_path, loaded, effective, attributed, source_kind, native_config, _detailed_cmd_diagnostics, {}, {}
+        project_path,
+        loaded,
+        effective,
+        attributed,
+        source_kind,
+        native_config,
+        _detailed_cmd_diagnostics,
+        cmd_implementation,
+        {},
+        {},
     )
 
 
@@ -523,6 +545,7 @@ def iter_project_events(
     wheel_artifact: Path | None = None,
     _loaded_project: LoadedProject | None = None,
     _detailed_cmd_diagnostics: bool = True,
+    cmd_implementation: CmdImplementation = "reference",
 ) -> Iterator[EngineOutcome]:
     """Execute requested events in order, with one result per input and no file-per-event.
 
@@ -544,6 +567,7 @@ def iter_project_events(
         wheel_artifact=wheel_artifact,
         _loaded_project=_loaded_project,
         _detailed_cmd_diagnostics=_detailed_cmd_diagnostics,
+        cmd_implementation=cmd_implementation,
     )
     yield from prepared.iter_events(events)
 
@@ -726,6 +750,7 @@ def run_project_events(
     native_config: NativeConfiguration | None = None,
     wheel_artifact: Path | None = None,
     _loaded_project: LoadedProject | None = None,
+    cmd_implementation: CmdImplementation = "reference",
 ) -> ProjectBatchReport:
     """Materialise the streaming results; never hide failed/unsupported events."""
     outcomes = tuple(
@@ -737,6 +762,8 @@ def run_project_events(
             native_config=native_config,
             wheel_artifact=wheel_artifact,
             _loaded_project=_loaded_project,
+            _detailed_cmd_diagnostics=cmd_implementation == "reference",
+            cmd_implementation=cmd_implementation,
         )
     )
     if not outcomes:

@@ -13,6 +13,7 @@ import json
 import math
 import multiprocessing
 import os
+import platform
 import sqlite3
 import sys
 import tempfile
@@ -24,10 +25,12 @@ from concurrent.futures.process import BrokenProcessPool
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from decimal import Context, Decimal, getcontext, setcontext
+from functools import partial
 from itertools import islice
 from pathlib import Path
 from typing import BinaryIO, cast
 
+from .cmd_engine import CmdImplementation, cmd_implementation_identity
 from .engine_provenance import identify_implementation, verify_installed_wheel
 from .engine_types import EngineOutcome, EngineSelection
 from .monte_carlo_bridge import create_saved_sample_plan, prepare_saved_sample_plan
@@ -145,6 +148,20 @@ def _fixed_parameters(record: EffectiveMCEvent, loaded: LoadedProject) -> None:
         raise MCRunError(message)
 
 
+def _mc_cmd_runtime(implementation: CmdImplementation) -> dict[str, str]:
+    """Bind the opt-in implementation and its installed runtime."""
+    if implementation not in ("reference", "numba"):
+        message = "Unknown CMD implementation"
+        raise MCRunError(message)
+    runtime = cmd_implementation_identity(implementation)
+    if "unavailable" in runtime.values():
+        message = "Compiled CMD requires installed numba, numpy and llvmlite"
+        raise MCRunError(message)
+    if runtime:
+        runtime.update(python=platform.python_version(), platform=sys.platform, machine=platform.machine())
+    return runtime
+
+
 def _header(
     project: LoadedProject,
     input_sha256: str,
@@ -153,10 +170,12 @@ def _header(
     wheel_artifact: Path | None,
     request_path: Path,
     request_header: MCRequestHeader | None = None,
+    cmd_implementation: CmdImplementation = "reference",
 ) -> dict[str, object]:
     if selection.engine != "python-cmd" or selection.numerical_profile != "cmd-6.44":
         message = "Current MC routing supports only explicitly selected python-cmd/cmd-6.44"
         raise MCRunError(message)
+    runtime = _mc_cmd_runtime(cmd_implementation)
     identity = identify_implementation()
     wheel_sha256 = verify_installed_wheel(wheel_artifact) if wheel_artifact is not None else None
     header = read_header(request_path) if request_header is None else request_header
@@ -182,6 +201,7 @@ def _header(
         "implementation_revision": identity.revision,
         "package_version": identity.package_version,
         "wheel_sha256": wheel_sha256,
+        **({"cmd_runtime": runtime} if runtime else {}),
     }
 
 
@@ -482,6 +502,7 @@ def _prepare_mc_worker(
     selected: EngineSelection,
     wheel_artifact: Path | None,
     header: dict[str, object],
+    cmd_implementation: CmdImplementation,
 ) -> PreparedProjectEvents:
     prepared = prepare_project_events(
         project_path,
@@ -489,6 +510,7 @@ def _prepare_mc_worker(
         wheel_artifact=wheel_artifact,
         _loaded_project=loaded,
         _detailed_cmd_diagnostics=False,
+        cmd_implementation=cmd_implementation,
     )
     attributed = prepared.attributed
     if (
@@ -496,6 +518,7 @@ def _prepare_mc_worker(
         or attributed.implementation_revision != header["implementation_revision"]
         or attributed.package_version != header["package_version"]
         or attributed.verified_wheel_sha256 != header["wheel_sha256"]
+        or _mc_cmd_runtime(cmd_implementation) != header.get("cmd_runtime", {})
     ):
         message = "MC worker implementation/wheel identity differs from the ledger header"
         raise MCRunError(message)
@@ -513,10 +536,11 @@ def _init_mc_worker(
     wheel_artifact: Path | None,
     header: dict[str, object],
     decimal_context: Context,
+    cmd_implementation: CmdImplementation,
 ) -> None:
     global _worker_batch  # noqa: PLW0603 - process-local initializer, not shared state
     setcontext(decimal_context)
-    _worker_batch = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header)
+    _worker_batch = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header, cmd_implementation)
 
 
 def _route_chunk(prepared: PreparedProjectEvents, chunk: tuple[EffectiveMCEvent, ...]) -> _ChunkResult:
@@ -559,6 +583,7 @@ def _parallel_chunks(
     selected: EngineSelection,
     wheel_artifact: Path | None,
     header: dict[str, object],
+    cmd_implementation: CmdImplementation,
 ) -> Generator[_ChunkResult, None, None]:
     """Bound submission to two cohorts per worker, consuming in request order."""
     pending: deque[Future[_ChunkResult]] = deque()
@@ -566,7 +591,7 @@ def _parallel_chunks(
         max_workers=workers,
         mp_context=multiprocessing.get_context("spawn"),
         initializer=_init_mc_worker,
-        initargs=(project_path, loaded, selected, wheel_artifact, header, getcontext().copy()),
+        initargs=(project_path, loaded, selected, wheel_artifact, header, getcontext().copy(), cmd_implementation),
     ) as pool:
         try:
             for chunk in islice(chunks, 2 * workers):
@@ -654,6 +679,7 @@ def execute_mc_request(
     checkpoint_batch_size: int = 256,
     recover_partial_tail: bool = False,
     timings: MCRunTimings | None = None,
+    cmd_implementation: CmdImplementation = "reference",
 ) -> MCRunSummary:
     """Route ordered effective events and synchronise compact checksum-chained batches.
 
@@ -682,6 +708,7 @@ def execute_mc_request(
         wheel_artifact=wheel_artifact,
         request_path=request_path,
         request_header=request_header,
+        cmd_implementation=cmd_implementation,
     )
     if ledger_path.is_symlink():
         message = "MC ledger symlinks are not accepted"
@@ -706,7 +733,7 @@ def execute_mc_request(
     )
     chunks = _event_chunks(remaining, chunk_size)
     if workers == 1:
-        prepared = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header)
+        prepared = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header, cmd_implementation)
         counts, zeros = _checkpoint_chunks(
             ledger_path,
             (_route_chunk(prepared, chunk) for chunk in chunks),
@@ -725,6 +752,7 @@ def execute_mc_request(
                 selected=selected,
                 wheel_artifact=wheel_artifact,
                 header=header,
+                cmd_implementation=cmd_implementation,
             )
         ) as results:
             counts, zeros = _checkpoint_chunks(
@@ -758,13 +786,21 @@ def iter_verified_mc_results(
     *,
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
+    cmd_implementation: CmdImplementation = "reference",
 ) -> Iterator[dict[str, object]]:
     """Yield hash-checked rows; exhaust before publishing any derived report."""
     _, request_sha = validate_effective_request(request_path)
     loaded = load_project(project_path)
     _project_subset(loaded)
     selected = loaded.project.engine if selection is None else selection
-    header = _header(loaded, request_sha, selection=selected, wheel_artifact=wheel_artifact, request_path=request_path)
+    header = _header(
+        loaded,
+        request_sha,
+        selection=selected,
+        wheel_artifact=wheel_artifact,
+        request_path=request_path,
+        cmd_implementation=cmd_implementation,
+    )
     before = sha256_file(ledger_path)
     for row, _ in _checked_rows(ledger_path, header, request_path):
         yield row
@@ -782,6 +818,7 @@ def replay_mc_event(
     *,
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
+    cmd_implementation: CmdImplementation = "reference",
 ) -> ProjectBatchReport:
     """Replay an actual retained effective event with the original selected engine."""
     _, request_hash = validate_effective_request(request_path)
@@ -789,7 +826,12 @@ def replay_mc_event(
     _project_subset(loaded)
     selected = loaded.project.engine if selection is None else selection
     expected = _header(
-        loaded, request_hash, selection=selected, wheel_artifact=wheel_artifact, request_path=request_path
+        loaded,
+        request_hash,
+        selection=selected,
+        wheel_artifact=wheel_artifact,
+        request_path=request_path,
+        cmd_implementation=cmd_implementation,
     )
     _existing_prefix(ledger_path, expected, request_path)
     match: EffectiveMCEvent | None = None
@@ -813,6 +855,7 @@ def replay_mc_event(
         selection=selected,
         wheel_artifact=wheel_artifact,
         _loaded_project=loaded,
+        cmd_implementation=cmd_implementation,
     )
     outcome = report.outcomes[0]
     replayed = _event_row(match, outcome)
@@ -923,6 +966,7 @@ def extend_mc_execution(
     *,
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
+    cmd_implementation: CmdImplementation = "reference",
 ) -> MCRunSummary:
     """Reuse an exact unchanged B sample under an explicit extended plan revision.
 
@@ -939,10 +983,20 @@ def extend_mc_execution(
     _project_subset(loaded)
     selected = loaded.project.engine if selection is None else selection
     old_header = _header(
-        loaded, old_digest, selection=selected, wheel_artifact=wheel_artifact, request_path=old_request_path
+        loaded,
+        old_digest,
+        selection=selected,
+        wheel_artifact=wheel_artifact,
+        request_path=old_request_path,
+        cmd_implementation=cmd_implementation,
     )
     new_header = _header(
-        loaded, new_digest, selection=selected, wheel_artifact=wheel_artifact, request_path=new_request_path
+        loaded,
+        new_digest,
+        selection=selected,
+        wheel_artifact=wheel_artifact,
+        request_path=new_request_path,
+        cmd_implementation=cmd_implementation,
     )
     _existing_prefix(old_ledger_path, old_header, old_request_path)
     old_ledger_hash = sha256_file(old_ledger_path)
@@ -962,6 +1016,7 @@ def extend_mc_execution(
             wheel_artifact=wheel_artifact,
             _loaded_project=loaded,
             _detailed_cmd_diagnostics=False,
+            cmd_implementation=cmd_implementation,
         )
         for event in iter_effective_events(new_request_path):
             matched = db.execute("SELECT outcome_json FROM cached WHERE sample_id = ?", (event.sample_id,)).fetchone()
@@ -1021,6 +1076,7 @@ def _preparation_cli_action(options: argparse.Namespace) -> int | None:
             options.new_ledger,
             selection=selected,
             wheel_artifact=options.wheel_artifact,
+            cmd_implementation=options.cmd_implementation,
         )
         print(result.to_text(), end="")
         return 0 if result.complete else 2
@@ -1045,6 +1101,7 @@ def _run_cli(args: argparse.Namespace, selected: EngineSelection | None) -> int:
         checkpoint_batch_size=args.checkpoint_batch_size,
         recover_partial_tail=args.recover_partial_tail,
         timings=timings,
+        cmd_implementation=args.cmd_implementation,
     )
     print(report.to_text(), end="")
     if timings is not None:
@@ -1110,6 +1167,7 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_argument("--engine", choices=("python", "python-cmd", "rorb-cmd"))
         sub.add_argument("--numerical-profile")
         sub.add_argument("--wheel-artifact", type=Path)
+        sub.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -1133,7 +1191,7 @@ def main(argv: list[str] | None = None) -> int:
                 target_aeps=tuple(args.aep),
                 selection=selected,
                 wheel_artifact=args.wheel_artifact,
-                read_rows=iter_verified_mc_results,
+                read_rows=partial(iter_verified_mc_results, cmd_implementation=args.cmd_implementation),
                 confidence_level=args.confidence_level,
                 relative_aep_screen=args.relative_aep_screen,
             )
@@ -1148,6 +1206,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.output_prefix,
                 selection=selected,
                 wheel_artifact=args.wheel_artifact,
+                cmd_implementation=args.cmd_implementation,
             )
             print(report.to_text(), end="")
             return 0 if report.succeeded else 2
@@ -1156,7 +1215,12 @@ def main(argv: list[str] | None = None) -> int:
         _project_subset(loaded)
         selected = loaded.project.engine if selected is None else selected
         expected = _header(
-            loaded, digest, selection=selected, wheel_artifact=args.wheel_artifact, request_path=args.request
+            loaded,
+            digest,
+            selection=selected,
+            wheel_artifact=args.wheel_artifact,
+            request_path=args.request,
+            cmd_implementation=args.cmd_implementation,
         )
         result = summarise_ledger(
             args.ledger, args.request, expected, expected_ledger_sha256=args.expected_ledger_sha256
