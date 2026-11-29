@@ -387,12 +387,7 @@ def test_prepared_gross_stepped_matches_native_control(tmp_path: Path) -> None:
         ),
     )
     expected = (
-        "Time_hours,Subarea_A_mm,Subarea_B_mm\n"
-        "0,0,0\n"
-        "0.125,3.00,1.25\n"
-        "0.25,0.00,0.00\n"
-        "0.375,1.25,5.50\n"
-        "0.5,0,0\n"
+        "Time_hours,Subarea_A_mm,Subarea_B_mm\n0,0,0\n0.125,3.00,1.25\n0.25,0.00,0.00\n0.375,1.25,5.50\n0.5,0,0\n"
     )
     assert result.kind == "gross"
     assert result.time_edges_seconds == (0, 450, 900, 1350)
