@@ -196,7 +196,7 @@ jobs:
           python -m venv $venv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $isolated = Join-Path $venv 'Scripts/python.exe'
-          & $isolated -m pip install "${wheel}[compiled]" pytest
+          & $isolated -m pip install -r requirements-catg.txt "${wheel}[compiled]" pytest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $isolated -m pip check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
