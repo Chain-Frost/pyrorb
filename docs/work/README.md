@@ -1,6 +1,6 @@
 # Current work and evidence index
 
-# [Combined CMD Monte Carlo acceleration (#258 C)](2026-11-29-issue258-integration.md) — accepted bounded delivery, #264 merged and #258 closed; [post-merge quality](https://github.com/Chain-Frost/pyrorb/actions/runs/46260571118) passed. [Measured 966.069 s](https://github.com/Chain-Frost/pyrorb/issues/258#issuecomment-7255332519) on `846390cd5f9f7dfc59fe28455b1d9454183222fd`, original 600 s target missed and superseded by owner; #265 deferred. No later frequency timing or scientific acceptance.
+- [Combined CMD Monte Carlo acceleration (#258 C)](2026-11-29-issue258-integration.md) — accepted bounded delivery, #264 merged and #258 closed; [post-merge quality](https://github.com/Chain-Frost/pyrorb/actions/runs/46260571118) passed. [Measured 966.069 s](https://github.com/Chain-Frost/pyrorb/issues/258#issuecomment-7255332519) on `846390cd5f9f7dfc59fe28455b1d9454183222fd`, original 600 s target missed and superseded by owner; #265 deferred. No later frequency timing or scientific acceptance.
 
 - [Opt-in compiled CMD numerical backend (#258 A)](2026-11-29-issue258-compiled-cmd.md) — compiled arithmetic and reference controls.
 
@@ -14,7 +14,7 @@
 
 - [Automatic protected software publication (#213)](2026-11-29-issue213-automatic-publication.md) — #261 merged, current-main trigger and opt-outs; [v26.11.29.2](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.29.2) published. Historical activation receipt retained; final MVP remains separate.
 
-- [Normal manual software release policy (#213)](2026-11-29-issue213-selected-release-policy.md) — reuse existing publisher and calendar versioning; review before activation.
+- [Normal manual software release policy (#213)](2026-11-29-issue213-selected-release-policy.md) — historical manual-policy transition; superseded by reviewed #261 automatic policy.
 
 - [Synthetic statistical qualification and latent-ledger amendment (#148)](2026-11-28-issue148-synthetic-qualification.md) — fixed finite-law experiment, conservative confidence/decision limitations and bounded analytical review recorded; no physical/native admission.
 
