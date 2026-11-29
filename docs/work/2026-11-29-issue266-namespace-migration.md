@@ -24,3 +24,7 @@ RT-D must migrate the reader facades, calibration codec/model imports, dynamic B
 ## Validation disposition
 
 The exact integrated tree inventory was compared before committing. Source paths and preserved fixture/research/evidence blobs were verified; the earlier two-root synthetic tests do not qualify this migration. Direct git access from this environment fails DNS resolution; authenticated GitHub tree/commit access is available. No fresh local full-suite, Ruff, Pyright, actual wheel/sdist, numerical probe or multiprocessing acceptance is claimed. Ordinary PR CI 3.11, independent review and final integrated 3.11/3.14 artifact qualification remain required. Record exact candidate SHAs, wheel/sdist hashes and results. No merge or publication authorised.
+
+## Repository hygiene follow-up
+
+On candidate `bda967a30f9427846cf0abf4aa3e27d9fb6640f6`, [quality run 46282079818](https://github.com/Chain-Frost/pyrorb/actions/runs/46282079818) stopped at the repository link check: 11 relative links in four historical work records referred to the removed package directory. Their targets are now linked to the source revisions named in the corresponding records; all 11 target files were verified through GitHub. Only link destinations changed in those four records. No historical observations, receipts or source bytes were changed. Subsequent lint, typing, tests and artifact checks were skipped in that run; the correction requires fresh CI.
