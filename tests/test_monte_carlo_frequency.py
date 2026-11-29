@@ -482,3 +482,30 @@ def test_many_incomplete_bounds_preserve_exact_step_and_unmodelled_mass() -> Non
     assert tuple(estimate.upper_bound_m3_s for estimate in estimates) == (7.0, 8.0, 7.0)
     assert all(estimate.status == "incomplete" and estimate.representative is None for estimate in estimates)
     assert estimates == tuple(curve.estimate(aep) for aep in targets)
+
+
+def test_exact_index_excludes_unobserved_stratum_denominators(monkeypatch: pytest.MonkeyPatch) -> None:
+    scope = _scope()
+    population = CurvePopulation(
+        scope, (StratumWeight("a", 0.2, 1), StratumWeight("b", 0.3, 101), StratumWeight("c", 0.5, 103))
+    )
+    actual_lcm = math.lcm
+    calls: list[tuple[int, ...]] = []
+
+    def record_lcm(*denominators: int) -> int:
+        calls.append(denominators)
+        return actual_lcm(*denominators)
+
+    monkeypatch.setattr(math, "lcm", record_lcm)
+    empty = build_frequency_curve(population, ())
+    empty_estimate = empty.estimate(0.1)
+    assert empty_estimate.status == "incomplete"
+    assert empty_estimate.lower_bound_m3_s == 0.0
+    assert empty_estimate.upper_bound_m3_s is None
+    assert calls == [()]
+    partial = build_frequency_curve(population, (_record(scope, "a", "draw", 10.0, weight=0.2),))
+    estimate = partial.estimate(0.1)
+    assert estimate.status == "incomplete"
+    assert estimate.lower_bound_m3_s == 10.0
+    assert estimate.upper_bound_m3_s is None
+    assert calls == [(), (5,)]

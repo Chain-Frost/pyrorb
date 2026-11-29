@@ -571,10 +571,11 @@ def _exact_cumulative_steps(curve: FrequencyCurve) -> _ExactStepIndex:
     Integer addition preserves exact ties and step boundaries; displayed float
     probabilities are not used for inversion.
     """
+    observed_strata = {item.record.stratum_id for item in curve.positive_weight_observations}
     units = {
         row.stratum_id: Fraction(str(row.probability_mass)) / row.planned_samples
         for row in curve.accounting
-        if row.planned_samples > 0 and row.probability_mass > 0
+        if row.stratum_id in observed_strata and row.planned_samples > 0 and row.probability_mass > 0
     }
     denominator = math.lcm(*(unit.denominator for unit in units.values()))
     weights = {stratum: unit.numerator * (denominator // unit.denominator) for stratum, unit in units.items()}
