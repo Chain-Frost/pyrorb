@@ -762,7 +762,7 @@ def test_reference_mc_header_rejects_compiled_resume(tmp_path: Path) -> None:
     assert execute_mc_request(project, request, ledger).complete
     original = ledger.read_bytes()
     assert "cmd_runtime" not in _rows(ledger)[0]
-    with pytest.raises(MCRunError, match="different|Compiled CMD requires"):
+    with pytest.raises(MCRunError, match=r"different|Compiled CMD requires"):
         execute_mc_request(project, request, ledger, resume=True, cmd_implementation="numba")
     assert ledger.read_bytes() == original
 
