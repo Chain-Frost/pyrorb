@@ -91,7 +91,9 @@ def test_publisher_permissions_and_protected_upload() -> None:
 def test_missing_unprotected_environment_blocks_publication() -> None:
     source = WORKFLOW.read_text(encoding="utf-8")
     assert source.count("environments/pypi") == 4
-    assert source.count('reviewer.login == "Chain-Frost"') == 2
+    assert source.count('(.protection_rules | type == "array")') == 2
+    assert source.count('select(.type == "required_reviewers")] | length) == 0') == 2
+    assert "reviewer.login" not in source
     assert source.count(".can_admins_bypass == false") == 2
     assert source.count("deployment_branch_policy.custom_branch_policies == true") == 2
     assert source.count("deployment_branch_policy.protected_branches == false") == 2

@@ -26,17 +26,20 @@ The development checkout retains `0.0.0.dev0`. The preliminary release used the 
 
 The canonical reader ownership transfer under [#231](https://github.com/Chain-Frost/pyrorb/issues/231) removes the final GitHub archive requirement; the six reader modules are part of the PyRORB distribution. The owner retains the reviewed PR-only PyRomb writer in `requirements-catg.txt`, explicitly installed outside uploaded metadata. No `ryan-rorb-readers` distribution, ryan-tools release or separate reader publisher is needed for PyRORB. PyPI rejects direct URL requirements in uploaded metadata, including extras and inactive markers.
 
-Qualify the migrated canonical source, wheel and sdist reader APIs (including merged #203 site binding), all remaining published extras (MCP, dev and research), and the separately installed PyRomb writer. Preserve the existing numerical and source contracts. Do not execute the superseded standalone reader publisher. Ryan-tools dependency reversal [ryan-tools #340](https://github.com/Chain-Frost/ryan-tools/issues/340) is complete through [merged ryan-tools PR #344](https://github.com/Chain-Frost/ryan-tools/pull/344); [downstream main-push CI](https://github.com/Chain-Frost/ryan-tools/actions/runs/45960809675) and the normal [ryan-tools v26.11.27.1](https://github.com/Chain-Frost/ryan-tools/releases/tag/v26.11.27.1) publication passed. #231 and downstream #337 are closed. No standalone reader upload; the normal PyRORB release remains gated by exact-main quality and owner approval.
+Qualify the migrated canonical source, wheel and sdist reader APIs (including merged #203 site binding), all remaining published extras (MCP, dev and research), and the separately installed PyRomb writer. Preserve the existing numerical and source contracts. Do not execute the superseded standalone reader publisher. Ryan-tools dependency reversal [ryan-tools #340](https://github.com/Chain-Frost/ryan-tools/issues/340) is complete through [merged ryan-tools PR #344](https://github.com/Chain-Frost/ryan-tools/pull/344); [downstream main-push CI](https://github.com/Chain-Frost/ryan-tools/actions/runs/45960809675) and the normal [ryan-tools v26.11.27.1](https://github.com/Chain-Frost/ryan-tools/releases/tag/v26.11.27.1) publication passed. #231 and downstream #337 are closed. No standalone reader upload; routine PyRORB releases are authorised automatically after successful exact-main quality under the reviewed publication policy.
 
-The preliminary run qualified and uploaded its exact wheel/sdist, including isolated installs and protected OIDC upload. For the final MVP, select the integrated revision and supported claims; review dependency APIs/extras, licence/provenance, contents and exact artifact metadata, clean index-backed installation, source/installed-wheel evidence and supported platform/interpreter boundaries. Ordinary PRs run Python 3.11; main runs 3.11 and 3.14 before release; 3.12/3.13 remain supported. Obtain separate owner approval for any new reviewed publishing policy and release. The [compatibility qualifications](COMPATIBILITY.md), [feature matrix](CMD_FEATURE_MATRIX.md) and [status](STATUS.md) define the bounded numerical scope.
+The preliminary run qualified and uploaded its exact wheel/sdist, including isolated installs and protected OIDC upload. For the final MVP, select the integrated revision and supported claims; review dependency APIs/extras, licence/provenance, contents and exact artifact metadata, clean index-backed installation, source/installed-wheel evidence and supported platform/interpreter boundaries. Ordinary PRs run Python 3.11; main runs 3.11 and 3.14 before release; 3.12/3.13 remain supported. Obtain separate owner approval for any new publishing policy and final scientific MVP designation; routine bounded software releases use the approved automatic policy. The [compatibility qualifications](COMPATIBILITY.md), [feature matrix](CMD_FEATURE_MATRIX.md) and [status](STATUS.md) define the bounded numerical scope.
 
 ## Normal automatic release
 
 The owner selected reuse of the existing PyPI Trusted Publisher
 (`Chain-Frost` / `pyrorb` / `publish.yml` / `pypi`) and Australia/Perth
-YY.M.D.N calendar version allocator. The existing owner-protected deployment
-approval remains required. No new publisher, secret, enable variable or manual
-version, commit or CI-run input is needed.
+YY.M.D.N calendar version allocator. Routine eligible releases no longer require
+a deployment reviewer under the owner-approved unattended policy. The existing
+`pypi` environment must have no required-reviewer rule, exactly one deployment
+branch policy (`main`, type branch), and administrator bypass disabled. Both
+build and upload check this configuration. No new publisher, secret, enable
+variable or manual version, commit or CI-run input is needed.
 
 Once the reviewed workflow is merged and enabled, a completed successful
 `Windows quality` main-push run automatically initiates publication. Both
@@ -66,13 +69,28 @@ allocated from the unused calendar version history and created at the exact
 checked source. Existing calendar tags on the same source prevent duplicate
 allocation, including if a prior upload failed; inspect the reserved tag and
 PyPI before authorising any separate recovery. Main/source, CI, opt-out,
-environment and version checks fail closed before upload. Approve the protected
-`pypi` deployment after inspecting build receipts. A GitHub Release follows
-successful PyPI upload. No automatic retry or re-upload on workflow rerun; the
+environment and version checks fail closed before upload. The `pypi` deployment
+proceeds automatically once the required configuration is confirmed. A GitHub
+Release follows successful PyPI upload. No automatic retry or re-upload on workflow rerun; the
 concurrency group serialises publication. If main advances during a run, the
 stale candidate does not upload.
 
-The next bounded software release includes merged #252 direct-depth STM and
+### One-time transition from required reviewers
+
+Let any in-flight publication finish with its original workflow and environment
+intact. Merge the reviewed policy change only when no publication is in flight.
+Use `skip-release` and the immutable `[skip release]` squash marker for a
+policy-only transition without outstanding software to release. In repository
+Settings → Environments → `pypi`, clear Required reviewers and save protection
+rules. Preserve the environment, sole `main` branch policy (not a tag or wildcard),
+disabled administrator bypass and existing PyPI Trusted Publisher. Verify the
+environment and branch policies before the next eligible successful main CI
+completion or guarded manual initiation. The old workflow checks for the sole
+owner reviewer, so changing that rule during an existing upload would fail it.
+The new workflow fails before tagging if settings are not updated. Do not delete
+the environment, bypass guards or retry uploads. See [GitHub environment settings](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+
+The bounded software release includes merged #252 direct-depth STM and
 #253 rainfall export. Final scientific/full-CMD MVP acceptance remains distinct;
 subsequent ryan-tools migration requires the verified published API, not a Git
 URL.
@@ -114,7 +132,7 @@ The source-only mode explicitly reports that artifacts were not checked. The sou
 
 The one-shot release was eligible only for the first-attempt successful main quality run of the exact #220 squash merge with its original four Python lanes, protected `pypi` environment, configured Trusted Publisher, explicit enable variable and first-project vacancy. The successful publishing run built and independently installed the wheel/sdist, created the selected tag, uploaded with OIDC, created the GitHub Release after upload and disabled the publisher. The earlier first-project activation procedure is historical; do not execute it. Subsequent main merges were permanently ineligible under that historical implementation. The subsequent normal publisher is separately authorised to initiate after eligible current-main quality; historical first-project gates remain retired.
 
-The approved identity was PyRORB / Chain-Frost / pyrorb / publish.yml / pypi. The historical protected environment required the sole owner reviewer and exactly the main branch. The normal replacement reuses this identity, not the first-project trigger. The workflow source and protected deployment require review before publication. The original preparation and workflow history remain available in #215/#220 and the dated work records.
+The approved identity was PyRORB / Chain-Frost / pyrorb / publish.yml / pypi. The historical protected environment required the sole owner reviewer and exactly the main branch. The normal replacement reuses this identity, not the first-project trigger. The historical reviewer requirement is superseded for future routine releases by the owner-approved unattended policy. The original preparation and workflow history remain available in #215/#220 and the dated work records.
 
 ## Authoritative references
 

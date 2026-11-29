@@ -38,3 +38,22 @@ Manual dispatch under identical gates may initialise if the first completion
 was missed while disabled. Inspect the build receipts and approve the existing
 protected deployment. Do not bypass the approval or change the historical
 one-shot trigger. After verified publication continue ryan-tools #346.
+
+## Subsequent owner decision — unattended routine publication
+
+The owner authorised removal of mandatory deployment approval for future routine
+releases. The v26.11.29.1 run (46240016700) succeeded with the prior protected
+policy. Concurrent #259 merged at `4911c83d7ee23d9dffadd39b66ca0889fa20073b`;
+its main quality is in progress. The policy PR changes both environment guards to
+require no required-reviewer rule, retains the same explicit main-only branch
+policy and disabled administrator bypass, and retains every source/CI/tag/artifact/
+OIDC guard. The workflow and existing policy tests are changed together. The exact
+jq predicates passed 14 local positive/negative controls, including an old reviewer
+rule, missing or null rules, enabled/missing bypass flag, incorrect or missing
+branch policy, and extra/wildcard/tag branches. This is not a live environment
+check, full repository run or deployment. Finish any in-flight publication before
+merging this change and removing Required reviewers in the existing environment.
+Verify main-only branch restriction and disabled administrator bypass. Use the
+skip-release opt-out for a policy-only merge if #259 is already published; otherwise
+coordinate the eligible current-main release and settings transition before build.
+See [Publishing](../PUBLISHING.md).
