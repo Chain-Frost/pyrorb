@@ -357,8 +357,7 @@ EXAMPLES: dict[str, dict[str, object]] = {
             ],
         },
         "command": (
-            "python -m pyrorb.project_batch cmd-example-project.json "
-            ".local/events --events examples/mvp-events.json"
+            "python -m pyrorb.project_batch cmd-example-project.json .local/events --events examples/mvp-events.json"
         ),
     },
     "arr-design": {
