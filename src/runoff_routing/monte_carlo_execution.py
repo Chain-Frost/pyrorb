@@ -436,6 +436,7 @@ def execute_mc_request(
         selection_source="api_override",
         wheel_artifact=wheel_artifact,
         _loaded_project=loaded,
+        _detailed_cmd_diagnostics=False,
     )
     for record, outcome in zip(remaining, outcomes, strict=True):
         _fixed_parameters(record, loaded)
@@ -661,6 +662,7 @@ def extend_mc_execution(
             selection=selected,
             wheel_artifact=wheel_artifact,
             _loaded_project=loaded,
+            _detailed_cmd_diagnostics=False,
         )
         for event in iter_effective_events(new_request_path):
             matched = db.execute("SELECT outcome_json FROM cached WHERE sample_id = ?", (event.sample_id,)).fetchone()

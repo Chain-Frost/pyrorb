@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Compact MC reporting performance (#148)](2026-11-29-issue148-compact-cmd-performance.md) — omit unused detailed CMD report construction; unchanged calculations and normal diagnostics; performance and regression checks pending.
+
 - [Automatic protected software publication (#213)](2026-11-29-issue213-automatic-publication.md) — owner-directed current-main quality trigger and opt-out, same protected publisher; live activation and release pending.
 
 - [Normal manual software release policy (#213)](2026-11-29-issue213-selected-release-policy.md) — reuse existing publisher and calendar versioning; review before activation.

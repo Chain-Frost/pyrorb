@@ -407,6 +407,7 @@ def iter_project_events(
     native_config: NativeConfiguration | None = None,
     wheel_artifact: Path | None = None,
     _loaded_project: LoadedProject | None = None,
+    _detailed_cmd_diagnostics: bool = True,
 ) -> Iterator[EngineOutcome]:
     """Execute requested events in order, with one result per input and no file-per-event.
 
@@ -417,6 +418,8 @@ def iter_project_events(
     _loaded_project is an internal-only trusted source snapshot for E's sealed
     MC requests; it must be validated and identified before entering this
     iterator, so routing cannot independently reopen a changed model.
+    _detailed_cmd_diagnostics is internal-only: compact MC consumers can omit
+    report-only data without changing the calculation or physical output checks.
     """
     loaded = load_project(project_path) if _loaded_project is None else _loaded_project
     effective = loaded.project.engine if selection is None else selection
@@ -480,6 +483,7 @@ def iter_project_events(
             prepared_python=prepared_python,
             prepared_cmd=prepared_cmd,
             materialize_native_event=effective.engine == "rorb-cmd" and override != "none",
+            detailed_cmd_diagnostics=_detailed_cmd_diagnostics,
         )
 
 
