@@ -26,7 +26,7 @@ from contextlib import closing
 from dataclasses import asdict, dataclass
 from decimal import Context, Decimal, getcontext, setcontext
 from functools import partial
-from itertools import islice
+from itertools import islice, pairwise
 from pathlib import Path
 from typing import BinaryIO, cast
 
@@ -556,7 +556,27 @@ def _init_mc_worker(
     _worker_batch = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header, cmd_implementation)
 
 
-def _route_chunk(prepared: PreparedProjectEvents, chunk: tuple[EffectiveMCEvent, ...]) -> _ChunkResult:
+def _check_required_print_window(
+    outcome: EngineOutcome, print_ids: tuple[str, ...], expected: tuple[Decimal, ...]
+) -> None:
+    """Check successful producer outputs before discarding their full ordinates and clock."""
+    if outcome.status != _STATUS_OK:
+        return
+    if (
+        outcome.requested_print_ids != print_ids
+        or tuple(graph.print_id for graph in outcome.hydrographs) != print_ids
+        or tuple(Decimal(value) for value in outcome.physical_time_hours) != expected
+        or any(len(graph.discharge_m3_s) != len(expected) for graph in outcome.hydrographs)
+    ):
+        message = f"MC producer print/window mismatch for event {outcome.event_id}"
+        raise MCRunError(message)
+
+
+def _route_chunk(
+    prepared: PreparedProjectEvents,
+    chunk: tuple[EffectiveMCEvent, ...],
+    required_print_window: tuple[Decimal, ...] | None = None,
+) -> _ChunkResult:
     started = time.perf_counter()
     routing = RoutingTiming()
     compact = 0.0
@@ -564,22 +584,27 @@ def _route_chunk(prepared: PreparedProjectEvents, chunk: tuple[EffectiveMCEvent,
     for record in chunk:
         _fixed_parameters(record, prepared.loaded)
     outcomes = prepared.iter_events((record.event for record in chunk), routing_timing=routing)
+    print_ids = tuple(item.identifier for item in prepared.loaded.run.catchment.print_locations)
     for record, outcome in zip(chunk, outcomes, strict=True):
         if outcome.event_id != record.event.event_id:
             message = "Existing runner returned an outcome with a different event ID"
             raise MCRunError(message)
         before = time.perf_counter()
+        if required_print_window is not None:
+            _check_required_print_window(outcome, print_ids, required_print_window)
         rows.append(_event_row(record, outcome))
         compact += time.perf_counter() - before
     preparation = max(0.0, time.perf_counter() - started - routing.seconds - compact)
     return _ChunkResult(rows, preparation, routing.seconds, compact)
 
 
-def _worker_chunk(chunk: tuple[EffectiveMCEvent, ...]) -> _ChunkResult:
+def _worker_chunk(
+    chunk: tuple[EffectiveMCEvent, ...], required_print_window: tuple[Decimal, ...] | None = None
+) -> _ChunkResult:
     if _worker_batch is None:
         message = "MC worker was not initialized"
         raise MCRunError(message)
-    return _route_chunk(_worker_batch, chunk)
+    return _route_chunk(_worker_batch, chunk, required_print_window)
 
 
 def _event_chunks(events: Iterator[EffectiveMCEvent], size: int) -> Iterator[tuple[EffectiveMCEvent, ...]]:
@@ -597,6 +622,7 @@ def _parallel_chunks(
     wheel_artifact: Path | None,
     header: dict[str, object],
     cmd_implementation: CmdImplementation,
+    required_print_window: tuple[Decimal, ...] | None,
 ) -> Generator[_ChunkResult, None, None]:
     """Bound submission to two cohorts per worker, consuming in request order."""
     pending: deque[Future[_ChunkResult]] = deque()
@@ -608,11 +634,11 @@ def _parallel_chunks(
     ) as pool:
         try:
             for chunk in islice(chunks, 2 * workers):
-                pending.append(pool.submit(_worker_chunk, chunk))
+                pending.append(pool.submit(_worker_chunk, chunk, required_print_window))
             while pending:
                 result = pending.popleft().result()
                 if (chunk := next(chunks, None)) is not None:
-                    pending.append(pool.submit(_worker_chunk, chunk))
+                    pending.append(pool.submit(_worker_chunk, chunk, required_print_window))
                 yield result
         except BrokenProcessPool as exc:
             message = "MC worker terminated; resume the verified ledger prefix"
@@ -679,6 +705,18 @@ def _summarise_fresh_ledger(
     return MCRunSummary(expected, expected, dict(sorted(counts.items())), zeros, digest)
 
 
+def _validate_required_print_window(expected: tuple[Decimal, ...] | None) -> None:
+    if expected is None:
+        return
+    if (
+        not expected
+        or any(not value.is_finite() or value < 0 for value in expected)
+        or any(left >= right for left, right in pairwise(expected))
+    ):
+        message = "MC required print window must contain finite nonnegative strictly increasing Decimal hours"
+        raise MCRunError(message)
+
+
 def execute_mc_request(
     project_path: Path,
     request_path: Path,
@@ -693,6 +731,7 @@ def execute_mc_request(
     recover_partial_tail: bool = False,
     timings: MCRunTimings | None = None,
     cmd_implementation: CmdImplementation = "reference",
+    required_print_window: tuple[Decimal, ...] | None = None,
 ) -> MCRunSummary:
     """Route ordered effective events and synchronise compact checksum-chained batches.
 
@@ -701,8 +740,13 @@ def execute_mc_request(
     parent preserves exact request order. Complete valid rows survive restart;
     an explicit recovery option permits discarding an unterminated final row.
     Use replay_mc_event for unchanged full ordinary batch output.
+    An optional exact physical clock is checked at every successful producer in
+    serial or spawned workers, before peak compaction. It does not change the
+    ledger schema; a study must pin this guard and its invocation externally,
+    including any authorised resume. Failed outcomes retain their original status.
     """
     _validate_execution_options(workers, chunk_size, checkpoint_batch_size)
+    _validate_required_print_window(required_print_window)
     if recover_partial_tail and not resume:
         message = "Partial-tail recovery requires resume"
         raise MCRunError(message)
@@ -749,7 +793,7 @@ def execute_mc_request(
         prepared = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header, cmd_implementation)
         counts, zeros = _checkpoint_chunks(
             ledger_path,
-            (_route_chunk(prepared, chunk) for chunk in chunks),
+            (_route_chunk(prepared, chunk, required_print_window) for chunk in chunks),
             previous,
             checkpoint_batch_size,
             metrics,
@@ -766,6 +810,7 @@ def execute_mc_request(
                 wheel_artifact=wheel_artifact,
                 header=header,
                 cmd_implementation=cmd_implementation,
+                required_print_window=required_print_window,
             )
         ) as results:
             counts, zeros = _checkpoint_chunks(
