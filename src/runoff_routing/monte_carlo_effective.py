@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
 from pathlib import Path
@@ -691,7 +691,9 @@ def _check_record_allocations(
             _fail("A scenario/duration population omits probability strata or exceeds declared modelled mass")
 
 
-def validate_effective_request(path: Path) -> tuple[MCRequestHeader, str]:
+def validate_effective_request(
+    path: Path, *, validate_record: Callable[[EffectiveMCEvent], None] | None = None
+) -> tuple[MCRequestHeader, str]:
     """Validate full population mass/counts and source hashes without loading routed Q."""
     header = read_header(path)
     directory = path.absolute().parent
@@ -707,6 +709,8 @@ def validate_effective_request(path: Path) -> tuple[MCRequestHeader, str]:
         count += 1
         key = (record.scenario_id, record.duration_min, record.stratum_id)
         _validate_effective_policy(header, record)
+        if validate_record is not None:
+            validate_record(record)
         if record.sample_id in seen or (record.scenario_id, record.duration_min) not in target:
             _fail("Duplicate sample ID or an undeclared scenario/duration")
         seen.add(record.sample_id)

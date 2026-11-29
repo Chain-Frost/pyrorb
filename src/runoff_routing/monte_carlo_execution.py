@@ -11,18 +11,22 @@ import argparse
 import hashlib
 import json
 import math
+import multiprocessing
 import os
 import sqlite3
 import sys
 import tempfile
-from collections import Counter
-from collections.abc import Iterator
+import time
+from collections import Counter, deque
+from collections.abc import Generator, Iterator
+from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import closing
-from dataclasses import dataclass
-from decimal import Decimal
+from dataclasses import asdict, dataclass
+from decimal import Context, Decimal, getcontext, setcontext
 from itertools import islice
 from pathlib import Path
-from typing import cast
+from typing import BinaryIO, cast
 
 from .engine_provenance import identify_implementation, verify_installed_wheel
 from .engine_types import EngineOutcome, EngineSelection
@@ -43,6 +47,9 @@ from .monte_carlo_frequency_bridge import write_mc_frequency
 from .project_batch import (
     ProjectBatchReport,
     ProjectEvent,
+    _PreparedProjectEvents,
+    _RoutingTiming,
+    _prepare_project_events,
     iter_project_events,
     run_project_events,
     write_batch_results,
@@ -257,7 +264,7 @@ def _verify_record_checksum(record: dict[str, object], previous: str, ordinal: i
     return calculated
 
 
-def _read_ledger(path: Path) -> Iterator[dict[str, object]]:
+def _read_ledger(path: Path, *, allow_partial_tail: bool = False) -> Iterator[dict[str, object]]:
     with path.open("rb") as stream:
         first = stream.readline(MAX_LINE_BYTES + 1)
         if not first:
@@ -269,6 +276,8 @@ def _read_ledger(path: Path) -> Iterator[dict[str, object]]:
             raise MCRunError(message)
         yield cast("dict[str, object]", raw_header)
         for ordinal, raw in enumerate(iter(lambda: stream.readline(MAX_LINE_BYTES + 1), b""), start=1):
+            if allow_partial_tail and len(raw) <= MAX_LINE_BYTES and not raw.endswith(b"\n"):
+                return
             parsed = parse_jsonl_line(raw)
             if not isinstance(parsed, dict):
                 message = f"Invalid ledger event record at row {ordinal}"
@@ -280,13 +289,15 @@ def _read_ledger(path: Path) -> Iterator[dict[str, object]]:
             yield row
 
 
-def _existing_prefix(path: Path, expected: dict[str, object], request_path: Path) -> tuple[int, str]:
+def _checked_rows(
+    path: Path, expected: dict[str, object], request_path: Path, *, allow_partial_tail: bool = False
+) -> Iterator[tuple[dict[str, object], str]]:
     """Only an unchanged complete-prefix checkpoint may be resumed.
 
     A new extended plan revision changes the request SHA and weights. It must
     use a new ledger and reaggregate under all of the new weights.
     """
-    recorded = _read_ledger(path)
+    recorded = _read_ledger(path, allow_partial_tail=allow_partial_tail)
     actual_header = next(recorded)
     if actual_header != expected:
         message = "MC checkpoint belongs to a different plan/policy/source/engine/code revision"
@@ -322,7 +333,36 @@ def _existing_prefix(path: Path, expected: dict[str, object], request_path: Path
             message = f"Mixed or reordered checkpoint at event {count + 1}"
             raise MCRunError(message)
         count += 1
+        yield row, previous
+
+
+def _existing_prefix(
+    path: Path, expected: dict[str, object], request_path: Path, *, allow_partial_tail: bool = False
+) -> tuple[int, str]:
+    count = 0
+    previous = hashlib.sha256(encode_jsonl_line(expected)).hexdigest()
+    for count, (_, previous) in enumerate(
+        _checked_rows(path, expected, request_path, allow_partial_tail=allow_partial_tail), start=1
+    ):
+        pass
     return count, previous
+
+
+def _recover_partial_tail(path: Path) -> None:
+    """Discard only an unterminated final row, after validating every complete row."""
+    with path.open("r+b") as stream:
+        size = stream.seek(0, os.SEEK_END)
+        start = max(0, size - MAX_LINE_BYTES - 1)
+        stream.seek(start)
+        tail = stream.read()
+        last = tail.rfind(b"\n")
+        if last < 0:
+            message = "MC ledger has no complete final record within the bounded tail"
+            raise MCRunError(message)
+        if last != len(tail) - 1:
+            stream.truncate(start + last + 1)
+            stream.flush()
+            os.fsync(stream.fileno())
 
 
 def _new_ledger(path: Path, header: dict[str, object]) -> str:
@@ -336,17 +376,26 @@ def _new_ledger(path: Path, header: dict[str, object]) -> str:
     return hashlib.sha256(encode_jsonl_line(header)).hexdigest()
 
 
+def _append_ledger_batch(stream: BinaryIO, records: list[dict[str, object]], previous: str) -> str:
+    """Seal a complete ordered batch before writing and synchronising it."""
+    payload = bytearray()
+    for record in records:
+        sealed = _seal_record(record, previous)
+        encoded = encode_jsonl_line(sealed)
+        if len(encoded) > MAX_LINE_BYTES:
+            message = "Compact MC ledger record exceeds bounded line length"
+            raise MCRunError(message)
+        payload.extend(encoded)
+        previous = cast("str", sealed["record_sha256"])
+    stream.write(payload)
+    stream.flush()
+    os.fsync(stream.fileno())
+    return previous
+
+
 def _append_ledger(path: Path, record: dict[str, object], previous: str) -> str:
-    sealed = _seal_record(record, previous)
-    encoded = encode_jsonl_line(sealed)
-    if len(encoded) > MAX_LINE_BYTES:
-        message = "Compact MC ledger record exceeds bounded line length"
-        raise MCRunError(message)
     with path.open("ab") as stream:
-        stream.write(encoded)
-        stream.flush()
-        os.fsync(stream.fileno())
-    return cast("str", sealed["record_sha256"])
+        return _append_ledger_batch(stream, [record], previous)
 
 
 def summarise_ledger(
@@ -357,16 +406,14 @@ def summarise_ledger(
     expected_ledger_sha256: str | None = None,
 ) -> MCRunSummary:
     """Count all planned success/zero/failure states; never call partial a curve."""
-    completed, _ = _existing_prefix(path, expected, request_path)
     ledger_digest = sha256_file(path)
     if expected_ledger_sha256 is not None and ledger_digest != expected_ledger_sha256:
         message = "MC ledger differs from the independently pinned original SHA-256"
         raise MCRunError(message)
     counts: Counter[str] = Counter()
     zeros = 0
-    rows = _read_ledger(path)
-    next(rows)
-    for record in rows:
+    completed = 0
+    for completed, (record, _) in enumerate(_checked_rows(path, expected, request_path), start=1):
         status = record["status"]
         if not isinstance(status, str):
             message = "Invalid MC ledger status"
@@ -385,6 +432,9 @@ def summarise_ledger(
             )
         ):
             zeros += 1
+    if sha256_file(path) != ledger_digest:
+        message = "MC ledger changed during verified summary"
+        raise MCRunError(message)
     return MCRunSummary(
         int(cast("int", expected["expected_event_count"])),
         completed,
@@ -392,6 +442,173 @@ def summarise_ledger(
         zeros,
         ledger_digest,
     )
+
+
+@dataclass(slots=True)
+class MCRunTimings:
+    """Wall-clock stages and summed worker elapsed time, in seconds."""
+
+    validation_seconds: float = 0.0
+    execution_seconds: float = 0.0
+    worker_preparation_seconds: float = 0.0
+    worker_routing_seconds: float = 0.0
+    worker_compaction_seconds: float = 0.0
+    checkpoint_seconds: float = 0.0
+    aggregation_seconds: float = 0.0
+
+
+@dataclass(slots=True)
+class _ChunkResult:
+    rows: list[dict[str, object]]
+    preparation_seconds: float
+    routing_seconds: float
+    compaction_seconds: float
+
+
+def _prepare_mc_worker(
+    project_path: Path,
+    loaded: LoadedProject,
+    selected: EngineSelection,
+    wheel_artifact: Path | None,
+    header: dict[str, object],
+) -> _PreparedProjectEvents:
+    prepared = _prepare_project_events(
+        project_path,
+        selection=selected,
+        wheel_artifact=wheel_artifact,
+        _loaded_project=loaded,
+        _detailed_cmd_diagnostics=False,
+    )
+    attributed = prepared.attributed
+    if (
+        attributed.diagnostics
+        or attributed.implementation_revision != header["implementation_revision"]
+        or attributed.package_version != header["package_version"]
+        or attributed.verified_wheel_sha256 != header["wheel_sha256"]
+    ):
+        message = "MC worker implementation/wheel identity differs from the ledger header"
+        raise MCRunError(message)
+    return prepared
+
+
+# A spawned process owns exactly one independent prepared snapshot.
+_WORKER_BATCH: _PreparedProjectEvents | None = None
+
+
+def _init_mc_worker(
+    project_path: Path,
+    loaded: LoadedProject,
+    selected: EngineSelection,
+    wheel_artifact: Path | None,
+    header: dict[str, object],
+    decimal_context: Context,
+) -> None:
+    global _WORKER_BATCH  # noqa: PLW0603 - process-local initializer, not shared state
+    setcontext(decimal_context)
+    _WORKER_BATCH = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header)
+
+
+def _route_chunk(prepared: _PreparedProjectEvents, chunk: tuple[EffectiveMCEvent, ...]) -> _ChunkResult:
+    started = time.perf_counter()
+    routing = _RoutingTiming()
+    compact = 0.0
+    rows: list[dict[str, object]] = []
+    outcomes = prepared.iter_events((record.event for record in chunk), routing_timing=routing)
+    for record, outcome in zip(chunk, outcomes, strict=True):
+        if outcome.event_id != record.event.event_id:
+            message = "Existing runner returned an outcome with a different event ID"
+            raise MCRunError(message)
+        before = time.perf_counter()
+        rows.append(_event_row(record, outcome))
+        compact += time.perf_counter() - before
+    preparation = max(0.0, time.perf_counter() - started - routing.seconds - compact)
+    return _ChunkResult(rows, preparation, routing.seconds, compact)
+
+
+def _worker_chunk(chunk: tuple[EffectiveMCEvent, ...]) -> _ChunkResult:
+    if _WORKER_BATCH is None:
+        message = "MC worker was not initialized"
+        raise MCRunError(message)
+    return _route_chunk(_WORKER_BATCH, chunk)
+
+
+def _event_chunks(events: Iterator[EffectiveMCEvent], size: int) -> Iterator[tuple[EffectiveMCEvent, ...]]:
+    while chunk := tuple(islice(events, size)):
+        yield chunk
+
+
+def _parallel_chunks(
+    chunks: Iterator[tuple[EffectiveMCEvent, ...]],
+    *,
+    workers: int,
+    project_path: Path,
+    loaded: LoadedProject,
+    selected: EngineSelection,
+    wheel_artifact: Path | None,
+    header: dict[str, object],
+) -> Generator[_ChunkResult, None, None]:
+    """Bound submission to two cohorts per worker, consuming in request order."""
+    pending: deque[Future[_ChunkResult]] = deque()
+    with ProcessPoolExecutor(
+        max_workers=workers,
+        mp_context=multiprocessing.get_context("spawn"),
+        initializer=_init_mc_worker,
+        initargs=(project_path, loaded, selected, wheel_artifact, header, getcontext().copy()),
+    ) as pool:
+        try:
+            for chunk in islice(chunks, 2 * workers):
+                pending.append(pool.submit(_worker_chunk, chunk))
+            while pending:
+                result = pending.popleft().result()
+                if (chunk := next(chunks, None)) is not None:
+                    pending.append(pool.submit(_worker_chunk, chunk))
+                yield result
+        except BrokenProcessPool as exc:
+            message = "MC worker terminated; resume the verified ledger prefix"
+            raise MCRunError(message) from exc
+        finally:
+            for future in pending:
+                future.cancel()
+
+
+def _checkpoint_chunks(
+    path: Path,
+    chunks: Iterator[_ChunkResult],
+    previous: str,
+    batch_size: int,
+    timings: MCRunTimings,
+) -> None:
+    """The parent is the only writer; checkpoints are contiguous ordered prefixes."""
+    buffered: list[dict[str, object]] = []
+    timings.worker_preparation_seconds = 0.0
+    timings.worker_routing_seconds = 0.0
+    timings.worker_compaction_seconds = 0.0
+    timings.checkpoint_seconds = 0.0
+    with path.open("ab") as stream:
+        for chunk in chunks:
+            timings.worker_preparation_seconds += chunk.preparation_seconds
+            timings.worker_routing_seconds += chunk.routing_seconds
+            timings.worker_compaction_seconds += chunk.compaction_seconds
+            for row in chunk.rows:
+                buffered.append(row)
+                if len(buffered) == batch_size:
+                    started = time.perf_counter()
+                    previous = _append_ledger_batch(stream, buffered, previous)
+                    timings.checkpoint_seconds += time.perf_counter() - started
+                    buffered.clear()
+        if buffered:
+            started = time.perf_counter()
+            _append_ledger_batch(stream, buffered, previous)
+            timings.checkpoint_seconds += time.perf_counter() - started
+
+
+def _validate_execution_options(workers: int, chunk_size: int, checkpoint_batch_size: int) -> None:
+    if any(type(value) is not int or value < 1 for value in (workers, chunk_size, checkpoint_batch_size)):
+        message = "MC worker count, chunk size and checkpoint batch size must be positive integers"
+        raise MCRunError(message)
+    if sys.platform == "win32" and workers > 61:
+        message = "Windows multiprocessing supports at most 61 MC workers"
+        raise MCRunError(message)
 
 
 def execute_mc_request(
@@ -402,52 +619,75 @@ def execute_mc_request(
     resume: bool = False,
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
+    workers: int = 1,
+    chunk_size: int = 64,
+    checkpoint_batch_size: int = 256,
+    recover_partial_tail: bool = False,
+    timings: MCRunTimings | None = None,
 ) -> MCRunSummary:
-    """Checkpoint each completed event, streaming the existing runner and prepared geometry.
+    """Route ordered effective events and synchronise compact checksum-chained batches.
 
-    No full routed hydrographs persist in the compact ledger. Use replay_mc_event
-    for a selected complete event's unchanged full ordinary batch output.
+    Workers share no writable file or random state. Each prepares invariant
+    geometry once, consumes disjoint cohorts and returns scalar records. The
+    parent preserves exact request order. Complete valid rows survive restart;
+    an explicit recovery option permits discarding an unterminated final row.
+    Use replay_mc_event for unchanged full ordinary batch output.
     """
-    _, request_hash = validate_effective_request(request_path)
+    _validate_execution_options(workers, chunk_size, checkpoint_batch_size)
+    if recover_partial_tail and not resume:
+        message = "Partial-tail recovery requires resume"
+        raise MCRunError(message)
+    metrics = MCRunTimings() if timings is None else timings
+    started = time.perf_counter()
     loaded = load_project(project_path)
     _project_subset(loaded)
-    for planned in iter_effective_events(request_path):
-        _fixed_parameters(planned, loaded)
+    _, request_hash = validate_effective_request(
+        request_path, validate_record=lambda record: _fixed_parameters(record, loaded)
+    )
     selected = loaded.project.engine if selection is None else selection
     header = _header(loaded, request_hash, selection=selected, wheel_artifact=wheel_artifact, request_path=request_path)
     if ledger_path.is_symlink():
         message = "MC ledger symlinks are not accepted"
         raise MCRunError(message)
     if resume:
-        completed, previous = _existing_prefix(ledger_path, header, request_path)
+        completed, previous = _existing_prefix(
+            ledger_path, header, request_path, allow_partial_tail=recover_partial_tail
+        )
+        if recover_partial_tail:
+            _recover_partial_tail(ledger_path)
     else:
         previous = _new_ledger(ledger_path, header)
         completed = 0
+    metrics.validation_seconds = time.perf_counter() - started
+    started = time.perf_counter()
     remaining = islice(iter_effective_events(request_path), completed, None)
-    # Two bounded iterators over the same immutable request are intentional:
-    # iter_project_events consumes its own source once, maintaining one geometry
-    # cache across the whole remaining batch, while the outer stream retains
-    # the weight/identity corresponding to each reported EngineOutcome.
-    model_events = (record.event for record in islice(iter_effective_events(request_path), completed, None))
-    outcomes = iter_project_events(
-        project_path,
-        model_events,
-        selection=selected,
-        selection_source="api_override",
-        wheel_artifact=wheel_artifact,
-        _loaded_project=loaded,
-        _detailed_cmd_diagnostics=False,
-    )
-    for record, outcome in zip(remaining, outcomes, strict=True):
-        _fixed_parameters(record, loaded)
-        if outcome.event_id != record.event.event_id:
-            message = "Existing runner returned an outcome with a different event ID"
-            raise MCRunError(message)
-        previous = _append_ledger(ledger_path, _event_row(record, outcome), previous)
+    chunks = _event_chunks(remaining, chunk_size)
+    if workers == 1:
+        prepared = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header)
+        _checkpoint_chunks(
+            ledger_path, (_route_chunk(prepared, chunk) for chunk in chunks), previous, checkpoint_batch_size, metrics
+        )
+    else:
+        with closing(
+            _parallel_chunks(
+                chunks,
+                workers=workers,
+                project_path=project_path,
+                loaded=loaded,
+                selected=selected,
+                wheel_artifact=wheel_artifact,
+                header=header,
+            )
+        ) as results:
+            _checkpoint_chunks(ledger_path, results, previous, checkpoint_batch_size, metrics)
+    metrics.execution_seconds = time.perf_counter() - started
+    started = time.perf_counter()
     if sha256_file(request_path) != request_hash:
         message = "MC request changed during execution; checkpoint is not reusable"
         raise MCRunError(message)
-    return summarise_ledger(ledger_path, request_path, header)
+    summary = summarise_ledger(ledger_path, request_path, header)
+    metrics.aggregation_seconds = time.perf_counter() - started
+    return summary
 
 
 def iter_verified_mc_results(
@@ -756,6 +996,11 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("request", type=Path)
     run.add_argument("ledger", type=Path)
     run.add_argument("--resume", action="store_true")
+    run.add_argument("--workers", type=int, default=1)
+    run.add_argument("--chunk-size", type=int, default=64)
+    run.add_argument("--checkpoint-batch-size", type=int, default=256)
+    run.add_argument("--recover-partial-tail", action="store_true")
+    run.add_argument("--timings", action="store_true")
     replay = commands.add_parser("replay", help="re-execute one checkpointed representative event")
     replay.add_argument("project", type=Path)
     replay.add_argument("request", type=Path)
@@ -798,6 +1043,7 @@ def main(argv: list[str] | None = None) -> int:
             raise MCRunError(message)
         selected = EngineSelection.for_engine(args.engine, args.numerical_profile) if args.engine is not None else None
         if args.command == "run":
+            timings = MCRunTimings() if args.timings else None
             report = execute_mc_request(
                 args.project,
                 args.request,
@@ -805,8 +1051,15 @@ def main(argv: list[str] | None = None) -> int:
                 resume=args.resume,
                 selection=selected,
                 wheel_artifact=args.wheel_artifact,
+                workers=args.workers,
+                chunk_size=args.chunk_size,
+                checkpoint_batch_size=args.checkpoint_batch_size,
+                recover_partial_tail=args.recover_partial_tail,
+                timings=timings,
             )
             print(report.to_text(), end="")
+            if timings is not None:
+                print(json.dumps(asdict(timings), sort_keys=True), file=sys.stderr)
             return 0 if report.complete else 2
         if args.command == "frequency":
             result = write_mc_frequency(

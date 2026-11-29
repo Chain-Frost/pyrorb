@@ -34,6 +34,7 @@ from runoff_routing.monte_carlo_effective import (
 )
 from runoff_routing.monte_carlo_execution import (
     MCRunError,
+    MCRunTimings,
     execute_mc_request,
     main,
     replay_mc_event,
@@ -371,6 +372,72 @@ def test_resume_exact_prefix_without_rerouting_or_weight_change(tmp_path: Path) 
     with pytest.raises(MCRunError, match="already exists"):
         execute_mc_request(project, request, ledger)
     assert summarise_ledger(ledger, request, _rows(ledger)[0]).complete
+
+
+def test_parallel_mc_exact_order_and_partial_tail_recovery(tmp_path: Path) -> None:
+    project, request, _ = _input(tmp_path, count=5, b_ids=True)
+    serial = tmp_path / "serial.jsonl"
+    parallel = tmp_path / "parallel.jsonl"
+    metrics = MCRunTimings()
+    assert execute_mc_request(project, request, serial, workers=1, chunk_size=2, checkpoint_batch_size=1).complete
+    assert execute_mc_request(
+        project, request, parallel, workers=2, chunk_size=2, checkpoint_batch_size=3, timings=metrics
+    ).complete
+    original = serial.read_bytes()
+    assert parallel.read_bytes() == original
+    assert metrics.worker_routing_seconds > 0
+    assert metrics.checkpoint_seconds > 0
+    assert metrics.validation_seconds > 0
+    assert metrics.aggregation_seconds > 0
+    lines = original.splitlines(keepends=True)
+    parallel.write_bytes(b"".join(lines[:3]) + lines[3][: len(lines[3]) // 2])
+    assert execute_mc_request(
+        project, request, parallel, resume=True, workers=2, chunk_size=1, recover_partial_tail=True
+    ).complete
+    assert parallel.read_bytes() == original
+    replay = replay_mc_event(project, request, parallel, "mc:0123456789abcdef:h1:00000003", tmp_path / "replay")
+    assert replay.succeeded
+
+
+def test_parallel_mc_failure_records_match_serial(tmp_path: Path) -> None:
+    project, request, _ = _input(tmp_path, count=3, bad=True)
+    serial = tmp_path / "serial.jsonl"
+    parallel = tmp_path / "parallel.jsonl"
+    first = execute_mc_request(project, request, serial)
+    second = execute_mc_request(project, request, parallel, workers=2, chunk_size=1, checkpoint_batch_size=2)
+    assert first == second
+    assert not second.complete
+    assert second.recorded == 3
+    assert serial.read_bytes() == parallel.read_bytes()
+
+
+def test_recovery_refuses_corrupt_complete_row(tmp_path: Path) -> None:
+    project, request, _ = _input(tmp_path)
+    ledger = tmp_path / "ledger.jsonl"
+    assert execute_mc_request(project, request, ledger).complete
+    lines = ledger.read_bytes().splitlines(keepends=True)
+    broken = lines[0] + lines[1].replace(b"computed_unvalidated", b"invalid_input") + lines[2][:-5]
+    ledger.write_bytes(broken)
+    with pytest.raises(MCRunError, match="checksum/chain"):
+        execute_mc_request(project, request, ledger, resume=True, recover_partial_tail=True)
+    assert ledger.read_bytes() == broken
+
+
+@pytest.mark.parametrize(("workers", "chunk_size", "checkpoint_batch_size"), [(0, 1, 1), (1, 0, 1), (1, 1, 0)])
+def test_mc_invalid_execution_sizes(
+    tmp_path: Path, workers: int, chunk_size: int, checkpoint_batch_size: int
+) -> None:
+    ledger = tmp_path / "ledger.jsonl"
+    with pytest.raises(MCRunError, match="positive integers"):
+        execute_mc_request(
+            tmp_path / "missing.json",
+            tmp_path / "missing.jsonl",
+            ledger,
+            workers=workers,
+            chunk_size=chunk_size,
+            checkpoint_batch_size=checkpoint_batch_size,
+        )
+    assert not ledger.exists()
 
 
 def test_changed_request_or_engine_rejected_even_with_same_sample_id(tmp_path: Path) -> None:
