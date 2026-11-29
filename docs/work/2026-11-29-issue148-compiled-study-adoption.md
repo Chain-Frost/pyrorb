@@ -186,3 +186,37 @@ without a further owner execution approval. Record all cohort identities,
 counts, timings, complete-window evidence and frozen scale/grid disposition.
 No reference or confirmation launch implied. No new private events in this
 remote cleanup. Keep the original intake runtime, wheel and records unchanged.
+
+## Retained-input comparison — 30 November 2026
+
+The local compiled candidate used the clean source checkout at
+`bbd843eafd6a3e869ba46c954bd5b079aa4d819d`, tree
+`143b34d6b9ce2b47a251221d94f0d69710007d69`. All 86 package members matched
+their Git bytes. The imported package-code SHA-256 was
+`b4fd6b5fbc116d1f17babb8b3cfeda9cb2981e23da76af40b711ffd4a25491d0`.
+The runtime was Windows 10 build 19045 AMD64, CPython 3.14.6, Numba 0.65.1,
+NumPy 2.4.6 and llvmlite 0.47.0. The private receipt binds the actual import
+paths and installed dependency binary hashes. The reference used the
+original installed intake wheel from `08c1681a63f2ce2b6632777c38762a129e66e811`.
+
+The first planned draw in each of ordered strata 1, 13, 26, 38 and 50
+completed against both runtimes. All 2,010 paired ordinates matched exactly,
+along with both sites' inclusive 0–200 h clocks, first peak values, indices
+and times, independently integrated trapezoidal volumes, effective input and
+model identities, and computed-unvalidated statuses. The five reference
+replays each matched their retained checkpoint. The first comparison
+initially flagged four compiled-runtime attribution fields. Comparison
+verified those fields against the loaded runtime and reused both saved
+outputs. The compact path omitted reference-only internal histories.
+
+The ten routed evaluations took 26.85 s of active bridge time, including
+launch and comparison overhead. One earlier startup stopped before routing
+because the old runtime lacked the newer validated iterator. Both launch
+records are retained. The original ledger, 35-row prefix, wheel, seven
+frozen manifests and root reservation were rechecked unchanged. There were
+zero new study draws or cohort launches.
+
+[PY-C disposition requested](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7259828761).
+Local comparison passed for the five retained inputs. Independent operational
+disposition remains pending before the 30-cohort screen. Screening grid and
+scales remain unfrozen.
