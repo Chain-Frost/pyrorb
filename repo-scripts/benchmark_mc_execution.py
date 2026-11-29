@@ -11,10 +11,12 @@ import sys
 from collections.abc import Iterator
 from dataclasses import asdict
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from time import perf_counter
 
 from runoff_routing.arr_patterns import read_pattern_file
+from runoff_routing.cmd_engine import CmdImplementation, cmd_implementation_identity
 from runoff_routing.engine_types import EngineSelection
 from runoff_routing.monte_carlo_effective import (
     EffectiveMCEvent,
@@ -147,6 +149,7 @@ def _measure(
     checkpoint_size: int,
     wheel_artifact: Path | None,
     preparation_seconds: float,
+    cmd_implementation: CmdImplementation,
 ) -> dict[str, object]:
     stem = f"w{workers}-sync{checkpoint_size}"
     ledger = project.parent / f"{stem}.jsonl"
@@ -161,6 +164,7 @@ def _measure(
         checkpoint_batch_size=checkpoint_size,
         wheel_artifact=wheel_artifact,
         timings=timings,
+        cmd_implementation=cmd_implementation,
     )
     execution_seconds = perf_counter() - started
     if not summary.complete or not 0 < summary.zero_peak_events < summary.recorded:
@@ -174,7 +178,7 @@ def _measure(
         project.parent / f"{stem}-frequency",
         target_aeps=(0.1, 0.02),
         wheel_artifact=wheel_artifact,
-        read_rows=iter_verified_mc_results,
+        read_rows=partial(iter_verified_mc_results, cmd_implementation=cmd_implementation),
     )
     frequency_seconds = perf_counter() - started
     if result.scopes != 2 or not result.point_results_complete:
@@ -196,6 +200,7 @@ def _measure(
         "frequency_wall_seconds": frequency_seconds,
         "preparation_execute_frequency_wall_seconds": total_seconds,
         "frequency_output_bytes": sum(path.stat().st_size for path in result.paths),
+        "frequency_output_sha256": {path.name: sha256_file(path) for path in result.paths},
         "end_to_end_events_per_second": summary.recorded / total_seconds,
         "frequency_scopes": result.scopes,
         "frequency_point_results_complete": result.point_results_complete,
@@ -213,9 +218,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--checkpoint-batch-size", type=int, default=256)
     parser.add_argument("--compare-serial", action="store_true", help="also run the per-event sync baseline")
     parser.add_argument("--wheel-artifact", type=Path)
+    parser.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
     args = parser.parse_args(argv)
     worker_counts: list[int] = args.workers
     checkpoint_size: int = args.checkpoint_batch_size
+    implementation: CmdImplementation = args.cmd_implementation
     if args.events < 2 or min(args.chunk_size, checkpoint_size, *worker_counts) < 1:
         parser.error("At least two events and positive worker, chunk and checkpoint sizes are required")
     output: Path = args.output.absolute()
@@ -235,6 +242,7 @@ def main(argv: list[str] | None = None) -> int:
             checkpoint_size=checkpoint,
             wheel_artifact=args.wheel_artifact,
             preparation_seconds=preparation_seconds,
+            cmd_implementation=implementation,
         )
         for workers, checkpoint in configs
     ]
@@ -250,7 +258,8 @@ def main(argv: list[str] | None = None) -> int:
         "logical_cpus": os.cpu_count(),
         "processor": platform.processor(),
         "wheel_sha256": sha256_file(args.wheel_artifact) if args.wheel_artifact is not None else None,
-        "implementation": "reference",
+        "implementation": implementation,
+        "compiled_dependencies": cmd_implementation_identity(implementation),
         "full_benchmark_wall_seconds_before_receipt": perf_counter() - started,
         "output_directory_bytes_before_receipt": sum(
             path.stat().st_size for path in output.iterdir() if path.is_file()

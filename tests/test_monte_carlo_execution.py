@@ -754,3 +754,68 @@ def test_conditional_research_uses_verified_ledger(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="digest mismatch"):
         module.read_verified_cohort(project_pin, request_pin, module.Artifact(ledger, "0" * 64), site_id=site_id)
     assert ledger.read_bytes() == ledger_bytes
+
+
+def test_reference_mc_header_rejects_compiled_resume(tmp_path: Path) -> None:
+    project, request, _ = _input(tmp_path)
+    ledger = tmp_path / "reference.jsonl"
+    assert execute_mc_request(project, request, ledger).complete
+    original = ledger.read_bytes()
+    assert "cmd_runtime" not in _rows(ledger)[0]
+    with pytest.raises(MCRunError, match="different|Compiled CMD requires"):
+        execute_mc_request(project, request, ledger, resume=True, cmd_implementation="numba")
+    assert ledger.read_bytes() == original
+
+
+def test_compiled_mc_serial_spawn_resume_and_frequency(tmp_path: Path) -> None:
+    pytest.importorskip("numba")
+    project, request, events = _input(tmp_path, count=3)
+    allocated_request = tmp_path / "allocated.jsonl"
+    write_effective_request(
+        allocated_request,
+        replace(read_header(request), strata=(MCAllocation("base", 60, "h1", Decimal(1), 3),)),
+        events,
+    )
+    reference = tmp_path / "reference.jsonl"
+    serial = tmp_path / "compiled-serial.jsonl"
+    parallel = tmp_path / "compiled-parallel.jsonl"
+    assert execute_mc_request(project, allocated_request, reference).complete
+    assert execute_mc_request(project, allocated_request, serial, cmd_implementation="numba").complete
+    assert execute_mc_request(
+        project, allocated_request, parallel, workers=2, chunk_size=1, cmd_implementation="numba"
+    ).complete
+    original = serial.read_bytes()
+    assert parallel.read_bytes() == original
+    runtime = cast("dict[str, str]", _rows(serial)[0]["cmd_runtime"])
+    assert runtime["cmd_implementation"] == "numba"
+    assert all(
+        runtime[name] != "unavailable" for name in ("cmd_numba_version", "cmd_numpy_version", "cmd_llvmlite_version")
+    )
+    assert [row["sites"] for row in _rows(reference)[1:]] == [row["sites"] for row in _rows(serial)[1:]]
+    with pytest.raises(MCRunError, match="different"):
+        execute_mc_request(project, allocated_request, parallel, resume=True)
+    lines = original.splitlines(keepends=True)
+    parallel.write_bytes(b"".join(lines[:2]))
+    assert execute_mc_request(
+        project, allocated_request, parallel, resume=True, workers=2, cmd_implementation="numba"
+    ).complete
+    assert parallel.read_bytes() == original
+    replay = replay_mc_event(
+        project, allocated_request, parallel, "sample-1", tmp_path / "compiled-replay", cmd_implementation="numba"
+    )
+    assert replay.succeeded
+    assert replay.outcomes[0].effective_inputs["cmd_implementation"] == "numba"
+    assert main(["inspect", str(project), str(allocated_request), str(parallel), "--cmd-implementation", "numba"]) == 0
+    assert main(
+        [
+            "frequency",
+            str(project),
+            str(allocated_request),
+            str(parallel),
+            str(tmp_path / "frequency"),
+            "--cmd-implementation",
+            "numba",
+            "--aep",
+            "0.1",
+        ]
+    ) == 0
