@@ -444,3 +444,40 @@ def test_incomplete_quantile_bounds_at_exact_rational_step_boundaries() -> None:
     assert estimate.lower_bound_m3_s == 6  # F_known reaches 7/10 at Q=6.
     assert estimate.upper_bound_m3_s == 7  # F_known reaches 8/10 at Q=7.
     assert estimate.representative is None
+
+def test_many_exact_inverse_targets_with_unequal_strata_and_ties() -> None:
+    scope = _scope()
+    population = CurvePopulation(
+        scope, (StratumWeight("a", 0.2, 3), StratumWeight("b", 0.3, 7), StratumWeight("c", 0.5, 11))
+    )
+    records = tuple(
+        _record(scope, stratum, f"{stratum}-{index}", peak, weight=mass / count)
+        for stratum, mass, count, peak in (("a", 0.2, 3, 0.0), ("b", 0.3, 7, 10.0), ("c", 0.5, 11, 20.0))
+        for index in range(count)
+    )
+    curve = build_frequency_curve(population, reversed(records))
+    targets = (
+        math.nextafter(0.8, 0.0),
+        0.8,
+        math.nextafter(0.8, 1.0),
+        math.nextafter(0.5, 0.0),
+        0.5,
+        math.nextafter(0.5, 1.0),
+    )
+    estimates = curve.estimate_many(targets)
+    assert tuple(estimate.peak_m3_s for estimate in estimates) == (10.0, 0.0, 0.0, 20.0, 10.0, 10.0)
+    assert estimates == tuple(curve.estimate(aep) for aep in targets)
+    assert curve.estimate_many(()) == ()
+
+
+def test_many_incomplete_bounds_preserve_exact_step_and_unmodelled_mass() -> None:
+    scope = _scope()
+    population = CurvePopulation(scope, (StratumWeight("modelled", 0.9, 9),), UnmodelledTails(lower_rainfall_mass=0.1))
+    records = tuple(_record(scope, "modelled", f"draw-{i}", float(i), weight=0.1) for i in range(9))
+    curve = build_frequency_curve(population, records)
+    targets = (0.2, math.nextafter(0.2, 0.0), math.nextafter(0.2, 1.0))
+    estimates = curve.estimate_many(targets)
+    assert tuple(estimate.lower_bound_m3_s for estimate in estimates) == (6.0, 7.0, 6.0)
+    assert tuple(estimate.upper_bound_m3_s for estimate in estimates) == (7.0, 8.0, 7.0)
+    assert all(estimate.status == "incomplete" and estimate.representative is None for estimate in estimates)
+    assert estimates == tuple(curve.estimate(aep) for aep in targets)
