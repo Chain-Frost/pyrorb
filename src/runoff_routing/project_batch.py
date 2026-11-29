@@ -518,7 +518,8 @@ def prepare_project_events(
     attributed = attribute_engine_outcome(create_engine_outcome_base(loaded, effective, source), wheel_artifact)
     if cmd_implementation != "reference":
         attributed = replace(
-            attributed, effective_inputs={**attributed.effective_inputs, **cmd_implementation_identity(cmd_implementation)}
+            attributed,
+            effective_inputs={**attributed.effective_inputs, **cmd_implementation_identity(cmd_implementation)},
         )
     source_kind = "embedded-run" if isinstance(loaded.project.model_source, EmbeddedRun) else "rorb-files"
     return PreparedProjectEvents(

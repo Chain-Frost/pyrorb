@@ -806,16 +806,19 @@ def test_compiled_mc_serial_spawn_resume_and_frequency(tmp_path: Path) -> None:
     assert replay.succeeded
     assert replay.outcomes[0].effective_inputs["cmd_implementation"] == "numba"
     assert main(["inspect", str(project), str(allocated_request), str(parallel), "--cmd-implementation", "numba"]) == 0
-    assert main(
-        [
-            "frequency",
-            str(project),
-            str(allocated_request),
-            str(parallel),
-            str(tmp_path / "frequency"),
-            "--cmd-implementation",
-            "numba",
-            "--aep",
-            "0.1",
-        ]
-    ) == 0
+    assert (
+        main(
+            [
+                "frequency",
+                str(project),
+                str(allocated_request),
+                str(parallel),
+                str(tmp_path / "frequency"),
+                "--cmd-implementation",
+                "numba",
+                "--aep",
+                "0.1",
+            ]
+        )
+        == 0
+    )
