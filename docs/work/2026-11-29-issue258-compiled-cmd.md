@@ -94,3 +94,27 @@ Its source/installed-wheel execution on target Windows, actual 50+1 corpus
 comparison, Ruff/Pyright/full source tests, independent review and exact
 candidate evidence remain required. Agent C owns the integrated multiworker
 800,000-event target with sampling and durable checkpoint overhead.
+
+### Exact numerical source follow-up
+
+The initial PR #263 numerical module and shared-routing blob identities
+`65fe491434fb9fb95ece6eda0232ac579b76932b` and
+`6db07584d0fdcb09c0f1b02950c259ad6aec2471` were verified in the isolated
+Linux scratch directory before a new direct `compute_compiled` run. First
+compiled call (compilation included, imports excluded): 1.9445 s. Twelve
+all-nonlinear events: all completed, 82,008 reach Q/S ordinates, 24 full
+physical print hydrographs and all preparation records exactly equal.
+Separate positive-flow 25-sample m=0 and m=1 controls: 850 Q/S ordinates
+each exactly equal; both completed. Warm 2,000-event all-nonlinear batch:
+2,000 completed, zero refusals, 2.28242 s, 876.26 completions/s. This uses
+fixed geometry and authored already-adapted events, not complete product
+execution; neither multiplication by worker count nor the 800k target is
+claimed as measured. The follow-up removes one unused lint directive in the
+numerical module without changing arithmetic.
+
+Agent B and C coordination in #258 confirms single-threaded numerical kernels
+and retained prepared-model interfaces. C owns propagation of explicit
+implementation and dependency/runtime identity through B's shared dispatcher,
+ledger, resume and representative replay. The first normal hosted Windows
+3.11 job (46244501155) stopped on five Ruff findings before format/type/test/
+wheel checks; the follow-up addresses these without weakening quality rules.

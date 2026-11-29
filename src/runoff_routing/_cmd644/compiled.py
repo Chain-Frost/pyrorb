@@ -264,7 +264,7 @@ def _validate(incoming: array[float]) -> None:
             raise UnsupportedNumericPath(message)
 
 
-def route_reach_compiled(  # noqa: C901 -- mirror reference reach type and input guards
+def route_reach_compiled(
     incoming: tuple[float, ...],
     geometry: ReachGeometry,
     seconds: float,

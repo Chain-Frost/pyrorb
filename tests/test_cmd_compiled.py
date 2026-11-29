@@ -16,7 +16,7 @@ from typing import Any, cast
 import pytest
 
 from runoff_routing._cmd644.geometry import ReachGeometry, compute_geometry
-from runoff_routing._cmd644.models import Event
+from runoff_routing._cmd644.models import Event, NumberInput
 from runoff_routing._cmd644.power import bounded_power
 from runoff_routing._cmd644.precision import UnsupportedNumericPath, store
 from runoff_routing._cmd644.preparation import prepare
@@ -28,7 +28,7 @@ from runoff_routing.rorb_model import RunModel
 
 pytest.importorskip("numba")
 
-from runoff_routing._cmd644.compiled import (  # noqa: E402 -- optional extra checked before import
+from runoff_routing._cmd644.compiled import (
     _normal,
     _power,
     prepare_compiled,
@@ -105,6 +105,23 @@ def test_multireach_full_state_and_loss_equivalence() -> None:
             actual = route_network(event, geometry, actual_preparation, compiled=True)
             _assert_network(expected, actual)
     assert (successes, failures) == (11, 1)
+
+
+@pytest.mark.parametrize("exponent", [0.0, 1.0])
+def test_positive_short_horizon_exponent_edges(exponent: float) -> None:
+    namespace = runpy.run_path(str(ROOT / "repo-scripts" / "benchmark_cmd_compiled.py"))
+    authored = cast("Callable[[], Event]", namespace["authored_event"])
+    number = cast("Callable[[float], NumberInput]", namespace["number"])
+    base = authored()
+    event = replace(base, m=number(exponent), n=len(base.weights))
+    geometry = compute_geometry(event)
+    expected_preparation = prepare(event)
+    actual_preparation = prepare_compiled(event)
+    assert actual_preparation == expected_preparation
+    expected = route_network(event, geometry, expected_preparation)
+    actual = route_network(event, geometry, actual_preparation, compiled=True)
+    assert any(value > 0 for value in expected.outlet)
+    _assert_network(expected, actual)
 
 
 def _assert_network(expected: NetworkResult, actual: NetworkResult) -> None:

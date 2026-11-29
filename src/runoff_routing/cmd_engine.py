@@ -31,6 +31,7 @@ _INVALID_INPUT: EngineStatus = "invalid_input"
 _UNSUPPORTED_FEATURE: EngineStatus = "unsupported_feature"
 _NUMERICAL_ERROR: EngineStatus = "numerical_error"
 _INCOMPLETE_OUTPUT: EngineStatus = "incomplete_output"
+_UNAVAILABLE_ENGINE: EngineStatus = "unavailable_engine"
 
 
 @lru_cache(maxsize=1)
@@ -253,6 +254,15 @@ def _code11_flows(loaded: LoadedProject, result: CandidateResult) -> tuple[Engin
     )
 
 
+def _validate_cmd_implementation(implementation: CmdImplementation, detailed_diagnostics: bool) -> None:
+    if implementation not in ("reference", "numba"):
+        raise CmdBoundaryError(_INVALID_INPUT, "cmd_implementation", "Unknown CMD implementation")
+    if implementation == "numba" and detailed_diagnostics:
+        raise CmdBoundaryError(
+            _UNSUPPORTED_FEATURE, "cmd_compiled_diagnostics", "Compiled CMD requires compact diagnostics"
+        )
+
+
 def run_cmd_model(
     loaded: LoadedProject,
     implementation_revision: str,
@@ -271,12 +281,7 @@ def run_cmd_model(
         prepared.catchment != loaded.run.catchment or prepared.routing != loaded.run.parameters.routing
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
-    if implementation not in ("reference", "numba"):
-        raise CmdBoundaryError(_INVALID_INPUT, "cmd_implementation", "Unknown CMD implementation")
-    if implementation == "numba" and detailed_diagnostics:
-        raise CmdBoundaryError(
-            _UNSUPPORTED_FEATURE, "cmd_compiled_diagnostics", "Compiled CMD requires compact diagnostics"
-        )
+    _validate_cmd_implementation(implementation, detailed_diagnostics)
     try:
         result = execute(
             event,
@@ -285,7 +290,7 @@ def run_cmd_model(
             compiled=implementation == "numba",
         )
     except ImportError as exc:
-        raise CmdBoundaryError("unavailable_engine", "cmd_compiled_dependency", str(exc)) from exc
+        raise CmdBoundaryError(_UNAVAILABLE_ENGINE, "cmd_compiled_dependency", str(exc)) from exc
     except UnsupportedNumericPath as exc:
         raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_arithmetic", str(exc)) from exc
     if len(result.network.outlet) != event.n + 1:

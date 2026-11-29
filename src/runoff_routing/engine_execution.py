@@ -171,6 +171,17 @@ def _python_cmd(
     )
 
 
+def _attribute_cmd_implementation(base: EngineOutcome, implementation: CmdImplementation) -> EngineOutcome:
+    if implementation == "reference":
+        return base
+    attributed = replace(base, effective_inputs={**base.effective_inputs, **cmd_implementation_identity(implementation)})
+    if not base.diagnostics and base.effective_selection.engine != "python-cmd":
+        return _failure(
+            attributed, "invalid_input", "unused_cmd_implementation", "Compiled CMD implementation requires python-cmd"
+        )
+    return attributed
+
+
 def execute_loaded_engine(
     loaded: LoadedProject,
     base: EngineOutcome,
@@ -189,15 +200,10 @@ def execute_loaded_engine(
     This is the same dispatcher used by single-project and explicit-batch APIs.
     The native adapter always receives the real original project path.
     """
-    effective = base.effective_selection
-    if cmd_implementation != "reference":
-        base = replace(base, effective_inputs={**base.effective_inputs, **cmd_implementation_identity(cmd_implementation)})
-        if effective.engine != "python-cmd":
-            return _failure(
-                base, "invalid_input", "unused_cmd_implementation", "Compiled CMD implementation requires python-cmd"
-            )
+    base = _attribute_cmd_implementation(base, cmd_implementation)
     if base.diagnostics:
         return base
+    effective = base.effective_selection
     if effective.engine == "python":
         if native_config is not None:
             return _failure(base, "invalid_input", "unused_native_config", "Native configuration requires rorb-cmd")
