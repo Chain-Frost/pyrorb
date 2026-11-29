@@ -14,7 +14,14 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Literal
 
-from .cmd_engine import CMD_PROFILE, CmdBoundaryError, PreparedCmdModel, run_cmd_model
+from .cmd_engine import (
+    CMD_PROFILE,
+    CmdBoundaryError,
+    CmdImplementation,
+    PreparedCmdModel,
+    cmd_implementation_identity,
+    run_cmd_model,
+)
 from .engine_provenance import identify_implementation, verify_installed_wheel
 from .engine_types import EngineDiagnostic, EngineHydrograph, EngineOutcome, EngineSelection, EngineStatus
 from .integration import RunInputError, run_model
@@ -135,6 +142,7 @@ def _python_cmd(
     *,
     prepared: PreparedCmdModel | None = None,
     detailed_diagnostics: bool = True,
+    implementation: CmdImplementation = "reference",
 ) -> EngineOutcome:
     """Run only the selected CMD profile; never reuse the improved engine."""
 
@@ -148,6 +156,7 @@ def _python_cmd(
             base.implementation_revision or "unattributed",
             prepared=prepared,
             detailed_diagnostics=detailed_diagnostics,
+            implementation=implementation,
         )
     except CmdBoundaryError as exc:
         return _failure(base, exc.status, exc.code, str(exc))
@@ -172,6 +181,7 @@ def execute_loaded_engine(
     prepared_cmd: PreparedCmdModel | None = None,
     materialize_native_event: bool = False,
     detailed_cmd_diagnostics: bool = True,
+    cmd_implementation: CmdImplementation = "reference",
 ) -> EngineOutcome:
     """Dispatch an already verified, in-memory S1 event using its attributed outcome.
 
@@ -179,16 +189,27 @@ def execute_loaded_engine(
     This is the same dispatcher used by single-project and explicit-batch APIs.
     The native adapter always receives the real original project path.
     """
+    effective = base.effective_selection
+    if cmd_implementation != "reference":
+        base = replace(base, effective_inputs={**base.effective_inputs, **cmd_implementation_identity(cmd_implementation)})
+        if effective.engine != "python-cmd":
+            return _failure(
+                base, "invalid_input", "unused_cmd_implementation", "Compiled CMD implementation requires python-cmd"
+            )
     if base.diagnostics:
         return base
-    effective = base.effective_selection
     if effective.engine == "python":
         if native_config is not None:
             return _failure(base, "invalid_input", "unused_native_config", "Native configuration requires rorb-cmd")
         return _python(loaded, base, prepared=prepared_python)
     if effective.engine == "python-cmd":
         return _python_cmd(
-            loaded, base, native_config, prepared=prepared_cmd, detailed_diagnostics=detailed_cmd_diagnostics
+            loaded,
+            base,
+            native_config,
+            prepared=prepared_cmd,
+            detailed_diagnostics=detailed_cmd_diagnostics,
+            implementation=cmd_implementation,
         )
     if native_config is None:
         return _failure(
@@ -248,6 +269,8 @@ def run_engine_project(
     selection_source: SelectionSource = "api_override",
     native_config: NativeConfiguration | None = None,
     wheel_artifact: Path | None = None,
+    cmd_implementation: CmdImplementation = "reference",
+    detailed_cmd_diagnostics: bool = True,
 ) -> EngineOutcome:
     """Verify a project once, then use the shared in-memory event dispatcher.
 
@@ -258,7 +281,14 @@ def run_engine_project(
     effective = loaded.project.engine if selection is None else selection
     provenance: SelectionSource = "project" if selection is None else selection_source
     base = attribute_engine_outcome(create_engine_outcome_base(loaded, effective, provenance), wheel_artifact)
-    return execute_loaded_engine(loaded, base, project_path=project_path, native_config=native_config)
+    return execute_loaded_engine(
+        loaded,
+        base,
+        project_path=project_path,
+        native_config=native_config,
+        cmd_implementation=cmd_implementation,
+        detailed_cmd_diagnostics=detailed_cmd_diagnostics,
+    )
 
 
 def write_engine_result(path: Path, outcome: EngineOutcome) -> None:

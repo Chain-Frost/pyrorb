@@ -5,6 +5,7 @@ not independent native decoding. No filesystem or process effects occur in these
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -293,9 +294,17 @@ def _require_code_two_running_branch(code: int, active: tuple[float, ...] | None
 
 
 def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/print control cases
-    event: Event, geometry: Geometry, preparation: Preparation
+    event: Event, geometry: Geometry, preparation: Preparation, *, compiled: bool = False
 ) -> NetworkResult:
     """Execute ordered controls, retaining the characterised first-source code 11."""
+    if compiled:
+        from .compiled import add_stored_compiled, route_reach_compiled  # noqa: PLC0415 -- optional dependency
+
+        route = route_reach_compiled
+        add = add_stored_compiled
+    else:
+        route = route_reach
+        add = _add_stored
     event.validate_code11_layout()
     active: tuple[float, ...] | None = None
     members: tuple[int, ...] = ()
@@ -313,7 +322,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
                 active = source
                 members = (next_source,)
             else:
-                active = _add_stored(active, source)
+                active = add(active, source)
                 members = (*members, next_source)
         elif control.code == 3:
             if active is None:
@@ -323,7 +332,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             active = None
             members = ()
         elif control.code == 4:
-            active, members = _join_branch(active, members, stack)
+            active, members = _join_branch(active, members, stack, add)
         elif control.code == 7:
             if active is None:
                 message = "code-7 print has no active hydrograph"
@@ -335,7 +344,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
                 raise UnsupportedNumericPath(message)
             geom = geometry.reaches[next_reach]
             next_reach += 1
-            reached = route_reach(
+            reached = route(
                 active, geom, preparation.seconds, members, exponent=event.m.stored, hours=event.h.stored
             )
             reaches.append(reached)
@@ -359,12 +368,15 @@ def _validate_reach_input(incoming: tuple[float, ...], limit: int) -> None:
 
 
 def _join_branch(
-    active: tuple[float, ...] | None, members: tuple[int, ...], stack: list[tuple[tuple[float, ...], tuple[int, ...]]]
+    active: tuple[float, ...] | None,
+    members: tuple[int, ...],
+    stack: list[tuple[tuple[float, ...], tuple[int, ...]]],
+    add: Callable[[tuple[float, ...], tuple[float, ...]], tuple[float, ...]] = _add_stored,
 ) -> tuple[tuple[float, ...], tuple[int, ...]]:
     if active is None or not stack:
         message = "invalid confluence"
         raise UnsupportedNumericPath(message)
     saved, saved_members = stack.pop()
-    active = _add_stored(active, saved)
+    active = add(active, saved)
     members = (*members, *saved_members)
     return active, members

@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Opt-in compiled CMD numerical backend (#258, Workpack A)](2026-11-29-issue258-compiled-cmd.md) — explicit optional implementation and preliminary reference comparisons; full corpus, endpoint and integration acceptance pending.
+
 - [Prepared gross TUFLOW BC data export (#257)](2026-11-29-issue257-prepared-tuflow-rainfall.md) — neutral-input Python API and shared STEPPED writer; source/wheel and independent review pending.
 
 - [Compact MC reporting performance (#148)](2026-11-29-issue148-compact-cmd-performance.md) — omit unused detailed CMD report construction; unchanged calculations and normal diagnostics; performance and regression checks pending.

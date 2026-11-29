@@ -10,6 +10,8 @@ import hashlib
 import math
 from dataclasses import asdict, dataclass
 from decimal import Decimal
+from functools import lru_cache
+from importlib.metadata import PackageNotFoundError, version
 from typing import Literal
 
 from ._cmd644.geometry import Geometry, compute_geometry
@@ -22,12 +24,32 @@ from .project_json import LoadedProject
 from .rorb_model import CatchmentModel, RoutingValue, to_json
 
 CMD_PROFILE = "cmd-6.44"
+CmdImplementation = Literal["reference", "numba"]
 CANDIDATE_SOURCE = "fea9c80c521127325b779ea0ea87ddf77795b290"
 
 _INVALID_INPUT: EngineStatus = "invalid_input"
 _UNSUPPORTED_FEATURE: EngineStatus = "unsupported_feature"
 _NUMERICAL_ERROR: EngineStatus = "numerical_error"
 _INCOMPLETE_OUTPUT: EngineStatus = "incomplete_output"
+
+
+@lru_cache(maxsize=1)
+def _compiled_runtime_versions() -> tuple[tuple[str, str], ...]:
+    versions: list[tuple[str, str]] = []
+    for distribution in ("numba", "numpy", "llvmlite"):
+        try:
+            installed_version = version(distribution)
+        except PackageNotFoundError:
+            installed_version = "unavailable"
+        versions.append((f"cmd_{distribution}_version", installed_version))
+    return tuple(versions)
+
+
+def cmd_implementation_identity(implementation: CmdImplementation) -> dict[str, str]:
+    """Record explicit compiler identity without importing optional packages."""
+    if implementation == "reference":
+        return {}
+    return {"cmd_implementation": implementation, **dict(_compiled_runtime_versions())}
 
 
 class CmdBoundaryError(ValueError):
@@ -237,10 +259,11 @@ def run_cmd_model(
     *,
     prepared: PreparedCmdModel | None = None,
     detailed_diagnostics: bool = True,
+    implementation: CmdImplementation = "reference",
 ) -> CmdComputed:
-    """Calculate fresh CMD events; compact callers may omit unused detailed reporting.
+    """Calculate fresh CMD events using an explicit implementation of the same profile.
 
-    The calculation, physical print validation and code-11 checks are identical.
+    Compiled execution retains full physical prints and code-11 flows, not candidate histories.
     """
 
     event = adapt_event(loaded)
@@ -248,8 +271,21 @@ def run_cmd_model(
         prepared.catchment != loaded.run.catchment or prepared.routing != loaded.run.parameters.routing
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
+    if implementation not in ("reference", "numba"):
+        raise CmdBoundaryError(_INVALID_INPUT, "cmd_implementation", "Unknown CMD implementation")
+    if implementation == "numba" and detailed_diagnostics:
+        raise CmdBoundaryError(
+            _UNSUPPORTED_FEATURE, "cmd_compiled_diagnostics", "Compiled CMD requires compact diagnostics"
+        )
     try:
-        result = execute(event, implementation_revision, geometry=prepared.geometry if prepared is not None else None)
+        result = execute(
+            event,
+            implementation_revision,
+            geometry=prepared.geometry if prepared is not None else None,
+            compiled=implementation == "numba",
+        )
+    except ImportError as exc:
+        raise CmdBoundaryError("unavailable_engine", "cmd_compiled_dependency", str(exc)) from exc
     except UnsupportedNumericPath as exc:
         raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_arithmetic", str(exc)) from exc
     if len(result.network.outlet) != event.n + 1:

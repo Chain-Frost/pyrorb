@@ -1,0 +1,96 @@
+# Issue #258 — Workpack A, opt-in compiled CMD implementation
+
+## Scope and interface
+
+Requested starting main: `dcfd6942eefa8071220d67714df06ed5980f49e8`.
+Refreshed base: `4911c83d7ee23d9dffadd39b66ca0889fa20073b` (unrelated #259 export merge).
+Reference geometry, bounded power, routing, loss preparation and the default
+`python-cmd/cmd-6.44` engine remain available and unchanged in ordinary execution.
+No engineering-v1 substitution, native/scientific campaign, ledger change,
+default switch or publication.
+
+Install explicitly: `python -m pip install -e ".[compiled]"`.
+Numba 0.65 is the initially selected compiler family (metadata lists CPython
+3.11–3.14); Windows and endpoint wheel qualification remains outstanding.
+The ordinary installation does not import or depend on Numba or NumPy.
+The JIT uses no fastmath, parallel threads or persistent machine-code cache,
+avoiding stale caches of imported reference constants.
+
+Agent B contract (posted on #258): `execute_loaded_engine(...,
+cmd_implementation="numba", detailed_cmd_diagnostics=False, prepared_cmd=prepared)`.
+The same keywords are exposed by `run_engine_project` for explicit API testing.
+Reference is the default; the compiler is not a new engine/profile. Compiled
+requests fail explicitly if the optional runtime is missing or JIT disabled,
+or if detailed candidate histories are requested. The shared model adapter,
+precomputed geometry, source/branch/print order and physical clocks are retained.
+The outcome effective inputs identify the implementation and Numba, NumPy and
+llvmlite distribution versions. B must bind these into new execution/checkpoint
+identity before compiled Monte Carlo use; do not alter or resume the historical
+#148 runtime identity under a different implementation. Warm each worker once.
+No compiled detailed history report is fabricated.
+
+## Arithmetic
+
+The bounded power polynomial uses the same constants, p53 operation sequence,
+integer branches, early-zero and range guards. For admitted stored binary32
+operands, the intermediates are well within ordinary binary64, so individual
+binary64 operations implement the specified p53 rounding; explicit binary32
+stores preserve normal-only versus gradual-underflow boundaries, including the
+normal-only rounding threshold just below the smallest normal. The normalization
+threshold and signed magic table index are equivalents of the reference word
+operations. No general-purpose pow or different solver.
+
+Compact reaches retain full Q/S arrays, incoming series, coefficients and
+membership; they do not allocate per-sample State, StepRecord or CandidateRecord
+objects. The alternating candidate update, strict budget, zero carry,
+linear live p53 carry, terminal copy and failure class remain. For compiled
+arithmetic errors other than iteration-limit failure, detailed sample context may
+be less specific than the reference. Preparation keeps both loss models, exact
+crossing metadata and original wet/dry horizon, using ordered p53 operations
+rather than Fraction allocation per bin. Existing prepared geometry is reused;
+typed input adaptation/serialization and result materialization still cost time.
+
+## Preliminary measured evidence, not full-product acceptance
+
+Direct HTTPS git checkout failed at DNS resolution. Six reference source blobs
+were recovered via authenticated GitHub and verified locally against their Git
+blob SHA-1s (precision 5ef00de, power 9c80783, models f6b046b, geometry 8cdb5bb,
+preparation d2c9634, routing 3569823). A separate Linux CPython 3.13.5 scratch
+checkout with NumPy 2.3.5 and Numba 0.65.1 exercised the candidate kernel and
+shared network dispatch. This is not a complete repository checkout, public
+corpus run, installed-wheel run or hosted acceptance.
+
+- 2,600 stored power combinations, including 506 matching numerical refusals;
+  exact equality for all successful outputs. Six normal-store boundary controls
+  matched.
+- Authored 11-source/17-reach/two-print network, 24 wet bins and 201 inclusive
+  samples: 12 events, 11 successful and one matching numerical refusal.
+  Full preparation records, every successful reach Q/S ordinate (75,174),
+  print membership/order and outlet exactly equal. Both IL/CL and IL/RoC,
+  linear/nonlinear, dry events and terminal copy included.
+- Reference preparation/routing for the same 12 events: 6.090 s; compiled mixed
+  first-use execution after power warm-up: 1.543 s. Profiling one reference
+  positive event: 2.627 s instrumented, 2.046 s cumulative bounded_power,
+  1.043 s nearest_binary. Do not compare profiled and unprofiled rates.
+- Warm single-worker 1,000 already-constructed events, fixed geometry, varied
+  depths including linear edge cases: 1.1165 s, 900 completed and 100 numerical
+  refusals, 806.1 completed/s. First variant with reference Fraction boundary
+  stores achieved 641 completed/s. No multiprocessing, full product overhead
+  or 800k benchmark is claimed here.
+
+Reproduce optional tests with
+`python -m pytest tests/test_cmd_compiled.py tests/test_cmd_engine.py -q`
+in an authenticated checkout with the extra. The regression test reuses the
+existing source-hashed public probe parser and register (50 CMD-eligible
+cases plus the separate file-backed code-11 diagnostic case) and compares
+full hydrographs, physical times, site identity, zero-flow peak convention,
+exact inclusive/trapezoid volumes, diagnostic flows and statuses.
+Run the existing `repo-scripts/cmd_public_probe.py` and quality checks too;
+do not modify reference data or tolerances.
+
+Opt-in `python repo-scripts/benchmark_cmd_compiled.py --events 1000` measures
+already-constructed nonlinear events and counts explicit refusals separately.
+Its source/installed-wheel execution on target Windows, actual 50+1 corpus
+comparison, Ruff/Pyright/full source tests, independent review and exact
+candidate evidence remain required. Agent C owns the integrated multiworker
+800,000-event target with sampling and durable checkpoint overhead.
