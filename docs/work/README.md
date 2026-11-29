@@ -1,5 +1,13 @@
 # Current work and evidence index
 
+- [Combined CMD Monte Carlo acceleration (#258 C)](2026-11-29-issue258-integration.md) — integration and acceptance pending.
+
+- [Opt-in compiled CMD numerical backend (#258 A)](2026-11-29-issue258-compiled-cmd.md) — compiled arithmetic and reference controls.
+
+- [Ordered parallel MC execution (#258 B)](2026-11-29-issue258-parallel-mc.md) — persistent spawn workers and durable batched checkpoints.
+
+- [Exact weighted frequency index (#258 C)](2026-11-29-issue258-frequency-index.md) — exact integer accumulation and shared inverse index.
+
 - [Prepared gross TUFLOW BC data export (#257)](2026-11-29-issue257-prepared-tuflow-rainfall.md) — neutral-input Python API and shared STEPPED writer; source/wheel and independent review pending.
 
 - [Compact MC reporting performance (#148)](2026-11-29-issue148-compact-cmd-performance.md) — omit unused detailed CMD report construction; unchanged calculations and normal diagnostics; performance and regression checks pending.

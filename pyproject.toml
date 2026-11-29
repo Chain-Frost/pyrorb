@@ -18,6 +18,7 @@ dependencies = [
 mcp = ["mcp>=2.3,<3"]
 dev = ["build", "pytest", "mcp>=2.3,<3", "pyright", "ruff==0.16.6"]
 research = ["scipy>=1.15"]
+compiled = ["numba>=0.65,<0.66", "numpy"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

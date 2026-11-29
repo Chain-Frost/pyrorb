@@ -7,6 +7,7 @@ No random draws, routing, source-file I/O, hydrograph invention or native claim.
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -439,6 +440,33 @@ class FrequencyCurve:
         nonnegative-support bounds, never a renormalised conditional quantile.
         No IID confidence interval or smooth/extrapolated quantile is implied.
         """
+        return self._estimate(aep, confidence_level=confidence_level, relative_aep_screen=relative_aep_screen)
+
+    def estimate_many(
+        self,
+        aeps: Iterable[float],
+        *,
+        confidence_level: float = DEFAULT_SAMPLING_CONFIDENCE,
+        relative_aep_screen: float = DEFAULT_RELATIVE_AEP_SCREEN,
+    ) -> tuple[QuantileEstimate, ...]:
+        """Estimate a sequence of target AEPs using one exact cumulative index."""
+        targets = tuple(aeps)
+        if not targets:
+            return ()
+        steps = _exact_cumulative_steps(self)
+        return tuple(
+            self._estimate(aep, confidence_level=confidence_level, relative_aep_screen=relative_aep_screen, steps=steps)
+            for aep in targets
+        )
+
+    def _estimate(
+        self,
+        aep: float,
+        *,
+        confidence_level: float,
+        relative_aep_screen: float,
+        steps: _ExactStepIndex | None = None,
+    ) -> QuantileEstimate:
         _probability(aep, "AEP")
         _probability(confidence_level, "sampling confidence level")
         if not 0 < confidence_level < 1:
@@ -451,7 +479,8 @@ class FrequencyCurve:
         # Binary float 1.0 - aep and cumulatively summed w_h/n_h can disagree
         # at the very same step boundary, selecting an adjacent WRONG peak.
         nonexceedance = Fraction(1) - Fraction(str(aep))
-        steps = _exact_cumulative_steps(self)
+        if steps is None:
+            steps = _exact_cumulative_steps(self)
         if not self.coverage.complete:
             unresolved = _exact_unresolved_mass(self.accounting, self.coverage.tails)
             lower, upper = _incomplete_bounds(steps, nonexceedance, unresolved)
@@ -526,33 +555,43 @@ class FrequencyCurve:
         )
 
 
-def _exact_cumulative_steps(curve: FrequencyCurve) -> tuple[tuple[float, Fraction], ...]:
-    """Recreate exact planned w_h/n_h masses; group counts before inversion.
+@dataclass(frozen=True, slots=True)
+class _ExactStepIndex:
+    """Integer cumulative masses in a single exact rational denominator."""
 
-    The float API's shortest-roundtrip decimal strings represent plan inputs.
-    Group probabilities in public output may remain rounded for display.
+    peaks: tuple[float, ...]
+    cumulative: tuple[int, ...]
+    denominator: int
+
+
+def _exact_cumulative_steps(curve: FrequencyCurve) -> _ExactStepIndex:
+    """Accumulate exact planned w_h/n_h masses without per-observation Fractions.
+
+    Scale all original decimal stratum units to a common integer denominator.
+    Integer addition preserves exact ties and step boundaries; displayed float
+    probabilities are not used for inversion.
     """
+    observed_strata = {item.record.stratum_id for item in curve.positive_weight_observations}
     units = {
         row.stratum_id: Fraction(str(row.probability_mass)) / row.planned_samples
         for row in curve.accounting
-        if row.planned_samples > 0 and row.probability_mass > 0
+        if row.stratum_id in observed_strata and row.planned_samples > 0 and row.probability_mass > 0
     }
-    counts: dict[float, Counter[str]] = defaultdict(Counter)
+    denominator = math.lcm(*(unit.denominator for unit in units.values()))
+    weights = {stratum: unit.numerator * (denominator // unit.denominator) for stratum, unit in units.items()}
+    masses: dict[float, int] = defaultdict(int)
     for item in curve.positive_weight_observations:
         peak = item.record.peak_m3_s
         if peak is None:
             _fail("Valid weighted observation has no peak")
-        counts[peak][item.record.stratum_id] += 1
+        masses[peak] += weights[item.record.stratum_id]
 
-    cumulative = Fraction(0)
-    steps: list[tuple[float, Fraction]] = []
+    total = 0
+    cumulative: list[int] = []
     for group in curve.groups:
-        cumulative += sum(
-            (units[stratum] * count for stratum, count in counts[group.peak_m3_s].items()),
-            Fraction(0),
-        )
-        steps.append((group.peak_m3_s, cumulative))
-    return tuple(steps)
+        total += masses[group.peak_m3_s]
+        cumulative.append(total)
+    return _ExactStepIndex(tuple(group.peak_m3_s for group in curve.groups), tuple(cumulative), denominator)
 
 
 def _exact_unresolved_mass(accounting: tuple[StratumAccounting, ...], tails: UnmodelledTails) -> Fraction:
@@ -571,17 +610,17 @@ def _exact_unresolved_mass(accounting: tuple[StratumAccounting, ...], tails: Unm
     return unresolved
 
 
-def _inverse_step(steps: tuple[tuple[float, Fraction], ...], probability: Fraction) -> float | None:
+def _inverse_step(steps: _ExactStepIndex, probability: Fraction) -> float | None:
     if probability <= 0:
         return 0.0
-    for peak, cumulative in steps:
-        if cumulative >= probability:
-            return peak
-    return None
+    # Integer ceiling is exact, including when the target lies on a step.
+    required = (probability.numerator * steps.denominator + probability.denominator - 1) // probability.denominator
+    index = bisect_left(steps.cumulative, required)
+    return steps.peaks[index] if index < len(steps.peaks) else None
 
 
 def _incomplete_bounds(
-    steps: tuple[tuple[float, Fraction], ...], nonexceedance: Fraction, unresolved: Fraction
+    steps: _ExactStepIndex, nonexceedance: Fraction, unresolved: Fraction
 ) -> tuple[float | None, float | None]:
     """All unknown nonnegative peaks at zero versus infinity; exact step selection."""
     lower = 0.0 if nonexceedance <= unresolved else _inverse_step(steps, nonexceedance - unresolved)

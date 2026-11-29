@@ -30,6 +30,34 @@ CLI, with one existing project and a fully materialised request:
     python -m runoff_routing.monte_carlo_execution inspect project.json effective.jsonl ledger.jsonl
     python -m runoff_routing.monte_carlo_execution replay project.json effective.jsonl ledger.jsonl sample-1 selected-event
 
+### Explicit compiled CMD execution
+
+Install the optional acceleration extra (`pip install 'pyrorb[compiled]'`, or
+`pip install '.[compiled]'` in a source checkout). The engine/profile remain
+`python-cmd/cmd-6.44`; the reference implementation remains the default.
+The explicit `--cmd-implementation numba` choice uses compact CMD diagnostics
+and complete physical site hydrographs, without silent fallback.
+
+```sh
+python -m runoff_routing.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --cmd-implementation numba --workers 4 --chunk-size 64 --checkpoint-batch-size 256 --timings
+python -m runoff_routing.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --cmd-implementation numba --workers 4 --resume
+python -m runoff_routing.monte_carlo_execution inspect project.json effective.jsonl ledger.jsonl --cmd-implementation numba
+python -m runoff_routing.monte_carlo_execution frequency project.json effective.jsonl ledger.jsonl frequency --cmd-implementation numba --aep 0.01
+python -m runoff_routing.monte_carlo_execution replay project.json effective.jsonl ledger.jsonl sample-1 selected-event --cmd-implementation numba
+```
+
+Supply the same implementation and optional wheel artifact to all operations,
+including `extend`. Compiled checkpoints bind implementation, Numba/NumPy/llvmlite
+versions, Python version, OS and machine architecture; workers independently
+compare those identities. Reference checkpoints retain their header shape.
+Retained ledgers still require their original code/wheel; never migrate #148 intake.
+Compiled representative replay returns full hydrographs without reference-only histories.
+
+API: `execute_mc_request(..., cmd_implementation="numba", workers=4)` and
+`replay_mc_event(..., cmd_implementation="numba")`. For the existing injected
+frequency reader use `functools.partial(iter_verified_mc_results, cmd_implementation="numba")`.
+Spawn workers require a guarded Python entry point. Only the parent writes the ledger.
+
 ### Extending an immutable B plan without discarding earlier event work
 
 After B creates an explicitly extended plan (using its `SamplePlan.extend`
@@ -228,7 +256,10 @@ be re-prepared from their immutable B plans and original sources; the
 adapter does not infer the missing identity from the project supplied
 at execution.
 
-Every appended row is flushed/fsynced. The project must have the same
+The header and each configured batch of rows are flushed/fsynced; the final
+batch is synchronised before successful return. Strict resume refuses a torn
+final row; opt-in `--resume --recover-partial-tail` validates complete rows
+and discards only an unterminated bounded final row. The project must have the same
 canonical RunModel used at sample preparation: a change to kc, m, area,
 geometry, source storm or loss parameters invalidates run/resume/replay/
 extension and cannot silently reuse the previous ARF or routed peaks.
@@ -253,7 +284,8 @@ full Q is available by replay of any completed selected sample. Exact
 quantile processing can consume compact per-event records without
 imposing a lossy approximate quantile estimator. The validator currently
 retains sample IDs and stratum counters, not Q arrays. This is a
-small O(n) metadata cost; numerical Q storage is bounded to one event.
+small O(n) metadata cost; Q storage is bounded to individual in-flight worker events,
+with compact result batches retained by the parent.
 
 **A complete routed ledger is a software-complete run, not a frequency
 curve.** Failed positive-weight events, missing tails and interrupted

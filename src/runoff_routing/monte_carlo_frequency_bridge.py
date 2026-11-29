@@ -11,6 +11,7 @@ import csv
 import importlib
 import json
 import math
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -41,7 +42,9 @@ class _CurveView(Protocol):
     coverage: object
     groups: tuple[object, ...]
 
-    def estimate(self, aep: float, *, confidence_level: float, relative_aep_screen: float) -> object: ...
+    def estimate_many(
+        self, aeps: Iterable[float], *, confidence_level: float, relative_aep_screen: float
+    ) -> tuple[object, ...]: ...
 
 
 class _FrequencyApi(Protocol):
@@ -89,48 +92,93 @@ def _strata_for(population: MCPopulation, all_strata: tuple[MCAllocation, ...]) 
     )
 
 
-def _sample_records(
+@dataclass(frozen=True, slots=True)
+class _PeakRow:
+    """One compact verified sample identity shared by every physical site."""
+
+    stratum_id: str
+    sample_id: str
+    weight: float
+    event_id: str
+    effective_input_id: str
+    status: str
+    peaks: tuple[float | None, ...]
+
+
+def _site_peak(match: dict[str, object] | None) -> float | None:
+    if match is None:
+        return None
+    peak = match.get("peak_m3_s")
+    if not isinstance(peak, (int, float)) or not math.isfinite(peak) or peak < 0:
+        _fail("Verified ledger has an invalid computed physical-site peak")
+    return float(peak)
+
+
+def _project_site_peaks(row: dict[str, object], site_ids: tuple[str, ...]) -> tuple[str, tuple[float | None, ...]]:
+    status = cast("str", row["status"])
+    sites = row["sites"]
+    if not isinstance(sites, list):
+        _fail("Missing physical site list in verified MC ledger")
+    if status != "computed_unvalidated":
+        if status in {"unsupported_feature", "unavailable_engine"}:
+            mapped = "unsupported"
+        else:
+            mapped = "missing" if status == "incomplete_output" else "failed"
+        return mapped, (None,) * len(site_ids)
+    matches: dict[str, dict[str, object] | None] = {}
+    for item in cast("list[object]", sites):
+        if isinstance(item, dict):
+            values = cast("dict[str, object]", item)
+            print_id = values.get("print_id")
+            if isinstance(print_id, str):
+                # An absent or duplicated site has no accepted physical peak.
+                matches[print_id] = None if print_id in matches else values
+    return "valid", tuple(_site_peak(matches.get(site_id)) for site_id in site_ids)
+
+
+def _collect_peak_rows(
     ledger_rows: Iterable[dict[str, object]],
-    *,
-    scenario_id: str,
-    duration_min: int,
-    site_id: str,
-    scope: object,
-    api: _FrequencyApi,
+    populations: tuple[MCPopulation, ...],
+    site_ids: tuple[str, ...],
+) -> dict[tuple[str, int], list[_PeakRow]]:
+    """Exhaust the verified reader once; retain scalar peaks, not raw ledger rows."""
+    scopes = {(population.scenario_id, population.duration_min) for population in populations}
+    result: dict[tuple[str, int], list[_PeakRow]] = defaultdict(list)
+    for row in ledger_rows:
+        key = (cast("str", row["scenario_id"]), cast("int", row["duration_min"]))
+        if key not in scopes:
+            continue
+        status, peaks = _project_site_peaks(row, site_ids)
+        result[key].append(
+            _PeakRow(
+                cast("str", row["stratum_id"]),
+                cast("str", row["sample_id"]),
+                float(cast("str", row["probability_weight"])),
+                cast("str", row["event_id"]),
+                cast("str", row["effective_event_sha256"]),
+                status,
+                peaks,
+            )
+        )
+    return result
+
+
+def _sample_records(
+    rows: Iterable[_PeakRow], *, site_index: int, scope: object, api: _FrequencyApi
 ) -> Iterator[object]:
     """Preserve every recorded success/failure; missing planned rows belong to C."""
-    for row in ledger_rows:
-        if row["scenario_id"] != scenario_id or row["duration_min"] != duration_min:
-            continue
-        status = cast("str", row["status"])
-        sites = row["sites"]
-        if not isinstance(sites, list):
-            _fail("Missing physical site list in verified MC ledger")
-        matches = [
-            cast("dict[str, object]", item)
-            for item in cast("list[object]", sites)
-            if isinstance(item, dict) and cast("dict[str, object]", item).get("print_id") == site_id
-        ]
-        if status == "computed_unvalidated" and len(matches) == 1:
-            peak = matches[0].get("peak_m3_s")
-            if not isinstance(peak, (int, float)) or not math.isfinite(peak) or peak < 0:
-                _fail("Verified ledger has an invalid computed physical-site peak")
-            mapped, value = "valid", float(peak)
-        elif status in {"unsupported_feature", "unavailable_engine"}:
-            mapped, value = "unsupported", None
-        elif status in ("incomplete_output", "computed_unvalidated"):
-            mapped, value = "missing", None
-        else:
-            mapped, value = "failed", None
+    for row in rows:
+        peak = row.peaks[site_index]
+        status = "missing" if row.status == "valid" and peak is None else row.status
         yield api.PeakRecord(
             scope=scope,
-            stratum_id=cast("str", row["stratum_id"]),
-            sample_id=cast("str", row["sample_id"]),
-            event_probability_weight=float(cast("str", row["probability_weight"])),
-            status=mapped,
-            peak_m3_s=value,
-            event_id=cast("str", row["event_id"]),
-            effective_input_id=cast("str", row["effective_event_sha256"]),
+            stratum_id=row.stratum_id,
+            sample_id=row.sample_id,
+            event_probability_weight=row.weight,
+            status=status,
+            peak_m3_s=peak,
+            event_id=row.event_id,
+            effective_input_id=row.effective_input_id,
         )
 
 
@@ -235,20 +283,15 @@ def _report(
     text_lines: list[str] = []
     all_complete = True
     any_scientific_warning = False
+    verified = read_rows(project, request, ledger, selection=selection, wheel_artifact=wheel_artifact)
+    by_population = _collect_peak_rows(verified, header.populations, sites)
     for population in header.populations:
-        for site_id in sites:
+        rows = by_population.pop((population.scenario_id, population.duration_min), [])
+        for site_index, site_id in enumerate(sites):
             scope, planned = _curve_population(
                 api, header.plan_sha256, header.policy_id, population, site_id, header.strata
             )
-            rows = read_rows(project, request, ledger, selection=selection, wheel_artifact=wheel_artifact)
-            relevant = _sample_records(
-                rows,
-                scenario_id=population.scenario_id,
-                duration_min=population.duration_min,
-                site_id=site_id,
-                scope=scope,
-                api=api,
-            )
+            relevant = _sample_records(rows, site_index=site_index, scope=scope, api=api)
             curve = api.build_frequency_curve(planned, relevant)
             for group in curve.groups:
                 body = asdict(cast("Any", group))
@@ -264,18 +307,10 @@ def _report(
                     )
                 )
             estimates = [
-                cast(
-                    "dict[str, object]",
-                    asdict(
-                        cast(
-                            "Any",
-                            curve.estimate(
-                                aep, confidence_level=confidence_level, relative_aep_screen=relative_aep_screen
-                            ),
-                        )
-                    ),
+                cast("dict[str, object]", asdict(cast("Any", estimate)))
+                for estimate in curve.estimate_many(
+                    targets, confidence_level=confidence_level, relative_aep_screen=relative_aep_screen
                 )
-                for aep in targets
             ]
             for number, (aep, estimate) in enumerate(zip(targets, estimates, strict=True), start=1):
                 estimate["row_number"] = number
@@ -308,6 +343,8 @@ def _report(
             text_lines.extend(warning_lines)
             summaries[-1]["has_scientific_sampling_warning"] = flagged_here
             any_scientific_warning |= flagged_here
+            # Release the one-site estimator before building the next site.
+            del curve
     report: dict[str, object] = {
         "format": "python-runoff-routing-mc-frequency-summary",
         "schema_version": 1,

@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
 from pathlib import Path
@@ -510,7 +510,10 @@ def _read_population(raw: object) -> MCPopulation:
 
 def read_header(path: Path) -> MCRequestHeader:
     with path.open("rb") as stream:
-        raw = stream.readline(MAX_LINE_BYTES + 1)
+        return _header_from_line(stream.readline(MAX_LINE_BYTES + 1))
+
+
+def _header_from_line(raw: bytes) -> MCRequestHeader:
     data = _obj(
         parse_jsonl_line(raw),
         {
@@ -629,14 +632,26 @@ def _event_from_dict(raw: object) -> EffectiveMCEvent:
     )
 
 
-def iter_effective_events(path: Path) -> Iterator[EffectiveMCEvent]:
-    """Streaming JSONL records; no eager 8 MiB array loader or hydrographs."""
+def iter_effective_events(
+    path: Path,
+    *,
+    update_digest: Callable[[bytes], None] | None = None,
+    expected_header: MCRequestHeader | None = None,
+) -> Iterator[EffectiveMCEvent]:
+    """Stream records and optionally bind the exact bytes consumed, including the header."""
     with path.open("rb") as stream:
-        if not stream.readline(MAX_LINE_BYTES + 1):
+        first = stream.readline(MAX_LINE_BYTES + 1)
+        if not first:
             _fail("Empty effective-event request")
+        if expected_header is not None and _header_from_line(first) != expected_header:
+            _fail("MC effective request header changed during streaming")
+        if update_digest is not None:
+            update_digest(first)
         for ordinal, raw in enumerate(iter(lambda: stream.readline(MAX_LINE_BYTES + 1), b""), start=1):
             if not raw or len(raw) > MAX_LINE_BYTES:
                 _fail(f"Effective record {ordinal} exceeds 64 KiB")
+            if update_digest is not None:
+                update_digest(raw)
             yield _event_from_dict(parse_jsonl_line(raw))
 
 
@@ -691,9 +706,14 @@ def _check_record_allocations(
             _fail("A scenario/duration population omits probability strata or exceeds declared modelled mass")
 
 
-def validate_effective_request(path: Path) -> tuple[MCRequestHeader, str]:
-    """Validate full population mass/counts and source hashes without loading routed Q."""
-    header = read_header(path)
+def iter_validated_effective_events(
+    path: Path,
+    header: MCRequestHeader,
+    *,
+    update_digest: Callable[[bytes], None] | None = None,
+    validate_record: Callable[[EffectiveMCEvent], None] | None = None,
+) -> Generator[EffectiveMCEvent, None, None]:
+    """Stream validated records; exhaust to check every planned allocation and count."""
     directory = path.absolute().parent
     for source in header.source_files:
         candidate = directory / source.path
@@ -703,10 +723,12 @@ def validate_effective_request(path: Path) -> tuple[MCRequestHeader, str]:
     strata: dict[tuple[str, int, str], tuple[Decimal, int, int]] = {}
     seen: set[str] = set()
     count = 0
-    for record in iter_effective_events(path):
+    for record in iter_effective_events(path, update_digest=update_digest, expected_header=header):
         count += 1
         key = (record.scenario_id, record.duration_min, record.stratum_id)
         _validate_effective_policy(header, record)
+        if validate_record is not None:
+            validate_record(record)
         if record.sample_id in seen or (record.scenario_id, record.duration_min) not in target:
             _fail("Duplicate sample ID or an undeclared scenario/duration")
         seen.add(record.sample_id)
@@ -714,10 +736,23 @@ def validate_effective_request(path: Path) -> tuple[MCRequestHeader, str]:
         if (mass, size) != (record.stratum_mass, record.stratum_size):
             _fail("Inconsistent stratum probability mass/allocation within a plan")
         strata[key] = (mass, size, actual + 1)
+        yield record
     if count != header.event_count:
         _fail("Effective event count differs from the immutable request header")
     _check_record_allocations(header, strata, target)
-    return header, sha256_file(path)
+
+
+def validate_effective_request(
+    path: Path, *, validate_record: Callable[[EffectiveMCEvent], None] | None = None
+) -> tuple[MCRequestHeader, str]:
+    """Validate full population mass/counts and source hashes without loading routed Q."""
+    header = read_header(path)
+    digest = hashlib.sha256()
+    for _ in iter_validated_effective_events(
+        path, header, update_digest=digest.update, validate_record=validate_record
+    ):
+        pass
+    return header, digest.hexdigest()
 
 
 def write_effective_request(path: Path, header: MCRequestHeader, records: Iterable[EffectiveMCEvent]) -> None:
