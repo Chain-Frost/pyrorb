@@ -252,7 +252,9 @@ def main(argv: list[str] | None = None) -> int:
         "wheel_sha256": sha256_file(args.wheel_artifact) if args.wheel_artifact is not None else None,
         "implementation": "reference",
         "full_benchmark_wall_seconds_before_receipt": perf_counter() - started,
-        "output_directory_bytes_before_receipt": sum(path.stat().st_size for path in output.iterdir() if path.is_file()),
+        "output_directory_bytes_before_receipt": sum(
+            path.stat().st_size for path in output.iterdir() if path.is_file()
+        ),
         "sources": 11,
         "reaches": 17,
         "sites": 2,
