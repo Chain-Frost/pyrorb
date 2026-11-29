@@ -127,3 +127,36 @@ exactly equal. Linux dependency versions also include llvmlite 0.47.0.
 Normal Windows run 46244762308 passed repository checks and Ruff lint, then
 reported exactly two format changes, applied in the next commit. Full type,
 test and wheel checks were not reached in that run.
+
+### Target-host receipt and portable follow-up
+
+The independent [target-host receipt on PR #263](https://github.com/Chain-Frost/pyrorb/pull/263#issuecomment-7254841199)
+records Windows 10 Pro build 19045, Ryzen 7 7700X, CPython 3.14.6,
+Numba 0.65.1, NumPy 2.4.6 and llvmlite 0.47.0. Installed-wheel
+benchmark at 47d85bd931e1a8b2a72387cfd506d2c5ff42b364: 10,000/10,000
+completed, no refusals, 10.26061 s, 974.60/s; first positive event
+2.19957 s including compilation, excluding imports. Source tree and
+benchmark were unchanged at test-only follow-up 275c53dae2db12bf80bd75043c60bd12b07e0f26.
+Wheel SHA-256 3754129d7cd16a774b3f6a1be5275bce62dc684c27b4f3dba12ccc9165df2da1;
+package-code-v1 SHA-256 94174ca0f238122c1abb357975f6adf78be82d6b8457bd7d2d37ad4a125c8d5a.
+The same isolated Python 3.14 installation passed all 50 public CMD
+cases plus the separate code-11 case (37.90 s); all asserted full series,
+clocks, peaks, first-peak times, volumes, taps and statuses matched exactly.
+Full-index preflight verified 254 files. This is the local agent's verified
+receipt, not a new run by the cloud agent. No duplicate target-host numerical
+benchmark is required. Combined product throughput remains C's responsibility.
+
+Normal Windows 3.11 CI run 46255106105 passed repository, Ruff and strict
+Pyright checks, then failed 24 pre-existing multisite fault-injection
+tests because the reference adapter unnecessarily passed the new compiled
+keyword to the existing executor. The follow-up restores the original
+reference call signature and restricts compiled-import refusal translation
+to explicit compiled requests. No arithmetic or benchmark changes.
+A new fail-closed test simulates missing compiled support without disabling
+reference execution. A bounded PR #263-only step in the existing Windows
+quality workflow runs the compiled source and exact installed-wheel tests on
+Python 3.11 in a clean environment after ordinary quality. Remove this
+temporary step before integration; no permanent additional CI lane, extra
+hardware benchmark or 800k scientific run is authorised. Reverify the
+updated dispatcher in the integrated candidate; retain the 3.14 benchmark
+as evidence for the identical numerical kernel, not the new package hash.

@@ -263,6 +263,21 @@ def _validate_cmd_implementation(implementation: CmdImplementation, detailed_dia
         )
 
 
+def _execute_cmd(
+    event: Event, revision: str, geometry: Geometry | None, implementation: CmdImplementation
+) -> CandidateResult:
+    """Preserve the reference call contract; only the explicit compiled path uses its extra flag."""
+    try:
+        if implementation == "reference":
+            return execute(event, revision, geometry=geometry)
+        try:
+            return execute(event, revision, geometry=geometry, compiled=True)
+        except ImportError as exc:
+            raise CmdBoundaryError(_UNAVAILABLE_ENGINE, "cmd_compiled_dependency", str(exc)) from exc
+    except UnsupportedNumericPath as exc:
+        raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_arithmetic", str(exc)) from exc
+
+
 def run_cmd_model(
     loaded: LoadedProject,
     implementation_revision: str,
@@ -282,17 +297,9 @@ def run_cmd_model(
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
     _validate_cmd_implementation(implementation, detailed_diagnostics)
-    try:
-        result = execute(
-            event,
-            implementation_revision,
-            geometry=prepared.geometry if prepared is not None else None,
-            compiled=implementation == "numba",
-        )
-    except ImportError as exc:
-        raise CmdBoundaryError(_UNAVAILABLE_ENGINE, "cmd_compiled_dependency", str(exc)) from exc
-    except UnsupportedNumericPath as exc:
-        raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_arithmetic", str(exc)) from exc
+    result = _execute_cmd(
+        event, implementation_revision, prepared.geometry if prepared is not None else None, implementation
+    )
     if len(result.network.outlet) != event.n + 1:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_horizon", "CMD backend returned a truncated horizon")
     if len(result.network.reaches) != event.reach_count:
