@@ -29,8 +29,9 @@ from runoff_routing.rorb_model import RunModel
 pytest.importorskip("numba")
 
 from runoff_routing._cmd644.compiled import (
-    _normal,
-    _power,
+    # Direct numerical-kernel equivalence requires the internal entry points.
+    _normal,  # pyright: ignore[reportPrivateUsage]
+    _power,  # pyright: ignore[reportPrivateUsage]
     prepare_compiled,
     route_reach_compiled,
 )
@@ -50,7 +51,7 @@ def test_power_exact_on_wide_stored_domain() -> None:
     for exponent in (0.0, 0.01, 0.2, 0.8, 1.0, 1.25, 2.0, 3.0, 7.0, 8.0, 25.0, 1e-30, 1e30):
         stored_exponent = store(exponent)
         for _ in range(200):
-            base = cast("float", struct.unpack("<f", struct.pack("<I", rng.randrange(0, 0x7F800000)))[0])
+            base = struct.unpack("<f", struct.pack("<I", rng.randrange(0, 0x7F800000)))[0]
             assert _value_or_refusal(_power, base, stored_exponent) == _value_or_refusal(
                 bounded_power, base, stored_exponent
             )
