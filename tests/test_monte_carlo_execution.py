@@ -7,6 +7,7 @@ import importlib.util
 import json
 import time
 import tracemalloc
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from decimal import ROUND_DOWN, ROUND_HALF_EVEN, ROUND_UP, Decimal, Inexact, localcontext
 from fractions import Fraction
@@ -26,6 +27,7 @@ from runoff_routing.monte_carlo_effective import (
     MCRequestHeader,
     encode_jsonl_line,
     is_contained_mc_source,
+    iter_effective_events,
     materialise_arr_sample,
     preparation_model_sha256,
     read_header,
@@ -388,6 +390,8 @@ def test_parallel_mc_exact_order_and_partial_tail_recovery(tmp_path: Path, capsy
     )
     assert serial_summary.complete
     assert parallel_summary.complete
+    assert serial_summary == summarise_ledger(serial, request, _rows(serial)[0])
+    assert parallel_summary == summarise_ledger(parallel, request, _rows(parallel)[0])
     with capsys.disabled():
         print(
             f"MC258 5-event synthetic smoke: serial={serial_metrics}; spawn2={metrics}; "
@@ -411,7 +415,49 @@ def test_parallel_mc_exact_order_and_partial_tail_recovery(tmp_path: Path, capsy
     assert replay.succeeded
 
 
-def test_authored_mc_benchmark_frequency_smoke(tmp_path: Path) -> None:
+def test_dispatch_binds_consumed_request_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project, request, _ = _input(tmp_path)
+    ledger = tmp_path / "changed-dispatch.jsonl"
+    original = request.read_bytes()
+    lines = original.splitlines(keepends=True)
+    # Change only whitespace during dispatch; restore the exact original after
+    # exhausting the stream. A final file hash alone cannot detect this.
+    changed = lines[0] + lines[1][:-1] + b" \n" + b"".join(lines[2:])
+
+    def changed_stream(
+        path: Path,
+        *,
+        update_digest: Callable[[bytes], None] | None = None,
+        expected_header: MCRequestHeader | None = None,
+    ) -> Iterator[EffectiveMCEvent]:
+        path.write_bytes(changed)
+        try:
+            yield from iter_effective_events(path, update_digest=update_digest, expected_header=expected_header)
+        finally:
+            path.write_bytes(original)
+
+    monkeypatch.setattr("runoff_routing.monte_carlo_execution.iter_effective_events", changed_stream)
+    with pytest.raises(MCRunError, match="request changed during execution"):
+        execute_mc_request(project, request, ledger)
+    assert request.read_bytes() == original
+
+
+def test_fresh_summary_detects_persisted_ledger_mismatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project, request, _ = _input(tmp_path)
+    ledger = tmp_path / "changed-ledger.jsonl"
+    original_sha = hashlib.sha256
+
+    def corrupted_ledger_digest(path: Path) -> str:
+        if path == ledger:
+            path.write_bytes(path.read_bytes() + b"\n")
+        return original_sha(path.read_bytes()).hexdigest()
+
+    monkeypatch.setattr("runoff_routing.monte_carlo_execution.sha256_file", corrupted_ledger_digest)
+    with pytest.raises(MCRunError, match="persisted ledger differs"):
+        execute_mc_request(project, request, ledger)
+
+
+def test_authored_mc_benchmark_frequency_smoke(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     spec = importlib.util.spec_from_file_location(
         "benchmark_mc_execution", ROOT / "repo-scripts" / "benchmark_mc_execution.py"
     )
@@ -420,16 +466,20 @@ def test_authored_mc_benchmark_frequency_smoke(tmp_path: Path) -> None:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     output = tmp_path / "authored-benchmark"
-    assert module.main(["--output", str(output), "--events", "2", "--workers", "2", "--chunk-size", "1"]) == 0
+    args = ["--output", str(output), "--events", "4", "--workers", "1", "2", "--chunk-size", "2", "--compare-serial"]
+    assert module.main(args) == 0
     receipt = json.loads((output / "benchmark.json").read_text(encoding="utf-8"))
-    assert len(receipt["runs"]) == 1
-    run = receipt["runs"][0]
-    assert run["events"] == 2
-    assert run["status_counts"] == {"computed_unvalidated": 2}
-    assert run["zero_peak_events"] == run["positive_peak_events"] == 1
-    assert run["frequency_scopes"] == 2
-    assert run["frequency_point_results_complete"] is True
+    assert len(receipt["runs"]) == 3
     assert receipt["inclusive_ordinates"] == 201
+    for run in receipt["runs"]:
+        assert run["events"] == 4
+        assert run["status_counts"] == {"computed_unvalidated": 4}
+        assert run["zero_peak_events"] == 1
+        assert run["positive_peak_events"] == 3
+        assert run["frequency_scopes"] == 2
+        assert run["frequency_point_results_complete"] is True
+    with capsys.disabled():
+        print(f"MC258 authored 17-reach stage receipt: {json.dumps(receipt, sort_keys=True)}", flush=True)
     rows = _rows(output / "w2-sync256.jsonl")
     assert all(len(cast("list[object]", row["sites"])) == 2 for row in rows[1:])
 

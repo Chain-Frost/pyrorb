@@ -18,7 +18,7 @@ import sys
 import tempfile
 import time
 from collections import Counter, deque
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import closing
@@ -152,13 +152,14 @@ def _header(
     selection: EngineSelection,
     wheel_artifact: Path | None,
     request_path: Path,
+    request_header: MCRequestHeader | None = None,
 ) -> dict[str, object]:
     if selection.engine != "python-cmd" or selection.numerical_profile != "cmd-6.44":
         message = "Current MC routing supports only explicitly selected python-cmd/cmd-6.44"
         raise MCRunError(message)
     identity = identify_implementation()
     wheel_sha256 = verify_installed_wheel(wheel_artifact) if wheel_artifact is not None else None
-    header = read_header(request_path)
+    header = read_header(request_path) if request_header is None else request_header
     if header.preparation_model_sha256 != preparation_model_sha256(project.run):
         message = "MC effective request was prepared for a different source model; reprepare before routing"
         raise MCRunError(message)
@@ -375,8 +376,14 @@ def _new_ledger(path: Path, header: dict[str, object]) -> str:
     return hashlib.sha256(encode_jsonl_line(header)).hexdigest()
 
 
-def _append_ledger_batch(stream: BinaryIO, records: list[dict[str, object]], previous: str) -> str:
-    """Seal a complete ordered batch before writing and synchronising it."""
+def _append_ledger_batch(
+    stream: BinaryIO,
+    records: list[dict[str, object]],
+    previous: str,
+    *,
+    update_digest: Callable[[bytearray], None] | None = None,
+) -> str:
+    """Seal, write and synchronise the ordered bytes; hash only successfully written batches."""
     payload = bytearray()
     for record in records:
         sealed = _seal_record(record, previous)
@@ -386,15 +393,42 @@ def _append_ledger_batch(stream: BinaryIO, records: list[dict[str, object]], pre
             raise MCRunError(message)
         payload.extend(encoded)
         previous = cast("str", sealed["record_sha256"])
-    stream.write(payload)
+    if stream.write(payload) != len(payload):
+        message = "Incomplete MC checkpoint batch write"
+        raise MCRunError(message)
     stream.flush()
     os.fsync(stream.fileno())
+    if update_digest is not None:
+        update_digest(payload)
     return previous
 
 
 def _append_ledger(path: Path, record: dict[str, object], previous: str) -> str:
     with path.open("ab") as stream:
         return _append_ledger_batch(stream, [record], previous)
+
+
+def _count_ledger_record(record: dict[str, object], counts: Counter[str]) -> int:
+    """Account for one complete row, preserving zero and failure distinctions."""
+    status = record["status"]
+    if not isinstance(status, str):
+        message = "Invalid MC ledger status"
+        raise MCRunError(message)
+    counts[status] += 1
+    sites = record["sites"]
+    if not isinstance(sites, list):
+        message = "Invalid MC ledger site collection"
+        raise MCRunError(message)
+    sites_list = cast("list[object]", sites)
+    if (
+        status == _STATUS_OK
+        and sites_list
+        and all(
+            isinstance(site, dict) and cast("dict[str, object]", site).get("peak_m3_s") == 0 for site in sites_list
+        )
+    ):
+        return 1
+    return 0
 
 
 def summarise_ledger(
@@ -410,26 +444,7 @@ def summarise_ledger(
         message = "MC ledger differs from the independently pinned original SHA-256"
         raise MCRunError(message)
     counts: Counter[str] = Counter()
-    zeros = 0
-    for record, _ in _checked_rows(path, expected, request_path):
-        status = record["status"]
-        if not isinstance(status, str):
-            message = "Invalid MC ledger status"
-            raise MCRunError(message)
-        counts[status] += 1
-        sites = record["sites"]
-        if not isinstance(sites, list):
-            message = "Invalid MC ledger site collection"
-            raise MCRunError(message)
-        sites_list = cast("list[object]", sites)
-        if (
-            status == _STATUS_OK
-            and sites_list
-            and all(
-                isinstance(site, dict) and cast("dict[str, object]", site).get("peak_m3_s") == 0 for site in sites_list
-            )
-        ):
-            zeros += 1
+    zeros = sum(_count_ledger_record(record, counts) for record, _ in _checked_rows(path, expected, request_path))
     if sha256_file(path) != ledger_digest:
         message = "MC ledger changed during verified summary"
         raise MCRunError(message)
@@ -577,9 +592,13 @@ def _checkpoint_chunks(
     previous: str,
     batch_size: int,
     timings: MCRunTimings,
-) -> None:
-    """The parent is the only writer; checkpoints are contiguous ordered prefixes."""
+    *,
+    update_digest: Callable[[bytearray], None] | None = None,
+) -> tuple[Counter[str], int]:
+    """The parent writes ordered batches and accounts for the newly written records."""
     buffered: list[dict[str, object]] = []
+    counts: Counter[str] = Counter()
+    zeros = 0
     timings.worker_preparation_seconds = 0.0
     timings.worker_routing_seconds = 0.0
     timings.worker_compaction_seconds = 0.0
@@ -590,16 +609,18 @@ def _checkpoint_chunks(
             timings.worker_routing_seconds += chunk.routing_seconds
             timings.worker_compaction_seconds += chunk.compaction_seconds
             for row in chunk.rows:
+                zeros += _count_ledger_record(row, counts)
                 buffered.append(row)
                 if len(buffered) == batch_size:
                     started = time.perf_counter()
-                    previous = _append_ledger_batch(stream, buffered, previous)
+                    previous = _append_ledger_batch(stream, buffered, previous, update_digest=update_digest)
                     timings.checkpoint_seconds += time.perf_counter() - started
                     buffered.clear()
         if buffered:
             started = time.perf_counter()
-            _append_ledger_batch(stream, buffered, previous)
+            _append_ledger_batch(stream, buffered, previous, update_digest=update_digest)
             timings.checkpoint_seconds += time.perf_counter() - started
+    return counts, zeros
 
 
 def _validate_execution_options(workers: int, chunk_size: int, checkpoint_batch_size: int) -> None:
@@ -609,6 +630,17 @@ def _validate_execution_options(workers: int, chunk_size: int, checkpoint_batch_
     if sys.platform == "win32" and workers > 61:
         message = "Windows multiprocessing supports at most 61 MC workers"
         raise MCRunError(message)
+
+
+def _summarise_fresh_ledger(
+    path: Path, expected: int, counts: Counter[str], zeros: int, expected_digest: str
+) -> MCRunSummary:
+    """Verify the persisted bytes against the writer's digest, without decoding them again."""
+    digest = sha256_file(path)
+    if digest != expected_digest or sum(counts.values()) != expected:
+        message = "MC persisted ledger differs from the complete ordered checkpoint writes"
+        raise MCRunError(message)
+    return MCRunSummary(expected, expected, dict(sorted(counts.items())), zeros, digest)
 
 
 def execute_mc_request(
@@ -641,11 +673,18 @@ def execute_mc_request(
     started = time.perf_counter()
     loaded = load_project(project_path)
     _project_subset(loaded)
-    _, request_hash = validate_effective_request(
+    request_header, request_hash = validate_effective_request(
         request_path, validate_record=lambda record: _fixed_parameters(record, loaded)
     )
     selected = loaded.project.engine if selection is None else selection
-    header = _header(loaded, request_hash, selection=selected, wheel_artifact=wheel_artifact, request_path=request_path)
+    header = _header(
+        loaded,
+        request_hash,
+        selection=selected,
+        wheel_artifact=wheel_artifact,
+        request_path=request_path,
+        request_header=request_header,
+    )
     if ledger_path.is_symlink():
         message = "MC ledger symlinks are not accepted"
         raise MCRunError(message)
@@ -660,12 +699,23 @@ def execute_mc_request(
         completed = 0
     metrics.validation_seconds = time.perf_counter() - started
     started = time.perf_counter()
-    remaining = islice(iter_effective_events(request_path), completed, None)
+    consumed = hashlib.sha256()
+    expected_ledger = hashlib.sha256(encode_jsonl_line(header))
+    remaining = islice(
+        iter_effective_events(request_path, update_digest=consumed.update, expected_header=request_header),
+        completed,
+        None,
+    )
     chunks = _event_chunks(remaining, chunk_size)
     if workers == 1:
         prepared = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header)
-        _checkpoint_chunks(
-            ledger_path, (_route_chunk(prepared, chunk) for chunk in chunks), previous, checkpoint_batch_size, metrics
+        counts, zeros = _checkpoint_chunks(
+            ledger_path,
+            (_route_chunk(prepared, chunk) for chunk in chunks),
+            previous,
+            checkpoint_batch_size,
+            metrics,
+            update_digest=expected_ledger.update,
         )
     else:
         with closing(
@@ -679,13 +729,24 @@ def execute_mc_request(
                 header=header,
             )
         ) as results:
-            _checkpoint_chunks(ledger_path, results, previous, checkpoint_batch_size, metrics)
+            counts, zeros = _checkpoint_chunks(
+                ledger_path,
+                results,
+                previous,
+                checkpoint_batch_size,
+                metrics,
+                update_digest=expected_ledger.update,
+            )
     metrics.execution_seconds = time.perf_counter() - started
     started = time.perf_counter()
-    if sha256_file(request_path) != request_hash:
+    if consumed.hexdigest() != request_hash or sha256_file(request_path) != request_hash:
         message = "MC request changed during execution; checkpoint is not reusable"
         raise MCRunError(message)
-    summary = summarise_ledger(ledger_path, request_path, header)
+    summary = (
+        summarise_ledger(ledger_path, request_path, header)
+        if resume
+        else _summarise_fresh_ledger(ledger_path, request_header.event_count, counts, zeros, expected_ledger.hexdigest())
+    )
     metrics.aggregation_seconds = time.perf_counter() - started
     return summary
 
