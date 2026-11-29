@@ -21,18 +21,28 @@ def nearest_binary(value: Fraction, significant_bits: int) -> Fraction:
     """Round an exact rational to the nearest binary significand; ties go to even."""
     if not value:
         return Fraction()
-    magnitude = abs(value)
-    logarithm_floor = magnitude.numerator.bit_length() - magnitude.denominator.bit_length()
-    base = Fraction(2) ** logarithm_floor
-    if magnitude < base:
+    numerator = abs(value.numerator)
+    denominator = value.denominator
+    logarithm_floor = numerator.bit_length() - denominator.bit_length()
+    # Compare against 2**logarithm_floor without constructing an intermediate Fraction.
+    if logarithm_floor >= 0:
+        below = numerator < (denominator << logarithm_floor)
+    else:
+        below = (numerator << -logarithm_floor) < denominator
+    if below:
         logarithm_floor -= 1
-    step = Fraction(2) ** (logarithm_floor + 1 - significant_bits)
-    scaled = magnitude / step
-    integer, remainder = divmod(scaled.numerator, scaled.denominator)
+    shift = logarithm_floor + 1 - significant_bits
+    if shift >= 0:
+        denominator <<= shift
+    else:
+        numerator <<= -shift
+    integer, remainder = divmod(numerator, denominator)
     twice = 2 * remainder
-    if twice > scaled.denominator or (twice == scaled.denominator and integer % 2 != 0):
+    if twice > denominator or (twice == denominator and integer % 2 != 0):
         integer += 1
-    return (1 if value > 0 else -1) * step * integer
+    if value.numerator < 0:
+        integer = -integer
+    return Fraction(integer << shift) if shift >= 0 else Fraction(integer, 1 << -shift)
 
 
 def r53(value: Fraction) -> Fraction:

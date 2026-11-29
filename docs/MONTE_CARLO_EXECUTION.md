@@ -191,6 +191,13 @@ single-burst, IL/CL and fixed continuing/routing parameters. It does
 not independently qualify the probability interpolation or sample
 selection performed under B.
 
+Compact Monte Carlo execution and extension omit the detailed CMD reporting dictionary,
+including per-reach/per-step target views that the compact ledger never uses. They
+retain the same numerical kernel, source and geometry checks, full physical print
+and clock validation, status/peak identities and durable checkpoints. Ordinary
+single/explicit-batch runs and representative-event replay retain full diagnostics.
+A changed package revision still cannot resume an older revision's ledger.
+
 ## Compact checkpoint and resume
 
 The ledger JSONL header binds the full effective-request SHA-256, prepared

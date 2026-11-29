@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Literal
 
 from .reader_types import Record, RorbDocument, Section, exact_number, integer, number, validate_series
 from .result_readers import read_sites, report_metadata
@@ -28,7 +29,7 @@ def _hyd_ordinal(token: str) -> int:
     return int(match[1])
 
 
-def bind_output_site_columns(  # noqa: C901 -- strict physical identity and missing-data guards
+def _bind_site_columns(  # noqa: C901 -- strict physical identity and missing-data guards
     document: RorbDocument, *, table_name: str = "hydrographs_1", allow_unnamed: bool = False
 ) -> tuple[HydrographSiteColumn, ...]:
     """Match Hyd ordinals without guessing physical names or table positions.
@@ -113,6 +114,160 @@ def bind_output_site_columns(  # noqa: C901 -- strict physical identity and miss
         msg = "Physical site list differs from the hydrograph table"
         raise ValueError(msg)
     return tuple(matched)
+
+
+CmdDiagnosticQuantity = Literal[
+    "subarea_upstream_flow",
+    "rainfall_excess_flow",
+    "reach_downstream_flow",
+    "reach_upstream_flow",
+    "calculated_flow",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class CmdDiagnosticColumn:
+    """Report-local flow identity, not a verified model print or physical node."""
+
+    site_id: str
+    column: str
+    description: str
+    site_record_line: int
+    site_id_token: str
+    quantity_kind: CmdDiagnosticQuantity
+    units: Literal["m3/s"] = "m3/s"
+
+
+# Only the retained CMD 6.44 Figure 6.7 code-11 legend is characterised.
+# Do not generalise to another subarea, reach, print mode or native profile.
+_CMD_DIAGNOSTIC_LAYOUT: dict[int, tuple[str, CmdDiagnosticQuantity]] = {
+    1: ("Sub-area inflow point, sub-area A - Upstream", "subarea_upstream_flow"),
+    2: ("Sub-area inflow point, sub-area A - Rain ex.", "rainfall_excess_flow"),
+    3: ("Normal storage, reach no. 0 1 - Downstream", "reach_downstream_flow"),
+    4: ("Normal storage, reach no. 0 1 - Upstream", "reach_upstream_flow"),
+    5: ("Calculated hydrograph,", "calculated_flow"),
+}
+
+
+def _has_cmd_diagnostic_legend(document: RorbDocument) -> bool:
+    """Detect the diagnostic family, even if a member of its legend is malformed."""
+    return any(
+        str(row.get("description")).startswith("Sub-area inflow point, sub-area ")
+        or (
+            document.metadata.get("program_version") == "6.44"
+            and str(row.get("description")).startswith("Normal storage, reach no.")
+        )
+        for section in document.sections
+        if section.name == "sites"
+        for row in section.rows
+    )
+
+
+def bind_output_site_columns(
+    document: RorbDocument, *, table_name: str = "hydrographs_1", allow_unnamed: bool = False
+) -> tuple[HydrographSiteColumn, ...]:
+    """Bind ordinary physical output sites; never promote diagnostic flow identities."""
+    if _has_cmd_diagnostic_legend(document):
+        msg = "CMD diagnostic columns cannot be bound as ordinary physical print sites"
+        raise ValueError(msg)
+    return _bind_site_columns(document, table_name=table_name, allow_unnamed=allow_unnamed)
+
+
+def _check_cmd_diagnostic_units(document: RorbDocument) -> None:
+    """Require the retained three discharge-summary groups, without binding their scalars."""
+    try:
+        scalars = document.section("reported_scalars")
+    except StopIteration as exc:
+        msg = "Missing CMD diagnostic discharge summary groups"
+        raise ValueError(msg) from exc
+    peaks = [row for row in scalars.rows if row["family"] == "Peak discharge"]
+    if (
+        not scalars.valid
+        or tuple(row["ordinal"] for row in peaks) != (1, 2, 1, 2, 1)
+        or any(row["unit"] != "m³/s" for row in peaks)
+    ):
+        msg = "CMD diagnostic discharge units or summary group counts are unsupported"
+        raise ValueError(msg)
+
+
+def bind_cmd_diagnostic_columns(document: RorbDocument) -> tuple[CmdDiagnosticColumn, ...]:
+    """Bind only the observed five-column report legend; never establish model or native parity.
+
+    The banner and legend do not prove source control 11 or executable identity.
+    Preserve the report's actual column order, raw IDs and source lines.
+    """
+    if document.metadata.get("program_version") != "6.44":
+        msg = "CMD diagnostic output requires the characterised 6.44 report layout"
+        raise ValueError(msg)
+    sites = _bind_site_columns(document, allow_unnamed=True)
+    if {_hyd_ordinal(site.site_id) for site in sites} != set(_CMD_DIAGNOSTIC_LAYOUT):
+        msg = "Unsupported CMD diagnostic legend or column population"
+        raise ValueError(msg)
+    table = document.section("hydrographs_1")
+    step = document.metadata.get("time_increment_raw")
+    if (
+        table.completeness != "reported_increment_count"
+        or table.increment_origin != 1
+        or not isinstance(step, str)
+        or table.source_decimal(0, "Time") != exact_number(step)
+    ):
+        msg = "CMD diagnostic output requires a complete one-based report clock"
+        raise ValueError(msg)
+    _check_cmd_diagnostic_units(document)
+
+    result: list[CmdDiagnosticColumn] = []
+    for site in sites:
+        description, kind = _CMD_DIAGNOSTIC_LAYOUT[_hyd_ordinal(site.site_id)]
+        if " ".join(site.description.split()) != description:
+            msg = f"Unsupported CMD diagnostic legend for {site.column}: {site.description}"
+            raise ValueError(msg)
+        if any(table.source_decimal(index, site.column) < 0 for index in range(len(table.rows))):
+            msg = f"Unsupported negative CMD diagnostic flow in {site.column}"
+            raise ValueError(msg)
+        result.append(
+            CmdDiagnosticColumn(
+                site.site_id, site.column, site.description, site.site_record_line, site.site_id_token, kind
+            )
+        )
+    return tuple(result)
+
+
+def _record_cmd_diagnostic_columns(document: RorbDocument) -> None:
+    """Expose report-local typed identities through the canonical JSON/CSV section views."""
+    if not _has_cmd_diagnostic_legend(document):
+        return
+    document.issue(
+        "cmd_diagnostic_report",
+        "CMD diagnostic flows are not ordinary physical print sites; model binding remains unverified.",
+    )
+    section = Section(
+        "cmd_diagnostic_sites",
+        ["line", "id", "id_token", "column", "description", "quantity_kind", "units", "physical_site_verified"],
+    )
+    document.sections.append(section)
+    try:
+        columns = bind_cmd_diagnostic_columns(document)
+    except ValueError as exc:
+        section.valid = False
+        document.issue("cmd_diagnostic_binding", str(exc))
+        return
+    for item in columns:
+        section.rows.append(
+            {
+                "line": item.site_record_line,
+                "id": item.site_id,
+                "id_token": item.site_id_token,
+                "column": item.column,
+                "description": item.description,
+                "quantity_kind": item.quantity_kind,
+                "units": item.units,
+                "physical_site_verified": False,
+            }
+        )
+        section.source_tokens.append(
+            {"id_token": item.site_id_token, "column": item.column, "description": item.description}
+        )
+    section.completeness = "observed_legend_binding"
 
 
 def _numeric_table(doc: RorbDocument, start: int, columns: list[str], name: str) -> Section:
@@ -222,6 +377,130 @@ def _reported_scalars(doc: RorbDocument) -> None:
     section.completeness = "observed_scalar_lines"
 
 
+def _rainfall_header_start(doc: RorbDocument, index: int) -> int | None:
+    """Recognise the observed catchment/subarea and uniform catchment header forms."""
+    labels = doc.lines[index].split()
+    if labels in (["Incs", "ment"], ["incs", "ment"]):
+        if index >= 1 and doc.lines[index - 1].split() == ["Time", "Catch"]:
+            return index - 1
+        if index >= 2 and doc.lines[index - 2].split() == ["Time"] and doc.lines[index - 1].split() == ["Catch"]:
+            return index - 2
+        return None
+    if (
+        labels[:2] == ["Incs", "ment"]
+        and len(labels) > 2
+        and index >= 2
+        and doc.lines[index - 2].split() == ["Time", "Sub-"]
+        and doc.lines[index - 1].split() == ["Catch", "Area"]
+    ):
+        return index - 2
+    return None
+
+
+def _rainfall_columns(doc: RorbDocument, index: int) -> list[str] | None:
+    labels = doc.lines[index].split()
+    if len(labels) == 2:
+        return ["Inc", "Catchment_mm"] if _rainfall_header_start(doc, index) is not None else None
+    if labels[:2] != ["Incs", "ment"]:
+        return None
+    areas = labels[2:]
+    if any(re.fullmatch(r"[A-Za-z]+", a) is None for a in areas) or len(set(areas)) != len(areas):
+        return None
+    return ["Inc", "Catchment_mm", *[f"Subarea_{a}_mm" for a in areas]]
+
+
+def _next_nonblank(doc: RorbDocument, index: int) -> int:
+    while index < len(doc.lines) and not doc.lines[index].strip():
+        index += 1
+    return index
+
+
+def _rainfall_page_end(doc: RorbDocument, table: Section) -> int | None:
+    """Bind the printed total separately from interval tokens and find the next page."""
+    if not table.valid or not table.rows:
+        return None
+    index = _next_nonblank(doc, int(str(table.rows[-1]["line"])))
+    if index >= len(doc.lines):
+        return None
+    footer = doc.lines[index].strip()
+    if not footer.startswith("Tot."):
+        return None
+    # RORB may fill the catchment field completely, e.g. Tot.105.0.
+    tokens = footer.removeprefix("Tot.").split()
+    if len(tokens) != len(table.columns) - 2:
+        return None
+    try:
+        if any(number(token) < 0 for token in tokens):
+            return None
+    except ValueError:
+        return None
+    for column, token in zip(table.columns[2:], tokens, strict=True):
+        doc.metadata[f"{table.name}_reported_total_{column}"] = token
+    doc.metadata[f"{table.name}_total_line"] = index + 1
+    index = _next_nonblank(doc, index + 1)
+    if index < len(doc.lines) and doc.lines[index].split()[:3] == ["Pluvi.", "ref.", "no."]:
+        index = _next_nonblank(doc, index + 1)
+    return index
+
+
+def _read_rainfall_table(doc: RorbDocument, header: int, name: str) -> Section | None:
+    columns = _rainfall_columns(doc, header)
+    if columns is None:
+        return None
+    table = _numeric_table(doc, header + 1, columns, name)
+    if table.rows:
+        validate_series(doc, table, "Inc")
+    return table
+
+
+def _read_rainfall_pages(doc: RorbDocument, index: int, name: str) -> None:
+    """Retain existing numbered first pages; add separately named continuation pages."""
+    doc.metadata[f"{name}_meaning"] = doc.lines[index].strip()
+    candidates = [
+        j
+        for j in range(index + 1, min(index + 7, len(doc.lines)))
+        if doc.lines[j].split()[:2] == ["Incs", "ment"] or doc.lines[j].split() == ["incs", "ment"]
+    ]
+    table = _read_rainfall_table(doc, candidates[0], name) if len(candidates) == 1 else None
+    if table is None:
+        doc.issue("unsupported_rainfall", "Rainfall header layout unsupported; raw block preserved.", index + 1)
+        return
+    header = candidates[0]
+    if _rainfall_header_start(doc, header) != _next_nonblank(doc, index + 1):
+        return
+    pages = 1
+    while True:
+        boundary = _rainfall_page_end(doc, table)
+        if boundary is None or boundary >= len(doc.lines):
+            return
+        next_line = doc.lines[boundary].strip()
+        if next_line.startswith(("Rainfall, mm, in time inc.", "Rainfall-excess, mm, in time inc.")) or (
+            next_line == "Routing results:"
+        ):
+            doc.metadata[f"{name}_page_count"] = pages
+            return
+        header = boundary + 2
+        if len(table.columns) <= 3 or header >= len(doc.lines) or _rainfall_header_start(doc, header) != boundary:
+            return
+        pages += 1
+        next_table = _read_rainfall_table(doc, header, f"{name}_page_{pages}")
+        if next_table is None or len(next_table.columns) <= 3:
+            return
+        table = next_table
+
+
+def _record_rainfall_clock(doc: RorbDocument) -> None:
+    """Admit only a unique global printed rainfall horizon and time increment."""
+    times = [line.strip() for line in doc.lines if line.lstrip().startswith("Rainfall times:")]
+    steps = [line for line in doc.lines if line.lstrip().startswith("Time increment (hours)")]
+    if len(times) != 1 or len(steps) != 1:
+        return
+    match = re.fullmatch(r"Rainfall times:\s*(\d+)\s+(\d+)", times[0])
+    if match is not None and isinstance(doc.metadata.get("time_increment_raw"), str):
+        doc.metadata["rainfall_start_increment"] = int(match[1])
+        doc.metadata["rainfall_finish_increment"] = int(match[2])
+
+
 def read_output(doc: RorbDocument) -> None:  # noqa: C901 - preserve ordered format state and diagnostic scope
     """Read named hydrographs and supported rainfall tables; retain all other source lines."""
     report_metadata(doc)
@@ -327,22 +606,8 @@ def read_output(doc: RorbDocument) -> None:  # noqa: C901 - preserve ordered for
                 doc.issue("completion_unverified", "No calculation count to verify hydrograph completion.", i + 1)
         if line.strip().startswith(("Rainfall, mm, in time inc.", "Rainfall-excess, mm, in time inc.")):
             rainfall_count += 1
-            candidates = [
-                (j, doc.lines[j].split())
-                for j in range(i + 1, min(i + 7, len(doc.lines)))
-                if doc.lines[j].split()[:2] == ["Incs", "ment"]
-            ]
-            if len(candidates) == 1:
-                j, labels = candidates[0]
-                areas = labels[2:]
-                if areas and all(re.fullmatch(r"[A-Za-z]+", a) for a in areas) and len(set(areas)) == len(areas):
-                    columns = ["Inc", "Catchment_mm", *[f"Subarea_{a}_mm" for a in areas]]
-                    table = _numeric_table(doc, j + 1, columns, f"rainfall_{rainfall_count}")
-                    if table.rows:
-                        validate_series(doc, table, "Inc")
-                    doc.metadata[f"rainfall_{rainfall_count}_meaning"] = line.strip()
-                    continue
-            doc.issue("unsupported_rainfall", "Rainfall header layout unsupported; raw block preserved.", i + 1)
+            _read_rainfall_pages(doc, i, f"rainfall_{rainfall_count}")
+    _record_rainfall_clock(doc)
     if timestep_text is not None:
         for table in hydrograph_summaries:
             _validate_reported_time_increment(doc, table, timestep_text)
@@ -363,6 +628,7 @@ def read_output(doc: RorbDocument) -> None:  # noqa: C901 - preserve ordered for
             error=True,
         )
     doc.metadata["hydrograph_time_unit"] = "hours"
+    _record_cmd_diagnostic_columns(doc)
     doc.issue(
         "uninterpreted_sections",
         "Routing instructions, other input/output sections and unsupported tables remain in raw text.",

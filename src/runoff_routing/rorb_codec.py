@@ -23,6 +23,7 @@ from .rorb_model import (
     CatchmentModel,
     ControlCode,
     ControlStep,
+    DirectDepthStorm,
     LossValue,
     ParameterSet,
     PatternBasis,
@@ -39,7 +40,13 @@ T = TypeVar("T", infer_variance=True)
 _ORIGINAL_BYTES_T = TypeVar("_ORIGINAL_BYTES_T")
 
 Dialect = Literal[
-    "cmd_v2", "rorb_ge_002", "rorb_ge_645", "design_explicit", "design_relative_weights", "design_preburst_combined"
+    "cmd_v2",
+    "rorb_ge_002",
+    "rorb_ge_645",
+    "design_explicit",
+    "design_relative_weights",
+    "design_preburst_combined",
+    "design_direct_depth",
 ]
 Status = Literal["invalid", "unsupported"]
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eEdD][+-]?[0-9]+)?\Z")
@@ -448,12 +455,15 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 raise _problem(message, line_no)
             end_index = cursor + 1
             break
-        if code not in ((1, 2, 3, 4, 5, 7) if explicit_types else (1, 3, 4, 5, 7)):
+        if code == 11 and (explicit_types or cursor != 1):
+            message = "Code 11 is characterised only as the first implicit natural source control"
+            raise _problem(message, line_no, unsupported=True)
+        if code not in ((1, 2, 3, 4, 5, 7) if explicit_types else (1, 3, 4, 5, 7, 11)):
             message = f"Uncharacterised numerical control code {code}"
             raise _problem(message, line_no, unsupported=True)
         parts = [part.strip() for part in raw.split(",", maxsplit=4 if explicit_types else 3)]
         label = ""
-        if code in (1, 2, 5):
+        if code in (1, 2, 5, 11):
             if explicit_types:
                 if len(parts) < 4:
                     message = "Explicit reach needs code, type, length and -99"
@@ -491,7 +501,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 raise _problem(message, line_no)
             reach_id = f"reach_{len(reaches) + 1}"
             reaches.append(Reach(reach_id, length, label))
-            if code in (1, 2):
+            if code in (1, 2, 11):
                 area_id = f"area_{len(names) + 1}"
                 match = _AREA_NAME.search(label)
                 names.append(match[1] if match is not None else "")
@@ -537,6 +547,9 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     if end_index is None:
         message = "Missing zero control vector terminator"
         raise _problem(message)
+    if controls and controls[0].code == 11 and len(prints) != 1:
+        message = "Code 11 with multiple or missing ordinary prints is not characterised"
+        raise _problem(message, unsupported=True)
     areas, next_index, area_spans = _terminated(records, end_index, "subarea_area_km2")
     spans.extend(area_spans)
     if next_index >= len(records):
@@ -724,6 +737,93 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
     return ParsedDocument(dialect, source, model, spans)
 
 
+def _direct_design_header(records: list[tuple[int, str]]) -> tuple[Decimal, int, int, int, tuple[SourceSpan, ...]]:
+    header_line, header = records[0]
+    fields = _csv(header, header_line)
+    if len(fields) != 6:
+        message = "Expected six DESIGN metadata values"
+        raise _problem(message, header_line)
+    dt = _number(fields[0], header_line)
+    horizon = _integer(fields[1], header_line, minimum=1, maximum=2000)
+    flags = tuple(_integer(token, header_line, minimum=-99) for token in fields[2:])
+    if flags != (1, 1, 0, -99):
+        message = "Direct DESIGN requires one burst, one pluviograph and uniform flag zero"
+        raise _problem(message, header_line, unsupported=True)
+    timing_line, timing = records[1]
+    timing_fields = _csv(timing, timing_line)
+    if len(timing_fields) != 2:
+        message = "Expected start and finish increment"
+        raise _problem(message, timing_line)
+    start = _integer(timing_fields[0], timing_line)
+    finish = _integer(timing_fields[1], timing_line, minimum=1, maximum=2000)
+    if start != 0:
+        message = "Direct DESIGN supports only start increment zero"
+        raise _problem(message, timing_line, unsupported=True)
+    spans = (
+        SourceSpan("timestep_hours", header_line, fields[0]),
+        SourceSpan("calculation_increments", header_line, fields[1]),
+        SourceSpan("burst_count", header_line, fields[2]),
+        SourceSpan("pluviograph_count", header_line, fields[3]),
+        SourceSpan("uniform_rainfall_flag", header_line, fields[4]),
+        SourceSpan("start_increment", timing_line, timing_fields[0]),
+        SourceSpan("finish_increment", timing_line, timing_fields[1]),
+    )
+    return dt, horizon, start, finish, spans
+
+
+def parse_direct_design_stm(data: bytes) -> ParsedDocument[DirectDepthStorm]:
+    """Read the #118 direct-depth DESIGN layout without normalising rainfall."""
+    source = SourceDocument.from_bytes(data)
+    lines = source.lines
+    if len(lines) < 4 or lines[1].strip() != "DESIGN":
+        message = "Only title followed by a DESIGN storm is supported"
+        raise _problem(message, unsupported=True)
+    records = _raw_records(lines, 2)
+    if len(records) < 4:
+        message = "Missing direct DESIGN storm records"
+        raise _problem(message)
+    dt, horizon, start, finish, header_spans = _direct_design_header(records)
+    marker_line, marker = records[2]
+    if marker != "Pluviograph 1":
+        message = "Only the Pluviograph 1 direct DESIGN layout is characterised"
+        raise _problem(message, marker_line, unsupported=True)
+    depths, final_index, depth_spans = _terminated(records, 3, "interval_depth_mm")
+    if len(depths) != finish - start:
+        message = "Direct DESIGN rainfall length differs from the declared burst interval count"
+        raise _problem(message, records[1][0])
+    if final_index != len(records):
+        message = "Trailing records after the direct DESIGN rainfall depths"
+        raise _problem(message, records[final_index][0])
+    try:
+        model = DirectDepthStorm(lines[0], dt, horizon, depths, start_increment=start)
+    except ValueError as exc:
+        raise _problem(str(exc)) from exc
+    spans = (*header_spans, SourceSpan("pluviograph_name", marker_line, marker), *depth_spans)
+    return ParsedDocument("design_direct_depth", source, model, spans)
+
+
+def serialize_direct_design_stm(model: DirectDepthStorm) -> bytes:
+    """Write direct mm depths, one per interval; no padding, scaling or clipping."""
+    model.__post_init__()
+    lines = [
+        model.title,
+        "DESIGN",
+        "C time increment (hours), run increments, bursts, pluviographs, uniform flag",
+        f"{model.timestep_hours},{model.calculation_increments},1,1,0,-99",
+        "C start and finish increment of the single rainfall burst",
+        f"{model.start_increment},{model.finish_increment}",
+        "Pluviograph 1",
+        *(str(value) for value in model.interval_depths_mm),
+        "-99",
+        "",
+    ]
+    result = "\n".join(lines).encode("utf-8")
+    if parse_direct_design_stm(result).model != model:
+        message = "Direct DESIGN export would alter the typed storm model"
+        raise ValueError(message)
+    return result
+
+
 def parse_bytes(
     data: bytes, suffix: str
 ) -> ParsedDocument[ParameterSet] | ParsedDocument[CatchmentModel] | ParsedDocument[StormModel]:
@@ -808,6 +908,9 @@ def render_catg_with_graphics(
 ) -> bytes:
     """Adapt validated ordered model records to the pinned PyRomb renderer."""
     model.__post_init__()
+    if any(step.code == 11 for step in model.controls):
+        message = "Edited code-11 CATG export is unsupported by the pinned PyRomb renderer"
+        raise CatgWriterLossError(message)
     _canonical_ids(model)
     try:
         writer = importlib.import_module("pyromb.models.rorb")
@@ -945,6 +1048,9 @@ def _as_float(value: Decimal) -> float:
 def to_s2_payload(model: RunModel) -> S2Payload:
     """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
     parameters, catchment, storm = model.parameters, model.catchment, model.storm
+    if any(step.code == 11 for step in catchment.controls):
+        message = "The independent Python engine does not implement code-11 diagnostic output"
+        raise ValueError(message)
     if parameters.num_isa != 1 or parameters.loss_model not in (1, 2) or not parameters.lumped_kc:
         message = "S2 adapter only accepts one-ISA, lumped, pervious IL/CL or IL/RoC inputs"
         raise ValueError(message)

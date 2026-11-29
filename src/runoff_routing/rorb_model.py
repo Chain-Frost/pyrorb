@@ -30,6 +30,7 @@ class ControlCode(IntEnum):
     JOIN_BRANCH = 4
     ROUTE_REACH = 5
     PRINT = 7
+    SOURCE_DIAGNOSTICS = 11
 
 
 class ReachMode(StrEnum):
@@ -270,7 +271,7 @@ class PrintLocation:
 
 @dataclass(frozen=True, slots=True)
 class ControlStep:
-    code: ControlCode | Literal[1, 2, 3, 4, 5, 7]
+    code: ControlCode | Literal[1, 2, 3, 4, 5, 7, 11]
     subarea_id: str | None = None
     reach_id: str | None = None
     print_id: str | None = None
@@ -303,6 +304,24 @@ class CatchmentModel:
         validate_catchment(self)
 
 
+def _validate_code11_layout(model: CatchmentModel) -> None:
+    """Only the observed first-source, single-terminal-print diagnostic layout is admitted."""
+    codes = tuple(step.code for step in model.controls)
+    if 11 not in codes:
+        return
+    if (
+        model.reach_mode != "implicit_natural"
+        or codes[0] != 11
+        or codes.count(11) != 1
+        or codes.count(7) != 1
+        or codes[-1] != 7
+    ):
+        message = (
+            "Code 11 requires one first-source diagnostic control and one terminal code-7 in implicit natural mode"
+        )
+        raise ValueError(message)
+
+
 def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit stack-machine validation
     """Validate the supported stack machine and one-to-one source/reach identity order."""
     if not model.title.strip() or not model.subareas or not model.reaches or not model.controls:
@@ -314,6 +333,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     if model.reach_mode not in ("implicit_natural", "explicit_reach_types"):
         message = "Unknown reach encoding mode"
         raise ValueError(message)
+    _validate_code11_layout(model)
     if any(step.code == 2 for step in model.controls) and model.reach_mode != "explicit_reach_types":
         message = "Source control code 2 requires an explicitly characterised reach encoding"
         raise ValueError(message)
@@ -337,7 +357,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     running: set[str] | None = None
     stack: list[set[str]] = []
     for step in model.controls:
-        if step.code in (1, 2):
+        if step.code in (1, 2, 11):
             if (
                 area_cursor >= len(areas)
                 or reach_cursor >= len(reaches)
@@ -417,6 +437,52 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     ):
         message = "Unbalanced catchment vector or missing final complete outlet print"
         raise ValueError(message)
+
+
+@dataclass(frozen=True, slots=True)
+class DirectDepthStorm:
+    """Single uniform DESIGN hyetograph, in mm per interval (not weights).
+
+    This format-only model fixes one burst, one pluviograph (Pluviograph 1),
+    uniform rainfall flag 0 and start increment zero. No subarea mapping or
+    numerical execution is implied.
+    """
+
+    title: str
+    timestep_hours: Decimal
+    calculation_increments: int
+    interval_depths_mm: tuple[Decimal, ...]
+    start_increment: int = 0
+
+    def __post_init__(self) -> None:
+        if (
+            not self.title.strip()
+            or len(self.title) > 68
+            or self.title.splitlines() != [self.title]
+            or any(ord(char) < 32 for char in self.title)
+        ):
+            message = "Direct DESIGN title must be a single nonempty line of at most 68 characters"
+            raise ValueError(message)
+        _finite(self.timestep_hours, "storm timestep", positive=True)
+        if type(self.start_increment) is not int or self.start_increment != 0:
+            message = "Direct DESIGN supports only start increment zero"
+            raise ValueError(message)
+        if type(self.calculation_increments) is not int or not 1 <= self.calculation_increments <= 2000:
+            message = "Direct DESIGN run increments must be in [1, 2000]"
+            raise ValueError(message)
+        if (
+            type(self.interval_depths_mm) is not tuple
+            or not 1 <= len(self.interval_depths_mm) <= self.calculation_increments
+        ):
+            message = "Direct DESIGN run length must cover at least one and all rainfall intervals"
+            raise ValueError(message)
+        for value in self.interval_depths_mm:
+            _finite(value, "interval depth in mm")
+
+    @property
+    def finish_increment(self) -> int:
+        """Right edge of the last rainfall interval, not the routing horizon."""
+        return self.start_increment + len(self.interval_depths_mm)
 
 
 @dataclass(frozen=True, slots=True)
@@ -803,7 +869,7 @@ def _reach(raw: object) -> Reach:
 def _control(raw: object) -> ControlStep:
     record = _object(raw, {"code", "subarea_id", "reach_id", "print_id", "label"})
     code = _integer_field(record, "code")
-    if code not in (1, 2, 3, 4, 5, 7):
+    if code not in (1, 2, 3, 4, 5, 7, 11):
         message = "Unrecognised RORB computational control code"
         raise ValueError(message)
     return ControlStep(

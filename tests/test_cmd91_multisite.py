@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import platform
 import subprocess
+import time
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -109,6 +110,39 @@ def test_cmd_reports_all_requested_sites_with_full_horizon_and_original_control_
     assert inclusive > trapezoid > 0
 
 
+def test_compact_cmd_preserves_paired_nonlinear_peaks_and_clock(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Authored 200-hour nonlinear case; no native or private study input.
+    model = _multiple_prints()
+    parameters = replace(model.parameters, routing=(replace(model.parameters.routing[0], m=Decimal("0.8")),))
+    model = replace(
+        model,
+        parameters=parameters,
+        storm=replace(model.storm, timestep_hours=Decimal(1), calculation_increments=200),
+    )
+    project = _project(tmp_path, model)
+    event = ProjectEvent("long-event")
+    selected = EngineSelection.for_engine("python-cmd")
+    start = time.perf_counter()
+    full = next(iter_project_events(project, (event,), selection=selected))
+    full_elapsed = time.perf_counter() - start
+    start = time.perf_counter()
+    compact = next(iter_project_events(project, (event,), selection=selected, _detailed_cmd_diagnostics=False))
+    compact_elapsed = time.perf_counter() - start
+    assert full.status == "computed_unvalidated"
+    assert len(full.hydrographs) == 2
+    assert len(full.physical_time_hours) == 201
+    assert all(len(site.discharge_m3_s) == 201 for site in full.hydrographs)
+    assert full.python_diagnostics is not None
+    assert full.python_diagnostics["reaches"]
+    assert compact.python_diagnostics == {}
+    assert replace(full, python_diagnostics={}) == compact
+    # Timings are observations, not machine-dependent pass thresholds.
+    with capsys.disabled():
+        print(f"Compact CMD authored receipt: full_s={full_elapsed:.6f} compact_s={compact_elapsed:.6f}")
+
+
 def test_default_engine_preserves_two_requested_sites_without_cmd_fallback(tmp_path: Path) -> None:
     path = _project(tmp_path, _multiple_prints())
     outcome = run_engine_project(path, selection=EngineSelection.for_engine("python"))
@@ -141,13 +175,13 @@ def test_duplicate_missing_and_mismatched_site_identities_fail_closed() -> None:
         )
 
 
-def test_unproven_code_eleven_is_explicitly_rejected_not_inferred_from_code_seven() -> None:
+def test_unproven_nonfirst_code_eleven_is_explicitly_rejected() -> None:
     model = _multiple_prints()
     catchment = model.catchment
-    with pytest.raises(ValueError, match="Unsupported control code 11"):
+    with pytest.raises(ValueError, match="Code 11 requires"):
         replace(
             catchment,
-            controls=(*catchment.controls[:-1], ControlStep(11), catchment.controls[-1]),  # type: ignore[arg-type]
+            controls=(*catchment.controls[:-1], ControlStep(11), catchment.controls[-1]),
         )
 
 
@@ -231,8 +265,9 @@ def test_cmd_rejects_invalid_numeric_print_ordinates_before_exposing_any_site(
         ("negative", "cmd_print_values"),
     ],
 )
+@pytest.mark.parametrize("detailed_diagnostics", [True, False])
 def test_prepared_geometry_keeps_fault_injection_and_later_batch_events(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str, error_code: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str, error_code: str, detailed_diagnostics: bool
 ) -> None:
     """Exercise every output guard through the real cached geometry dispatcher."""
     path = _project(tmp_path, _multiple_prints())
@@ -269,6 +304,7 @@ def test_prepared_geometry_keeps_fault_injection_and_later_batch_events(
             path,
             (ProjectEvent("before"), ProjectEvent("damaged"), ProjectEvent("after")),
             selection=EngineSelection.for_engine("python-cmd"),
+            _detailed_cmd_diagnostics=detailed_diagnostics,
         )
     )
     assert tuple(item.status for item in outcomes) == (
@@ -309,11 +345,12 @@ def _native_two_prints() -> RunModel:
     return replace(model, catchment=updated)
 
 
-@pytest.mark.parametrize("complete", [True, False])
+@pytest.mark.parametrize("report_kind", ["complete", "missing", "diagnostic"])
 def test_mocked_native_two_site_columns_preserve_identities_or_reject_missing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, complete: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, report_kind: Literal["complete", "missing", "diagnostic"]
 ) -> None:
     """Actual selected native adapter, manufactured process: no RORB parity claim."""
+    complete = report_kind != "missing"
     model = _native_two_prints()
     files: list[SourceFile] = []
     for name, data in zip(("model.par", "model.catg", "model.stm"), canonical_run_bytes(model), strict=True):
@@ -351,8 +388,21 @@ def test_mocked_native_two_site_columns_preserve_identities_or_reject_missing(
             f"{index} {index * 0.5:.2f} {index - 1:.4f}" + (f" {2 * (index - 1):.4f}" if complete else "")
             for index in range(1, 7)
         ]
+        prefix = (
+            "RORBWin Output File\nProgram version 6.44\n"
+            "Hydrograph summary\nSite Description\n"
+            "01 Sub-area inflow point, sub-area A - Upstream\n"
+            "02 Sub-area inflow point, sub-area A - Rain ex.\n\n"
+            if report_kind == "diagnostic"
+            else ""
+        )
         (root / "native.out").write_text(
-            "Time increment (hours)= 0.5\nDuration of calculations: 5\n" + head + "\n" + "\n".join(records) + "\nEnd\n",
+            prefix
+            + "Time increment (hours)= 0.5\nDuration of calculations: 5\n"
+            + head
+            + "\n"
+            + "\n".join(records)
+            + "\nEnd\n",
             encoding="utf-8",
         )
         return subprocess.CompletedProcess([executable.name], 0, b"", b"")
@@ -362,9 +412,12 @@ def test_mocked_native_two_site_columns_preserve_identities_or_reject_missing(
     assert result.effective_selection.engine == "rorb-cmd"
     assert result.requested_print_ids == ("print_1", "print_2")
     assert result.capture_manifest_path is not None
-    if not complete:
+    if report_kind != "complete":
         assert result.status == "incomplete_output"
         assert result.hydrographs == ()
+        assert result.physical_time_hours == ()
+        if report_kind == "diagnostic":
+            assert result.diagnostics[0].code == "native_diagnostic_columns"
         return
     assert result.status == "computed_unvalidated", result.diagnostics
     assert tuple(h.print_id for h in result.hydrographs) == ("print_1", "print_2")
