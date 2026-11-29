@@ -73,7 +73,7 @@ def test_actual_recovered_pr16_source_preserves_historical_execution(tmp_path: P
             assert len(raw) == item["size_bytes"]
             assert hashlib.sha256(raw).hexdigest() == item["sha256"]
             inputs[suffix] = raw
-    assert recovered.replace(b"\\n", b"\\r\\n") == inputs[".catg"]
+    assert recovered.replace(b"\n", b"\r\n") == inputs[".catg"]
 
     baseline: EngineOutcome | None = None
     baseline_model: RunModel | None = None
@@ -111,9 +111,8 @@ def test_actual_recovered_pr16_source_preserves_historical_execution(tmp_path: P
         assert len(outcome.hydrographs) == 1
         assert len(outcome.hydrographs[0].discharge_m3_s) == case["clock"]["row_count"]
         dt = Decimal(case["clock"]["timestep_hours"])
-        assert tuple(map(Decimal, outcome.physical_time_hours)) == tuple(
-            i * dt for i in range(case["clock"]["row_count"])
-        )
+        expected_clock = tuple(i * dt for i in range(case["clock"]["row_count"]))
+        assert tuple(map(Decimal, outcome.physical_time_hours)) == expected_clock
         assert not outcome.native_raw_time_tokens
         assert not outcome.native_raw_increment_tokens
         assert outcome.python_diagnostics is not None
