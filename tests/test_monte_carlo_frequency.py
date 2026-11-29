@@ -445,6 +445,7 @@ def test_incomplete_quantile_bounds_at_exact_rational_step_boundaries() -> None:
     assert estimate.upper_bound_m3_s == 7  # F_known reaches 8/10 at Q=7.
     assert estimate.representative is None
 
+
 def test_many_exact_inverse_targets_with_unequal_strata_and_ties() -> None:
     scope = _scope()
     population = CurvePopulation(

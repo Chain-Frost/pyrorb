@@ -455,9 +455,7 @@ class FrequencyCurve:
             return ()
         steps = _exact_cumulative_steps(self)
         return tuple(
-            self._estimate(
-                aep, confidence_level=confidence_level, relative_aep_screen=relative_aep_screen, steps=steps
-            )
+            self._estimate(aep, confidence_level=confidence_level, relative_aep_screen=relative_aep_screen, steps=steps)
             for aep in targets
         )
 
