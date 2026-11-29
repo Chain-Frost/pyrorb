@@ -1,6 +1,6 @@
 # Current work and evidence index
 
-- [Combined CMD Monte Carlo acceleration (#258 C)](2026-11-29-issue258-integration.md) — integration and acceptance pending.
+- [Combined CMD Monte Carlo acceleration (#258 C)](2026-11-29-issue258-integration.md) — accepted bounded delivery, #264 merged and #258 closed; [post-merge quality](https://github.com/Chain-Frost/pyrorb/actions/runs/46260571118) passed. [Measured 966.069 s](https://github.com/Chain-Frost/pyrorb/issues/258#issuecomment-7255332519) on `846390cd5f9f7dfc59fe28455b1d9454183222fd`, original 600 s target missed and superseded by owner; #265 deferred. No later frequency timing or scientific acceptance.
 
 - [Opt-in compiled CMD numerical backend (#258 A)](2026-11-29-issue258-compiled-cmd.md) — compiled arithmetic and reference controls.
 
@@ -8,25 +8,25 @@
 
 - [Exact weighted frequency index (#258 C)](2026-11-29-issue258-frequency-index.md) — exact integer accumulation and shared inverse index.
 
-- [Prepared gross TUFLOW BC data export (#257)](2026-11-29-issue257-prepared-tuflow-rainfall.md) — neutral-input Python API and shared STEPPED writer; source/wheel and independent review pending.
+- [Prepared gross TUFLOW BC data export (#257)](2026-11-29-issue257-prepared-tuflow-rainfall.md) — neutral-input Python API/shared STEPPED writer, merged #259 and released v26.11.29.2; downstream acceptance RT-D.
 
-- [Compact MC reporting performance (#148)](2026-11-29-issue148-compact-cmd-performance.md) — omit unused detailed CMD report construction; unchanged calculations and normal diagnostics; performance and regression checks pending.
+- [Compact MC reporting performance (#148)](2026-11-29-issue148-compact-cmd-performance.md) — historical bounded #256 delivery; omit unused detailed report construction; subsequent acceleration #258 above.
 
-- [Automatic protected software publication (#213)](2026-11-29-issue213-automatic-publication.md) — owner-directed current-main quality trigger and opt-out, same protected publisher; live activation and release pending.
+- [Automatic protected software publication (#213)](2026-11-29-issue213-automatic-publication.md) — #261 merged, current-main trigger and opt-outs; [v26.11.29.2](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.29.2) published. Historical activation receipt retained; final MVP remains separate.
 
-- [Normal manual software release policy (#213)](2026-11-29-issue213-selected-release-policy.md) — reuse existing publisher and calendar versioning; review before activation.
+- [Normal manual software release policy (#213)](2026-11-29-issue213-selected-release-policy.md) — historical manual-policy transition; superseded by reviewed #261 automatic policy.
 
 - [Synthetic statistical qualification and latent-ledger amendment (#148)](2026-11-28-issue148-synthetic-qualification.md) — fixed finite-law experiment, conservative confidence/decision limitations and bounded analytical review recorded; no physical/native admission.
 
 - [RORB-to-TUFLOW rainfall boundary export (#249)](2026-11-28-issue249-tuflow-rainfall.md) — explicit printed-depth selection, interval-end mapping, paginated and catchment-only tables, and native validation boundary.
 
-- [Uniform direct-depth DESIGN STM (#250)](2026-11-28-issue250-direct-depth-stm.md) — explicit format-only codec for #118; native and downstream released-wheel acceptance pending.
+- [Uniform direct-depth DESIGN STM (#250)](2026-11-28-issue250-direct-depth-stm.md) — format-only codec delivered; downstream released-wheel adoption/acceptance belongs to RT-D.
 
-- [Canonical printed MC adapter and comparison I/O (#191 Phase 2)](2026-11-28-issue191-canonical-adapter.md) — dependent on #247, source-bound raw observations, caller-scoped identities and unchanged scientific unavailable/readiness gates.
+- [Canonical printed MC adapter and comparison I/O (#191 Phase 2)](2026-11-28-issue191-canonical-adapter.md) — bounded #248 merged and #191 closed; scientific unavailable/readiness gates retained.
 
-- [Bounded canonical native MC printed-report reader (#232)](2026-11-28-issue232-native-mc-reader.md) — owner-approved four-file artificial/redacted packet, independent source/map scope, canonical parsing and explicit scientific unavailable fields; #191 Phase 2 follows reader review.
+- [Bounded canonical native MC printed-report reader (#232)](2026-11-28-issue232-native-mc-reader.md) — bounded #247 merged and #232 closed, approved redacted/artificial grammar only; unsupported scientific fields explicit.
 
-- [Physical-source candidate and draft study protocol (#148)](2026-11-25-issue148-physical-source-protocol.md) — candidate-only admission, five separate blockers, proposed inference/cost design and no-simulation preflight; documentation review complete and #239 merged; independent source/scientific admission remains pending.
+- [Physical-source candidate and draft study protocol (#148)](2026-11-25-issue148-physical-source-protocol.md) — historical #239 preflight; subsequent [constructed-study freeze](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7242295445) and [250-event intake completion](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7243328632) supersede unsigned/blocked preparation for that bounded conditional study only. Original physical admission remains false.
 
 - [Canonical reader ownership transfer (#231)](2026-11-24-canonical-reader-transfer.md) — source provenance, test transfer and staged dependency reversal (historical preparation; #231 closed following downstream #344 acceptance); no new native/scientific acceptance claim.
 
@@ -40,7 +40,7 @@
 
 **Live work is tracked in the [public backlog](../BACKLOG.md) and [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1)**. This directory contains dated receipts, not a second active-owner table, capability matrix, command runner or acceptance policy. Recheck exact GitHub heads and current source before treating an older record as a proposed next action. The current [quickstart](../QUICKSTART.md) and [public regression guide](../REGRESSION_DATASET.md) are the normal user entry points.
 
-**Current navigation:** use [STATUS.md](../STATUS.md) for delivered software and [BACKLOG.md](../BACKLOG.md) for remaining work. #119/#136/#155/#175, #110/#125 and #138–#143 are delivered; #137 is a completed finite evidence task. Original CMD, rainfall and selection scientific limits remain separately tracked under #5/#8/#152/#192/#193. Monte Carlo B/E/C software is admitted to main **provisionally**; scientific method/comparison issues stay open. Older receipt counts, blocked dependencies and next actions apply only to the revisions recorded below.
+**Current navigation:** [STATUS.md](../STATUS.md) for delivery, [BACKLOG.md](../BACKLOG.md) and [#1](https://github.com/Chain-Frost/pyrorb/issues/1) for remaining scope/ownership. #191/#192/#232/#258 are closed within their bounded scopes. #148 constructed freeze/intake complete; #9/#148/#228 and #5 remain open for separate scientific/feature acceptance; #150 parked, #189/#190 evidence-dependent. Older counts, blocked dependencies and proposed next actions apply to their recorded revisions only.
 
 ## Delivered implementation and regression receipts
 
@@ -92,8 +92,8 @@
 - [#9 Monte Carlo software/science ownership separation (24 November 2026)](2026-11-24-mc-science-software-ownership.md) — scientific #9/#150/#228/#148 vs bounded implementation #189/#190/#191 and former upstream reader #334 (now PyRORB #232); completed #151/#223/#225 software remains delivered.
 - [#190 independently checked ARR total-probability reference](2026-11-24-issue190-arr-tpt-reference.md) — source-cited 2013/Book 4 arithmetic checks and explicit outer-bin/missing-mass limits; **not** a RORBwin 6.52 compatibility claim.
 - [#228 rainfall-tail and annual flood-frequency applicability](2026-11-25-issue228-rainfall-tail-applicability.md) — source-backed restricted-domain/bounded-incomplete disposition; independent scientific review and tail/annual-link evidence pending.
-- [#191 source-neutral native MC comparison evidence contract](2026-11-24-issue191-comparison-contract.md) — bounded identity, printed-token precision and explicit unsupported native lanes; canonical MC reader source admission remains required under PyRORB #232 (formerly ryan-tools #334).
-- [Current #9 native-method and large-sample work packs](2026-11-17-issue9-rorb-statistical-method-scopes.md) — #150/#189/#190/#191/#148; no premature native/scientific acceptance.
+- [#191 source-neutral native MC comparison evidence contract](2026-11-24-issue191-comparison-contract.md) — bounded identity, printed-token precision and explicit unsupported native lanes; historical pre-reader contract; bounded #232/#191 subsequently completed.
+- [Historical #9 native-method and large-sample work packs](2026-11-17-issue9-rorb-statistical-method-scopes.md) — #150/#189/#190/#191/#148; no premature native/scientific acceptance.
 - [Original Monte Carlo #9 scoping](2026-11-15-issue9-scoping.md) and [#145 adopted statistical contract](2026-11-15-issue145-mc-statistical-method.md) — distinguish initial plans, implemented project choices and native-equivalence gaps.
 - [#146 sampler and persisted-plan work](2026-11-15-issue146-monte-carlo-sampler.md), [#147 weighted-frequency control](2026-11-15-mc-weighted-frequency.md) and [B→E→C execution contract](2026-11-15-s7-execution-slice.md) — verified B/E/C software provisionally admitted to main from #151, with stable replay/weighting identities.
 - [#148 physical-study protocol preflight](2026-11-24-issue148-physical-study-preflight.md) — read-only no-execution evidence gates and 1,000-run/annual-tail blockers; no physical model admitted.
@@ -102,7 +102,7 @@
 
 ## Retained diagnostic/reference evidence
 
-- [ARR2019 ARF precision qualification (#192)](2026-11-25-issue192-arr2019-arf-qualification.md) - retained native header and written-input precision, independent published controls, and explicit internal-ARF/effective-rainfall limitations (review pending).
+- [ARR2019 ARF precision qualification (#192)](2026-11-25-issue192-arr2019-arf-qualification.md) - retained native header and written-input precision, independent published controls, and explicit internal-ARF/effective-rainfall limitations (bounded #192 closed under owner decision; internal native ARF/effective inputs not assessed).
 - [Four original CMD profile admission decisions](2026-11-15-four-profile-admission-review.md) - original native IL/RoC and m-boundary profiles; source/wheel printed-Q study, honest pending scalar and physical-site acceptance.
 
 - [Independent original CMD evidence and pinned closeout](2026-11-15-independent-native-closeout.md) - eight authenticated captures, exact PR16 source identity, separately pinned source/wheel diagnostics, and post-merge admission limits.
