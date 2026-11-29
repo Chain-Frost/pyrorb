@@ -158,3 +158,31 @@ completed without findings. The subsequent commit-pinned reader option requires
 focused qualification; retain the temporary compiled check for that change,
 then restore the ordinary workflow. No need to repeat the broader #264 compiled
 corpus or performance benchmark.
+
+## Final source-pinned software qualification — 29 November 2026
+
+The commit-pinned option initially failed strict Pyright private-helper usage
+([46280897767](https://github.com/Chain-Frost/pyrorb/actions/runs/46280897767)).
+Expose the shared runtime identity helper without changing its arithmetic.
+[Windows Python 3.11 run 46281050336](https://github.com/Chain-Frost/pyrorb/actions/runs/46281050336)
+passed on `bbd843eafd6a3e869ba46c954bd5b079aa4d819d`: repository hygiene, Ruff and strict Pyright (zero errors),
+1,998 source tests passed, six skipped; 55 ordinary installed MC tests passed,
+two optional skips; targeted compiled source and installed-wheel checks each
+three passed, zero skips. Hosted wheel SHA-256:
+`41aaa797da6fe98ec0265c9e22fc2633be60a47f9280a01f845632ba8f16f555`.
+[Independent code review](https://github.com/Chain-Frost/pyrorb/pull/271#issuecomment-7258491962)
+completed without findings; no unresolved review threads. Restore ordinary main
+quality workflow byte-for-byte in this documentation/workflow-only cleanup.
+The exact qualified code/test blobs are unchanged. No new study wheel needed.
+
+[PY-C independent disposition](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7258490884)
+accepts bounded software design; operational adoption remains conditional on
+local source/import/dependency provenance and the five fixed retained cases
+(first planned draw of ordered strata 1, 13, 26, 38, 50; at most ten actual
+reference/compiled evaluations, reuse independently verified matching evidence).
+Follow section 8 of PY-C #268 for exact response comparisons and stop rules.
+After scientific response disposition, execute the assigned 30 x 1,000 screen
+without a further owner execution approval. Record all cohort identities,
+counts, timings, complete-window evidence and frozen scale/grid disposition.
+No reference or confirmation launch implied. No new private events in this
+remote cleanup. Keep the original intake runtime, wheel and records unchanged.
