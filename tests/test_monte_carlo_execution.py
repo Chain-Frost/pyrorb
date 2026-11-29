@@ -19,6 +19,7 @@ import pytest
 from runoff_routing._cmd644.native_diagnostics import TargetOperands
 from runoff_routing.arr_patterns import PatternSet, parse_pattern_csv, read_pattern_file
 from runoff_routing.cmd_engine import CmdImplementation
+from runoff_routing.engine_provenance import identify_implementation
 from runoff_routing.engine_types import EngineSelection
 from runoff_routing.monte_carlo_effective import (
     EffectiveMCEvent,
@@ -563,6 +564,22 @@ def test_changed_request_or_engine_rejected_even_with_same_sample_id(tmp_path: P
     with pytest.raises(MCRunError, match="only explicitly selected python-cmd"):
         execute_mc_request(project, request, tmp_path / "python.jsonl", selection=EngineSelection.for_engine("python"))
     assert not (tmp_path / "python.jsonl").exists()
+
+
+def test_checkpoint_refuses_changed_package_code_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project, request, _ = _input(tmp_path)
+    ledger = tmp_path / "ledger.jsonl"
+    assert execute_mc_request(project, request, ledger).complete
+    original = ledger.read_bytes()
+    identity = identify_implementation()
+    # Manufactured identity mismatch; do not modify or impersonate any historical ledger.
+    digest = hashlib.sha256(identity.revision.encode("utf-8")).hexdigest()
+    other = replace(identity, revision=f"package-code-v1-sha256:{digest}")
+    assert other.revision != identity.revision
+    monkeypatch.setattr("runoff_routing.monte_carlo_execution.identify_implementation", lambda: other)
+    with pytest.raises(MCRunError, match="different plan/policy/source/engine/code revision"):
+        execute_mc_request(project, request, ledger, resume=True)
+    assert ledger.read_bytes() == original
 
 
 def test_positive_weight_failure_never_disappears_or_becomes_zero(tmp_path: Path) -> None:

@@ -19,6 +19,7 @@ _MAX_MODULE_BYTES = 8 * 1024 * 1024
 _MAX_WHEEL_BYTES = 64 * 1024 * 1024
 _SOURCE_DOMAIN = b"python-runoff-routing:package-code-v1\x00"
 _PACKAGE_NAME = "pyrorb"
+_PACKAGE_SOURCE_NAMES = ("runoff_routing",)
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,23 +34,35 @@ def _source_file(name: str) -> bool:
     return name.endswith((".py", ".pyi")) or name == "py.typed"
 
 
-def _installed_sources() -> dict[str, bytes]:
-    root = Path(__file__).absolute().parent
+def _package_sources(root: Path) -> dict[str, bytes]:
+    if root.is_symlink() or not (root / "__init__.py").is_file():
+        message = f"Cannot identify the installed {root.name} package source files"
+        raise ValueError(message)
     entries: dict[str, bytes] = {}
     for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            message = f"Package source tree contains a symlink: {path.name}"
+            raise ValueError(message)
         if not path.is_file() or not _source_file(path.name):
             continue
-        if path.is_symlink() or path.stat().st_size > _MAX_MODULE_BYTES:
-            message = f"Package source is a symlink or exceeds the bounded size: {path.name}"
+        if path.stat().st_size > _MAX_MODULE_BYTES:
+            message = f"Package source exceeds the bounded size: {path.name}"
             raise ValueError(message)
         contents = path.read_bytes()
         if len(contents) > _MAX_MODULE_BYTES:
             message = f"Package source exceeds the bounded size: {path.name}"
             raise ValueError(message)
-        entries[f"runoff_routing/{path.relative_to(root).as_posix()}"] = contents
-    if not entries:
-        message = "Cannot identify the installed runoff_routing package source files"
-        raise ValueError(message)
+        entries[f"{root.name}/{path.relative_to(root).as_posix()}"] = contents
+    return entries
+
+
+def _installed_sources() -> dict[str, bytes]:
+    # All required package roots must be present beside the running implementation.
+    # Never discover them via sys.path, which may refer to a different installation.
+    parent = Path(__file__).absolute().parent.parent
+    entries: dict[str, bytes] = {}
+    for name in _PACKAGE_SOURCE_NAMES:
+        entries.update(_package_sources(parent / name))
     return entries
 
 
@@ -75,9 +88,8 @@ def _compare_wheel_sources(wheel_bytes: bytes, sources: dict[str, bytes]) -> Non
         if any(item.flag_bits & 1 for item in archive.infolist()):
             message = "Encrypted wheel entries are not supported for exact build verification"
             raise ValueError(message)
-        entries = tuple(
-            item for item in archive.infolist() if item.filename.startswith("runoff_routing/") and not item.is_dir()
-        )
+        prefixes = tuple(f"{name}/" for name in _PACKAGE_SOURCE_NAMES)
+        entries = tuple(item for item in archive.infolist() if item.filename.startswith(prefixes) and not item.is_dir())
         names = tuple(item.filename for item in entries)
         if len(names) != len(set(names)) or any(not _source_file(name.rsplit("/", maxsplit=1)[-1]) for name in names):
             message = "Wheel has duplicate or unreviewed package source entries"
