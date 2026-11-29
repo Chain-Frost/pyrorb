@@ -126,7 +126,7 @@ This is an exact former source-exclusion record, **not** present-tense current m
 | 19 Physical full-horizon flux/conservation, full recession, stability and timestep refinement | A10; pub-nonlinear-refinement gap; private diagnostics H | Y/Y/Y/U | Y/Y/Y/U | ?/?/?/U | **D** deferred #103; bounded #6 closed, B/#100 original reference; ENG | Deferred physical #103 |
 | 20 Exact selected API/CLI/JSON project engine, no implicit fallback, persisted source/profile/result/error provenance | merged #74/#77/#79; independent #100; synthetic controls | Y/Y/Y/U (merged bounded) | Y/Y/Y/U (main) | Y/Y/Y/U (configured native) | **A** completed #79; #7 project API, B/#100 source/wheel | MVP core #119 |
 | 21 Isolated installed public wheel/source identity, original reference comparator and fail-closed probe | C36 printed and scalar pass P; #79 failing PowerShell probe repaired; #100 independently qualified | Y/Y/Y/P50 (earlier exact source) | Y/Y/Y/U | Y/Y/Y/U (adapter scope) | **B** merged #100; #79 PowerShell failing-probe guard already repaired/tested | MVP source/wheel #119/#100 |
-| 22 Invalid catchment/truncated storm/invalid code and accurate non-success classifications | failure-truncated-storm, invalid-catchment, failure-invalid-code G: retained native-error classifications; no public raw error artifacts or qualifying Q; authored controls separate | ?/?/?/U | ?/?/?/U | ?/N/N/U (retained native error, not a numerical pass) | **PY-D** #92 with #3/#100; original diagnostic/file binding incomplete | MVP error contract #119; #92 boundaries |
+| 22 Invalid catchment/truncated storm/invalid code and accurate non-success classifications | failure-truncated-storm, invalid-catchment, failure-invalid-code G: authenticated native input errors (private OUT/LOG/manifest); zero process exits despite fatal diagnostics; no qualifying Q; authored controls separate | ?/?/?/U | ?/?/?/U | ?/N/N/U (retained native error, not a numerical pass) | **PY-D** #92 with #3/#100; original error classification demonstrated; other malformed profiles not qualified | MVP error contract #119; #92 boundaries |
 | 23 Repeated events, carry/reset, deterministic in-memory batch isolation | pub-event-isolation gap; A10; no independent native batch cohort | Y/Y/Y/U (bounded #119) | Y/Y/Y/U (bounded #6/#119) | ?/?/?/U | **D** #6 bounded batches complete; programme #5 native carry/reset unknown; B/#100 | MVP batches #119 |
 
 **Reporting qualifications:** All 48 nonzero historical candidate series have unique exact stored maxima, while fig67-zero and wheel-zero have 301 zero samples and undefined native peak-time acceptance. A single reviewed manufactured linear nonzero plateau selected the earliest native exact peak, **not** a universal tie policy. One N4 raw formatter operand distinguishes sub-print timing in that case, not all event formats. A nonzero inclusive-minus-trapezoid endpoint term in 48 old candidate outputs is a mathematical identity, **not** a conservation defect. The conditional 2^-12 m³ budget was only approved for one separate manufactured linear control, not nonlinear network conservation. Missing original S[1]/source prefixes and physical budgets remain open.
@@ -147,6 +147,24 @@ manifest identities. Native observations use CMD 6.44, executable SHA-256
 No register membership, original outcome, policy, tolerance or fixture
 bytes are changed. Report-local proof is not register or physical-site
 admission.
+
+**30 November software receipt:** [PR #269 quality run 46279124199](https://github.com/Chain-Frost/pyrorb/actions/runs/46279124199)
+succeeded for Windows/Python 3.11 at head `ea8afed982d8e06242f36cbe5897a0a82f787d6d`.
+The CI merge checkout `19418b393fb4d6eddc24e6a8382fa3833584bc36` and
+that PR head have the same tree `18adc959f5076084c0ff6433fc6e18e0b1d0cf6b`.
+Log audit: Ruff passed, strict Pyright zero errors, 1,999 source tests
+passed/5 skipped, and the three isolated-wheel test groups total 490
+passed/1 skipped. Wheel SHA-256
+`c37dd1375a803cc1f7bda5d4814cade1952e7fea6a543dfae454b6e706e088ab`;
+installed import origin verified under the external pip target. The
+complete two logged fresh-probe JSON records agree exactly, with 50
+printed passes, 48 complete reporting passes/two incomplete and retained
+code-11 diagnostics. The new PR16 cross-serialization and nonpositive
+source tests passed in both suites. These are audited hosted results,
+not fresh local execution or an independent review of this PR's changes.
+The coordinated namespace-migration candidate still requires its own
+integration acceptance; the prior source/wheel result must not be
+attributed to a different code tree.
 
 **#90/#92 — demonstrated report-local comparisons, incomplete formal binding.**
 Use the [four-profile receipt](work/2026-11-15-four-profile-admission-review.md)
@@ -225,14 +243,22 @@ storage, conservation or general negative/zero-reach transformation
 is established. The current typed source rejects negative length
 and rejects a nonterminal zero reach. Only #202's terminal code-5
 zero-storage copy immediately before the last code-7 print is allowed.
-The focused public native test now checks exact recovered original file
-hashes and this fail-closed parser behavior. Do not introduce an absolute
+The focused public native test passed in the exact-head source and
+installed-wheel suites, checking recovered original file hashes and
+this fail-closed parser behavior. Do not introduce an absolute
 length, clamp, deletion or zero-copy generalization. The separate
 `failure-invalid-code`, `failure-truncated-storm`, and
 `invalid-catchment` have native-error dispositions in both registers;
-public raw error artifacts are absent. Keep explicit native errors
-and no qualifying Q; original diagnostic classification requires
-the exact retained private evidence, not speculative fresh captures.
+public raw error artifacts are intentionally absent. A read-only audit
+at private revision `345b0b00318a663b9c70c2fe421d1c2c283387ef` verified
+all nine original OUT/LOG/manifest byte lengths and SHA-256 hashes
+against the private register. The invalid-code case failed reading the
+first computational control; the truncated-storm case failed for
+insufficient pluviograph input; the invalid-catchment case failed at
+the reach-type flag. All three returned zero process exit status, with
+fatal log diagnostics and no qualifying Q. These are distinct native
+input-error classifications, not native numerical passes. Retain the
+restricted raw artifacts in private custody; no fresh capture required.
 
 **#96 — demonstrated producer custody and typed source, incomplete separate
 native observation.** The [recovery receipt](work/2026-11-15-native-closeout/pr16-recovery.json)
@@ -240,13 +266,14 @@ pins exporter `a323d5709f7ce14c6adf46f01e0224b60668340c`,
 tree `1d9604ce8d415719e04510167d79646f2ca65d43`, Windows/Python 3.12.16,
 GDAL 3130300 and the 20 exact component hashes (basins, centroids,
 confluences, reaches; cpg/dbf/prj/shp/shx each). Read-only refreshed
-upstream tree contains all 20 matching component sizes. Prior receipt
-verified their bytes; an attempted new full binary hash fetch exceeded
-the connector call limit, so no new 20-hash audit is claimed.
-The public LF and historical CRLF text were independently read and
-the exact 95-line-ending relationship confirmed. Both identities
+upstream tree contains all 20 components. A batched connector byte audit
+now independently matches all 20 SHA-256 hashes and lengths in the
+recovery receipt, plus both public CATG artifacts. This supersedes the
+initial connector call-limit restriction. The exact 95-line-ending
+relationship is also confirmed. Both identities
 remain distinct. No producer recovery or GIS dependency is needed.
-The new focused source/wheel test compares the actual recovered LF
+The focused source/wheel test, passed at the head in the software
+receipt above, compares the actual recovered LF
 artifact under both .catg and .cat names with the historical CRLF
 source, using each of the two unchanged historical PAR/STM pairs.
 It requires equal typed model, complete physical clocks, hydrographs,
@@ -268,9 +295,10 @@ If unavailable, record missing observation rather than admit or
 invent a case. Do not launch an exploratory nonpositive-reach or
 general code-11 sweep. Review the scope/bindings through the one
 comparator and matrix; no production changes are justified by
-these retained observations. Focused source/isolated-wheel checks
-on this change and original-byte preflight are pending CI; no new
-native execution, release or issue closure. #5 remains open.
+these retained observations. The focused source/isolated-wheel checks
+and original-byte preflight passed at the reviewed software tree above;
+this follow-up is documentation-only. No new native execution, release
+or issue closure. #5 remains open.
 
 ### Primary PyRomb import target — upstream PR #16 (updated live boundary)
 
