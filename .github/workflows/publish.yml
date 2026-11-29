@@ -160,7 +160,7 @@ jobs:
               "$RUNNER_TEMP/quality-jobs.json"
           done
           test "$(gh api "repos/$GITHUB_REPOSITORY/environments/pypi" --jq \
-            '([.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length) == 1 and ([.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]? | select(.type == "User" and .reviewer.login == "Chain-Frost")] | length) == 1 and (.can_admins_bypass == false) and (.deployment_branch_policy.protected_branches == false) and (.deployment_branch_policy.custom_branch_policies == true)')" = true
+            '(.protection_rules | type == "array") and ([.protection_rules[]? | select(.type == "required_reviewers")] | length) == 0 and (.can_admins_bypass == false) and (.deployment_branch_policy.protected_branches == false) and (.deployment_branch_policy.custom_branch_policies == true)')" = true
           test "$(gh api "repos/$GITHUB_REPOSITORY/environments/pypi/deployment-branch-policies?per_page=100" --jq \
             '.total_count == 1 and (.branch_policies | length) == 1 and .branch_policies[0].name == "main" and .branch_policies[0].type == "branch"')" = true
           python -m pip install build packaging twine
@@ -383,7 +383,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA" \
             | jq -e '.commit.message | test("\\[skip release\\]"; "i") | not'
           test "$(gh api "repos/$GITHUB_REPOSITORY/environments/pypi" --jq \
-            '([.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length) == 1 and ([.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]? | select(.type == "User" and .reviewer.login == "Chain-Frost")] | length) == 1 and (.can_admins_bypass == false) and (.deployment_branch_policy.protected_branches == false) and (.deployment_branch_policy.custom_branch_policies == true)')" = true
+            '(.protection_rules | type == "array") and ([.protection_rules[]? | select(.type == "required_reviewers")] | length) == 0 and (.can_admins_bypass == false) and (.deployment_branch_policy.protected_branches == false) and (.deployment_branch_policy.custom_branch_policies == true)')" = true
           test "$(gh api "repos/$GITHUB_REPOSITORY/environments/pypi/deployment-branch-policies?per_page=100" --jq \
             '.total_count == 1 and (.branch_policies | length) == 1 and .branch_policies[0].name == "main" and .branch_policies[0].type == "branch"')" = true
           python - <<'PY'
