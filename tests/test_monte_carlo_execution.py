@@ -18,6 +18,7 @@ import pytest
 
 from runoff_routing._cmd644.native_diagnostics import TargetOperands
 from runoff_routing.arr_patterns import PatternSet, parse_pattern_csv, read_pattern_file
+from runoff_routing.cmd_engine import CmdImplementation
 from runoff_routing.engine_types import EngineSelection
 from runoff_routing.monte_carlo_effective import (
     EffectiveMCEvent,
@@ -38,6 +39,7 @@ from runoff_routing.monte_carlo_execution import (
     MCRunError,
     MCRunTimings,
     execute_mc_request,
+    iter_verified_mc_results,
     main,
     replay_mc_event,
     summarise_ledger,
@@ -457,7 +459,9 @@ def test_fresh_summary_detects_persisted_ledger_mismatch(tmp_path: Path, monkeyp
         execute_mc_request(project, request, ledger)
 
 
-def test_authored_mc_benchmark_frequency_smoke(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_authored_mc_benchmark_frequency_smoke(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     spec = importlib.util.spec_from_file_location(
         "benchmark_mc_execution", ROOT / "repo-scripts" / "benchmark_mc_execution.py"
     )
@@ -465,11 +469,35 @@ def test_authored_mc_benchmark_frequency_smoke(tmp_path: Path, capsys: pytest.Ca
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    reader_calls = 0
+
+    def counted_reader(
+        project_path: Path,
+        request_path: Path,
+        ledger_path: Path,
+        *,
+        selection: EngineSelection | None = None,
+        wheel_artifact: Path | None = None,
+        cmd_implementation: CmdImplementation = "reference",
+    ) -> Iterator[dict[str, object]]:
+        nonlocal reader_calls
+        reader_calls += 1
+        return iter_verified_mc_results(
+            project_path,
+            request_path,
+            ledger_path,
+            selection=selection,
+            wheel_artifact=wheel_artifact,
+            cmd_implementation=cmd_implementation,
+        )
+
+    monkeypatch.setattr(module, "iter_verified_mc_results", counted_reader)
     output = tmp_path / "authored-benchmark"
     args = ["--output", str(output), "--events", "4", "--workers", "1", "2", "--chunk-size", "2", "--compare-serial"]
     assert module.main(args) == 0
     receipt = json.loads((output / "benchmark.json").read_text(encoding="utf-8"))
     assert len(receipt["runs"]) == 3
+    assert reader_calls == 3  # One verified pass per configuration, not per site.
     assert receipt["inclusive_ordinates"] == 201
     for run in receipt["runs"]:
         assert run["events"] == 4
@@ -822,3 +850,21 @@ def test_compiled_mc_serial_spawn_resume_and_frequency(tmp_path: Path) -> None:
         )
         == 0
     )
+
+
+def test_verified_frequency_prefix_checks_entire_request(tmp_path: Path) -> None:
+    project, request, _ = _input(tmp_path, count=3)
+    ledger = tmp_path / "ledger.jsonl"
+    assert execute_mc_request(project, request, ledger).complete
+    original = ledger.read_bytes().splitlines(keepends=True)
+    ledger.write_bytes(b"".join(original[:2]))
+    assert len(list(iter_verified_mc_results(project, request, ledger))) == 1
+
+    # Even with no committed rows, a newly hash-bound but incomplete
+    # request must fail the full planned allocation check.
+    request.write_bytes(b"".join(request.read_bytes().splitlines(keepends=True)[:-1]))
+    header = _rows(ledger)[0]
+    header["request_sha256"] = hashlib.sha256(request.read_bytes()).hexdigest()
+    ledger.write_bytes(encode_jsonl_line(header))
+    with pytest.raises(MCInputError, match="event count"):
+        list(iter_verified_mc_results(project, request, ledger))

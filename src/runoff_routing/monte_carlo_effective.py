@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
 from pathlib import Path
@@ -706,11 +706,14 @@ def _check_record_allocations(
             _fail("A scenario/duration population omits probability strata or exceeds declared modelled mass")
 
 
-def validate_effective_request(
-    path: Path, *, validate_record: Callable[[EffectiveMCEvent], None] | None = None
-) -> tuple[MCRequestHeader, str]:
-    """Validate full population mass/counts and source hashes without loading routed Q."""
-    header = read_header(path)
+def iter_validated_effective_events(
+    path: Path,
+    header: MCRequestHeader,
+    *,
+    update_digest: Callable[[bytes], None] | None = None,
+    validate_record: Callable[[EffectiveMCEvent], None] | None = None,
+) -> Generator[EffectiveMCEvent, None, None]:
+    """Stream validated records; exhaust to check every planned allocation and count."""
     directory = path.absolute().parent
     for source in header.source_files:
         candidate = directory / source.path
@@ -720,8 +723,7 @@ def validate_effective_request(
     strata: dict[tuple[str, int, str], tuple[Decimal, int, int]] = {}
     seen: set[str] = set()
     count = 0
-    digest = hashlib.sha256()
-    for record in iter_effective_events(path, update_digest=digest.update, expected_header=header):
+    for record in iter_effective_events(path, update_digest=update_digest, expected_header=header):
         count += 1
         key = (record.scenario_id, record.duration_min, record.stratum_id)
         _validate_effective_policy(header, record)
@@ -734,9 +736,22 @@ def validate_effective_request(
         if (mass, size) != (record.stratum_mass, record.stratum_size):
             _fail("Inconsistent stratum probability mass/allocation within a plan")
         strata[key] = (mass, size, actual + 1)
+        yield record
     if count != header.event_count:
         _fail("Effective event count differs from the immutable request header")
     _check_record_allocations(header, strata, target)
+
+
+def validate_effective_request(
+    path: Path, *, validate_record: Callable[[EffectiveMCEvent], None] | None = None
+) -> tuple[MCRequestHeader, str]:
+    """Validate full population mass/counts and source hashes without loading routed Q."""
+    header = read_header(path)
+    digest = hashlib.sha256()
+    for _ in iter_validated_effective_events(
+        path, header, update_digest=digest.update, validate_record=validate_record
+    ):
+        pass
     return header, digest.hexdigest()
 
 

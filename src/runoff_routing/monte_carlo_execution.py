@@ -40,6 +40,7 @@ from .monte_carlo_effective import (
     MCRequestHeader,
     encode_jsonl_line,
     iter_effective_events,
+    iter_validated_effective_events,
     parse_jsonl_line,
     preparation_model_sha256,
     read_header,
@@ -285,12 +286,16 @@ def _verify_record_checksum(record: dict[str, object], previous: str, ordinal: i
     return calculated
 
 
-def _read_ledger(path: Path, *, allow_partial_tail: bool = False) -> Iterator[dict[str, object]]:
+def _read_ledger(
+    path: Path, *, allow_partial_tail: bool = False, update_digest: Callable[[bytes], None] | None = None
+) -> Iterator[dict[str, object]]:
     with path.open("rb") as stream:
         first = stream.readline(MAX_LINE_BYTES + 1)
         if not first:
             message = "Empty MC ledger"
             raise MCRunError(message)
+        if update_digest is not None:
+            update_digest(first)
         raw_header = parse_jsonl_line(first)
         if not isinstance(raw_header, dict):
             message = "Invalid MC ledger header"
@@ -299,6 +304,8 @@ def _read_ledger(path: Path, *, allow_partial_tail: bool = False) -> Iterator[di
         for ordinal, raw in enumerate(iter(lambda: stream.readline(MAX_LINE_BYTES + 1), b""), start=1):
             if allow_partial_tail and len(raw) <= MAX_LINE_BYTES and not raw.endswith(b"\n"):
                 return
+            if update_digest is not None:
+                update_digest(raw)
             parsed = parse_jsonl_line(raw)
             if not isinstance(parsed, dict):
                 message = f"Invalid ledger event record at row {ordinal}"
@@ -311,20 +318,26 @@ def _read_ledger(path: Path, *, allow_partial_tail: bool = False) -> Iterator[di
 
 
 def _checked_rows(
-    path: Path, expected: dict[str, object], request_path: Path, *, allow_partial_tail: bool = False
+    path: Path,
+    expected: dict[str, object],
+    request_path: Path,
+    *,
+    allow_partial_tail: bool = False,
+    effective_events: Iterator[EffectiveMCEvent] | None = None,
+    update_digest: Callable[[bytes], None] | None = None,
 ) -> Iterator[tuple[dict[str, object], str]]:
     """Only an unchanged complete-prefix checkpoint may be resumed.
 
     A new extended plan revision changes the request SHA and weights. It must
     use a new ledger and reaggregate under all of the new weights.
     """
-    recorded = _read_ledger(path, allow_partial_tail=allow_partial_tail)
+    recorded = _read_ledger(path, allow_partial_tail=allow_partial_tail, update_digest=update_digest)
     actual_header = next(recorded)
     if actual_header != expected:
         message = "MC checkpoint belongs to a different plan/policy/source/engine/code revision"
         raise MCRunError(message)
     previous = hashlib.sha256(encode_jsonl_line(expected)).hexdigest()
-    effective = iter_effective_events(request_path)
+    effective = iter_effective_events(request_path) if effective_events is None else effective_events
     for count, row in enumerate(recorded, start=1):
         previous = _verify_record_checksum(row, previous, count)
         candidate = next(effective, None)
@@ -788,8 +801,9 @@ def iter_verified_mc_results(
     wheel_artifact: Path | None = None,
     cmd_implementation: CmdImplementation = "reference",
 ) -> Iterator[dict[str, object]]:
-    """Yield hash-checked rows; exhaust before publishing any derived report."""
-    _, request_sha = validate_effective_request(request_path)
+    """Yield verified rows in one decode pass; exhaust before publishing any report."""
+    request_header = read_header(request_path)
+    request_sha = sha256_file(request_path)
     loaded = load_project(project_path)
     _project_subset(loaded)
     selected = loaded.project.engine if selection is None else selection
@@ -799,12 +813,29 @@ def iter_verified_mc_results(
         selection=selected,
         wheel_artifact=wheel_artifact,
         request_path=request_path,
+        request_header=request_header,
         cmd_implementation=cmd_implementation,
     )
     before = sha256_file(ledger_path)
-    for row, _ in _checked_rows(ledger_path, header, request_path):
-        yield row
-    if sha256_file(request_path) != request_sha or sha256_file(ledger_path) != before:
+    request_digest = hashlib.sha256()
+    ledger_digest = hashlib.sha256()
+    with closing(
+        iter_validated_effective_events(request_path, request_header, update_digest=request_digest.update)
+    ) as effective:
+        for row, _ in _checked_rows(
+            ledger_path, header, request_path, effective_events=effective, update_digest=ledger_digest.update
+        ):
+            yield row
+        # An interrupted ledger can be shorter than the plan. Validate the
+        # entire remaining request, including its original stratum allocation.
+        for _ in effective:
+            pass
+    if (
+        request_digest.hexdigest() != request_sha
+        or ledger_digest.hexdigest() != before
+        or sha256_file(request_path) != request_sha
+        or sha256_file(ledger_path) != before
+    ):
         message = "MC request or ledger changed during verified frequency processing"
         raise MCRunError(message)
 
