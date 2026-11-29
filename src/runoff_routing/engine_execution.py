@@ -174,7 +174,9 @@ def _python_cmd(
 def _attribute_cmd_implementation(base: EngineOutcome, implementation: CmdImplementation) -> EngineOutcome:
     if implementation == "reference":
         return base
-    attributed = replace(base, effective_inputs={**base.effective_inputs, **cmd_implementation_identity(implementation)})
+    attributed = replace(
+        base, effective_inputs={**base.effective_inputs, **cmd_implementation_identity(implementation)}
+    )
     if not base.diagnostics and base.effective_selection.engine != "python-cmd":
         return _failure(
             attributed, "invalid_input", "unused_cmd_implementation", "Compiled CMD implementation requires python-cmd"

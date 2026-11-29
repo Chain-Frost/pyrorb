@@ -344,9 +344,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
                 raise UnsupportedNumericPath(message)
             geom = geometry.reaches[next_reach]
             next_reach += 1
-            reached = route(
-                active, geom, preparation.seconds, members, exponent=event.m.stored, hours=event.h.stored
-            )
+            reached = route(active, geom, preparation.seconds, members, exponent=event.m.stored, hours=event.h.stored)
             reaches.append(reached)
             active = reached.q
     if active is None or stack or next_source != event.source_count:

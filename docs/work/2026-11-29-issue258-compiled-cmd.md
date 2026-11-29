@@ -118,3 +118,12 @@ implementation and dependency/runtime identity through B's shared dispatcher,
 ledger, resume and representative replay. The first normal hosted Windows
 3.11 job (46244501155) stopped on five Ruff findings before format/type/test/
 wheel checks; the follow-up addresses these without weakening quality rules.
+
+Same 12-event all-nonlinear workload, warmed JIT and identical geometry,
+reference preparation/routing 6.40587 s; compiled preparation 0.002504 s,
+compiled routing 0.012236 s, combined 0.014740 s (434.6x for this small
+paired numerical workload, not a product-path speedup). All site hydrographs
+exactly equal. Linux dependency versions also include llvmlite 0.47.0.
+Normal Windows run 46244762308 passed repository checks and Ruff lint, then
+reported exactly two format changes, applied in the next commit. Full type,
+test and wheel checks were not reached in that run.
