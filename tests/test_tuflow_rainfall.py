@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import csv
 import io
-from decimal import Decimal
+from decimal import Decimal, localcontext
+from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -14,6 +16,7 @@ from runoff_routing.rorb_readers.readers import read_rorb_bytes, read_rorb_file
 from runoff_routing.tuflow_rainfall import (
     RainfallExportError,
     RainfallKind,
+    build_prepared_tuflow_rainfall,
     build_tuflow_rainfall,
     export_tuflow_rainfall,
     main,
@@ -371,3 +374,124 @@ def test_original_rounded_clock_requires_explicit_source_step(
     assert result.totals_mm == (Decimal(total),)
     assert result.rows[-1].time_hours == Decimal("0.125") * (count + 1)
     assert result.rows[-1].depths_mm == (Decimal(0),)
+
+
+def test_prepared_gross_stepped_matches_native_control(tmp_path: Path) -> None:
+    result = build_prepared_tuflow_rainfall(
+        kind="gross",
+        columns=("Subarea_A_mm", "Subarea_B_mm"),
+        time_edges_seconds=(0, 450, 900, 1350),
+        depths_mm=(
+            tuple(map(Decimal, ("3.00", "0.00", "1.25"))),
+            tuple(map(Decimal, ("1.25", "0.00", "5.50"))),
+        ),
+    )
+    expected = (
+        "Time_hours,Subarea_A_mm,Subarea_B_mm\n0,0,0\n0.125,3.00,1.25\n0.25,0.00,0.00\n0.375,1.25,5.50\n0.5,0,0\n"
+    )
+    assert result.kind == "gross"
+    assert result.time_edges_seconds == (0, 450, 900, 1350)
+    assert result.trailing_zero_added
+    assert result.totals_mm == (Decimal("4.25"), Decimal("6.75"))
+    assert result.to_csv() == expected
+    path = tmp_path / "prepared.csv"
+    result.write_csv(path)
+    assert path.read_bytes() == expected.encode()
+    with pytest.raises(FileExistsError):
+        result.write_csv(path)
+    assert path.read_bytes() == expected.encode()
+    with pytest.raises(RainfallExportError, match="csv extension"):
+        result.write_csv(tmp_path / "bad.out")
+
+    # Independent reader compares literal rows and derives the applied depths.
+    rows = list(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8"))))
+    report = build_tuflow_rainfall(
+        read_rorb_bytes(_REPORT.encode()), kind="gross", columns=("Subarea_A_mm", "Subarea_B_mm")
+    )
+    original_rows = list(csv.DictReader(io.StringIO(report.to_csv())))
+    assert [{key: Decimal(value) for key, value in row.items()} for row in rows] == [
+        {key: Decimal(value) for key, value in row.items()} for row in original_rows
+    ]
+    for column, total in zip(result.columns, result.totals_mm, strict=True):
+        applied = Decimal(0)
+        for earlier, later in pairwise(rows):
+            dt = Decimal(later["Time_hours"]) - Decimal(earlier["Time_hours"])
+            applied += Decimal(later[column]) / dt * dt
+        assert applied == total
+
+
+def test_prepared_repeating_hours_are_rounded_per_edge_without_drift() -> None:
+    edges = tuple(range(0, 3601, 300))
+    depths = (Decimal("1.25"),) + (Decimal(0),) * 10 + (Decimal("2.75"),)
+    # Caller decimal precision and traps must not alter the exported bytes.
+    with localcontext() as context:
+        context.prec = 4
+        result = build_prepared_tuflow_rainfall(
+            kind="gross", columns=("A",), time_edges_seconds=edges, depths_mm=(depths,)
+        )
+    assert result.time_edges_seconds == edges
+    assert result.totals_mm == (Decimal(4),)
+    rows = list(csv.DictReader(io.StringIO(result.to_csv())))
+    assert rows[1] == {"Time_hours": "0.083333333333333", "A": "1.25"}
+    assert rows[-2] == {"Time_hours": "1", "A": "2.75"}
+    assert rows[-1] == {"Time_hours": "1.083333333333333", "A": "0"}
+    for second, row in zip((*edges, 3900), rows, strict=True):
+        hours = Fraction(row["Time_hours"])
+        assert abs(hours * 3600 - second) <= Fraction(18, 10**13)
+        assert abs(Fraction(float(row["Time_hours"])) * 3600 - second) <= Fraction(1, 1_000_000)
+    assert sum((Decimal(row["A"]) for row in rows[1:]), Decimal(0)) == Decimal(4)
+
+
+@pytest.mark.parametrize("depths", [(0, 2, 0), (0, 0, 0)])
+def test_prepared_dry_edges_need_no_extra_row(depths: tuple[int, ...]) -> None:
+    result = build_prepared_tuflow_rainfall(
+        kind="gross",
+        columns=("A",),
+        time_edges_seconds=(0, 450, 900, 1350),
+        depths_mm=(tuple(map(Decimal, depths)),),
+    )
+    assert not result.trailing_zero_added
+    assert len(result.rows) == 4
+    assert result.rows[-1].time_hours == Decimal("0.375")
+    assert tuple(row.depths_mm[0] for row in result.rows[1:]) == tuple(map(Decimal, depths))
+
+
+@pytest.mark.parametrize(
+    "edges",
+    [(0,), (1, 301), (0, 300, 300), (0, 300, 599), (False, 300), (0, 2**53 + 1)],
+)
+def test_prepared_refuses_invalid_or_unrepresentable_clock(edges: tuple[int, ...]) -> None:
+    with pytest.raises(RainfallExportError, match=r"clock|edges|time"):
+        build_prepared_tuflow_rainfall(
+            kind="gross",
+            columns=("A",),
+            time_edges_seconds=edges,
+            depths_mm=((Decimal(1),) * (len(edges) - 1),),
+        )
+
+
+@pytest.mark.parametrize("columns", [(), ("",), ("A", "a"), ("Time_hours",), ("A,B",), (" A",), ("A\n",), "AB"])
+def test_prepared_refuses_ambiguous_columns(columns: tuple[str, ...] | str) -> None:
+    with pytest.raises(RainfallExportError, match="column names"):
+        build_prepared_tuflow_rainfall(
+            kind="gross", columns=columns, time_edges_seconds=(0, 300), depths_mm=((Decimal(1),),)
+        )
+
+
+@pytest.mark.parametrize(
+    "depth",
+    [Decimal(-1), Decimal("NaN"), Decimal("Infinity"), Decimal("1e-31"), cast(Decimal, 1.0)],
+)
+def test_prepared_refuses_invalid_depth(depth: Decimal) -> None:
+    with pytest.raises(RainfallExportError, match=r"depths|nonnegative finite decimals"):
+        build_prepared_tuflow_rainfall(kind="gross", columns=("A",), time_edges_seconds=(0, 300), depths_mm=((depth,),))
+
+
+def test_prepared_refuses_excess_and_invalid_dimensions() -> None:
+    with pytest.raises(RainfallExportError, match="gross"):
+        build_prepared_tuflow_rainfall(
+            kind="excess", columns=("A",), time_edges_seconds=(0, 300), depths_mm=((Decimal(1),),)
+        )
+    for depths in ((), ((Decimal(1), Decimal(2)),), ((Decimal(1),), (Decimal(2),))):
+        with pytest.raises(RainfallExportError, match="dimensions"):
+            build_prepared_tuflow_rainfall(kind="gross", columns=("A",), time_edges_seconds=(0, 300), depths_mm=depths)

@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Prepared gross TUFLOW BC data export (#257)](2026-11-29-issue257-prepared-tuflow-rainfall.md) — neutral-input Python API and shared STEPPED writer; source/wheel and independent review pending.
+
 - [Compact MC reporting performance (#148)](2026-11-29-issue148-compact-cmd-performance.md) — omit unused detailed CMD report construction; unchanged calculations and normal diagnostics; performance and regression checks pending.
 
 - [Automatic protected software publication (#213)](2026-11-29-issue213-automatic-publication.md) — owner-directed current-main quality trigger and opt-out, same protected publisher; live activation and release pending.
