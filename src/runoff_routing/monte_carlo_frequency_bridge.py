@@ -114,9 +114,7 @@ def _site_peak(match: dict[str, object] | None) -> float | None:
     return float(peak)
 
 
-def _project_site_peaks(
-    row: dict[str, object], site_ids: tuple[str, ...]
-) -> tuple[str, tuple[float | None, ...]]:
+def _project_site_peaks(row: dict[str, object], site_ids: tuple[str, ...]) -> tuple[str, tuple[float | None, ...]]:
     status = cast("str", row["status"])
     sites = row["sites"]
     if not isinstance(sites, list):

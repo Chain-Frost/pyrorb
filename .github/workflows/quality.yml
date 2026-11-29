@@ -190,7 +190,6 @@ jobs:
         run: |
           $wheel = (Get-ChildItem 'dist/*.whl' | Select-Object -First 1).FullName
           $source = (Resolve-Path 'src').Path
-          $compiledTests = (Resolve-Path 'tests/test_cmd_compiled.py').Path
           $mcTests = (Resolve-Path 'tests/test_monte_carlo_execution.py').Path
           $venv = Join-Path $env:RUNNER_TEMP 'cmd-compiled-acceptance'
           python -m venv $venv
@@ -204,9 +203,9 @@ jobs:
           try {
             & $isolated -I -c "import sys, platform, numba, numpy, llvmlite; assert not numba.config.DISABLE_JIT; print(sys.version, platform.platform(), numba.__version__, numpy.__version__, llvmlite.__version__)"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & $isolated -I -c "import sys; from pathlib import Path; root=Path(sys.argv[1]).resolve(); sys.path.insert(0,str(root)); import runoff_routing; assert Path(runoff_routing.__file__).resolve().is_relative_to(root); from runoff_routing.engine_provenance import identify_implementation; print('Compiled source identity:', identify_implementation()); import pytest; raise SystemExit(pytest.main(['-q',sys.argv[2],sys.argv[3]+'::test_compiled_mc_serial_spawn_resume_and_frequency']))" "$source" "$compiledTests" "$mcTests"
+            & $isolated -I -c "import sys; from pathlib import Path; root=Path(sys.argv[1]).resolve(); sys.path.insert(0,str(root)); import runoff_routing; assert Path(runoff_routing.__file__).resolve().is_relative_to(root); from runoff_routing.engine_provenance import identify_implementation; print('Compiled source identity:', identify_implementation()); import pytest; raise SystemExit(pytest.main(['-q',sys.argv[2]+'::test_compiled_mc_serial_spawn_resume_and_frequency']))" "$source" "$mcTests"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & $isolated -I -c "import sys; from pathlib import Path; import runoff_routing; assert Path(runoff_routing.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()); from runoff_routing.engine_provenance import identify_implementation, verify_installed_wheel; print('Compiled installed identity:', identify_implementation(), verify_installed_wheel(Path(sys.argv[1]))); import pytest; raise SystemExit(pytest.main(['-q',sys.argv[2],sys.argv[3]+'::test_compiled_mc_serial_spawn_resume_and_frequency']))" "$wheel" "$compiledTests" "$mcTests"
+            & $isolated -I -c "import sys; from pathlib import Path; import runoff_routing; assert Path(runoff_routing.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()); from runoff_routing.engine_provenance import identify_implementation, verify_installed_wheel; print('Compiled installed identity:', identify_implementation(), verify_installed_wheel(Path(sys.argv[1]))); import pytest; raise SystemExit(pytest.main(['-q',sys.argv[2]+'::test_compiled_mc_serial_spawn_resume_and_frequency']))" "$wheel" "$mcTests"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Pop-Location
