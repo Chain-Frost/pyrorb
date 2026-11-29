@@ -14,9 +14,9 @@ from typing import Any
 
 import pytest
 
-from runoff_routing import regression_dataset as rd
-from runoff_routing.engine_types import EngineHydrograph, EngineOutcome, EngineSelection
-from runoff_routing.regression_metrics import ScalarField, SiteMetrics
+from pyrorb import regression_dataset as rd
+from pyrorb.engine_types import EngineHydrograph, EngineOutcome, EngineSelection
+from pyrorb.regression_metrics import ScalarField, SiteMetrics
 
 REPO = Path(__file__).absolute().parents[1]
 

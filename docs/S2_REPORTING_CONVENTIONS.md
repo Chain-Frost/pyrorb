@@ -33,7 +33,7 @@ and are not a promise about every future RORB build or mode.
 ```python
 from decimal import Decimal
 
-from runoff_routing.reporting_conventions import audit_volume_conventions
+from pyrorb.reporting_conventions import audit_volume_conventions
 
 audit = audit_volume_conventions(
     ["0.0000", "1.0001"],

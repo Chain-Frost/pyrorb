@@ -11,8 +11,8 @@ from typing import cast
 
 import pytest
 
-from runoff_routing.rorb_codec import FormatProblem, parse_catg
-from runoff_routing.rorb_ge_profile import profile_graphical_catg
+from pyrorb.rorb_codec import FormatProblem, parse_catg
+from pyrorb.rorb_ge_profile import profile_graphical_catg
 
 _ROOT = Path(__file__).resolve().parents[1]
 _FIXTURE = (

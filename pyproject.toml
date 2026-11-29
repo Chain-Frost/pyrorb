@@ -24,7 +24,7 @@ compiled = ["numba>=0.65,<0.66", "numpy"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-runoff_routing = ["py.typed"]
+pyrorb = ["py.typed"]
 
 [tool.pyright]
 include = ["src", "repo-scripts", "tests"]

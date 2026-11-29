@@ -20,11 +20,11 @@ The native export is distinct from S1 `export-run`, which writes a typed JSON mo
 First import or reopen a verified RORB CMD source project with the maintained project APIs. Then:
 
 ```powershell
-py -3.13 -m runoff_routing.project_json export-native "C:\models\project.json" "C:\deliveries\portable case" --target cmd-6.44
-py -3.13 -m runoff_routing.project_json export-native "C:\models\project.json" "C:\deliveries\selected batch" --target cmd-6.44 --events "C:\models\events.json"
+py -3.13 -m pyrorb.project_json export-native "C:\models\project.json" "C:\deliveries\portable case" --target cmd-6.44
+py -3.13 -m pyrorb.project_json export-native "C:\models\project.json" "C:\deliveries\selected batch" --target cmd-6.44 --events "C:\models\events.json"
 
 # Equivalent standalone exporter entry point:
-py -3.13 -m runoff_routing.native_export "C:\models\project.json" "C:\deliveries\portable case" --target cmd-6.44
+py -3.13 -m pyrorb.native_export "C:\models\project.json" "C:\deliveries\portable case" --target cmd-6.44
 ```
 
 The second command accepts the existing `python-runoff-routing-explicit-events` schema-1 JSON request used by `project_batch`, with all event edits resolved through #138's shared `resolve_effective_model` function (including named continuing-loss input). The `export-native` command is now integrated into the shared project JSON dispatcher through merged #140, and delegates to the same exporter API; the standalone `native_export` CLI remains available. A malformed or unsupported selected event fails the whole export rather than silently omitting the event.
@@ -35,8 +35,8 @@ The second command accepts the existing `python-runoff-routing-explicit-events` 
 from pathlib import Path
 from dataclasses import replace
 from decimal import Decimal
-from runoff_routing.native_export import NativeCmdExportTarget, NativeExportEvent, export_cmd_package
-from runoff_routing.project_json import load_project
+from pyrorb.native_export import NativeCmdExportTarget, NativeExportEvent, export_cmd_package
+from pyrorb.project_json import load_project
 
 project = Path("project.json")
 model = load_project(project).run

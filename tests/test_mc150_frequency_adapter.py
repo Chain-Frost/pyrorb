@@ -34,9 +34,9 @@ class _FrequencyAPI(Protocol):
 
 
 def _frequency() -> _FrequencyAPI:
-    if importlib.util.find_spec("runoff_routing.monte_carlo_frequency") is None:
+    if importlib.util.find_spec("pyrorb.monte_carlo_frequency") is None:
         pytest.skip("#147 frequency API not integrated in this branch; production comparison not run")
-    return cast("_FrequencyAPI", importlib.import_module("runoff_routing.monte_carlo_frequency"))
+    return cast("_FrequencyAPI", importlib.import_module("pyrorb.monte_carlo_frequency"))
 
 
 def _controls() -> dict[str, Any]:

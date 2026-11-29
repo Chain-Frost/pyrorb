@@ -7,12 +7,12 @@ and an unused output path. No ryan-tools, pandas, TUFLOW or native RORB installa
 ## Usage
 
 ```sh
-python -m runoff_routing.tuflow_rainfall report.out rainfall.csv --kind gross --column Subarea_A_mm --column Subarea_Q_mm
+python -m pyrorb.tuflow_rainfall report.out rainfall.csv --kind gross --column Subarea_A_mm --column Subarea_Q_mm
 ```
 
 ```python
 from pathlib import Path
-from runoff_routing.tuflow_rainfall import export_tuflow_rainfall
+from pyrorb.tuflow_rainfall import export_tuflow_rainfall
 
 result = export_tuflow_rainfall(
     Path("report.out"),
@@ -43,7 +43,7 @@ without creating a synthetic RORB report or inventing printed-source provenance:
 from decimal import Decimal
 from pathlib import Path
 
-from runoff_routing.tuflow_rainfall import build_prepared_tuflow_rainfall
+from pyrorb.tuflow_rainfall import build_prepared_tuflow_rainfall
 
 boundary = build_prepared_tuflow_rainfall(
     kind="gross",
@@ -96,7 +96,7 @@ independently established the exact timestep from the matching source STM or oth
 source evidence, supply it explicitly:
 
 ```sh
-python -m runoff_routing.tuflow_rainfall report.out rain.csv --kind gross --column Subarea_A_mm --exact-step-hours 0.125
+python -m pyrorb.tuflow_rainfall report.out rain.csv --kind gross --column Subarea_A_mm --exact-step-hours 0.125
 ```
 
 Python equivalent: pass `exact_step_hours=Decimal("0.125")` (import Decimal from decimal).

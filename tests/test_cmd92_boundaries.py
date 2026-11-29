@@ -13,15 +13,15 @@ from typing import cast
 
 import pytest
 
-from runoff_routing._cmd644.geometry import ReachGeometry
-from runoff_routing._cmd644.precision import UnsupportedNumericPath, store
-from runoff_routing._cmd644.routing import route_reach as route_cmd_reach
-from runoff_routing.cmd_engine import adapt_event
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.project_json import EmbeddedRun, Project, load_project, write_project
-from runoff_routing.reach_routing import route_reach as route_default_reach
-from runoff_routing.rorb_model import Reach, RoutingValue, RunModel, from_json
+from pyrorb._cmd644.geometry import ReachGeometry
+from pyrorb._cmd644.precision import UnsupportedNumericPath, store
+from pyrorb._cmd644.routing import route_reach as route_cmd_reach
+from pyrorb.cmd_engine import adapt_event
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
+from pyrorb.project_json import EmbeddedRun, Project, load_project, write_project
+from pyrorb.reach_routing import route_reach as route_default_reach
+from pyrorb.rorb_model import Reach, RoutingValue, RunModel, from_json
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
 
@@ -141,7 +141,7 @@ def test_cmd_routing_failure_is_explicit_and_never_returns_partial_q(
         message = "manufactured nonlinear convergence failure"
         raise UnsupportedNumericPath(message)
 
-    monkeypatch.setattr("runoff_routing.cmd_engine.execute", fail_convergence)
+    monkeypatch.setattr("pyrorb.cmd_engine.execute", fail_convergence)
     result = run_engine_project(project, selection=EngineSelection.for_engine("python-cmd"))
     assert result.effective_selection.engine == "python-cmd"
     assert result.status == "numerical_error"

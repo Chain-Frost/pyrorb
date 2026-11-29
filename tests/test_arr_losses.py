@@ -7,15 +7,15 @@ from typing import Literal, cast
 
 import pytest
 
-from runoff_routing.arr_arf import (
+from pyrorb.arr_arf import (
     AreaAdjustedHyetograph,
     apply_arr2019_arf_to_bom_storm,
     calculate_arr2019_arf,
     published_coefficients,
 )
-from runoff_routing.arr_data import ARRFormatError
-from runoff_routing.arr_import import parse_arr_txt
-from runoff_routing.arr_losses import (
+from pyrorb.arr_data import ARRFormatError
+from pyrorb.arr_import import parse_arr_txt
+from pyrorb.arr_losses import (
     LOSS_POLICY_VERSION,
     LossMethod,
     PreburstLossSelection,
@@ -26,8 +26,8 @@ from runoff_routing.arr_losses import (
     select_legacy_preburst_loss,
     verify_legacy_bom_source_point,
 )
-from runoff_routing.arr_storm import RawHyetograph
-from runoff_routing.bom_ifd import parse_bom_ifd_csv
+from pyrorb.arr_storm import RawHyetograph
+from pyrorb.bom_ifd import parse_bom_ifd_csv
 
 FIXTURES = Path(__file__).absolute().parent / "fixtures" / "arr"
 

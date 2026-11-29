@@ -11,18 +11,18 @@ from typing import Any, cast
 
 import pytest
 
-from runoff_routing.arr_design_batch import (
+from pyrorb.arr_design_batch import (
     DesignBatchResult,
     DesignConfigError,
     read_design_config,
     run_design_batch,
     write_design_outputs,
 )
-from runoff_routing.arr_result_summary import read_deterministic_results
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.project_batch import load_event_request, run_project_events
-from runoff_routing.project_json import EmbeddedRun, Project, write_project
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb.arr_result_summary import read_deterministic_results
+from pyrorb.engine_types import EngineSelection
+from pyrorb.project_batch import load_event_request, run_project_events
+from pyrorb.project_json import EmbeddedRun, Project, write_project
+from pyrorb.rorb_model import RunModel, from_json
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 IFD = EXAMPLES / "arr-design-synthetic-ifd.csv"

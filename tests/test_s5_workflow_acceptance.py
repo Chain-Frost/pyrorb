@@ -15,10 +15,10 @@ from typing import Any
 
 import pytest
 
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.project_batch import ProjectEvent, run_project_events
-from runoff_routing.project_json import (
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
+from pyrorb.project_batch import ProjectEvent, run_project_events
+from pyrorb.project_json import (
     EmbeddedRun,
     ExternalAsset,
     LegacyRunFiles,
@@ -30,7 +30,7 @@ from runoff_routing.project_json import (
     load_project,
     write_project,
 )
-from runoff_routing.rorb_codec import (
+from pyrorb.rorb_codec import (
     FormatProblem,
     original_bytes,
     parse_bytes,
@@ -38,10 +38,10 @@ from runoff_routing.rorb_codec import (
     parse_cmd_par,
     parse_design_stm,
 )
-from runoff_routing.rorb_documents import RorbSource
-from runoff_routing.rorb_model import RunModel
-from runoff_routing.rorb_out import inspect_output
-from runoff_routing.rorb_readers.readers import read_rorb_file
+from pyrorb.rorb_documents import RorbSource
+from pyrorb.rorb_model import RunModel
+from pyrorb.rorb_out import inspect_output
+from pyrorb.rorb_readers.readers import read_rorb_file
 
 DATA = Path(__file__).absolute().parent / "fixtures" / "regression-v1"
 SOURCE_CASE_IDS = (

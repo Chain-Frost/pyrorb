@@ -14,9 +14,9 @@ from jsonschema import Draft202012Validator
 from mcp import Client
 from mcp.types import TextResourceContents
 
-from runoff_routing.arr_design_batch import read_design_config
-from runoff_routing.mcp_catalog import CATALOG
-from runoff_routing.mcp_reference import (
+from pyrorb.arr_design_batch import read_design_config
+from pyrorb.mcp_catalog import CATALOG
+from pyrorb.mcp_reference import (
     API_AREAS,
     EXAMPLES,
     REFERENCE_VERSION,
@@ -25,10 +25,10 @@ from runoff_routing.mcp_reference import (
     api_manifest,
     schema_manifest,
 )
-from runoff_routing.mcp_server import mcp
-from runoff_routing.project_batch import load_event_request
-from runoff_routing.project_json import EmbeddedRun, Project, project_to_dict, project_to_json
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb.mcp_server import mcp
+from pyrorb.project_batch import load_event_request
+from pyrorb.project_json import EmbeddedRun, Project, project_to_dict, project_to_json
+from pyrorb.rorb_model import RunModel, from_json
 
 ROOT = Path(__file__).parents[1]
 

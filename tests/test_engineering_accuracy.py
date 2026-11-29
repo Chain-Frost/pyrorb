@@ -7,8 +7,8 @@ from itertools import pairwise
 
 import pytest
 
-from runoff_routing.reach_routing import RoutingDomainError, route_reach, storage_volume
-from runoff_routing.single_storm import (
+from pyrorb.reach_routing import RoutingDomainError, route_reach, storage_volume
+from pyrorb.single_storm import (
     Catchment,
     Control,
     Losses,

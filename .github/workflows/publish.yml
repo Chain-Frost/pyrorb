@@ -227,8 +227,8 @@ jobs:
             "$installed_python" -m pip check
             (
               cd "$RUNNER_TEMP"
-              "$installed_python" -I -c "import importlib.util; assert importlib.util.find_spec('pyromb') is None; assert importlib.util.find_spec('ryan_library') is None; from runoff_routing.tuflow_rainfall import export_tuflow_rainfall; from runoff_routing.rorb_readers.output_reader import bind_output_site_columns"
-              "$installed_python" -I -m runoff_routing.tuflow_rainfall --help
+              "$installed_python" -I -c "import importlib.util; assert importlib.util.find_spec('pyromb') is None; assert importlib.util.find_spec('ryan_library') is None; from pyrorb.tuflow_rainfall import export_tuflow_rainfall; from pyrorb.rorb_readers.output_reader import bind_output_site_columns"
+              "$installed_python" -I -m pyrorb.tuflow_rainfall --help
             )
             "$installed_python" -m pip install "${files[0]}[mcp,dev,research]"
             "$installed_python" -m pip check
@@ -243,14 +243,17 @@ jobs:
               cd "$RUNNER_TEMP"
               "$installed_python" -I - "${wheel_files[0]}" <<'PY' > "$RUNNER_TEMP/pyrorb-receipts/$kind-install.txt"
           import importlib.metadata
+          import importlib.util
           import os
           import platform
           import sys
           from pathlib import Path
-          import runoff_routing
-          from runoff_routing.engine_provenance import identify_implementation, verify_installed_wheel
+          import pyrorb
+          from pyrorb.engine_provenance import identify_implementation, verify_installed_wheel
 
-          origin = Path(runoff_routing.__file__).resolve()
+          origin = Path(pyrorb.__file__).resolve()
+          if importlib.util.find_spec("runoff_routing") is not None:
+              raise SystemExit("Retired import package is present in isolated installation")
           if not origin.is_relative_to(Path(sys.prefix).resolve()):
               raise SystemExit(f"Package is not isolated in the installed environment: {origin}")
           version = importlib.metadata.version("pyrorb")

@@ -2,15 +2,15 @@
 
 **Status:** diagnostic only; not native numerical acceptance. Source stage [#4](https://github.com/Chain-Frost/pyrorb/issues/4) stays open. This intentionally does not duplicate [nonlinear printed-storage balance #41](https://github.com/Chain-Frost/pyrorb/pull/41), the [future-peak budget investigation](https://github.com/Chain-Frost/runoff-routing-investigations/pull/17), or [native-volume convention #40](https://github.com/Chain-Frost/pyrorb/pull/40).
 
-The new pure `runoff_routing.onset_diagnostics` module **reuses** `assess_printed_parity` and its pre-existing per-native-token half-last-place budget without selecting any new tolerance. It reports the first strictly discrepant sample relative to the first nonzero value in either the predicted or native series, plus both separate onset indices. The native raw increment and time tokens are optional but must be provided together; they are carried verbatim, **never** shifted onto the model-elapsed axis.
+The new pure `pyrorb.onset_diagnostics` module **reuses** `assess_printed_parity` and its pre-existing per-native-token half-last-place budget without selecting any new tolerance. It reports the first strictly discrepant sample relative to the first nonzero value in either the predicted or native series, plus both separate onset indices. The native raw increment and time tokens are optional but must be provided together; they are carried verbatim, **never** shifted onto the model-elapsed axis.
 
 The output classes are `within_print_budget`, `at_onset`, `next_sample`, and `later`. Even `within_print_budget` is only a *printed-precision comparison*, not engine acceptance. A tiny positive predicted flow may be masked by a printed `0.0000` and is not automatically a failed ordinate. Source/individual-reach observations are still required to distinguish rainfall/excess construction, initial state, source placement, and routing from one another.
 
 ## API
 
 ```python
-from runoff_routing.offline_reference import compare_corpus_case
-from runoff_routing.onset_diagnostics import audit_offline_comparison
+from pyrorb.offline_reference import compare_corpus_case
+from pyrorb.onset_diagnostics import audit_offline_comparison
 
 # Run only against a separately permission-cleared, read-only private corpus.
 comparison = compare_corpus_case(corpus_root, "selected-case-id")

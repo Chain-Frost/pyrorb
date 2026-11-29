@@ -2,15 +2,15 @@
 
 import pytest
 
-from runoff_routing.legacy_inputs import (
+from pyrorb.legacy_inputs import (
     LegacyInputError,
     parse_control_bytes,
     parse_control_vector,
     parse_explicit_design_storm,
     parse_explicit_design_storm_bytes,
 )
-from runoff_routing.rorb_codec import parse_catg, parse_design_stm
-from runoff_routing.single_storm import Control
+from pyrorb.rorb_codec import parse_catg, parse_design_stm
+from pyrorb.single_storm import Control
 
 CONTROL = """HEADER
 C RORB_GE 002

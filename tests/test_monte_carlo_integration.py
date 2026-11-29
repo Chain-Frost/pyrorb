@@ -17,15 +17,15 @@ from typing import cast
 
 import pytest
 
-from runoff_routing import monte_carlo_execution as mc_execution
-from runoff_routing.bom_ifd import read_bom_ifd_csv
-from runoff_routing.monte_carlo_bridge import prepare_saved_sample_plan
-from runoff_routing.monte_carlo_effective import MCInputError, iter_effective_events, validate_effective_request
-from runoff_routing.monte_carlo_execution import MCRunError, execute_mc_request, extend_mc_execution, main
-from runoff_routing.monte_carlo_plan import ifd_from_bom, read_sample_plan, write_sample_plan
-from runoff_routing.project_batch import run_project_events
-from runoff_routing.project_json import EmbeddedRun, Project, load_project, write_project
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb import monte_carlo_execution as mc_execution
+from pyrorb.bom_ifd import read_bom_ifd_csv
+from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
+from pyrorb.monte_carlo_effective import MCInputError, iter_effective_events, validate_effective_request
+from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request, extend_mc_execution, main
+from pyrorb.monte_carlo_plan import ifd_from_bom, read_sample_plan, write_sample_plan
+from pyrorb.project_batch import run_project_events
+from pyrorb.project_json import EmbeddedRun, Project, load_project, write_project
+from pyrorb.rorb_model import RunModel, from_json
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 

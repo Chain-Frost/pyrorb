@@ -9,8 +9,8 @@ From the checkout root, with Python 3.13 or 3.14 and the package installed:
 ```sh
 python examples/create_cmd_project.py
 mkdir -p .local
-python -m runoff_routing.arr_design_batch examples/arr-design-config.json .local/arr-design
-python -m runoff_routing.project_batch cmd-example-project.json .local/arr-replayed --events .local/arr-design.events.json --engine python-cmd
+python -m pyrorb.arr_design_batch examples/arr-design-config.json .local/arr-design
+python -m pyrorb.project_batch cmd-example-project.json .local/arr-replayed --events .local/arr-design.events.json --engine python-cmd
 ```
 
 On Windows, create `.local` with `mkdir .local` if absent. Use new filenames for every run: all six output paths are created exclusively and cannot overwrite prior results. The sample IFD and pattern CSV files are authored synthetic controls; **none of their values, coordinates or TP labels is genuine design data**.
@@ -92,7 +92,7 @@ Matching input preparation does not establish RORBwin/CMD solver equivalence.
 For a native run, use `engine=rorb-cmd`, `numerical_profile=cmd-6.44` and:
 
 ```powershell
-py -3.13 -m runoff_routing.arr_design_batch design.json results/design --native-config native.json
+py -3.13 -m pyrorb.arr_design_batch design.json results/design --native-config native.json
 ```
 
 The native configuration must explicitly bind the installed executable, SHA-256,

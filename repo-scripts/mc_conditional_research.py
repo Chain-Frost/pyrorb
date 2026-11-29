@@ -9,7 +9,10 @@ from decimal import Decimal
 from fractions import Fraction
 from itertools import accumulate, pairwise
 from pathlib import Path
-from typing import Literal, NamedTuple, Never, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, Never, cast
+
+if TYPE_CHECKING:
+    from pyrorb.cmd_engine import CmdImplementation
 
 DOMAIN = Fraction(49, 100)
 MAX_DRAWS = 1_000_000
@@ -189,16 +192,19 @@ def read_verified_cohort(
     *,
     site_id: str,
     wheel: Artifact | None = None,
+    cmd_implementation: CmdImplementation = "reference",
 ) -> ConditionalCurve:
     """Read one already-recorded Python CMD cohort; never execute or write anything.
 
     Pins must come from external immutable custody. An entirely unstarted cohort
     has no verified ledger; use the pure kernel only after plan admission.
+    Select the original backend explicitly for compiled ledgers. The canonical
+    reader checks the exact recorded code, wheel and compiled runtime identity.
     """
     # Keep standalone mathematical controls usable without the product installed.
-    from runoff_routing.monte_carlo_effective import read_header, sha256_file  # noqa: PLC0415
-    from runoff_routing.monte_carlo_execution import iter_verified_mc_results  # noqa: PLC0415
-    from runoff_routing.project_json import load_project  # noqa: PLC0415
+    from pyrorb.monte_carlo_effective import read_header, sha256_file  # noqa: PLC0415
+    from pyrorb.monte_carlo_execution import iter_verified_mc_results  # noqa: PLC0415
+    from pyrorb.project_json import load_project  # noqa: PLC0415
 
     artifacts = (project, request, ledger) if wheel is None else (project, request, ledger, wheel)
 
@@ -229,7 +235,11 @@ def read_verified_cohort(
     if len(allocations) != len(header.strata):
         _fail("Duplicate header stratum identity")
     rows = iter_verified_mc_results(
-        project.path, request.path, ledger.path, wheel_artifact=None if wheel is None else wheel.path
+        project.path,
+        request.path,
+        ledger.path,
+        wheel_artifact=None if wheel is None else wheel.path,
+        cmd_implementation=cmd_implementation,
     )
     curve = conditional_curve(allocations, rows, scenario=pop.scenario_id, duration=pop.duration_min, site_id=site_id)
     verify()
@@ -245,6 +255,7 @@ class CohortScope(NamedTuple):
     duration: int
     site_ids: tuple[str, str]
     allocations: tuple[tuple[str, Decimal, int], ...]
+    cmd_implementation: CmdImplementation = "reference"
 
 
 class PairedCohort(NamedTuple):
@@ -272,6 +283,8 @@ def _check_plan_ids(plan_ids: tuple[str, ...]) -> None:
 def _scope_count(scope: CohortScope) -> int:
     _check_digest(scope.project_sha256)
     _check_digest(scope.wheel_sha256)
+    if scope.cmd_implementation not in ("reference", "numba"):
+        _fail("Unknown paired cohort CMD implementation")
     if not scope.scenario or type(scope.duration) is not int or scope.duration <= 0:
         _fail("Invalid paired cohort scope")
     if len(scope.site_ids) != 2 or len(set(scope.site_ids)) != 2 or not all(scope.site_ids):
@@ -289,15 +302,17 @@ def read_verified_pair(
     *,
     site_ids: tuple[str, str],
     wheel: Artifact,
+    cmd_implementation: CmdImplementation = "reference",
 ) -> PairedCohort:
     """Read both sites from one immutable prefix using the existing verified reader.
 
     The two passes deliberately avoid caching a full ledger in memory. The
     caller must independently pin artifacts and establish preassigned plan/root
-    membership, source law, and feature eligibility. No execution is performed.
+    membership, source law, feature eligibility and common runtime binding.
+    Both passes require the same explicitly selected backend. No execution is performed.
     """
     # Keep standalone research controls usable without the product installed.
-    from runoff_routing.monte_carlo_effective import read_header, sha256_file  # noqa: PLC0415
+    from pyrorb.monte_carlo_effective import read_header, sha256_file  # noqa: PLC0415
 
     if sha256_file(request.path) != request.sha256:
         _fail("Externally pinned artifact digest mismatch")
@@ -306,11 +321,17 @@ def read_verified_pair(
         _fail("Expected one explicit paired cohort population")
     pop = header.populations[0]
     allocations = tuple(sorted((a.stratum_id, a.probability_mass, a.planned_samples) for a in header.strata))
-    scope = CohortScope(project.sha256, wheel.sha256, pop.scenario_id, pop.duration_min, site_ids, allocations)
+    scope = CohortScope(
+        project.sha256, wheel.sha256, pop.scenario_id, pop.duration_min, site_ids, allocations, cmd_implementation
+    )
     _scope_count(scope)
     _check_digest(header.plan_sha256)
-    first = read_verified_cohort(project, request, ledger, site_id=site_ids[0], wheel=wheel)
-    second = read_verified_cohort(project, request, ledger, site_id=site_ids[1], wheel=wheel)
+    first = read_verified_cohort(
+        project, request, ledger, site_id=site_ids[0], wheel=wheel, cmd_implementation=cmd_implementation
+    )
+    second = read_verified_cohort(
+        project, request, ledger, site_id=site_ids[1], wheel=wheel, cmd_implementation=cmd_implementation
+    )
     if sha256_file(request.path) != request.sha256:
         _fail("Externally pinned artifact digest mismatch")
     return PairedCohort(header.plan_sha256, request.sha256, ledger.sha256, scope, (first, second))

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from runoff_routing.rorb_readers.readers import read_rorb_bytes, read_rorb_file
+from pyrorb.rorb_readers.readers import read_rorb_bytes, read_rorb_file
 
 FIXTURES = Path(__file__).parent / "fixtures" / "rorb" / "mc-artificial"
 REPORT = FIXTURES / "candidate-artificial-mc-report.out"

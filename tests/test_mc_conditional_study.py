@@ -110,6 +110,7 @@ def test_pooled_scope_and_artifact_identity_rejected() -> None:
         b.scope._replace(site_ids=("P02", "P01")),
         b.scope._replace(allocations=(("a", Decimal(".21"), 2), ("b", Decimal(".28"), 2))),
         b.scope._replace(wheel_sha256=_identity(1002)),
+        b.scope._replace(cmd_implementation="numba"),
     ):
         with pytest.raises(ValueError, match="Mismatched paired cohort"):
             mc.pool_paired_cohorts(_scope(mc), ids, [a, b._replace(scope=scope)])
@@ -189,7 +190,10 @@ def test_fixed_confirmation_counts_keep_all_300_planned_slots() -> None:
         mc.confirmation_decision(ids, {ids[0]: "adequate"})
 
 
-def test_paired_adapter_reuses_verified_reader_and_exact_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("cmd_implementation", ["reference", "numba"])
+def test_paired_adapter_reuses_verified_reader_and_exact_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cmd_implementation: str
+) -> None:
     """Exercise adapter wiring only, with an authored header/reader double, no routing."""
     mc = _research()
     artifacts: list[Any] = []
@@ -206,7 +210,7 @@ def test_paired_adapter_reuses_verified_reader_and_exact_scope(tmp_path: Path, m
             for key, (mass, count) in _allocation().items()
         ),
     )
-    effective = ModuleType("runoff_routing.monte_carlo_effective")
+    effective = ModuleType("pyrorb.monte_carlo_effective")
 
     def read_header(path: Path) -> SimpleNamespace:
         assert path == request.path
@@ -218,19 +222,28 @@ def test_paired_adapter_reuses_verified_reader_and_exact_scope(tmp_path: Path, m
     monkeypatch.setattr(effective, "read_header", read_header, raising=False)
     monkeypatch.setattr(effective, "sha256_file", sha256_file, raising=False)
     monkeypatch.setitem(sys.modules, effective.__name__, effective)
-    calls: list[str] = []
+    calls: list[tuple[str, str]] = []
 
     def verified_reader(
-        project_pin: object, request_pin: object, ledger_pin: object, *, site_id: str, wheel: object
+        project_pin: object,
+        request_pin: object,
+        ledger_pin: object,
+        *,
+        site_id: str,
+        wheel: object,
+        cmd_implementation: str,
     ) -> object:
         assert (project_pin, request_pin, ledger_pin) == (project, request, ledger)
         assert wheel == artifacts[3]
-        calls.append(site_id)
+        calls.append((site_id, cmd_implementation))
         return mc.conditional_curve(_allocation(), _rows("paired"), scenario="study", duration=1440, site_id=site_id)
 
     monkeypatch.setattr(mc, "read_verified_cohort", verified_reader)
-    pair = mc.read_verified_pair(project, request, ledger, site_ids=("P01", "P02"), wheel=wheel)
-    assert calls == ["P01", "P02"]
+    pair = mc.read_verified_pair(
+        project, request, ledger, site_ids=("P01", "P02"), wheel=wheel, cmd_implementation=cmd_implementation
+    )
+    assert calls == [("P01", cmd_implementation), ("P02", cmd_implementation)]
+    assert pair.scope.cmd_implementation == cmd_implementation
     assert pair.plan_sha256 == _identity(42)
     assert pair.scope.project_sha256 == project.sha256
     assert pair.scope.wheel_sha256 == wheel.sha256
@@ -243,14 +256,24 @@ def test_paired_adapter_reuses_verified_reader_and_exact_scope(tmp_path: Path, m
     assert len(calls) == before
 
     def failed_second_reader(
-        project_pin: object, request_pin: object, ledger_pin: object, *, site_id: str, wheel: object
+        project_pin: object,
+        request_pin: object,
+        ledger_pin: object,
+        *,
+        site_id: str,
+        wheel: object,
+        cmd_implementation: str,
     ) -> object:
         if site_id == "P02":
             message = "second site verification failed"
             raise ValueError(message)
-        return verified_reader(project_pin, request_pin, ledger_pin, site_id=site_id, wheel=wheel)
+        return verified_reader(
+            project_pin, request_pin, ledger_pin, site_id=site_id, wheel=wheel, cmd_implementation=cmd_implementation
+        )
 
     monkeypatch.setattr(mc, "read_verified_cohort", failed_second_reader)
     with pytest.raises(ValueError, match="second site verification failed"):
-        mc.read_verified_pair(project, request, ledger, site_ids=("P01", "P02"), wheel=wheel)
+        mc.read_verified_pair(
+            project, request, ledger, site_ids=("P01", "P02"), wheel=wheel, cmd_implementation=cmd_implementation
+        )
     assert ledger.path.read_bytes() == b"ledger"

@@ -57,11 +57,21 @@ jobs:
       - name: Strict local quality checks (no native engines)
         run: python repo-scripts/check_local.py
       - name: Verify fresh source CMD 36-case regression (fail-closed)
-        run: python repo-scripts/cmd_public_probe.py
+        run: |
+          $receipt = Join-Path $env:RUNNER_TEMP 'pyrorb-source-cmd.json'
+          python repo-scripts/cmd_public_probe.py > $receipt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content $receipt
       - name: Independent Python/original CMD deviation (diagnostic, not acceptance)
         run: python -m pytest -q -s tests/test_python96_original_deviation.py
-      - name: Build wheel
-        run: python -m build --wheel
+      - name: Build wheel and sdist
+        run: python -m build
+      - name: Verify package namespace in source distribution
+        shell: pwsh
+        run: |
+          python -c "import pathlib, tarfile; paths=list(pathlib.Path('dist').glob('*.tar.gz')); assert len(paths)==1; a=tarfile.open(paths[0]); names=a.getnames(); a.close(); assert any(n.endswith('/src/pyrorb/__init__.py') for n in names); assert any(n.endswith('/src/pyrorb/py.typed') for n in names); assert not any('runoff_routing' in n.split('/') for n in names)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem 'dist/*.tar.gz' | Get-FileHash -Algorithm SHA256
       - name: Verify installed wheel outside checkout
         shell: pwsh
         run: |
@@ -94,25 +104,25 @@ jobs:
           Push-Location $env:RUNNER_TEMP
           try {
             $env:PYTHONPATH = $target
-            python -c "import pathlib, runoff_routing; p=pathlib.Path(runoff_routing.__file__).resolve(); root=pathlib.Path(r'$target').resolve(); assert p.is_relative_to(root), p; assert (p.parent / 'py.typed').is_file(); print(p)"
+            python -c "import importlib.util, pathlib, pyrorb; assert importlib.util.find_spec('runoff_routing') is None; p=pathlib.Path(pyrorb.__file__).resolve(); root=pathlib.Path(r'$target').resolve(); assert p.is_relative_to(root), p; assert (p.parent / 'py.typed').is_file(); print(p)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -c "from runoff_routing.bom_ifd import parse_bom_ifd_csv; from runoff_routing.arr_patterns import parse_pattern_zip; from runoff_routing.arr_storm import storm_from_bom; print('S6 source wheel imports OK')"
+            python -c "from pyrorb.bom_ifd import parse_bom_ifd_csv; from pyrorb.arr_patterns import parse_pattern_zip; from pyrorb.arr_storm import storm_from_bom; print('S6 source wheel imports OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -c "from runoff_routing.arr_import import parse_arr_json; from runoff_routing.arr_arf import calculate_arr2019_arf; from runoff_routing.arr_losses import select_legacy_preburst_loss; print('S6 preparation wheel imports OK')"
+            python -c "from pyrorb.arr_import import parse_arr_json; from pyrorb.arr_arf import calculate_arr2019_arf; from pyrorb.arr_losses import select_legacy_preburst_loss; print('S6 preparation wheel imports OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -c "from runoff_routing.engine_execution import run_engine_project; from runoff_routing.engine_types import EngineSelection, CAPABILITIES; from runoff_routing.native_cmd import NativeConfiguration; assert EngineSelection() == EngineSelection.for_engine('python-cmd'); assert EngineSelection.for_engine('python').numerical_profile == 'engineering-v1'; assert [x.engine for x in CAPABILITIES] == ['python','python-cmd','rorb-cmd']; print('Engine contract installed-wheel imports OK')"
+            python -c "from pyrorb.engine_execution import run_engine_project; from pyrorb.engine_types import EngineSelection, CAPABILITIES; from pyrorb.native_cmd import NativeConfiguration; assert EngineSelection() == EngineSelection.for_engine('python-cmd'); assert EngineSelection.for_engine('python').numerical_profile == 'engineering-v1'; assert [x.engine for x in CAPABILITIES] == ['python','python-cmd','rorb-cmd']; print('Engine contract installed-wheel imports OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -c "import os; from pathlib import Path; from runoff_routing.rorb_model import from_json; from runoff_routing.project_json import Project, EmbeddedRun, write_project; from runoff_routing.engine_execution import run_engine_project; from runoff_routing.engine_types import EngineSelection; model=from_json(Path(os.environ['RUNOFF_ENGINE_EXAMPLE']).read_text(encoding='utf-8')); project=Path('wheel-engine-smoke.json'); write_project(project,Project('wheel_smoke','explicit',EmbeddedRun(model))); a=run_engine_project(project); b=run_engine_project(project,selection=EngineSelection.for_engine('python')); assert a.effective_selection.engine == 'python-cmd' and b.effective_selection.engine == 'python' and a.status == 'computed_unvalidated' and len(a.hydrographs) == 1 and len(a.hydrographs[0].discharge_m3_s)==6; assert b.status == 'computed_unvalidated' and len(b.hydrographs) == 1 and len(b.hydrographs[0].discharge_m3_s) == 6; print('Installed-wheel engine dispatch smoke OK')"
+            python -c "import os; from pathlib import Path; from pyrorb.rorb_model import from_json; from pyrorb.project_json import Project, EmbeddedRun, write_project; from pyrorb.engine_execution import run_engine_project; from pyrorb.engine_types import EngineSelection; model=from_json(Path(os.environ['RUNOFF_ENGINE_EXAMPLE']).read_text(encoding='utf-8')); project=Path('wheel-engine-smoke.json'); write_project(project,Project('wheel_smoke','explicit',EmbeddedRun(model))); a=run_engine_project(project); b=run_engine_project(project,selection=EngineSelection.for_engine('python')); assert a.effective_selection.engine == 'python-cmd' and b.effective_selection.engine == 'python' and a.status == 'computed_unvalidated' and len(a.hydrographs) == 1 and len(a.hydrographs[0].discharge_m3_s)==6; assert b.status == 'computed_unvalidated' and len(b.hydrographs) == 1 and len(b.hydrographs[0].discharge_m3_s) == 6; print('Installed-wheel engine dispatch smoke OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -c "from pathlib import Path; from runoff_routing.project_batch import ProjectEvent,run_project_events; from runoff_routing.engine_execution import run_engine_project; from runoff_routing.engine_types import EngineSelection; p=Path('wheel-engine-smoke.json'); s=EngineSelection.for_engine('python-cmd'); r=run_project_events(p,(ProjectEvent('original'),ProjectEvent('variant',storm={'depths_mm':['22.0']}),ProjectEvent('original')),selection=s); one=run_engine_project(p,selection=s); assert [x.status for x in r.outcomes]==['computed_unvalidated','computed_unvalidated','invalid_input']; assert r.outcomes[0].hydrographs == one.hydrographs; assert r.to_json() and r.to_csv() and r.to_text(); print('Installed-wheel project batch smoke OK')"
+            python -c "from pathlib import Path; from pyrorb.project_batch import ProjectEvent,run_project_events; from pyrorb.engine_execution import run_engine_project; from pyrorb.engine_types import EngineSelection; p=Path('wheel-engine-smoke.json'); s=EngineSelection.for_engine('python-cmd'); r=run_project_events(p,(ProjectEvent('original'),ProjectEvent('variant',storm={'depths_mm':['22.0']}),ProjectEvent('original')),selection=s); one=run_engine_project(p,selection=s); assert [x.status for x in r.outcomes]==['computed_unvalidated','computed_unvalidated','invalid_input']; assert r.outcomes[0].hydrographs == one.hydrographs; assert r.to_json() and r.to_csv() and r.to_text(); print('Installed-wheel project batch smoke OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -c "from runoff_routing.single_storm import Catchment,Control,Losses,Storm,prepare_catchment; from runoff_routing.engineering_batch import ExplicitEvent,run_explicit_batch; from runoff_routing.engine_types import EngineSelection; p=prepare_catchment(Catchment((Control(1,3),Control(7)),(1.0,)),kc=0.5,m=1.0); e=ExplicitEvent('wheel-one',Storm(0.1,8,(100.0,),(3.6,)),Losses(0.0,0.0)); out=run_explicit_batch(p,(e,)); assert EngineSelection() == EngineSelection.for_engine('python-cmd') and EngineSelection.for_engine('python').engine == 'python' and len(out)==1 and out[0].status=='computed_unvalidated' and out[0].result is not None and len(out[0].result.outlets_m3_s[0])==9; print('Installed-wheel engineering batch smoke OK')"
+            python -c "from pyrorb.single_storm import Catchment,Control,Losses,Storm,prepare_catchment; from pyrorb.engineering_batch import ExplicitEvent,run_explicit_batch; from pyrorb.engine_types import EngineSelection; p=prepare_catchment(Catchment((Control(1,3),Control(7)),(1.0,)),kc=0.5,m=1.0); e=ExplicitEvent('wheel-one',Storm(0.1,8,(100.0,),(3.6,)),Losses(0.0,0.0)); out=run_explicit_batch(p,(e,)); assert EngineSelection() == EngineSelection.for_engine('python-cmd') and EngineSelection.for_engine('python').engine == 'python' and len(out)==1 and out[0].status=='computed_unvalidated' and out[0].result is not None and len(out[0].result.outlets_m3_s[0])==9; print('Installed-wheel engineering batch smoke OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -c "import os,hashlib; from pathlib import Path; from runoff_routing.engine_execution import run_engine_project; project=Path('wheel-engine-smoke.json'); wheel=Path(os.environ['RUNOFF_ENGINE_WHEEL']); result=run_engine_project(project,wheel_artifact=wheel); assert result.status == 'computed_unvalidated' and result.verified_wheel_sha256 == hashlib.sha256(wheel.read_bytes()).hexdigest() and result.implementation_revision.startswith('package-code-v1-sha256:'); print('Installed-wheel exact code/verified artifact provenance OK')"
+            python -c "import os,hashlib; from pathlib import Path; from pyrorb.engine_execution import run_engine_project; project=Path('wheel-engine-smoke.json'); wheel=Path(os.environ['RUNOFF_ENGINE_WHEEL']); result=run_engine_project(project,wheel_artifact=wheel); assert result.status == 'computed_unvalidated' and result.verified_wheel_sha256 == hashlib.sha256(wheel.read_bytes()).hexdigest() and result.implementation_revision.startswith('package-code-v1-sha256:'); print('Installed-wheel exact code/verified artifact provenance OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -m runoff_routing.regression_dataset preflight "$publicRegister" --set authored --engine python
+            python -m pyrorb.regression_dataset preflight "$publicRegister" --set authored --engine python
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -m runoff_routing.regression_dataset preflight "$publicRegister" --set cmd-eligible --full-index
+            python -m pyrorb.regression_dataset preflight "$publicRegister" --set cmd-eligible --full-index
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -m pytest "$publicNativeTests" "$publicDatasetTests" "$publicScalarTests" "$publicBatchTests" "$publicDesignTests" "$publicSummaryTests" "$s5AcceptanceTests" "$publicFrequencyTests" -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -122,7 +132,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest "$readerContractTests" "$canonicalReaderTests" "$reader645Tests" "$reader652Tests" "$rainfallExportTests" -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -c "from decimal import Decimal; from runoff_routing.rorbwin_losses import calculate_rorbwin_652_excess; r=calculate_rorbwin_652_excess((Decimal(10),), timestep_min=60, initial_loss_mm=Decimal(0), continuing_loss_mm_per_hour=Decimal(0)); assert r.excess_increments_mm == (Decimal(10),); print('S6 experimental installed-wheel smoke OK')"
+            python -c "from decimal import Decimal; from pyrorb.rorbwin_losses import calculate_rorbwin_652_excess; r=calculate_rorbwin_652_excess((Decimal(10),), timestep_min=60, initial_loss_mm=Decimal(0), continuing_loss_mm_per_hour=Decimal(0)); assert r.excess_increments_mm == (Decimal(10),); print('S6 experimental installed-wheel smoke OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Pop-Location
@@ -137,12 +147,12 @@ jobs:
           $env:PYTHONPATH = $target
           Push-Location $env:RUNNER_TEMP
           try {
-            python -m runoff_routing.project_batch wheel-engine-smoke.json wheel-project-mvp --events "$events" --engine python-cmd
+            python -m pyrorb.project_batch wheel-engine-smoke.json wheel-project-mvp --events "$events" --engine python-cmd
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -c "import csv,io,json; from pathlib import Path; r=json.loads(Path('wheel-project-mvp.json').read_text(encoding='utf-8')); rows=list(csv.DictReader(io.StringIO(Path('wheel-project-mvp.csv').read_text(encoding='utf-8')))); assert r['requested_event_count']==r['completed_event_count']==3 and all(x['effective_selection']['engine']=='python-cmd' for x in r['outcomes']); assert len(rows)==18 and 'Requested: 3' in Path('wheel-project-mvp.txt').read_text(encoding='utf-8'); print('Installed-wheel MVP CLI full exports OK')"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             # An unsupported event must preserve all outcomes, create complete reports and exit nonzero.
-            python -m runoff_routing.project_batch wheel-engine-smoke.json wheel-project-negative --events "$negativeEvents" --engine python-cmd
+            python -m pyrorb.project_batch wheel-engine-smoke.json wheel-project-negative --events "$negativeEvents" --engine python-cmd
             if ($LASTEXITCODE -ne 2) { throw "Expected unsupported batch exit code 2; got $LASTEXITCODE" }
             python -c "import json; from pathlib import Path; r=json.loads(Path('wheel-project-negative.json').read_text(encoding='utf-8')); assert [x['status'] for x in r['outcomes']]==['computed_unvalidated','unsupported_feature','computed_unvalidated']; assert Path('wheel-project-negative.csv').is_file() and Path('wheel-project-negative.txt').is_file(); print('Installed-wheel MVP partial-failure CLI exit/report gate OK')"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -177,8 +187,12 @@ jobs:
           Push-Location $env:RUNNER_TEMP
           try {
             # Independent step and immediate exit status check prevent masked failures.
-            python "$publicCmdProbe"
+            $receipt = Join-Path $env:RUNNER_TEMP 'pyrorb-wheel-cmd.json'
+            python "$publicCmdProbe" > $receipt
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Get-Content $receipt
+            $source = Join-Path $env:RUNNER_TEMP 'pyrorb-source-cmd.json'
+            if ((Get-FileHash $source).Hash -ne (Get-FileHash $receipt).Hash) { throw 'Source and installed-wheel CMD reports differ' }
           } finally {
             Pop-Location
           }
@@ -229,7 +243,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             Push-Location $root
             try {
-              & $installed -I -c "import importlib.metadata,importlib.util,pathlib,sys; import runoff_routing; from runoff_routing.rorb_readers.output_reader import bind_output_site_columns; from runoff_routing.engine_provenance import verify_installed_wheel; assert importlib.metadata.version('pyrorb')=='26.11.24.1'; assert importlib.util.find_spec('ryan_library') is None; assert importlib.util.find_spec('pyromb') is None; assert pathlib.Path(runoff_routing.__file__).resolve().is_relative_to(pathlib.Path(sys.prefix).resolve()); print(verify_installed_wheel(pathlib.Path(sys.argv[1])))" $wheel[0].FullName
+              & $installed -I -c "import importlib.metadata,importlib.util,pathlib,sys; import pyrorb; from pyrorb.rorb_readers.output_reader import bind_output_site_columns; from pyrorb.engine_provenance import verify_installed_wheel; assert importlib.metadata.version('pyrorb')=='26.11.24.1'; assert importlib.util.find_spec('ryan_library') is None; assert importlib.util.find_spec('pyromb') is None; assert importlib.util.find_spec('runoff_routing') is None; assert pathlib.Path(pyrorb.__file__).resolve().is_relative_to(pathlib.Path(sys.prefix).resolve()); print(verify_installed_wheel(pathlib.Path(sys.argv[1])))" $wheel[0].FullName
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             } finally {
               Pop-Location

@@ -40,8 +40,8 @@ is intentionally Python-only and rejects non-Python stored selections.
 ```python
 from pathlib import Path
 
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import CAPABILITIES, EngineSelection
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import CAPABILITIES, EngineSelection
 
 project_path = Path("project.json")
 result = run_engine_project(project_path)  # stored engine, as recorded in this project
@@ -60,7 +60,7 @@ S1 input model and the safe, exclusive-create project writer:
 
 ```powershell
 py -3.14 examples/create_cmd_project.py
-py -3.14 -m runoff_routing.project_json run cmd-example-project.json cmd-example-result.json
+py -3.14 -m pyrorb.project_json run cmd-example-project.json cmd-example-result.json
 ```
 
 The generated project explicitly stores `python-cmd/cmd-6.44`. Both the selected
@@ -73,8 +73,8 @@ model. These commands do not claim native equivalence.
 
 ```python
 from pathlib import Path
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineSelection
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
 
 project = Path("cmd-example-project.json")
 cmd = run_engine_project(project)
@@ -87,10 +87,10 @@ assert len(cmd.hydrographs[0].discharge_m3_s) == 6
 ## CLI
 
 ```powershell
-py -3.14 -m runoff_routing.project_json run project.json cmd-result.json
-py -3.14 -m runoff_routing.project_json run project.json python-result.json --engine python --numerical-profile engineering-v1
-py -3.14 -m runoff_routing.project_json run project.json native-result.json --engine rorb-cmd --numerical-profile cmd-6.44 --native-config local-cmd.json
-py -3.14 -m runoff_routing.project_json run --help
+py -3.14 -m pyrorb.project_json run project.json cmd-result.json
+py -3.14 -m pyrorb.project_json run project.json python-result.json --engine python --numerical-profile engineering-v1
+py -3.14 -m pyrorb.project_json run project.json native-result.json --engine rorb-cmd --numerical-profile cmd-6.44 --native-config local-cmd.json
+py -3.14 -m pyrorb.project_json run --help
 ```
 
 Specifying `--engine` overrides the project choice; `--numerical-profile`
@@ -113,7 +113,7 @@ receipt.
 
 For a stronger installed-wheel attribution, supply the exact wheel file in the
 API or CLI. The adapter reads the artifact and verifies that every
-`runoff_routing` source file in the wheel matches the installed package
+`pyrorb` source file in the wheel matches the installed package
 **byte-for-byte**, rejecting added, missing or duplicate package files. Only
 then does it populate `verified_wheel_sha256`; otherwise it remains `null`.
 An incorrect or missing artifact returns `invalid_input / wheel_identity`
@@ -122,7 +122,7 @@ by this operation and cannot be silently assumed from a package version.
 
 ```python
 from pathlib import Path
-from runoff_routing.engine_execution import run_engine_project
+from pyrorb.engine_execution import run_engine_project
 
 outcome = run_engine_project(
     Path("project.json"),
@@ -134,7 +134,7 @@ print(outcome.implementation_revision, outcome.verified_wheel_sha256)
 Equivalent CLI:
 
 ```powershell
-py -3.14 -m runoff_routing.project_json run project.json result.json --wheel-artifact dist/pyrorb-0.0.0.dev0-py3-none-any.whl
+py -3.14 -m pyrorb.project_json run project.json result.json --wheel-artifact dist/pyrorb-0.0.0.dev0-py3-none-any.whl
 ```
 
 The installed-wheel quality workflow exercises this path with the actual built

@@ -10,11 +10,11 @@ from typing import cast
 
 import pytest
 
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.integration import run_model
-from runoff_routing.project_json import EmbeddedRun, Project, write_project
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
+from pyrorb.integration import run_model
+from pyrorb.project_json import EmbeddedRun, Project, write_project
+from pyrorb.rorb_model import RunModel, from_json
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
 
@@ -68,7 +68,7 @@ def test_explicit_python_dispatch_does_not_invoke_compatible_kernel(
         message = "Explicit python must not dispatch into python-cmd"
         raise AssertionError(message)
 
-    monkeypatch.setattr("runoff_routing.engine_execution.run_cmd_model", reject_cmd_dispatch)
+    monkeypatch.setattr("pyrorb.engine_execution.run_cmd_model", reject_cmd_dispatch)
     model = _mode_two_model()
     outcome = run_engine_project(_project(tmp_path / "independent.json", model))
     selected = EngineSelection.for_engine("python")

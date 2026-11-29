@@ -11,17 +11,17 @@ from typing import Any
 
 import pytest
 
-from runoff_routing import rorb_ge_gis
-from runoff_routing.rorb_codec import parse_catg, serialize_catg, write_new
-from runoff_routing.rorb_ge_authoring import (
+from pyrorb import rorb_ge_gis
+from pyrorb.rorb_codec import parse_catg, serialize_catg, write_new
+from pyrorb.rorb_ge_authoring import (
     GeDrawing,
     GeNode,
     GeReach,
     Point,
     serialize_catg_with_drawing,
 )
-from runoff_routing.rorb_ge_gis import drawing_from_layers
-from runoff_routing.rorb_model import CatchmentModel, ControlStep, PrintLocation, Reach, SubArea
+from pyrorb.rorb_ge_gis import drawing_from_layers
+from pyrorb.rorb_model import CatchmentModel, ControlStep, PrintLocation, Reach, SubArea
 
 
 def _model() -> CatchmentModel:

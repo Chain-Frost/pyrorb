@@ -6,9 +6,9 @@ from decimal import Decimal
 
 import pytest
 
-from runoff_routing.arr_data import ARRFormatError
-from runoff_routing.arr_patterns import PatternSet, parse_pattern_csv
-from runoff_routing.arr_selection import TP_SELECTION_POLICY, select_arr2019_ensemble
+from pyrorb.arr_data import ARRFormatError
+from pyrorb.arr_patterns import PatternSet, parse_pattern_csv
+from pyrorb.arr_selection import TP_SELECTION_POLICY, select_arr2019_ensemble
 
 REGION = "SYNTHETIC REGION"
 
