@@ -348,10 +348,10 @@ def read_verified_pair(
     runtime: tuple[tuple[str, str], ...] = ()
     if wheel is None:
         from runoff_routing.engine_provenance import identify_implementation  # noqa: PLC0415
-        from runoff_routing.monte_carlo_execution import _mc_cmd_runtime  # noqa: PLC0415
+        from runoff_routing.monte_carlo_execution import mc_cmd_runtime_identity  # noqa: PLC0415
 
         revision = identify_implementation().revision
-        runtime = tuple(sorted(_mc_cmd_runtime(cmd_implementation).items()))
+        runtime = tuple(sorted(mc_cmd_runtime_identity(cmd_implementation).items()))
     scope = CohortScope(
         project.sha256,
         None if wheel is None else wheel.sha256,
