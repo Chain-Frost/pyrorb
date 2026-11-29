@@ -26,14 +26,22 @@ class CandidateResult:
     preparation: Preparation
     network: NetworkResult
     revision: str
+    histories_retained: bool = True
 
 
-def execute(event: Event, revision: str, *, geometry: Geometry | None = None) -> CandidateResult:
+def execute(
+    event: Event, revision: str, *, geometry: Geometry | None = None, compiled: bool = False
+) -> CandidateResult:
     """Execute with optional precomputed immutable geometry and fresh event state."""
     resolved_geometry = compute_geometry(event) if geometry is None else geometry
-    preparation = prepare(event)
-    network = route_network(event, resolved_geometry, preparation)
-    return CandidateResult(event, resolved_geometry, preparation, network, revision)
+    if compiled:
+        from .compiled import compute_compiled  # noqa: PLC0415 -- optional dependency
+
+        preparation, network = compute_compiled(event, resolved_geometry)
+    else:
+        preparation = prepare(event)
+        network = route_network(event, resolved_geometry, preparation)
+    return CandidateResult(event, resolved_geometry, preparation, network, revision, not compiled)
 
 
 def _rational(value: Fraction) -> str:
@@ -102,6 +110,9 @@ def _metrics(reach: ReachResult) -> dict[str, Any]:
 
 def result_dict(result: CandidateResult) -> dict[str, Any]:
     """Emit complete actual binary32/64 states, decimal identity and separately tagged acceptance."""
+    if not result.histories_retained:
+        message = "Detailed CMD report requires reference execution with complete histories"
+        raise ValueError(message)
     event, geom, prep, network = result.event, result.geometry, result.preparation, result.network
     reach_results = [_reach_dict(reach) for reach in network.reaches]
     number_tokens = {

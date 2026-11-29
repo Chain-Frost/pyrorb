@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
@@ -433,3 +434,39 @@ def test_two_source_branches_preserve_original_order_and_complete_outlet(tmp_pat
     assert len(reaches) == 3
     members = cast("tuple[int, ...]", reaches[-1]["source_membership_one_based"])
     assert set(members) == {1, 2}
+
+
+def test_compiled_cmd_requires_compact_diagnostics(tmp_path: Path) -> None:
+    source = _project(tmp_path, _model(), cmd_stored=True)
+    result = run_engine_project(source, cmd_implementation="numba")
+    assert result.status == "unsupported_feature"
+    assert result.diagnostics[0].code == "cmd_compiled_diagnostics"
+    assert result.effective_selection == EngineSelection.for_engine("python-cmd")
+    assert result.effective_inputs["cmd_implementation"] == "numba"
+    assert not result.hydrographs
+
+
+def test_compiled_cmd_cannot_select_other_engine(tmp_path: Path) -> None:
+    source = _project(tmp_path, _model(), cmd_stored=True)
+    result = run_engine_project(
+        source,
+        selection=EngineSelection.for_engine("python"),
+        cmd_implementation="numba",
+        detailed_cmd_diagnostics=False,
+    )
+    assert result.status == "invalid_input"
+    assert result.diagnostics[0].code == "unused_cmd_implementation"
+    assert not result.hydrographs
+
+
+def test_compiled_cmd_missing_dependency_never_falls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _project(tmp_path, _model(), cmd_stored=True)
+    # None is the import system's explicit missing-module sentinel, even when the extra is installed.
+    monkeypatch.setitem(cast("dict[str, object]", sys.modules), "runoff_routing._cmd644.compiled", None)
+    result = run_engine_project(source, cmd_implementation="numba", detailed_cmd_diagnostics=False)
+    assert result.status == "unavailable_engine"
+    assert result.diagnostics[0].code == "cmd_compiled_dependency"
+    assert result.effective_selection == EngineSelection.for_engine("python-cmd")
+    assert result.effective_inputs["cmd_implementation"] == "numba"
+    assert not result.hydrographs
+    assert run_engine_project(source).status == "computed_unvalidated"

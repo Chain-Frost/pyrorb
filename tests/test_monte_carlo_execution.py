@@ -7,6 +7,7 @@ import importlib.util
 import json
 import time
 import tracemalloc
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from decimal import ROUND_DOWN, ROUND_HALF_EVEN, ROUND_UP, Decimal, Inexact, localcontext
 from fractions import Fraction
@@ -26,6 +27,7 @@ from runoff_routing.monte_carlo_effective import (
     MCRequestHeader,
     encode_jsonl_line,
     is_contained_mc_source,
+    iter_effective_events,
     materialise_arr_sample,
     preparation_model_sha256,
     read_header,
@@ -34,6 +36,7 @@ from runoff_routing.monte_carlo_effective import (
 )
 from runoff_routing.monte_carlo_execution import (
     MCRunError,
+    MCRunTimings,
     execute_mc_request,
     main,
     replay_mc_event,
@@ -371,6 +374,153 @@ def test_resume_exact_prefix_without_rerouting_or_weight_change(tmp_path: Path) 
     with pytest.raises(MCRunError, match="already exists"):
         execute_mc_request(project, request, ledger)
     assert summarise_ledger(ledger, request, _rows(ledger)[0]).complete
+
+
+def test_parallel_mc_exact_order_and_partial_tail_recovery(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    project, request, _ = _input(tmp_path, count=5, b_ids=True)
+    serial = tmp_path / "serial.jsonl"
+    parallel = tmp_path / "parallel.jsonl"
+    serial_metrics = MCRunTimings()
+    metrics = MCRunTimings()
+    serial_summary = execute_mc_request(
+        project, request, serial, workers=1, chunk_size=2, checkpoint_batch_size=1, timings=serial_metrics
+    )
+    parallel_summary = execute_mc_request(
+        project, request, parallel, workers=2, chunk_size=2, checkpoint_batch_size=3, timings=metrics
+    )
+    assert serial_summary.complete
+    assert parallel_summary.complete
+    assert serial_summary == summarise_ledger(serial, request, _rows(serial)[0])
+    assert parallel_summary == summarise_ledger(parallel, request, _rows(parallel)[0])
+    with capsys.disabled():
+        print(
+            f"MC258 5-event synthetic smoke: serial={serial_metrics}; spawn2={metrics}; "
+            f"ledger_bytes={parallel.stat().st_size}",
+            flush=True,
+        )
+    original = serial.read_bytes()
+    assert parallel.read_bytes() == original
+    assert metrics.worker_routing_seconds > 0
+    assert metrics.checkpoint_seconds > 0
+    assert metrics.validation_seconds > 0
+    assert metrics.aggregation_seconds > 0
+    lines = original.splitlines(keepends=True)
+    parallel.write_bytes(b"".join(lines[:3]) + lines[3][: len(lines[3]) // 2])
+    resumed = execute_mc_request(
+        project, request, parallel, resume=True, workers=2, chunk_size=1, recover_partial_tail=True
+    )
+    assert resumed.complete
+    assert parallel.read_bytes() == original
+    replay = replay_mc_event(project, request, parallel, "mc:0123456789abcdef:h1:00000003", tmp_path / "replay")
+    assert replay.succeeded
+
+
+def test_dispatch_binds_consumed_request_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project, request, _ = _input(tmp_path)
+    ledger = tmp_path / "changed-dispatch.jsonl"
+    original = request.read_bytes()
+    lines = original.splitlines(keepends=True)
+    # Change only whitespace during dispatch; restore the exact original after
+    # exhausting the stream. A final file hash alone cannot detect this.
+    changed = lines[0] + lines[1][:-1] + b" \n" + b"".join(lines[2:])
+
+    def changed_stream(
+        path: Path,
+        *,
+        update_digest: Callable[[bytes], None] | None = None,
+        expected_header: MCRequestHeader | None = None,
+    ) -> Iterator[EffectiveMCEvent]:
+        path.write_bytes(changed)
+        try:
+            yield from iter_effective_events(path, update_digest=update_digest, expected_header=expected_header)
+        finally:
+            path.write_bytes(original)
+
+    monkeypatch.setattr("runoff_routing.monte_carlo_execution.iter_effective_events", changed_stream)
+    with pytest.raises(MCRunError, match="request changed during execution"):
+        execute_mc_request(project, request, ledger)
+    assert request.read_bytes() == original
+
+
+def test_fresh_summary_detects_persisted_ledger_mismatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project, request, _ = _input(tmp_path)
+    ledger = tmp_path / "changed-ledger.jsonl"
+    original_sha = hashlib.sha256
+
+    def corrupted_ledger_digest(path: Path) -> str:
+        if path == ledger:
+            path.write_bytes(path.read_bytes() + b"\n")
+        return original_sha(path.read_bytes()).hexdigest()
+
+    monkeypatch.setattr("runoff_routing.monte_carlo_execution.sha256_file", corrupted_ledger_digest)
+    with pytest.raises(MCRunError, match="persisted ledger differs"):
+        execute_mc_request(project, request, ledger)
+
+
+def test_authored_mc_benchmark_frequency_smoke(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "benchmark_mc_execution", ROOT / "repo-scripts" / "benchmark_mc_execution.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    output = tmp_path / "authored-benchmark"
+    args = ["--output", str(output), "--events", "4", "--workers", "1", "2", "--chunk-size", "2", "--compare-serial"]
+    assert module.main(args) == 0
+    receipt = json.loads((output / "benchmark.json").read_text(encoding="utf-8"))
+    assert len(receipt["runs"]) == 3
+    assert receipt["inclusive_ordinates"] == 201
+    for run in receipt["runs"]:
+        assert run["events"] == 4
+        assert run["status_counts"] == {"computed_unvalidated": 4}
+        assert run["zero_peak_events"] == 1
+        assert run["positive_peak_events"] == 3
+        assert run["frequency_scopes"] == 2
+        assert run["frequency_point_results_complete"] is True
+    with capsys.disabled():
+        print(f"MC258 authored 17-reach stage receipt: {json.dumps(receipt, sort_keys=True)}", flush=True)
+    rows = _rows(output / "w2-sync256.jsonl")
+    assert all(len(cast("list[object]", row["sites"])) == 2 for row in rows[1:])
+
+
+def test_parallel_mc_failure_records_match_serial(tmp_path: Path) -> None:
+    project, request, _ = _input(tmp_path, count=3, bad=True)
+    serial = tmp_path / "serial.jsonl"
+    parallel = tmp_path / "parallel.jsonl"
+    first = execute_mc_request(project, request, serial)
+    second = execute_mc_request(project, request, parallel, workers=2, chunk_size=1, checkpoint_batch_size=2)
+    assert first == second
+    assert not second.complete
+    assert second.recorded == 3
+    assert serial.read_bytes() == parallel.read_bytes()
+
+
+def test_recovery_refuses_corrupt_complete_row(tmp_path: Path) -> None:
+    project, request, _ = _input(tmp_path)
+    ledger = tmp_path / "ledger.jsonl"
+    assert execute_mc_request(project, request, ledger).complete
+    lines = ledger.read_bytes().splitlines(keepends=True)
+    broken = lines[0] + lines[1].replace(b"computed_unvalidated", b"invalid_input") + lines[2][:-5]
+    ledger.write_bytes(broken)
+    with pytest.raises(MCRunError, match="checksum/chain"):
+        execute_mc_request(project, request, ledger, resume=True, recover_partial_tail=True)
+    assert ledger.read_bytes() == broken
+
+
+@pytest.mark.parametrize(("workers", "chunk_size", "checkpoint_batch_size"), [(0, 1, 1), (1, 0, 1), (1, 1, 0)])
+def test_mc_invalid_execution_sizes(tmp_path: Path, workers: int, chunk_size: int, checkpoint_batch_size: int) -> None:
+    ledger = tmp_path / "ledger.jsonl"
+    with pytest.raises(MCRunError, match="positive integers"):
+        execute_mc_request(
+            tmp_path / "missing.json",
+            tmp_path / "missing.jsonl",
+            ledger,
+            workers=workers,
+            chunk_size=chunk_size,
+            checkpoint_batch_size=checkpoint_batch_size,
+        )
+    assert not ledger.exists()
 
 
 def test_changed_request_or_engine_rejected_even_with_same_sample_id(tmp_path: Path) -> None:

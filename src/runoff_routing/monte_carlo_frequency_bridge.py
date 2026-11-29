@@ -41,7 +41,9 @@ class _CurveView(Protocol):
     coverage: object
     groups: tuple[object, ...]
 
-    def estimate(self, aep: float, *, confidence_level: float, relative_aep_screen: float) -> object: ...
+    def estimate_many(
+        self, aeps: Iterable[float], *, confidence_level: float, relative_aep_screen: float
+    ) -> tuple[object, ...]: ...
 
 
 class _FrequencyApi(Protocol):
@@ -264,18 +266,10 @@ def _report(
                     )
                 )
             estimates = [
-                cast(
-                    "dict[str, object]",
-                    asdict(
-                        cast(
-                            "Any",
-                            curve.estimate(
-                                aep, confidence_level=confidence_level, relative_aep_screen=relative_aep_screen
-                            ),
-                        )
-                    ),
+                cast("dict[str, object]", asdict(cast("Any", estimate)))
+                for estimate in curve.estimate_many(
+                    targets, confidence_level=confidence_level, relative_aep_screen=relative_aep_screen
                 )
-                for aep in targets
             ]
             for number, (aep, estimate) in enumerate(zip(targets, estimates, strict=True), start=1):
                 estimate["row_number"] = number
