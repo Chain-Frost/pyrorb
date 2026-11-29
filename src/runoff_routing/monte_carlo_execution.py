@@ -47,9 +47,9 @@ from .monte_carlo_frequency_bridge import write_mc_frequency
 from .project_batch import (
     ProjectBatchReport,
     ProjectEvent,
+    _prepare_project_events,
     _PreparedProjectEvents,
     _RoutingTiming,
-    _prepare_project_events,
     iter_project_events,
     run_project_events,
     write_batch_results,
@@ -302,11 +302,10 @@ def _checked_rows(
     if actual_header != expected:
         message = "MC checkpoint belongs to a different plan/policy/source/engine/code revision"
         raise MCRunError(message)
-    count = 0
     previous = hashlib.sha256(encode_jsonl_line(expected)).hexdigest()
     effective = iter_effective_events(request_path)
-    for row in recorded:
-        previous = _verify_record_checksum(row, previous, count + 1)
+    for count, row in enumerate(recorded, start=1):
+        previous = _verify_record_checksum(row, previous, count)
         candidate = next(effective, None)
         if candidate is None:
             message = "Ledger contains more events than the request"
@@ -330,9 +329,8 @@ def _checked_rows(
             or row["probability_weight"] != str(candidate.probability_weight)
             or row["effective_event_sha256"] != candidate.digest()
         ):
-            message = f"Mixed or reordered checkpoint at event {count + 1}"
+            message = f"Mixed or reordered checkpoint at event {count}"
             raise MCRunError(message)
-        count += 1
         yield row, previous
 
 
@@ -341,10 +339,11 @@ def _existing_prefix(
 ) -> tuple[int, str]:
     count = 0
     previous = hashlib.sha256(encode_jsonl_line(expected)).hexdigest()
-    for count, (_, previous) in enumerate(
+    for ordinal, (_, checksum) in enumerate(
         _checked_rows(path, expected, request_path, allow_partial_tail=allow_partial_tail), start=1
     ):
-        pass
+        count = ordinal
+        previous = checksum
     return count, previous
 
 
@@ -412,8 +411,7 @@ def summarise_ledger(
         raise MCRunError(message)
     counts: Counter[str] = Counter()
     zeros = 0
-    completed = 0
-    for completed, (record, _) in enumerate(_checked_rows(path, expected, request_path), start=1):
+    for record, _ in _checked_rows(path, expected, request_path):
         status = record["status"]
         if not isinstance(status, str):
             message = "Invalid MC ledger status"
@@ -437,7 +435,7 @@ def summarise_ledger(
         raise MCRunError(message)
     return MCRunSummary(
         int(cast("int", expected["expected_event_count"])),
-        completed,
+        sum(counts.values()),
         dict(sorted(counts.items())),
         zeros,
         ledger_digest,
@@ -972,6 +970,27 @@ def _preparation_cli_action(options: argparse.Namespace) -> int | None:
     return None
 
 
+def _run_cli(args: argparse.Namespace, selected: EngineSelection | None) -> int:
+    timings = MCRunTimings() if args.timings else None
+    report = execute_mc_request(
+        args.project,
+        args.request,
+        args.ledger,
+        resume=args.resume,
+        selection=selected,
+        wheel_artifact=args.wheel_artifact,
+        workers=args.workers,
+        chunk_size=args.chunk_size,
+        checkpoint_batch_size=args.checkpoint_batch_size,
+        recover_partial_tail=args.recover_partial_tail,
+        timings=timings,
+    )
+    print(report.to_text(), end="")
+    if timings is not None:
+        print(json.dumps(asdict(timings), sort_keys=True), file=sys.stderr)
+    return 0 if report.complete else 2
+
+
 def main(argv: list[str] | None = None) -> int:
     """Explicit-event MC CLI: validate, stream, resume, inspect and deterministic replay."""
     parser = argparse.ArgumentParser(prog="python -m runoff_routing.monte_carlo_execution")
@@ -1043,24 +1062,7 @@ def main(argv: list[str] | None = None) -> int:
             raise MCRunError(message)
         selected = EngineSelection.for_engine(args.engine, args.numerical_profile) if args.engine is not None else None
         if args.command == "run":
-            timings = MCRunTimings() if args.timings else None
-            report = execute_mc_request(
-                args.project,
-                args.request,
-                args.ledger,
-                resume=args.resume,
-                selection=selected,
-                wheel_artifact=args.wheel_artifact,
-                workers=args.workers,
-                chunk_size=args.chunk_size,
-                checkpoint_batch_size=args.checkpoint_batch_size,
-                recover_partial_tail=args.recover_partial_tail,
-                timings=timings,
-            )
-            print(report.to_text(), end="")
-            if timings is not None:
-                print(json.dumps(asdict(timings), sort_keys=True), file=sys.stderr)
-            return 0 if report.complete else 2
+            return _run_cli(args, selected)
         if args.command == "frequency":
             result = write_mc_frequency(
                 args.project,
