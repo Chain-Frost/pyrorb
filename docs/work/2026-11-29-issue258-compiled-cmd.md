@@ -160,3 +160,9 @@ temporary step before integration; no permanent additional CI lane, extra
 hardware benchmark or 800k scientific run is authorised. Reverify the
 updated dispatcher in the integrated candidate; retain the 3.14 benchmark
 as evidence for the identical numerical kernel, not the new package hash.
+
+## Workpack A acceptance and transfer — 29 November
+
+Workpack A standalone implementation acceptance is complete. The temporary Windows 3.11 compiled check originally failed because its isolated environment did not install the already pinned optional CATG test dependency. The only fix in `cf7b592636eeed7aac8fae6a359ef03c8c718827` was to install requirements-catg.txt in that environment. Exact-head [quality 46257178684](https://github.com/Chain-Frost/pyrorb/actions/runs/46257178684) succeeded: 1,980 ordinary source tests passed with four expected skips, normal source and installed-wheel CMD gates passed, compiled source group 51 passed in 79.52 s, compiled isolated wheel group 51 passed in 78.30 s, zero skips in both compiled groups. Python 3.11.9 Windows, Numba 0.65.1, NumPy 2.4.6, llvmlite 0.47.0; pip check passed. Package-code-v1 SHA-256 b4af3814e6a30f4d0345724d20930d297eb43f77a46e761d1967a8e760765706 for both source and installed runtime; wheel SHA-256 dae46a364864a3181791e1d3c990eb9bb717ea4029a94854c8445045d0283944. Independent review of cf7b592 found no major issues.
+
+Retain the existing target Windows 3.14.6 10,000-event numerical-only benchmark (974.60 completions/s; zero refusals) and 50+code-11 installed-wheel exact comparison receipt. No standalone benchmark repeat. Remove the temporary PR-263-only step after qualification, restoring the exact ordinary workflow from main. This cleanup and receipt do not change any package or numerical source blob. Combined #264 owns integration/actual end-to-end 800,000-event acceptance, review, and performance corrections. No separate merge, release or scientific-stage launch.

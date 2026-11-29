@@ -183,35 +183,6 @@ jobs:
             Pop-Location
           }
 
-      # Temporary PR-only optional-dependency acceptance; remove before integration.
-      - name: Verify compiled CMD source and installed wheel (PR 263 only)
-        if: matrix.python-version == '3.11' && github.repository == 'Chain-Frost/pyrorb' && github.event_name == 'pull_request' && github.event.pull_request.number == 263 && github.event.pull_request.head.repo.full_name == github.repository
-        shell: pwsh
-        run: |
-          $wheel = (Get-ChildItem 'dist/*.whl' | Select-Object -First 1).FullName
-          $source = (Resolve-Path 'src').Path
-          $compiledTests = (Resolve-Path 'tests/test_cmd_compiled.py').Path
-          $engineTests = (Resolve-Path 'tests/test_cmd_engine.py').Path
-          $venv = Join-Path $env:RUNNER_TEMP 'cmd-compiled-acceptance'
-          python -m venv $venv
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $isolated = Join-Path $venv 'Scripts/python.exe'
-          & $isolated -m pip install -r requirements-catg.txt "${wheel}[compiled]" pytest
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $isolated -m pip check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Push-Location $env:RUNNER_TEMP
-          try {
-            & $isolated -I -c "import sys, platform, numba, numpy, llvmlite; assert not numba.config.DISABLE_JIT; print(sys.version, platform.platform(), numba.__version__, numpy.__version__, llvmlite.__version__)"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & $isolated -I -c "import sys; from pathlib import Path; root=Path(sys.argv[1]).resolve(); sys.path.insert(0,str(root)); import runoff_routing; assert Path(runoff_routing.__file__).resolve().is_relative_to(root); from runoff_routing.engine_provenance import identify_implementation; print('Compiled source identity:', identify_implementation()); import pytest; raise SystemExit(pytest.main(['-q',sys.argv[2],sys.argv[3]]))" "$source" "$compiledTests" "$engineTests"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & $isolated -I -c "import sys; from pathlib import Path; import runoff_routing; assert Path(runoff_routing.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()); from runoff_routing.engine_provenance import identify_implementation, verify_installed_wheel; print('Compiled installed identity:', identify_implementation(), verify_installed_wheel(Path(sys.argv[1]))); import pytest; raise SystemExit(pytest.main(['-q',sys.argv[2],sys.argv[3]]))" "$wheel" "$compiledTests" "$engineTests"
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-            Pop-Location
-          }
-
       - name: Preflight release artifacts before merging activation PR
         if: matrix.python-version == '3.11' && github.event_name == 'pull_request' && github.event.pull_request.number == 220
         shell: pwsh
