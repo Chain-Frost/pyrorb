@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import time
 import tracemalloc
 from collections.abc import Callable, Iterator
@@ -782,6 +783,155 @@ def test_conditional_research_uses_verified_ledger(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="digest mismatch"):
         module.read_verified_cohort(project_pin, request_pin, module.Artifact(ledger, "0" * 64), site_id=site_id)
     assert ledger.read_bytes() == ledger_bytes
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_mc_required_print_window(tmp_path: Path, workers: int) -> None:
+    project, request, events = _input(tmp_path)
+    storm = events[0].event.storm
+    assert storm is not None
+    expected = tuple(
+        Decimal(str(storm["timestep_hours"])) * index for index in range(cast("int", storm["calculation_increments"]) + 1)
+    )
+    ledger = tmp_path / "window.jsonl"
+    assert execute_mc_request(
+        project, request, ledger, workers=workers, chunk_size=1, required_print_window=expected
+    ).complete
+    invalid = tmp_path / "wrong-window.jsonl"
+    with pytest.raises(MCRunError, match="producer print/window mismatch"):
+        execute_mc_request(
+            project, request, invalid, workers=workers, chunk_size=1, required_print_window=expected[:-1]
+        )
+    assert len(_rows(invalid)) == 1
+
+
+def test_conditional_compiled_paired_window(tmp_path: Path) -> None:
+    """Exercise actual compiled and reference ledgers with the existing authored two-site benchmark model."""
+    pytest.importorskip("numba")
+    benchmark_spec = importlib.util.spec_from_file_location(
+        "benchmark_mc_execution", ROOT / "repo-scripts" / "benchmark_mc_execution.py"
+    )
+    assert benchmark_spec is not None
+    assert benchmark_spec.loader is not None
+    benchmark = importlib.util.module_from_spec(benchmark_spec)
+    benchmark_spec.loader.exec_module(benchmark)
+    project, template = benchmark._prepare(tmp_path, 4)  # noqa: SLF001 - reuse existing authored fixture
+    events = list(iter_effective_events(template))
+    request = tmp_path / "conditional.jsonl"
+    header = replace(
+        read_header(template),
+        policy_id="monte-carlo-statistics/1",
+        populations=(MCPopulation("benchmark", 1440, Decimal("0.49"), Decimal("0.01"), Decimal("0.50")),),
+        strata=(MCAllocation("benchmark", 1440, "h1", Decimal("0.49"), 4),),
+    )
+    write_effective_request(
+        request,
+        header,
+        (replace(event, stratum_mass=Decimal("0.49"), probability_weight=Decimal("0.1225")) for event in events),
+    )
+    wheel_env = os.environ.get("RUNOFF_ENGINE_WHEEL")
+    wheel = Path(wheel_env) if wheel_env else None
+    required = tuple(Decimal(index) for index in range(201))
+    reference = tmp_path / "reference.jsonl"
+    compiled = tmp_path / "compiled.jsonl"
+    assert execute_mc_request(project, request, reference, wheel_artifact=wheel, required_print_window=required).complete
+    assert execute_mc_request(
+        project,
+        request,
+        compiled,
+        wheel_artifact=wheel,
+        cmd_implementation="numba",
+        workers=2,
+        chunk_size=1,
+        required_print_window=required,
+    ).complete
+    spec = importlib.util.spec_from_file_location(
+        "mc_conditional_research", ROOT / "repo-scripts" / "mc_conditional_research.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def pin(path: Path) -> object:
+        return module.Artifact(path, hashlib.sha256(path.read_bytes()).hexdigest())
+
+    project_pin, request_pin = pin(project), pin(request)
+    reference_pin, compiled_pin = pin(reference), pin(compiled)
+    wheel_pin = None if wheel is None else pin(wheel)
+    for site in ("upstream", "outlet"):
+        ref_curve = module.read_verified_cohort(project_pin, request_pin, reference_pin, site_id=site, wheel=wheel_pin)
+        curve = module.read_verified_cohort(
+            project_pin, request_pin, compiled_pin, site_id=site, wheel=wheel_pin, cmd_implementation="numba"
+        )
+        assert curve == ref_curve
+        assert curve.unknown_mass == 0
+        with pytest.raises(MCRunError, match="different"):
+            module.read_verified_cohort(project_pin, request_pin, compiled_pin, site_id=site, wheel=wheel_pin)
+        with pytest.raises(MCRunError, match="different"):
+            module.read_verified_cohort(
+                project_pin, request_pin, reference_pin, site_id=site, wheel=wheel_pin, cmd_implementation="numba"
+            )
+    original = compiled.read_bytes()
+    prefix = tmp_path / "prefix.jsonl"
+    prefix.write_bytes(b"".join(original.splitlines(keepends=True)[:2]))
+    partial = module.read_verified_cohort(
+        project_pin, request_pin, pin(prefix), site_id="outlet", wheel=wheel_pin, cmd_implementation="numba"
+    )
+    assert partial.unknown_mass == Fraction(147, 400)
+    if wheel_pin is not None:
+        pair = module.read_verified_pair(
+            project_pin,
+            request_pin,
+            compiled_pin,
+            site_ids=("upstream", "outlet"),
+            wheel=wheel_pin,
+            cmd_implementation="numba",
+        )
+        assert pair.scope.cmd_implementation == "numba"
+        assert all(curve.unknown_mass == 0 for curve in pair.curves)
+    changed = tmp_path / "wrong-runtime.jsonl"
+    altered_header = _rows(compiled)[0]
+    runtime = cast("dict[str, str]", altered_header["cmd_runtime"])
+    runtime["cmd_numba_version"] = "wrong-version"
+    changed.write_bytes(encode_jsonl_line(altered_header) + b"".join(original.splitlines(keepends=True)[1:]))
+    with pytest.raises(MCRunError, match="different"):
+        module.read_verified_cohort(
+            project_pin, request_pin, pin(changed), site_id="outlet", wheel=wheel_pin, cmd_implementation="numba"
+        )
+    assert compiled.read_bytes() == original
+
+    # A failed producer must retain the original planned mass at both sites.
+    bad_request = tmp_path / "conditional-failed.jsonl"
+    bad_event = events[-1]
+    storm = bad_event.event.storm
+    assert storm is not None
+    bad_event = replace(bad_event, event=replace(bad_event.event, storm={**storm, "start_increment": 1000}))
+    write_effective_request(
+        bad_request,
+        header,
+        (
+            replace(event, stratum_mass=Decimal("0.49"), probability_weight=Decimal("0.1225"))
+            for event in (*events[:-1], bad_event)
+        ),
+    )
+    failed = tmp_path / "failed.jsonl"
+    summary = execute_mc_request(
+        project,
+        bad_request,
+        failed,
+        wheel_artifact=wheel,
+        cmd_implementation="numba",
+        required_print_window=required,
+    )
+    assert not summary.complete
+    assert summary.recorded == 4
+    for site in ("upstream", "outlet"):
+        curve = module.read_verified_cohort(
+            project_pin, pin(bad_request), pin(failed), site_id=site, wheel=wheel_pin, cmd_implementation="numba"
+        )
+        assert curve.unknown_mass == Fraction(49, 400)
+        assert curve.status_counts["valid"] == 3
 
 
 def test_reference_mc_header_rejects_compiled_resume(tmp_path: Path) -> None:
