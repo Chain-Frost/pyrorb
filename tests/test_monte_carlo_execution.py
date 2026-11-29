@@ -791,7 +791,8 @@ def test_mc_required_print_window(tmp_path: Path, workers: int) -> None:
     storm = events[0].event.storm
     assert storm is not None
     expected = tuple(
-        Decimal(str(storm["timestep_hours"])) * index for index in range(cast("int", storm["calculation_increments"]) + 1)
+        Decimal(str(storm["timestep_hours"])) * index
+        for index in range(cast("int", storm["calculation_increments"]) + 1)
     )
     ledger = tmp_path / "window.jsonl"
     assert execute_mc_request(
@@ -834,7 +835,9 @@ def test_conditional_compiled_paired_window(tmp_path: Path) -> None:
     required = tuple(Decimal(index) for index in range(201))
     reference = tmp_path / "reference.jsonl"
     compiled = tmp_path / "compiled.jsonl"
-    assert execute_mc_request(project, request, reference, wheel_artifact=wheel, required_print_window=required).complete
+    assert execute_mc_request(
+        project, request, reference, wheel_artifact=wheel, required_print_window=required
+    ).complete
     assert execute_mc_request(
         project,
         request,
