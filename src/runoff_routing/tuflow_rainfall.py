@@ -287,7 +287,7 @@ def _seconds_to_hours(seconds: int) -> Decimal:
     with localcontext(Context(prec=100, rounding=ROUND_HALF_EVEN)):
         hours = (Decimal(seconds) / Decimal(3600)).quantize(Decimal("0.000000000000001")).normalize()
     # Guard binary64 consumption as well as decimal text precision.
-    if abs(Fraction.from_float(float(hours)) * 3600 - seconds) > Fraction(1, 1_000_000):
+    if abs(Fraction(float(hours)) * 3600 - seconds) > Fraction(1, 1_000_000):
         msg = "Prepared rainfall time cannot be represented within one microsecond"
         raise RainfallExportError(msg)
     return hours

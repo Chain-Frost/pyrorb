@@ -466,7 +466,7 @@ def test_prepared_dry_edges_need_no_extra_row(depths: tuple[int, ...]) -> None:
     [(0,), (1, 301), (0, 300, 300), (0, 300, 599), (False, 300), (0, 2**53 + 1)],
 )
 def test_prepared_refuses_invalid_or_unrepresentable_clock(edges: tuple[int, ...]) -> None:
-    with pytest.raises(RainfallExportError, match="clock|edges|time"):
+    with pytest.raises(RainfallExportError, match=r"clock|edges|time"):
         build_prepared_tuflow_rainfall(
             kind="gross",
             columns=("A",),
@@ -485,13 +485,11 @@ def test_prepared_refuses_ambiguous_columns(columns: tuple[str, ...] | str) -> N
 
 @pytest.mark.parametrize(
     "depth",
-    [Decimal("-1"), Decimal("NaN"), Decimal("Infinity"), Decimal("1e-31"), cast(Decimal, 1.0)],
+    [Decimal(-1), Decimal("NaN"), Decimal("Infinity"), Decimal("1e-31"), cast(Decimal, 1.0)],
 )
 def test_prepared_refuses_invalid_depth(depth: Decimal) -> None:
-    with pytest.raises(RainfallExportError, match="depths|nonnegative finite decimals"):
-        build_prepared_tuflow_rainfall(
-            kind="gross", columns=("A",), time_edges_seconds=(0, 300), depths_mm=((depth,),)
-        )
+    with pytest.raises(RainfallExportError, match=r"depths|nonnegative finite decimals"):
+        build_prepared_tuflow_rainfall(kind="gross", columns=("A",), time_edges_seconds=(0, 300), depths_mm=((depth,),))
 
 
 def test_prepared_refuses_excess_and_invalid_dimensions() -> None:
@@ -501,6 +499,4 @@ def test_prepared_refuses_excess_and_invalid_dimensions() -> None:
         )
     for depths in ((), ((Decimal(1), Decimal(2)),), ((Decimal(1),), (Decimal(2),))):
         with pytest.raises(RainfallExportError, match="dimensions"):
-            build_prepared_tuflow_rainfall(
-                kind="gross", columns=("A",), time_edges_seconds=(0, 300), depths_mm=depths
-            )
+            build_prepared_tuflow_rainfall(kind="gross", columns=("A",), time_edges_seconds=(0, 300), depths_mm=depths)
