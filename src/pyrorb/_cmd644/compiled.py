@@ -458,7 +458,9 @@ def _validate_impervious(value: float, source_id: int) -> None:
 def prepare_compiled(event: Event) -> Preparation:
     """Apply the existing loss equations using ordinary p53 operations and stores."""
     weights = array("d", (weight.stored for weight in event.weights))
-    denominator, duration, allowance = _prepare_header(weights, event.n, event.h.stored, event.cl.stored, event.loss_model)
+    denominator, duration, allowance = _prepare_header(
+        weights, event.n, event.h.stored, event.cl.stored, event.loss_model
+    )
     all_rain: list[tuple[float, ...]] = []
     all_post: list[tuple[float, ...]] = []
     all_excess: list[tuple[float, ...]] = []
@@ -767,11 +769,7 @@ def _prepared_route_buffers(event: Event, geometry: Geometry) -> _NetworkBuffers
     # The engine adapter has already validated the complete input model and controls.
     sources = array(
         "d",
-        (
-            value.stored
-            for source in zip(event.areas, event.depths, event.impervious, strict=True)
-            for value in source
-        ),
+        (value.stored for source in zip(event.areas, event.depths, event.impervious, strict=True) for value in source),
     )
     buffers = _allocate_network(event, geometry, plan)
     failed_reach, failed_sample = _prepare_route_into(

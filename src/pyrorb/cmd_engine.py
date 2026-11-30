@@ -336,9 +336,7 @@ def _checked_cmd_output(
     if sites.reach_count != event.reach_count:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_reach_count", "CMD backend omitted a physical reach")
     print_locations = loaded.run.catchment.print_locations
-    if len(sites.prints) != len(print_locations) or any(
-        len(record.q) != event.n + 1 for record in sites.prints
-    ):
+    if len(sites.prints) != len(print_locations) or any(len(record.q) != event.n + 1 for record in sites.prints):
         raise CmdBoundaryError(
             _INCOMPLETE_OUTPUT, "cmd_print_sites", "One or more requested prints are absent or truncated"
         )
