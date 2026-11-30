@@ -95,6 +95,9 @@ jobs:
           $publicMCExecutionTests = (Resolve-Path 'tests/test_monte_carlo_execution.py').Path
           $publicMCBridgeTests = (Resolve-Path 'tests/test_monte_carlo_bridge.py').Path
           $publicMCIntegrationTests = (Resolve-Path 'tests/test_monte_carlo_integration.py').Path
+          $publicMCPlanTests = (Resolve-Path 'tests/test_monte_carlo_plan.py').Path
+          $publicMCCompleteStormTests = (Resolve-Path 'tests/test_mc_complete_storm_controls.py').Path
+          $publicGE645Tests = (Resolve-Path 'tests/test_ge_645_display_records.py').Path
           $publicMCScientificTests = (Resolve-Path 'tests/test_monte_carlo_interval_contribution.py').Path
           $env:RUNOFF_ENGINE_EXAMPLE = (Resolve-Path 'examples/synthetic-run.json').Path
           $env:RUNOFF_ENGINE_WHEEL = $wheel
@@ -128,7 +131,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             # Source fixtures remain read-only; the package under test is this
             # exact wheel installed in $target outside the source checkout.
-            python -m pytest "$publicMCExecutionTests" "$publicMCBridgeTests" "$publicMCIntegrationTests" "$publicMCScientificTests" -q
+            python -m pytest "$publicMCExecutionTests" "$publicMCBridgeTests" "$publicMCIntegrationTests" "$publicMCScientificTests" "$publicMCPlanTests" "$publicMCCompleteStormTests" "$publicGE645Tests" -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest "$readerContractTests" "$canonicalReaderTests" "$reader645Tests" "$reader652Tests" "$rainfallExportTests" -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -211,12 +214,14 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP 'runoff-wheel-smoke'
           $kernel = (Resolve-Path 'tests/test_cmd_compiled.py').Path
           $mc = (Resolve-Path 'tests/test_monte_carlo_execution.py').Path
+          $completeStorm = (Resolve-Path 'tests/test_mc_complete_storm_controls.py').Path
           $checks = @(
             "${kernel}::test_multireach_full_state_and_loss_equivalence",
             "${mc}::test_compiled_mc_serial_spawn_resume_and_frequency",
             "${mc}::test_conditional_compiled_paired_window",
             "${mc}::test_mc_required_print_window",
-            "${mc}::test_checkpoint_refuses_changed_package_code_identity"
+            "${mc}::test_checkpoint_refuses_changed_package_code_identity",
+            "${completeStorm}::test_complete_storm_mc_serial_parallel_compiled_replay"
           )
           Remove-Item Env:RUNOFF_ENGINE_WHEEL -ErrorAction SilentlyContinue
           python -c "import numba, numpy, llvmlite; print(numba.__version__, numpy.__version__, llvmlite.__version__)"

@@ -65,6 +65,8 @@ def test_original_645_all_490_batch_csv_associations_and_composite_event_ids() -
     runs = batch.section("runs")
     assert runs.valid
     assert len(runs.rows) == len(runs.source_tokens) == 490
+    # Printed zero-flow tie: a reported choice cannot establish a general tie rule.
+    assert all(runs.source_decimal(i, "Peak0001") == 0 for i in range(10))
 
     associations = associate_batch_csvs(batch, max_runs=500)
     counts = Counter(str(item["status"]) for item in associations.rows)

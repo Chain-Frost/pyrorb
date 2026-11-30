@@ -1,0 +1,12 @@
+{
+  "table_aep_percent": "1",
+  "loss": {
+    "arr_txt": "2016-era-synthetic.txt",
+    "depth_basis": "as_exported_depth",
+    "preburst_profile": {
+      "id": "synthetic-wet-bin-and-dry-gap",
+      "timestep_min": 30,
+      "percentages": ["100", "0"]
+    }
+  }
+}

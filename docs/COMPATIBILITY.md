@@ -31,6 +31,14 @@ The matrix below records source-derived questions for named CMD version profiles
 
 ## Parsing and feature states
 
+CATG loading is **format-bounded**. Completion of the import/edit/export workflow does not mean that every
+RORBwin graphical CATG can be imported. The retained 47-original population admitted 7 files both at the
+19 November audit and at the 30 November intake. Candidate [#282](https://github.com/Chain-Frost/pyrorb/pull/282)
+adds one original admission (8/47) by retaining characterised 6.45 display records and honouring its declared
+implicit-natural reach mode. The other two node-record cases still stop at graphical-print restrictions.
+GE 6.52 remains recognition/profile only; assets, unqualified graphical flags, numerical controls and saved PAR
+remain separately unsupported or deferred. See the [current bounded receipt](work/2026-11-30-issue197-current-project-compatibility.md).
+
 Use explicit states: unknown dialect, malformed, recognised but unsupported, executable but unvalidated, validated for named profiles. Keep this distinction in inspection reports and the capability matrix. Failed preflight must not produce a plausible discharge file.
 
 Current inputs are modern graphical .catg (including characterised graphical content named .cat), .stm and CMD .par. **Old plain computational CAT and combined DAT are excluded.** #140 owns CMD/recognised RORBwin/unknown PAR classification and path overrides; #142 owns .out/batch.out reading including RORBwin-produced text; saved RORBwin PAR remains deferred #144. Preserve raw inputs and hashes. Do not rewrite original files just to make a parser accept them. Parse comments, separators, terminators, exponent notation, line endings, counts and source references deliberately. Numeric compatibility must not depend on graphical layout.

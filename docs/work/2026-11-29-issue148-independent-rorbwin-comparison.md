@@ -1,6 +1,6 @@
 # #148 PY-C — independent runtime adoption and bounded RORBwin population comparison
 
-29–30 November 2026. **Current disposition (section 13). The owner removed elapsed-time limits. PY-B may resume the existing reference stage after completing the outstanding operational checks. Reliability remains unresolved.** Sections 1–9 retain their dated historical review cutoffs, not live pending flags. This is not a revised frozen Python-only protocol, a new production method, or permission to publish restricted data.
+29–30 November 2026. **Current disposition (section 14, 1 December). The independent reference review is complete. Stop before confirmation with conditional reliability unresolved.** Sections 1–9 retain their dated historical review cutoffs, not live pending flags. This is not a revised frozen Python-only protocol, a new production method, or permission to publish restricted data.
 
 ## 1. Evidence baseline and ownership
 
@@ -239,3 +239,26 @@ I matched the local final preflight receipt to the committed private evidence bl
 On 30 November the owner removed elapsed-time limits for this work. This supersedes the time-based stop and the successor-protocol recommendation in section 12. The stop receipt records what happened under the earlier instruction. At the point of amendment every reference and confirmation slot was still unstarted. Record elapsed time descriptively. Waiting between instructions or reviews, cumulative runtime, and ordinary progress beyond earlier stage estimates are all permitted.
 
 PY-B can continue from the accepted screen and existing reservations. Finish checking the actual launcher, process cleanup, 4 GiB/process and 8 GiB total retained-plus-scratch controls, then execute the ten reserved 50,000-event reference cohorts on the pinned runtime. Preserve all planned denominators, paired sites, grid, margins and split Hoeffding/KL analysis. Return the actual reference intervals and component robust sets to PY-C for a pre-confirmation decision. PY-A can integrate this owner amendment together with the historical stop receipt.
+
+## 14. Independent review of the completed reference and pre-confirmation decision
+
+1 December 2026. **Accept the 500,000-event reference for the frozen conditional numerical population. Stop before confirmation.** All six primary peak intervals are strictly wider than twice their respective frozen margins. Each of the eight primary CDF intervals, including both zero-mass intervals, has a nonempty robust acceptance set. All fourteen components apply to the same paired run. One empty set suffices to rule out a definite whole-run pass under the frozen classifier. The observed six empty sets establish that limitation for this reference. They leave the reliability of a 1,000-event run unresolved. [PY-B reference closeout](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7281055826)
+
+### Independent checks on the realised reference
+
+I used the previously verified frozen reservations and the committed private results supplement. I rehashed the indexed actual plans, sample ledgers, effective requests, paired output ledgers and per-cohort receipts from local bytes. For each cohort I joined its reserved plan and population to its ledger header, effective request, code fingerprint, explicit Numba selection and analysis record. The ten executor receipts carry the complete required 0 through 200 hour print window, and all ten process receipts record a successful exit and zero active processes after cleanup. The receipt for the separate process-control probe records whole-tree cleanup after forced termination. PY-B reports two setup failures before routing, with the first materialised draws reused, and 2.01 GiB retained-plus-scratch upper estimate at closeout. The compact outputs record peaks. Verification of the full response window at execution rests on the pinned producer and invocation receipts.
+
+I recounted the raw paired output rows independently of PY-B's pooled-curve code. Each cohort had exactly 1,000 distinct planned draws per stratum across 50 strata, 50,000 distinct sample IDs, and both required print IDs with finite nonnegative peaks on every row. All 500,000 events had status computed-unvalidated. I counted valid positive and exact-zero responses separately and found no failed, missing or unstarted reference rows. The empirical zero mass at each site matched the private weighted record exactly. Row weights matched the frozen absolute mass divided by 1,000 in each cohort. For the pooled conditional CDF I divided each stratum's count at or below threshold by 10,000 and weighted it by its original mass divided by .49. Paired sites never contribute a second independent draw.
+
+For every one of the 196 frozen site-threshold pairs I reconstructed the empirical CDF from those counts, reused the adopted outward-rounded split Hoeffding/KL kernel with family alpha .02, and independently applied prefix maxima to the lower bounds and suffix minima to the upper bounds. Every empirical, pointwise and tightened endpoint matched the committed rational value. This verifies the application of the adopted confidence kernel. The kernel implementation itself is shared with PY-B. For each peak target I independently inverted the tightened band using the last upper CDF strictly below the target and the first lower CDF at or above it. I checked the threshold queries and margins against the screen freeze and compared every interval, width and robust-set endpoint to the private record using exact arithmetic.
+
+| Primary component | P01 | P02 |
+| --- | --- | --- |
+| Peak at 1% conditional exceedance | Empty | Empty |
+| Peak at 2% conditional exceedance | Empty | Empty |
+| Peak at 5% conditional exceedance | Empty | Empty |
+| Zero mass and three other frozen CDF queries per site | All four nonempty | All four nonempty |
+
+For a reference interval [L,U] and margin d, every exact run value that could definitely pass must lie in [U-d,L+d], intersected with the physical range. Here U-L exceeds 2d for each peak. Even an exactly observed confirmation run could not be a definite whole-run pass. This is the predeclared finite-reference precision stop in section 4.1 of the frozen protocol. All 300 confirmation cohorts and 300,000 slots remain unstarted. There is no observed confirmation pass count and no terminal binomial verdict. The stage closes on scientific grounds. No timing criterion enters this decision.
+
+PY-A can integrate this scientific disposition. #148 retains the broader reliability question, #9 the matched native comparison, and #228 the missing rainfall support and annual applicability gates. Any future attempt to improve discrimination would require a separately justified prospective design. Preserve the actual adverse widths and the frozen reference. No native or physical observation was added.

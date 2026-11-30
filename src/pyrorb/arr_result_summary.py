@@ -19,7 +19,9 @@ from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
 from statistics import fmean, median
-from typing import Any, Never, cast
+from typing import Any, Literal, Never, cast
+
+from .arr_selection import temporal_pattern_label
 
 REPORT_FORMAT = "python-runoff-routing-arr2019-result-summary"
 EFFECTIVE_FORMAT = "python-runoff-routing-arr2019-effective-events"
@@ -269,12 +271,22 @@ def _member_row(
     volumes: Mapping[tuple[str, str], float | None],
 ) -> dict[str, Any]:
     identifier = member.get("event_id")
+    order = member.get("ensemble_order")
+    label = temporal_pattern_label(_int(order, "ensemble order")) if order is not None else None
+    if "tp_label" in member and member["tp_label"] != label:
+        _fail("Temporal-pattern label does not match preserved ensemble order")
     status = outcome.get("status") if outcome is not None else member.get("status")
     row: dict[str, Any] = {
         "event_id": identifier,
         "original_tp_event_id": member.get("original_tp_id"),
         "source_order": member.get("source_order"),
-        "ensemble_order": member.get("ensemble_order"),
+        "ensemble_order": order,
+        "tp_label": label,
+        "pattern_kind": member.get("pattern_kind"),
+        "tp_region": member.get("tp_region"),
+        "tp_aep_band": member.get("tp_aep_band"),
+        "tp_area_bin": member.get("tp_area_bin"),
+        "tp_source_sha256": member.get("tp_source_sha256"),
         "native_ordinal": None,  # Not established by #136 or an admitted #142 report.
         "site_id": site,
         "routing_status": status,
@@ -316,6 +328,7 @@ def _rank_observed(rows: list[dict[str, Any]]) -> list[dict[str, object]]:
                 "original_tp_event_id": row["original_tp_event_id"],
                 "source_order": row["source_order"],
                 "ensemble_order": row["ensemble_order"],
+                "tp_label": row["tp_label"],
                 "native_ordinal": None,
             }
         )
@@ -396,6 +409,12 @@ class DeterministicSummary:
             "original_tp_event_id",
             "source_order",
             "ensemble_order",
+            "tp_label",
+            "pattern_kind",
+            "tp_region",
+            "tp_aep_band",
+            "tp_area_bin",
+            "tp_source_sha256",
             "native_ordinal",
             "input_status",
             "routing_status",
@@ -461,6 +480,21 @@ class DeterministicSummary:
             f"{cell['observed_peak_max_m3_s']}; comparable={cell['complete_comparable_population']}"
             for cell in self.data["cell_sites"]
         )
+        for cell in self.data["cell_sites"]:
+            lines.extend(
+                f"  {cell['duration_min']} min / {cell['aep_label']} / {cell['site_id']} / "
+                f"{member['tp_label']} (ARR event {member['original_tp_event_id']}; {member['event_id']}): "
+                f"{member['metric_status']}; peak={member.get('peak_m3_s')} m3/s"
+                for member in cell["members"]
+                if member["tp_label"] is not None
+            )
+        lines.extend(
+            f"Engineering selection {record['aep_label']} / {record['site_id']}: "
+            f"{record['status']}; durations={record['critical_durations_min']}; "
+            f"median peak={record['critical_median_peak_m3_s']}; "
+            f"adopted TP={record['adopted_tp_label']}; event ID={record['adopted_event_id']}"
+            for record in self.data.get("engineering_selection", [])
+        )
         return "\n".join(lines) + "\n"
 
 
@@ -478,9 +512,13 @@ def _validate_ready_members(
     orders = [_int(row.get("ensemble_order"), "ensemble order") for row in selected]
     if orders != list(range(1, len(orders) + 1)):
         _fail(f"Ensemble ordinal is not preserved for {key}")
+    event_ids = [_text(row.get("original_tp_id"), "original source EventID") for row in selected]
+    if len(set(event_ids)) != len(event_ids) or cell.get("original_tp_ids", event_ids) != event_ids:
+        _fail(f"Original source EventIDs do not match the selected ensemble for {key}")
+    source_orders = [_int(row.get("source_order"), "original source order") for row in selected]
+    if any(order < 1 for order in source_orders) or any(left >= right for left, right in pairwise(source_orders)):
+        _fail(f"Original source order is not preserved for {key}")
     for row in selected:
-        _text(row.get("original_tp_id"), "original source EventID")
-        _int(row.get("source_order"), "original source order")
         loss = _object(row.get("loss"), "effective loss selection")
         if loss.get("method") != selection.get("loss_profile"):
             _fail(f"Mixed design-loss method for {key}")
@@ -556,13 +594,113 @@ def _critical_duration_records(
     return critical
 
 
+EngineeringRepresentative = Literal["lower_middle", "upper_middle"]
+
+
+def _engineering_brackets(cell: Mapping[str, Any]) -> dict[str, Any]:
+    """Use only the existing complete ten-member metric population."""
+    record: dict[str, Any] = {
+        "duration_min": cell["duration_min"],
+        "expected_member_count": cell["expected_member_count"],
+        "completed_member_count": cell["completed_member_count"],
+        "median_peak_m3_s": None,
+        "lower_middle": [],
+        "upper_middle": [],
+    }
+    if not cell["complete_comparable_population"] or cell["expected_member_count"] != 10:
+        return record
+    ranked = cell["diagnostic_peak_ranking"]
+    # Ranking is descending: the fifth is the upper middle, sixth the lower.
+    upper = _finite(ranked[4]["peak_m3_s"], "upper-middle peak")
+    lower = _finite(ranked[5]["peak_m3_s"], "lower-middle peak")
+    record.update(
+        median_peak_m3_s=median((lower, upper)),
+        lower_middle=[row for row in ranked if row["peak_m3_s"] == lower],
+        upper_middle=[row for row in ranked if row["peak_m3_s"] == upper],
+    )
+    return record
+
+
+def _engineering_record(
+    critical: Mapping[str, Any], cells: list[dict[str, Any]], representative: EngineeringRepresentative
+) -> dict[str, Any]:
+    durations = [_engineering_brackets(cell) for cell in cells]
+    record: dict[str, Any] = {
+        "aep_label": critical["aep_label"],
+        "site_id": critical["site_id"],
+        "rule": "maximum_complete_common_grid_ten_member_median_peak",
+        "representative_policy": representative,
+        "native_selection_status": "unverified",
+        "duration_populations": durations,
+        "status": "ineligible_population",
+        "critical_durations_min": [],
+        "critical_median_peak_m3_s": None,
+        "adopted_event_id": None,
+        "adopted_tp_label": None,
+    }
+    site_labels = {member.get("site_label") for cell in cells for member in cell["members"]}
+    if (
+        not critical["comparable_across_durations"]
+        or len(site_labels) != 1
+        or any(row["median_peak_m3_s"] is None for row in durations)
+    ):
+        return record
+    maximum = max(_finite(row["median_peak_m3_s"], "duration median") for row in durations)
+    winners = [row for row in durations if row["median_peak_m3_s"] == maximum]
+    record["critical_median_peak_m3_s"] = maximum
+    if maximum <= 0:
+        record["status"] = "no_positive_median"
+        return record
+    record["critical_durations_min"] = [row["duration_min"] for row in winners]
+    if len(winners) != 1:
+        record["status"] = "tied_critical_durations"
+        return record
+    candidates = winners[0][representative]
+    if len(candidates) != 1:
+        record["status"] = "tied_representative_candidates"
+        return record
+    record["adopted_event_id"] = candidates[0]["event_id"]
+    record["adopted_tp_label"] = candidates[0]["tp_label"]
+    record["status"] = "selected_engineering_only"
+    return record
+
+
+def select_engineering_design(
+    summary: DeterministicSummary, *, representative: EngineeringRepresentative
+) -> list[dict[str, Any]]:
+    """Declare an engineering rule on canonical summary metrics, not a native selection rule.
+
+    Require every requested duration to be comparable. Retain every bracket/tie;
+    never select an arbitrary tie winner or construct an interpolated hydrograph.
+    """
+    if representative not in ("lower_middle", "upper_middle"):
+        _fail("Unknown engineering representative policy")
+    return [
+        _engineering_record(
+            critical,
+            [
+                cell
+                for cell in summary.data["cell_sites"]
+                if cell["aep_label"] == critical["aep_label"] and cell["site_id"] == critical["site_id"]
+            ],
+            representative,
+        )
+        for critical in summary.data["critical_durations"]
+    ]
+
+
 def _bound_outcome(member: Mapping[str, Any], outcomes: Mapping[str, dict[str, Any]]) -> dict[str, Any] | None:
     """An unprepared input candidate has no synthetic routing identity."""
     identifier = member.get("event_id")
     return outcomes.get(identifier) if isinstance(identifier, str) else None
 
 
-def summarize_deterministic_results(effective: Mapping[str, Any], routed: Mapping[str, Any]) -> DeterministicSummary:
+def summarize_deterministic_results(
+    effective: Mapping[str, Any],
+    routed: Mapping[str, Any],
+    *,
+    engineering_representative: EngineeringRepresentative | None = None,
+) -> DeterministicSummary:
     """Summarise existing #136/#119 persisted structures without re-execution or native claims."""
     _format_check(effective, routed)
     selection = _object(effective.get("selection"), "selection")
@@ -585,7 +723,7 @@ def summarize_deterministic_results(effective: Mapping[str, Any], routed: Mappin
     software_execution_success = bool(outcomes) and all(
         item.get("status") == "computed_unvalidated" for item in outcomes.values()
     )
-    return DeterministicSummary(
+    summary = DeterministicSummary(
         {
             "format": REPORT_FORMAT,
             "schema_version": REPORT_VERSION,
@@ -616,11 +754,23 @@ def summarize_deterministic_results(effective: Mapping[str, Any], routed: Mappin
             "original_full_hydrographs_preserved_in": "input routed JSON; this report is non-destructive",
         }
     )
+    if engineering_representative is not None:
+        summary.data["engineering_selection"] = select_engineering_design(
+            summary, representative=engineering_representative
+        )
+    return summary
 
 
-def read_deterministic_results(effective_path: Path, routed_path: Path) -> DeterministicSummary:
+def read_deterministic_results(
+    effective_path: Path,
+    routed_path: Path,
+    *,
+    engineering_representative: EngineeringRepresentative | None = None,
+) -> DeterministicSummary:
     """Read exactly the two current persisted output contracts, never source project files."""
-    return summarize_deterministic_results(_read_json(effective_path), _read_json(routed_path))
+    return summarize_deterministic_results(
+        _read_json(effective_path), _read_json(routed_path), engineering_representative=engineering_representative
+    )
 
 
 def write_summary(prefix: Path, summary: DeterministicSummary) -> tuple[Path, Path, Path]:
@@ -648,12 +798,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("effective", type=Path)
     parser.add_argument("routed", type=Path)
     parser.add_argument("output_prefix", type=Path)
+    parser.add_argument("--engineering-representative", choices=("lower_middle", "upper_middle"))
     try:
         options = parser.parse_args(argv)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
     try:
-        summary = read_deterministic_results(options.effective, options.routed)
+        summary = read_deterministic_results(
+            options.effective, options.routed, engineering_representative=options.engineering_representative
+        )
         write_summary(options.output_prefix, summary)
     except (ResultSummaryError, OSError, ValueError, TypeError, KeyError) as exc:
         print(f"Deterministic result summary failed: {exc}", file=sys.stderr)
