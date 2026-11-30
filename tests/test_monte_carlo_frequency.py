@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from fractions import Fraction
 from typing import cast
 
 import pytest
@@ -509,3 +510,89 @@ def test_exact_index_excludes_unobserved_stratum_denominators(monkeypatch: pytes
     assert estimate.lower_bound_m3_s == 10.0
     assert estimate.upper_bound_m3_s is None
     assert calls == [(), (5,)]
+
+
+def test_many_strict_display_rounding_and_repeated_attained_peaks() -> None:
+    scope = FrequencyScope("plan-rounding", "method-1", "v1", "design", 60, "site-A")
+    allocations = (StratumWeight("a", 0.01, 2), StratumWeight("b", 0.99, 5))
+    population = CurvePopulation(scope, allocations)
+    records = tuple(
+        PeakRecord(scope, name, f"{name}-{i}", mass / len(peaks), "valid", peak, f"e-{name}-{i}", f"i-{name}-{i}")
+        for name, mass, peaks in (("a", 0.01, (20.0, 0.0)), ("b", 0.99, (20.0, 0.0, 20.0, 0.0, 20.0)))
+        for i, peak in enumerate(peaks)
+    )
+    curve = build_frequency_curve(population, reversed(records))
+    targets = (math.nextafter(0.599, 0.0), 0.599, 0.9, 0.599, math.nextafter(0.599, 1.0), 0.1)
+    estimates = curve.estimate_many(targets)
+    assert estimates == tuple(curve.estimate(aep) for aep in targets)
+    assert tuple(item.peak_m3_s for item in estimates) == (20.0, 0.0, 0.0, 0.0, 0.0, 20.0)
+    # Summing rounded products changes the last bit for this observed suffix.
+    assert estimates[1].boundary_strata_known_exceedance_probability == 0.599
+    assert math.fsum((0.01 / 2, 3 * (0.99 / 5))) != 0.599
+    assert estimates[1].representative is not None
+    assert estimates[1].representative.sample_id == "a-1"
+    assert estimates[1].interval_probability_audit is not None
+    assert tuple(item.exceeding_samples for item in estimates[1].interval_probability_audit.strata) == (1, 3)
+
+
+def test_many_exact_common_denominator_exceeds_uint64() -> None:
+    scope = FrequencyScope("plan-big-denominator", "method-1", "v1", "design", 60, "site-A")
+    allocations = tuple(
+        StratumWeight(name, mass, count)
+        for name, mass, count in (
+            ("a", 0.25000000000000006, 17),
+            ("b", 0.25, 19),
+            ("c", 0.24999999999999994, 23),
+            ("d", 0.25, 29),
+        )
+    )
+    units = tuple(Fraction(str(item.probability_mass)) / item.planned_samples for item in allocations)
+    assert math.lcm(*(unit.denominator for unit in units)) > 2**64
+    population = CurvePopulation(scope, allocations)
+    rows = tuple(
+        PeakRecord(
+            scope,
+            item.stratum_id,
+            f"s-{h}-{i}",
+            item.probability_mass / item.planned_samples,
+            "valid",
+            float(h),
+            f"e-{h}-{i}",
+            f"i-{h}-{i}",
+        )
+        for h, item in enumerate(allocations)
+        for i in range(item.planned_samples)
+    )
+    boundary = math.nextafter(0.5, 0.0)
+    targets = (math.nextafter(boundary, 0.0), boundary, 0.5, math.nextafter(0.5, 1.0), 0.99, 0.1, 0.5)
+    curve = build_frequency_curve(population, reversed(rows))
+    assert tuple(item.peak_m3_s for item in curve.estimate_many(targets)) == (2.0, 1.0, 1.0, 1.0, 0.0, 3.0, 1.0)
+    assert curve.estimate_many(targets) == tuple(curve.estimate(aep) for aep in targets)
+    # A manually constructed curve with the same groups but permuted observations
+    # still has the scalar diagnostics contract.
+    unsorted = replace(curve, positive_weight_observations=tuple(reversed(curve.positive_weight_observations)))
+    assert unsorted.estimate_many(targets) == tuple(unsorted.estimate(aep) for aep in targets)
+    partial = build_frequency_curve(population, rows[1:])
+    assert partial.estimate_many(targets) == tuple(partial.estimate(aep) for aep in targets)
+    assert all(item.status == "incomplete" for item in partial.estimate_many(targets))
+
+
+def test_many_equal_interval_contributions_keep_original_allocation_order() -> None:
+    scope = FrequencyScope("plan-interval-tie", "method-1", "v1", "design", 60, "site-A")
+    allocations = tuple(StratumWeight(name, 0.25, 2) for name in ("z", "a", "c", "d"))
+    population = CurvePopulation(scope, allocations)
+    records = tuple(
+        PeakRecord(scope, item.stratum_id, f"{h}-{i}", 0.125, "valid", float(i), f"e-{h}-{i}", f"i-{h}-{i}")
+        for h, item in enumerate(allocations)
+        for i in range(2)
+    )
+    curve = build_frequency_curve(population, records)
+    targets = (0.4, 0.5, 0.9, 0.5, math.nextafter(0.5, 0.0))
+    estimates = curve.estimate_many(targets, confidence_level=0.9, relative_aep_screen=0.15)
+    assert estimates == tuple(curve.estimate(aep, confidence_level=0.9, relative_aep_screen=0.15) for aep in targets)
+    audit = estimates[1].interval_probability_audit
+    assert audit is not None
+    assert audit.maximum_stratum_id == "z"
+    assert tuple(item.stratum_id for item in audit.strata) == ("z", "a", "c", "d")
+    assert audit.known_strict_exceedance_probability == 0.5
+    assert audit.maximum_stratum_share_of_known_exceedance == 0.25
