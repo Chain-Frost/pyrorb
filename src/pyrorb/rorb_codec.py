@@ -549,8 +549,7 @@ def _bind_645_multiple_prints(header: tuple[str, ...], model: CatchmentModel) ->
         message = "Multiple graphical prints are characterised only for explicit natural reaches"
         raise _problem(message, unsupported=True)
     nodes = {
-        _integer(tokens[1], line): (line, tokens)
-        for line, tokens in _graphic_entity_rows(header, "#NODES", columns=13)
+        _integer(tokens[1], line): (line, tokens) for line, tokens in _graphic_entity_rows(header, "#NODES", columns=13)
     }
     outlet = next(node for node, (line, tokens) in nodes.items() if _integer(tokens[6], line) == 1)
     points = _645_multiple_print_nodes(header, nodes)
