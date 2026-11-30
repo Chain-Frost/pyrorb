@@ -9,10 +9,10 @@
 | Workstream | Disposition and next finite step |
 | --- | --- |
 | PY-A / programme #1/#5 | Maintain current records and integration; preserve exact receipts. Actual owner acceptance and readiness tracked in #1. |
-| PY-B / #148 | Bounded compiled adoption #271 integrated through #270; 30,000-event screening complete on the separately frozen pre-migration runtime. Await PY-C's scientific disposition before further observations. Preserve the original frozen intake and screening identities. |
-| PY-C / #9/#148/#228 | Independently review PY-B, prespecify bounded RORBwin statistical comparison and assess conditional versus annual applicability. #150 exact-method reconstruction parked; no broad native campaign. |
+| PY-B / #148 | Bounded compiled adoption #271 integrated through #270; 30,000-event screen complete and independently accepted at receipt level. Local reference preflight must verify larger-stage resource safeguards and frozen identities before any of the ten fixed reference cohorts. No repinning, repeat intake/screen or automatic confirmation. |
+| PY-C / #9/#148/#228 | [Independent runtime and screening review](work/2026-11-29-issue148-independent-rorbwin-comparison.md) complete at receipt level; three projected over-width peak components and three boundary-width components, actual reference feasibility unresolved. Review actual reference intervals before confirmation. Native comparison admission and annual applicability remain gated; #150 parked. |
 | PY-D / #90–#92/#96/#5 | Finite original loss, code-11/site, reach/error and distinct 2,818-byte PR16 producer qualification. #240/#242 are merged software; reuse existing original register/comparator and feature matrix. |
-| PY-E / #245 | Finish private PRs #89–#92 and bounded custody closeout; existing recovered documents/rainfall, permission/freeze and intake are complete. Separate physical/annual science #148/#228/#9. |
+| PY-E / #245 | Bounded custody closed; private #93 merged. Index and integrate the separate retained-screen supplement. Separate physical/annual science #148/#228/#9. |
 | PY-F / namespace | [#266](https://github.com/Chain-Frost/pyrorb/issues/266), merged #270: sole `pyrorb` package, no legacy shims. Main 3.11/3.14 quality passed. Close focused compiled qualification and ordinary publication; downstream migration does not gate release. Preserve scientific, schema and provenance contracts. |
 | PY-G / #152/#241 | Native deterministic selection population/site/effective-event/tie/duration evidence and one bounded workflow recipe; existing reporting software delivered. |
 | RT-D / ryan-tools #346/#348/#349 | Continue existing downstream #352/#353 and upstream #251; no duplicate owner. |
