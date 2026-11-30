@@ -488,12 +488,12 @@ class DeterministicSummary:
                 for member in cell["members"]
                 if member["tp_label"] is not None
             )
-        for record in self.data.get("engineering_selection", []):
-            lines.append(
-                f"Engineering selection {record['aep_label']} / {record['site_id']}: "
-                f"{record['status']}; durations={record['critical_durations_min']}; "
-                f"median peak={record['critical_median_peak_m3_s']}; adopted={record['adopted_event_id']}"
-            )
+        lines.extend(
+            f"Engineering selection {record['aep_label']} / {record['site_id']}: "
+            f"{record['status']}; durations={record['critical_durations_min']}; "
+            f"median peak={record['critical_median_peak_m3_s']}; adopted={record['adopted_event_id']}"
+            for record in self.data.get("engineering_selection", [])
+        )
         return "\n".join(lines) + "\n"
 
 

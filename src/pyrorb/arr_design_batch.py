@@ -1232,7 +1232,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("config", type=Path, help="bounded design-rainfall JSON configuration")
     parser.add_argument("output_prefix", type=Path, help="new exclusive output prefix")
     parser.add_argument("--native-config", type=Path, help="explicit local executable profile for rorb-cmd")
-    parser.add_argument("--calculation-horizon-min", type=int, help="common elapsed horizon; configured tail is minimum")
+    parser.add_argument(
+        "--calculation-horizon-min", type=int, help="common elapsed horizon; configured tail is minimum"
+    )
     try:
         options = parser.parse_args(argv)
     except SystemExit as exc:

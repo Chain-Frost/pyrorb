@@ -794,9 +794,9 @@ def test_public_design_recipe_and_relocated_input_identity(tmp_path: Path) -> No
         check=False,
     )
     assert process.returncode == 0, process.stdout + process.stderr
-    effective = json.loads((output / "design.effective.json").read_text(encoding="utf-8"))
-    routed = json.loads((output / "design.json").read_text(encoding="utf-8"))
-    exports = json.loads((output / "export-index.json").read_text(encoding="utf-8"))
+    effective: dict[str, Any] = json.loads((output / "design.effective.json").read_text(encoding="utf-8"))
+    routed: dict[str, Any] = json.loads((output / "design.json").read_text(encoding="utf-8"))
+    exports: list[dict[str, Any]] = json.loads((output / "export-index.json").read_text(encoding="utf-8"))
     assert effective["expected_population"] == effective["prepared_population"] == 20
     assert routed["completed_event_count"] == 20
     assert effective["selection"]["preburst_percentile"] == 50
@@ -811,7 +811,12 @@ def test_public_design_recipe_and_relocated_input_identity(tmp_path: Path) -> No
         outcome = outcomes[event_id]
         label = member["tp_label"]
         assert export["tp_label"] == label == export["plot_legend"]
-        assert label in export["hydrograph_csv"] and label in export["gross_rainfall_csv"]
+        assert label in export["hydrograph_csv"]
+        assert label in export["gross_rainfall_csv"]
+        assert export["tp_source_sha256"] == member["tp_source_sha256"]
+        assert Decimal(member["loss"]["storm_initial_loss_mm"]) == Decimal(3)
+        assert Decimal(member["loss"]["continuing_loss_mm_per_hour"]) == Decimal(2)
+        assert member["engine_loss_application"] == "once_by_selected_engine"
         assert member["calculation_end_seconds"] == 18000
         graph = next(graph for graph in outcome["hydrographs"] if graph["print_id"] == export["site_id"])
         with (output / export["hydrograph_csv"]).open(encoding="utf-8") as handle:

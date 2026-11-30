@@ -134,3 +134,11 @@ not the project's supplied storm losses; they are distinct policies, not
 interchangeable numerical results. Do not use any of the synthetic data
 for an actual design. `--calculation-horizon-min 300` is also available
 on the existing design batch CLI.
+
+
+Optional plotting in a caller's existing plotting environment (not a
+PyRORB runtime dependency): for one site/duration/AEP group, read each
+indexed hydrograph CSV, plot its original `Time_hours` and
+`Discharge_m3_s` columns, and use the index's `plot_legend` for the
+legend. Keep the adopted role and median peak in separate annotations;
+the median scalar is not a plotted event. No new plot renderer is added.

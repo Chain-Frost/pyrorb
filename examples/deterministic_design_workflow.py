@@ -15,7 +15,12 @@ from pathlib import Path
 from shutil import copyfile
 from typing import Any, cast
 
-from pyrorb.arr_design_batch import DesignBatchResult, build_design_tuflow_rainfall, run_design_batch, write_design_outputs
+from pyrorb.arr_design_batch import (
+    DesignBatchResult,
+    build_design_tuflow_rainfall,
+    run_design_batch,
+    write_design_outputs,
+)
 from pyrorb.arr_result_summary import EngineeringRepresentative, read_deterministic_results, write_summary
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.rorb_model import RunModel, from_json
@@ -48,7 +53,9 @@ def _prepare(directory: Path, initial_loss: Decimal, continuing_loss: Decimal, m
     else:
         source = (EXAMPLES / config["loss"]["arr_txt"]).resolve()
         copyfile(source, directory / source.name)
-        config["loss"].update(mode="legacy_complete_storm", percentile=50, storm_loss_source="project", arr_txt=source.name)
+        config["loss"].update(
+            mode="legacy_complete_storm", percentile=50, storm_loss_source="project", arr_txt=source.name
+        )
     path = directory / "design-config.json"
     _write_json(path, config)
     return path
@@ -76,14 +83,13 @@ def _write_member(
 def _export(directory: Path, result: DesignBatchResult, selection: list[dict[str, Any]]) -> list[dict[str, Any]]:
     routed: dict[str, Any] = json.loads(result.routed.to_json())
     outcomes = {row["event_id"]: row for row in routed["outcomes"]}
+    members = {row["event_id"]: row for row in cast("list[dict[str, Any]]", result.effective["members"])}
     index: list[dict[str, Any]] = []
     for site_index, record in enumerate(selection, start=1):
         for cell in record["duration_populations"]:
             if cell["duration_min"] not in record["critical_durations_min"]:
                 continue
-            candidates = {
-                row["event_id"]: row for role in ("lower_middle", "upper_middle") for row in cell[role]
-            }
+            candidates = {row["event_id"]: row for role in ("lower_middle", "upper_middle") for row in cell[role]}
             for event_id, row in candidates.items():
                 stem = f"site{site_index:02d}-d{cell['duration_min']}-aep1pct-{row['tp_label']}"
                 hydrograph, rainfall = _write_member(directory, result, outcomes[event_id], record["site_id"], stem)
@@ -103,6 +109,10 @@ def _export(directory: Path, result: DesignBatchResult, selection: list[dict[str
                         "hydrograph_csv": hydrograph,
                         "gross_rainfall_csv": rainfall,
                         "plot_legend": row["tp_label"],
+                        "tp_source_sha256": members[event_id]["tp_source_sha256"],
+                        "tp_region": members[event_id]["tp_region"],
+                        "tp_aep_band": members[event_id]["tp_aep_band"],
+                        "tp_area_bin": members[event_id]["tp_area_bin"],
                     }
                 )
     return index
@@ -114,7 +124,9 @@ def main() -> int:
     parser.add_argument("--initial-loss-mm", required=True, type=Decimal)
     parser.add_argument("--continuing-loss-mm-per-hour", required=True, type=Decimal)
     parser.add_argument("--representative", required=True, choices=("lower_middle", "upper_middle"))
-    parser.add_argument("--loss-mode", choices=("legacy_complete_storm", "project_il_cl"), default="legacy_complete_storm")
+    parser.add_argument(
+        "--loss-mode", choices=("legacy_complete_storm", "project_il_cl"), default="legacy_complete_storm"
+    )
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     config = _prepare(args.output, args.initial_loss_mm, args.continuing_loss_mm_per_hour, args.loss_mode)
