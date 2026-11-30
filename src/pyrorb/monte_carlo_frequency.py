@@ -617,12 +617,8 @@ class ConditionalMedianBracket:
         return self.lower.realised_peak_m3_s
 
 
-def _representative_at_peak(
-    curve: FrequencyCurve, peak: float, target: float
-) -> tuple[RepresentativeEvent, int]:
-    matches = (
-        item.record for item in curve.positive_weight_observations if item.record.peak_m3_s == peak
-    )
+def _representative_at_peak(curve: FrequencyCurve, peak: float, target: float) -> tuple[RepresentativeEvent, int]:
+    matches = (item.record for item in curve.positive_weight_observations if item.record.peak_m3_s == peak)
     selected = min(matches, key=lambda record: (record.sample_id, record.event_id or ""))
     count = sum(item.record.peak_m3_s == peak for item in curve.positive_weight_observations)
     return (

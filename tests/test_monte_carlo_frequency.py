@@ -512,6 +512,7 @@ def test_exact_index_excludes_unobserved_stratum_denominators(monkeypatch: pytes
     assert estimate.upper_bound_m3_s is None
     assert calls == [(), (5,)]
 
+
 def test_conditional_median_uses_nonuniform_planned_weights() -> None:
     population, records = _four()
     curve = build_frequency_curve(population, reversed(records))
@@ -545,7 +546,9 @@ def test_conditional_exact_boundary_and_ties_with_unmodelled_tails() -> None:
     assert bracket.upper.sample_id == "wet-a"
     assert bracket.upper.realised_peak_m3_s == 10
     assert bracket.lower_tie_count == bracket.upper_tie_count == 2
-    assert conditional_median_bracket(build_frequency_curve(population, reversed(rows)), stratum_masses=masses) == bracket
+    assert (
+        conditional_median_bracket(build_frequency_curve(population, reversed(rows)), stratum_masses=masses) == bracket
+    )
     assert curve.estimate(0.5).representative is None
     # The original decimal masses, not rounded float cumulative steps,
     # distinguish a half-mass boundary from an arbitrarily close interior.

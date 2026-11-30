@@ -295,9 +295,7 @@ def read_mc_representative_curve(
     api = _frequency_api()
     verified = read_rows(project, request, ledger, selection=selection, wheel_artifact=wheel_artifact)
     rows = _collect_peak_rows(verified, header.populations, (site_id,))
-    scope, planned = _curve_population(
-        api, header.plan_sha256, header.policy_id, population, site_id, header.strata
-    )
+    scope, planned = _curve_population(api, header.plan_sha256, header.policy_id, population, site_id, header.strata)
     relevant = _sample_records(
         rows.get((population.scenario_id, population.duration_min), ()), site_index=0, scope=scope, api=api
     )

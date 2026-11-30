@@ -494,6 +494,7 @@ def test_explicit_mc_preburst_clamp_and_refusal(tmp_path: Path) -> None:
         assert event.event.storm
         assert "preburst_bins" not in event.event.storm
 
+
 def test_actual_mc_representative_reports_and_replay(tmp_path: Path) -> None:
     project, config, ifd, patterns = _fixture(tmp_path)
     spec = json.loads(config.read_text(encoding="utf-8"))

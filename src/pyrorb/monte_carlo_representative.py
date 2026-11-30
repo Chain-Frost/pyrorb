@@ -168,7 +168,9 @@ def _selected_inputs(
     request: Path, samples_path: Path, plan: SamplePlan, selected: set[str]
 ) -> dict[str, tuple[SampleRecord, EffectiveMCEvent]]:
     result: dict[str, tuple[SampleRecord, EffectiveMCEvent]] = {}
-    for sample, event in zip(iter_saved_sample_records(samples_path, plan), iter_effective_events(request), strict=True):
+    for sample, event in zip(
+        iter_saved_sample_records(samples_path, plan), iter_effective_events(request), strict=True
+    ):
         if sample.sample_id in selected:
             _check_sample(event, sample)
             result[sample.sample_id] = (sample, event)
@@ -292,14 +294,15 @@ def _member_artifacts(
 
 
 def _write_new(directory: Path, payloads: dict[str, str]) -> tuple[Path, ...]:
+    encoded = {name: content.encode("utf-8") for name, content in payloads.items()}
     directory.mkdir()
     created: list[Path] = []
     try:
-        for name, content in payloads.items():
+        for name, content in encoded.items():
             path = directory / name
             with path.open("xb") as stream:
                 created.append(path)
-                stream.write(content.encode("utf-8"))
+                stream.write(content)
     except OSError:
         for path in created:
             path.unlink(missing_ok=True)
@@ -381,7 +384,9 @@ def write_mc_representative(
             "population": header.populations[0].to_dict(),
             "policy_id": header.policy_id,
             "source_files": [asdict(item) for item in header.source_files],
-            "source_identities": dict(zip(("project", "plan", "samples", "request", "ledger"), identities, strict=True)),
+            "source_identities": dict(
+                zip(("project", "plan", "samples", "request", "ledger"), identities, strict=True)
+            ),
             "bracket": asdict(bracket),
             "median_peak_m3_s": bracket.median_peak_m3_s,
             "adoption": adopt,
