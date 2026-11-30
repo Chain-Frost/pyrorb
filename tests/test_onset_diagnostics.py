@@ -7,8 +7,8 @@ from dataclasses import replace
 
 import pytest
 
-from runoff_routing.offline_reference import OfflineComparison, OrdinateDifference
-from runoff_routing.onset_diagnostics import audit_offline_comparison, audit_onset, summarize_onset_audits
+from pyrorb.offline_reference import OfflineComparison, OrdinateDifference
+from pyrorb.onset_diagnostics import audit_offline_comparison, audit_onset, summarize_onset_audits
 
 
 def test_first_mismatch_at_first_nonzero_and_native_clock_is_not_shifted() -> None:

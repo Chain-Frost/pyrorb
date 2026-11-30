@@ -16,18 +16,18 @@ from typing import Literal, cast
 
 import pytest
 
-from runoff_routing._cmd644.geometry import Geometry
-from runoff_routing._cmd644.models import Control, Event, NumberInput
-from runoff_routing._cmd644.precision import store
-from runoff_routing._cmd644.reporting import CandidateResult
-from runoff_routing._cmd644.reporting import execute as execute_unmodified
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.integration import canonical_run_bytes
-from runoff_routing.native_cmd import NativeConfiguration
-from runoff_routing.project_batch import ProjectEvent, iter_project_events
-from runoff_routing.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, write_project
-from runoff_routing.rorb_model import (
+from pyrorb._cmd644.geometry import Geometry
+from pyrorb._cmd644.models import Control, Event, NumberInput
+from pyrorb._cmd644.precision import store
+from pyrorb._cmd644.reporting import CandidateResult
+from pyrorb._cmd644.reporting import execute as execute_unmodified
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
+from pyrorb.integration import canonical_run_bytes
+from pyrorb.native_cmd import NativeConfiguration
+from pyrorb.project_batch import ProjectEvent, iter_project_events
+from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, write_project
+from pyrorb.rorb_model import (
     ControlStep,
     PrintLocation,
     Reach,
@@ -220,7 +220,7 @@ def test_cmd_omitted_truncated_or_wrong_print_never_returns_partial_output(
             )
         return replace(actual, network=replace(actual.network, prints=changed))
 
-    monkeypatch.setattr("runoff_routing.cmd_engine.execute", damaged_execute)
+    monkeypatch.setattr("pyrorb.cmd_engine.execute", damaged_execute)
     outcome = run_engine_project(path, selection=EngineSelection.for_engine("python-cmd"))
 
     assert outcome.status == "incomplete_output"
@@ -243,7 +243,7 @@ def test_cmd_rejects_invalid_numeric_print_ordinates_before_exposing_any_site(
         corrupt = replace(first, q=(*first.q[:2], invalid, *first.q[3:]))
         return replace(original, network=replace(original.network, prints=(corrupt, *original.network.prints[1:])))
 
-    monkeypatch.setattr("runoff_routing.cmd_engine.execute", corrupted_execute)
+    monkeypatch.setattr("pyrorb.cmd_engine.execute", corrupted_execute)
     outcome = run_engine_project(project, selection=EngineSelection.for_engine("python-cmd"))
     assert outcome.status == "incomplete_output"
     assert outcome.diagnostics[0].code == "cmd_print_values"
@@ -298,7 +298,7 @@ def test_prepared_geometry_keeps_fault_injection_and_later_batch_events(
             changed = (replace(first, q=(*first.q[:2], invalid, *first.q[3:])), *recorded[1:])
         return replace(original, network=replace(original.network, prints=changed))
 
-    monkeypatch.setattr("runoff_routing.cmd_engine.execute", injected_execute)
+    monkeypatch.setattr("pyrorb.cmd_engine.execute", injected_execute)
     outcomes = tuple(
         iter_project_events(
             path,

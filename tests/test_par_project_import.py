@@ -14,10 +14,10 @@ from types import ModuleType
 
 import pytest
 
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.native_cmd import NativeConfiguration
-from runoff_routing.project_json import (
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
+from pyrorb.native_cmd import NativeConfiguration
+from pyrorb.project_json import (
     LegacyRunFiles,
     ProjectError,
     import_rorb_project,
@@ -26,8 +26,8 @@ from runoff_routing.project_json import (
     save_project_as,
     write_project,
 )
-from runoff_routing.rorb_codec import serialize_catg, serialize_cmd_par, serialize_design_stm
-from runoff_routing.rorb_model import (
+from pyrorb.rorb_codec import serialize_catg, serialize_cmd_par, serialize_design_stm
+from pyrorb.rorb_model import (
     CatchmentModel,
     ControlStep,
     LossValue,
@@ -40,7 +40,7 @@ from runoff_routing.rorb_model import (
     SubArea,
     to_json,
 )
-from runoff_routing.rorb_par import inspect_par_bytes, read_par_file
+from pyrorb.rorb_par import inspect_par_bytes, read_par_file
 
 
 def _inputs(
@@ -358,7 +358,7 @@ def test_native_adapter_rejects_overlay_without_executing_stale_original_inputs(
     def must_not_launch(*_args: object, **_kwargs: object) -> None:
         pytest.fail("No native execution for a model whose staged source differs from the effective model")
 
-    monkeypatch.setattr("runoff_routing.native_cmd.capture_cmd", must_not_launch)
+    monkeypatch.setattr("pyrorb.native_cmd.capture_cmd", must_not_launch)
     selected = EngineSelection.for_engine("rorb-cmd")
     result = run_engine_project(new_project, selection=selected, native_config=config)
     assert result.status == "unsupported_feature"
@@ -375,9 +375,9 @@ def test_shared_native_package_command_is_delegated(monkeypatch: pytest.MonkeyPa
         forwarded.extend(args or [])
         return 0
 
-    module = ModuleType("runoff_routing.native_export")
+    module = ModuleType("pyrorb.native_export")
     module.__dict__["main"] = fake_cli
-    monkeypatch.setitem(sys.modules, "runoff_routing.native_export", module)
+    monkeypatch.setitem(sys.modules, "pyrorb.native_export", module)
     assert main(["export-native", *sample]) == 0
     assert forwarded == sample
 

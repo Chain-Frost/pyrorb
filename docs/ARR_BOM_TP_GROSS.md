@@ -41,9 +41,9 @@ Two owner-supplied BoM point CSVs were reviewed locally (not committed). **Both 
 from decimal import Decimal
 from pathlib import Path
 
-from runoff_routing.arr_patterns import read_pattern_file
-from runoff_routing.arr_storm import storm_from_bom
-from runoff_routing.bom_ifd import read_bom_ifd_csv
+from pyrorb.arr_patterns import read_pattern_file
+from pyrorb.arr_storm import storm_from_bom
+from pyrorb.bom_ifd import read_bom_ifd_csv
 
 ifd = read_bom_ifd_csv(Path(r"C:\rainfall\design.csv"))
 patterns = read_pattern_file(Path(r"C:\rainfall\point_patterns.zip"), kind="point")

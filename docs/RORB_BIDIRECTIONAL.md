@@ -18,7 +18,7 @@ All model classes are frozen and slot-based. Values at file and JSON boundaries 
 ```python
 from pathlib import Path
 
-from runoff_routing.rorb_codec import (
+from pyrorb.rorb_codec import (
     original_bytes,
     parse_catg,
     parse_cmd_par,
@@ -28,7 +28,7 @@ from runoff_routing.rorb_codec import (
     serialize_design_stm,
     write_new,
 )
-from runoff_routing.rorb_model import RunModel, from_json, to_json
+from pyrorb.rorb_model import RunModel, from_json, to_json
 
 folder = Path(r"C:\models")
 par = parse_cmd_par((folder / "reference.par").read_bytes())

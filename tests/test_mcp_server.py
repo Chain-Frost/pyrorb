@@ -10,17 +10,17 @@ from typing import cast
 import pytest
 from mcp import Client
 
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.mcp_catalog import CATALOG, find_capability
-from runoff_routing.mcp_server import (
+from pyrorb.engine_types import EngineSelection
+from pyrorb.mcp_catalog import CATALOG, find_capability
+from pyrorb.mcp_server import (
     inspect_rorb_file,
     mcp,
     prepare_arr_design,
     run_project,
     run_project_events,
 )
-from runoff_routing.project_json import EmbeddedRun, Project, write_project
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb.project_json import EmbeddedRun, Project, write_project
+from pyrorb.rorb_model import RunModel, from_json
 
 
 def test_catalog_has_explicit_placeholders() -> None:

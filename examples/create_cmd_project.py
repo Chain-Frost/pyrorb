@@ -6,9 +6,9 @@ The output uses exclusive creation and never overwrites an existing project.
 
 from pathlib import Path
 
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.project_json import EmbeddedRun, Project, write_project
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb.engine_types import EngineSelection
+from pyrorb.project_json import EmbeddedRun, Project, write_project
+from pyrorb.rorb_model import RunModel, from_json
 
 
 def main() -> None:

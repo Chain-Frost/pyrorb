@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
-from runoff_routing import reference
-from runoff_routing.reference import Parameters, archive_reference, capture_cmd, render_par, verify_manifest
-from runoff_routing.reference_compare import Tolerance, compare_cached
+from pyrorb import reference
+from pyrorb.reference import Parameters, archive_reference, capture_cmd, render_par, verify_manifest
+from pyrorb.reference_compare import Tolerance, compare_cached
 
 
 def _spec(tmp_path: Path, *, loss_model: int = 1, expected_steps: int | None = 2) -> Path:

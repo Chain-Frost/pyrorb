@@ -3,7 +3,7 @@
 import struct
 from dataclasses import replace
 
-from runoff_routing._cmd644.native_diagnostics import TargetOperands, target_diagnostic
+from pyrorb._cmd644.native_diagnostics import TargetOperands, target_diagnostic
 
 
 def operands() -> TargetOperands:

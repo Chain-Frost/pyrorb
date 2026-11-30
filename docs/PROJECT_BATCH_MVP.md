@@ -51,19 +51,19 @@ or a versioned request containing ordered event variants.
 From the public repository, with this package installed:
 
 ```sh
-python -m runoff_routing.project_json import-rorb case-one legacy-rorb model.par model.catg design.stm project.json
-python -m runoff_routing.project_json validate project.json
-python -m runoff_routing.project_batch project.json run-one --engine python-cmd
-python -m runoff_routing.project_batch project.json run-many --events examples/mvp-events.json --engine python-cmd
+python -m pyrorb.project_json import-rorb case-one legacy-rorb model.par model.catg design.stm project.json
+python -m pyrorb.project_json validate project.json
+python -m pyrorb.project_batch project.json run-one --engine python-cmd
+python -m pyrorb.project_batch project.json run-many --events examples/mvp-events.json --engine python-cmd
 ```
 
 For the fully reproducible authored example without external original files:
 
 ```sh
 python examples/create_cmd_project.py
-python -m runoff_routing.project_json validate cmd-example-project.json
-python -m runoff_routing.project_batch cmd-example-project.json mvp-results --events examples/mvp-events.json
-python -m runoff_routing.project_batch cmd-example-project.json mvp-failed --events examples/mvp-events-with-failure.json
+python -m pyrorb.project_json validate cmd-example-project.json
+python -m pyrorb.project_batch cmd-example-project.json mvp-results --events examples/mvp-events.json
+python -m pyrorb.project_batch cmd-example-project.json mvp-failed --events examples/mvp-events-with-failure.json
 ```
 
 The last command **deliberately exits 2** while writing a report containing
@@ -88,7 +88,7 @@ python -m build --wheel
 python -m venv /tmp/runoff-mvp-wheel
 /tmp/runoff-mvp-wheel/bin/python -m pip install dist/pyrorb-0.0.0.dev0-py3-none-any.whl
 /tmp/runoff-mvp-wheel/bin/python examples/create_cmd_project.py
-/tmp/runoff-mvp-wheel/bin/python -m runoff_routing.project_batch cmd-example-project.json wheel-mvp --events examples/mvp-events.json --engine python-cmd --wheel-artifact dist/pyrorb-0.0.0.dev0-py3-none-any.whl
+/tmp/runoff-mvp-wheel/bin/python -m pyrorb.project_batch cmd-example-project.json wheel-mvp --events examples/mvp-events.json --engine python-cmd --wheel-artifact dist/pyrorb-0.0.0.dev0-py3-none-any.whl
 ```
 
 On Windows use `py -3.13 -m venv <new-folder>` and

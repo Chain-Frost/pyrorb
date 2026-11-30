@@ -14,16 +14,16 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.native_export import (
+from pyrorb.native_export import (
     NativeCmdExportTarget,
     NativeExportError,
     NativeExportEvent,
     export_cmd_package,
     main,
 )
-from runoff_routing.project_json import LegacyRunFiles, Project, import_rorb_project, load_project, write_project
-from runoff_routing.rorb_codec import parse_catg, parse_cmd_par, parse_design_stm
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb.project_json import LegacyRunFiles, Project, import_rorb_project, load_project, write_project
+from pyrorb.rorb_codec import parse_catg, parse_cmd_par, parse_design_stm
+from pyrorb.rorb_model import RunModel, from_json
 
 
 def _sha(data: bytes) -> str:
@@ -332,16 +332,16 @@ def test_windows_launcher_passes_actual_par_argument_and_propagates_failures(tmp
 
 def test_changed_catg_delegates_only_to_reviewed_pyromb(tmp_path: Path) -> None:
     """A positive edited-CATG case runs only after the real #139 adapter exists."""
-    from runoff_routing import rorb_codec  # noqa: PLC0415 -- optional writer integration test
+    from pyrorb import rorb_codec  # noqa: PLC0415 -- optional writer integration test
 
     if not hasattr(rorb_codec, "CatgWriterLossError"):
         pytest.skip("#139 PyRomb-backed CATG adapter has not integrated yet")
-    from runoff_routing.rorb_codec import (  # noqa: PLC0415 -- import optional renderer only after guard
+    from pyrorb.rorb_codec import (  # noqa: PLC0415 -- import optional renderer only after guard
         serialize_catg,
         serialize_cmd_par,
         serialize_design_stm,
     )
-    from runoff_routing.rorb_ge_authoring import (  # noqa: PLC0415 -- explicit graphical writer test
+    from pyrorb.rorb_ge_authoring import (  # noqa: PLC0415 -- explicit graphical writer test
         GeDrawing,
         GeNode,
         GeReach,
@@ -396,7 +396,7 @@ def test_changed_catg_delegates_only_to_reviewed_pyromb(tmp_path: Path) -> None:
 
 def test_unedited_catchment_rejects_unused_drawing(tmp_path: Path) -> None:
     """A supplied drawing must not be silently ignored for a source-exact export."""
-    from runoff_routing.rorb_ge_authoring import GeDrawing, GeNode, GeReach  # noqa: PLC0415 -- case-local model
+    from pyrorb.rorb_ge_authoring import GeDrawing, GeNode, GeReach  # noqa: PLC0415 -- case-local model
 
     project_path = _original_project(tmp_path)
     base = load_project(project_path).run
@@ -419,7 +419,7 @@ def test_export_manifest_selects_serialized_source_bindings_without_resolved_hos
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Integrate #140's official wire shape without leaking local resolved paths."""
-    from runoff_routing import native_export  # noqa: PLC0415 -- narrow test patch
+    from pyrorb import native_export  # noqa: PLC0415 -- narrow test patch
 
     project_path = _original_project(tmp_path)
     real_serialize = native_export.project_to_dict

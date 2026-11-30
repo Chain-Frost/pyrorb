@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.rorb_readers.associations import associate_batch_csvs
-from runoff_routing.rorb_readers.readers import read_rorb_file
+from pyrorb.rorb_readers.associations import associate_batch_csvs
+from pyrorb.rorb_readers.readers import read_rorb_file
 
 _FIXTURE_ROOT = Path(__file__).parents[1] / ".local" / "reader-test-data" / "RORB" / "12hr-areal-example"
 

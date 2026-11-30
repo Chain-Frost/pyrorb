@@ -1,6 +1,6 @@
 # Legacy ARR Data Hub 2016-era TXT intake (S6-P0)
 
-**Implementation:** `runoff_routing.arr_import.parse_arr_txt(..., legacy_profile="arr2016")`, optionally `legacy_encoding="cp1252"` for a confirmed Windows-encoded source. **Scope:** byte-preserving offline import and structural validation, *not* ARR 2016 rainfall-method acceptance, storm generation, source IFD download, or equivalence to RORBwin.
+**Implementation:** `pyrorb.arr_import.parse_arr_txt(..., legacy_profile="arr2016")`, optionally `legacy_encoding="cp1252"` for a confirmed Windows-encoded source. **Scope:** byte-preserving offline import and structural validation, *not* ARR 2016 rainfall-method acceptance, storm generation, source IFD download, or equivalence to RORBwin.
 
 ## Evidence and discrimination
 
@@ -28,8 +28,8 @@ The parser rejects unknown bracketed section markers, duplicate sections and fie
 
 ```python
 from pathlib import Path
-from runoff_routing.arr_import import read_arr_file
-from runoff_routing.arr_report import inventory_json, legacy_preburst_csv, write_new
+from pyrorb.arr_import import read_arr_file
+from pyrorb.arr_report import inventory_json, legacy_preburst_csv, write_new
 
 source = Path(r"C:\data\ARR_Web_Data_catchment.txt")
 result = read_arr_file(source, legacy_profile="arr2016")

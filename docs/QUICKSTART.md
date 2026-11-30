@@ -6,7 +6,7 @@ These commands apply to the public repository and need no private workspace. Pyt
 
 ## 1. Installation and quality
 
-Run these commands from a checkout of [Chain-Frost/pyrorb](https://github.com/Chain-Frost/pyrorb). The distribution is named `pyrorb`; imports and module commands continue to use `runoff_routing`. [preliminary v26.11.24.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.24.1) is published; these remain checkout-installation instructions. The preliminary distribution is not final MVP or scientific acceptance. See the [naming policy](NAMING.md).
+Run these commands from a checkout of [Chain-Frost/pyrorb](https://github.com/Chain-Frost/pyrorb). The distribution and sole import package are `pyrorb`; the commands below require a checkout or release containing #266. Earlier wheels use the original package layout and must not be mistaken for the migrated artifact. [preliminary v26.11.24.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.24.1) is published; these remain checkout-installation instructions. The preliminary distribution is not final MVP or scientific acceptance. See the [naming policy](NAMING.md).
 
 ```sh
 python -m pip install -r requirements-catg.txt -e ".[dev]"
@@ -21,7 +21,7 @@ Use [the rainfall export guide](TUFLOW_RAINFALL_EXPORT.md) to select gross or ex
 and named subareas from one supported report and write a new metric STEPPED boundary data CSV.
 
 ```sh
-python -m runoff_routing.tuflow_rainfall report.out rainfall.csv --kind gross --column Subarea_A_mm
+python -m pyrorb.tuflow_rainfall report.out rainfall.csv --kind gross --column Subarea_A_mm
 ```
 
 This exports printed interval depths, not hydrograph discharge or unrounded storm inputs.
@@ -32,7 +32,7 @@ From the checkout root, run this Python code; `examples/synthetic-run.json` is a
 
 ```python
 from pathlib import Path
-from runoff_routing.integration import read_run_json, run_model
+from pyrorb.integration import read_run_json, run_model
 
 run = read_run_json(Path("examples/synthetic-run.json").read_text(encoding="utf-8"))
 report = run_model(run)  # direct S2 engineering API, not the schema-2 project default
@@ -46,10 +46,10 @@ This checks that an already-supplied supported DESIGN event can execute. It does
 For an existing supported [JSON project](PROJECT_JSON.md) (`project.json` below), use a *new* output filename:
 
 ```sh
-python -m runoff_routing.project_json validate project.json
-python -m runoff_routing.project_json run project.json result.json
-python -m runoff_routing.project_json run project.json python-result.json --engine python --numerical-profile engineering-v1
-python -m runoff_routing.project_json run project.json native-result.json --engine rorb-cmd --numerical-profile cmd-6.44 --native-config local-cmd.json
+python -m pyrorb.project_json validate project.json
+python -m pyrorb.project_json run project.json result.json
+python -m pyrorb.project_json run project.json python-result.json --engine python --numerical-profile engineering-v1
+python -m pyrorb.project_json run project.json native-result.json --engine rorb-cmd --numerical-profile cmd-6.44 --native-config local-cmd.json
 ```
 
 New schema-2 projects temporarily default to `python-cmd/cmd-6.44`; existing projects
@@ -59,7 +59,7 @@ by explicit override and remains the intended future default. The merged bounded
 
 ```sh
 python examples/create_cmd_project.py
-python -m runoff_routing.project_json run cmd-example-project.json cmd-example-result.json
+python -m pyrorb.project_json run cmd-example-project.json cmd-example-result.json
 ```
 
 Use new result names; exclusive-create refuses overwrites. For **PAR-led import**, file overrides, source preservation, editable settings and relocation, see [PAR project workflow](PAR_PROJECTS.md). Native `rorb-cmd` still requires a separately installed hash-checked executable and original file-backed inputs. See [engine selection](ENGINES.md), [project import](PROJECT_JSON.md) and [single CMD feature matrix](CMD_FEATURE_MATRIX.md).
@@ -71,8 +71,8 @@ From the checkout with the public package installed, [#119's completed workflow]
 ```sh
 python examples/create_cmd_project.py
 mkdir -p .local
-python -m runoff_routing.project_batch cmd-example-project.json .local/mvp-results --events examples/mvp-events.json
-python -m runoff_routing.project_batch cmd-example-project.json .local/eng-results --events examples/mvp-events.json --engine python --numerical-profile engineering-v1
+python -m pyrorb.project_batch cmd-example-project.json .local/mvp-results --events examples/mvp-events.json
+python -m pyrorb.project_batch cmd-example-project.json .local/eng-results --events examples/mvp-events.json --engine python --numerical-profile engineering-v1
 ```
 
 With no override, the temporary default is `python-cmd/cmd-6.44`. Choose unused prefixes for each run. `examples/mvp-events-with-failure.json` is a deliberate failure-isolation/non-success aggregate example; it preserves the other event outcomes rather than aborting the batch.
@@ -80,8 +80,8 @@ With no override, the temporary default is `python-cmd/cmd-6.44`. Choose unused 
 The [merged #136 design workflow](ARR_DESIGN_BATCH.md) produces replayable explicit-event requests for the same #119 runner:
 
 ```sh
-python -m runoff_routing.arr_design_batch examples/arr-design-config.json .local/arr-design
-python -m runoff_routing.project_batch cmd-example-project.json .local/arr-replayed --events .local/arr-design.events.json --engine python-cmd
+python -m pyrorb.arr_design_batch examples/arr-design-config.json .local/arr-design
+python -m pyrorb.project_batch cmd-example-project.json .local/arr-replayed --events .local/arr-design.events.json --engine python-cmd
 ```
 
 Its synthetic source CSVs are **not** real design rainfall. Six generated artifacts preserve original source/effective precipitation, ten-member event IDs, statuses and complete routing reports. The [actual 60-event #137 receipt](work/2026-11-15-issue137-actual-execution.md) demonstrates source/wheel execution, **not** accepted native-effective storm/routed parity; the later explicit written-depth profile #175/#177 resolves the reconstructed written-input difference while native internal precision/routed decisions remain under #8. Persisted deterministic summaries are delivered, and native representative/critical-duration rules remain tracked by [#152](https://github.com/Chain-Frost/pyrorb/issues/152). The separate [engineering explicit prepared-batch API](ENGINEERING_BATCHES.md) from completed #6/#99 remains available, but does not establish Monte Carlo or complete CMD physical acceptance.
@@ -91,10 +91,10 @@ Its synthetic source CSVs are **not** real design rainfall. Six generated artifa
 The source-controlled register is `tests/fixtures/regression-v1/register.json`. Create `.local` first (ignored by Git), and use unused output names:
 
 ```sh
-python -m runoff_routing.regression_dataset preflight tests/fixtures/regression-v1/register.json --set cmd-eligible --full-index --output .local/preflight.json
-python -m runoff_routing.regression_dataset diagnose tests/fixtures/regression-v1/register.json --case H1-three-source-asymmetric --snapshot --output .local/one.json
-python -m runoff_routing.regression_dataset compare tests/fixtures/regression-v1/register.json --set cmd-eligible --snapshot --output .local/cached.json
-python -m runoff_routing.regression_dataset preflight tests/fixtures/regression-v1/register.json --set authored --engine python --output .local/analytic.json
+python -m pyrorb.regression_dataset preflight tests/fixtures/regression-v1/register.json --set cmd-eligible --full-index --output .local/preflight.json
+python -m pyrorb.regression_dataset diagnose tests/fixtures/regression-v1/register.json --case H1-three-source-asymmetric --snapshot --output .local/one.json
+python -m pyrorb.regression_dataset compare tests/fixtures/regression-v1/register.json --set cmd-eligible --snapshot --output .local/cached.json
+python -m pyrorb.regression_dataset preflight tests/fixtures/regression-v1/register.json --set authored --engine python --output .local/analytic.json
 python -m pytest tests/test_regression_dataset.py tests/test_regression_scalars.py tests/test_regression_public_native.py -q
 ```
 

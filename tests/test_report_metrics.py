@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.regression_metrics import (
+from pyrorb.regression_metrics import (
     ScalarField,
     SiteMetrics,
     bind_report_metrics,
@@ -17,8 +17,8 @@ from runoff_routing.regression_metrics import (
     compare_reported_volume,
     token_interval,
 )
-from runoff_routing.rorb_documents import RorbSource
-from runoff_routing.rorb_out import inspect_output
+from pyrorb.rorb_documents import RorbSource
+from pyrorb.rorb_out import inspect_output
 
 
 def binding() -> SiteMetrics:

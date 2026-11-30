@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.rorb_report_views import inspect_report, report_csv, report_json
+from pyrorb.rorb_report_views import inspect_report, report_csv, report_json
 
 _ROOT = Path(__file__).resolve().parents[1]
 _CLI = _ROOT / "repo-scripts" / "rorb_inspect.py"
