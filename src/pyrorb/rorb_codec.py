@@ -415,15 +415,15 @@ def _graphic_entity_rows(
     return tuple(rows)
 
 
-def _validate_645_print_flags(header: tuple[str, ...]) -> tuple[SourceSpan, ...]:
-    """Recognise PR16's fixed *ordinary-export* print/excess settings only."""
+def _validate_645_print_flags(header: tuple[str, ...]) -> tuple[tuple[SourceSpan, ...], bool]:
+    """Validate ordinary node flags; multiple prints require later vector binding."""
     nodes = _graphic_entity_rows(header, "#NODES", columns=13)
     reaches = _graphic_entity_rows(header, "#REACHES", columns=11)
     if not nodes or not reaches:
         message = "RORB_GE 6.45 requires graphical nodes and reaches"
         raise _problem(message)
     spans: list[SourceSpan] = []
-    outlets = 0
+    outlets = print_count = 0
     for line, tokens in nodes:
         _number(tokens[2], line)
         _number(tokens[3], line)
@@ -439,10 +439,11 @@ def _validate_645_print_flags(header: tuple[str, ...]) -> tuple[SourceSpan, ...]
         excess = _integer(tokens[-2], line, maximum=999)
         _integer(tokens[-1], line, maximum=999)
         end_flag = _integer(tokens[6], line, maximum=1)
-        if excess != 0 or native_print not in (0, 70) or (native_print == 70) != (end_flag == 1):
-            message = "Only PR16 single-outlet graphical print 70 and zero excess are characterised"
+        if excess != 0 or native_print not in (0, 70) or (end_flag == 1 and native_print != 70):
+            message = "Only graphical node print 0/70 and zero excess are characterised; outlet requires print 70"
             raise _problem(message, line, unsupported=True)
-        outlets += native_print == 70
+        outlets += end_flag == 1
+        print_count += native_print == 70
         spans.append(SourceSpan("graphical_node_id", line, tokens[1]))
     if outlets != 1:
         message = "PR16 graphical header requires exactly one outlet print 70"
@@ -460,6 +461,148 @@ def _validate_645_print_flags(header: tuple[str, ...]) -> tuple[SourceSpan, ...]
             message = "Graphical reach translations/additional prints are outside PR16 export"
             raise _problem(message, line, unsupported=True)
         spans.append(SourceSpan("graphical_reach_id", line, tokens[1]))
+    return tuple(spans), print_count > 1
+
+
+@dataclass(frozen=True, slots=True)
+class _GraphicalReach645:
+    identifier: str
+    line: int
+    start: int
+    finish: int
+
+
+def _645_print_label(header: tuple[str, ...], line: int, tokens: tuple[str, ...]) -> str:
+    """Bind the observed inline or immediately attached name, never an ordinal."""
+    inline = " ".join(tokens[8:-5])
+    following = header[line].strip() if line < len(header) else ""
+    attached = following[1:].strip() if _is_node_text(following.split()) else ""
+    if _integer(tokens[5], line) != 0 or (inline and attached and inline != attached) or not (inline or attached):
+        message = "Multiple graphical prints require unambiguous named non-source nodes"
+        raise _problem(message, line, unsupported=True)
+    return inline or attached
+
+
+def _645_multiple_print_nodes(
+    header: tuple[str, ...], nodes: dict[int, tuple[int, tuple[str, ...]]]
+) -> dict[int, tuple[int, str]]:
+    points = {
+        node: (line, _645_print_label(header, line, tokens))
+        for node, (line, tokens) in nodes.items()
+        if _integer(tokens[-3], line) == 70
+    }
+    if len({label for _, label in points.values()}) != len(points):
+        message = "Multiple graphical print labels must be distinct"
+        raise _problem(message, unsupported=True)
+    return points
+
+
+def _645_multiple_print_reaches(
+    header: tuple[str, ...], nodes: dict[int, tuple[int, tuple[str, ...]]], outlet: int
+) -> dict[Decimal, _GraphicalReach645]:
+    """Use exact, unique reach lengths plus endpoints, not graphical record order."""
+    reaches: dict[Decimal, _GraphicalReach645] = {}
+    starts: set[int] = set()
+    for line, tokens in _graphic_entity_rows(header, "#REACHES", columns=11):
+        start = _integer(tokens[-9], line, minimum=1, maximum=len(nodes))
+        finish = _integer(tokens[-8], line, minimum=1, maximum=len(nodes))
+        node_line, node_tokens = nodes[start]
+        if _integer(tokens[-6], line) != 1 or start == finish or _integer(node_tokens[7], node_line) != finish:
+            message = "Multiple graphical prints require consistent directed natural reaches"
+            raise _problem(message, line, unsupported=True)
+        length = _number(tokens[-4], line)
+        if length in reaches or start in starts:
+            message = "Multiple graphical prints require unique reach lengths and downstream edges"
+            raise _problem(message, line, unsupported=True)
+        starts.add(start)
+        reaches[length] = _GraphicalReach645(tokens[1], line, start, finish)
+    if starts != set(nodes) - {outlet}:
+        message = "Multiple graphical prints require one downstream reach per non-outlet node"
+        raise _problem(message, unsupported=True)
+    return reaches
+
+
+def _645_print_span(
+    node: int | None,
+    point: PrintLocation,
+    remaining: dict[int, tuple[int, str]],
+    nodes: dict[int, tuple[int, tuple[str, ...]]],
+) -> SourceSpan:
+    if node is None or node not in remaining:
+        message = "Code 7 does not bind a remaining graphical print node"
+        raise _problem(message, unsupported=True)
+    line, label = remaining.pop(node)
+    if point.label != label:
+        message = "Code-7 location does not match the graphical print node label"
+        raise _problem(message, line, unsupported=True)
+    return SourceSpan(f"{point.identifier}_graphical_node_id", line, nodes[node][1][1])
+
+
+def _bind_645_multiple_prints(header: tuple[str, ...], model: CatchmentModel) -> tuple[SourceSpan, ...]:
+    """Validate a bounded ordinary explicit-reach multi-print vector against its drawing.
+
+    The already validated computational vector remains authoritative and unchanged.
+    The drawing supplies independent endpoint and label checks; unsupported or
+    non-unique mappings fail closed.
+    """
+    if model.reach_mode != "explicit_reach_types":
+        message = "Multiple graphical prints are characterised only for explicit natural reaches"
+        raise _problem(message, unsupported=True)
+    nodes = {
+        _integer(tokens[1], line): (line, tokens)
+        for line, tokens in _graphic_entity_rows(header, "#NODES", columns=13)
+    }
+    outlet = next(node for node, (line, tokens) in nodes.items() if _integer(tokens[6], line) == 1)
+    points = _645_multiple_print_nodes(header, nodes)
+    if len(points) != len(model.print_locations):
+        message = "Graphical print count differs from the ordinary code-7 vector"
+        raise _problem(message, unsupported=True)
+    edges = _645_multiple_print_reaches(header, nodes, outlet)
+    source_nodes = {node for node, (line, tokens) in nodes.items() if _integer(tokens[5], line) == 1}
+    return _walk_645_multiple_prints(model, nodes, points, edges, source_nodes, outlet)
+
+
+def _walk_645_multiple_prints(  # noqa: PLR0913 -- distinct validated source-binding inputs
+    model: CatchmentModel,
+    nodes: dict[int, tuple[int, tuple[str, ...]]],
+    points: dict[int, tuple[int, str]],
+    edges: dict[Decimal, _GraphicalReach645],
+    source_nodes: set[int],
+    outlet: int,
+) -> tuple[SourceSpan, ...]:
+    lengths = {reach.identifier: reach.length_km for reach in model.reaches}
+    prints = {point.identifier: point for point in model.print_locations}
+    spans: list[SourceSpan] = []
+    running: int | None = None
+    stack: list[int] = []
+    for step in model.controls:
+        if step.reach_id is not None:
+            edge = edges.pop(lengths[step.reach_id], None)
+            if edge is None:
+                message = "Computational reach has no unique exact graphical length match"
+                raise _problem(message, unsupported=True)
+            if (running is not None and running != edge.start) or (
+                (step.subarea_id is not None) != (edge.start in source_nodes)
+            ):
+                message = "Computational reach does not follow the graphical running node and source role"
+                raise _problem(message, edge.line, unsupported=True)
+            running = edge.finish
+            spans.append(SourceSpan(f"{step.reach_id}_graphical_reach_id", edge.line, edge.identifier))
+        elif step.code == 3:
+            if running is None:
+                message = "No graphical running node for stored hydrograph"
+                raise _problem(message, unsupported=True)
+            stack.append(running)
+            running = None
+        elif step.code == 4:
+            if running != stack.pop():
+                message = "Computational confluence does not meet at one graphical node"
+                raise _problem(message, unsupported=True)
+        elif step.print_id is not None:
+            spans.append(_645_print_span(running, prints[step.print_id], points, nodes))
+    if edges or points or running != outlet:
+        message = "Multiple graphical prints do not exhaust the drawing at the terminal outlet"
+        raise _problem(message, unsupported=True)
     return tuple(spans)
 
 
@@ -472,7 +615,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message)
     end, graphics = _graphical(lines)
     graphical_645 = any(line.strip() == "C RORB_GE 6.45" for line in graphics)
-    graphical_spans = _validate_645_print_flags(graphics) if graphical_645 else ()
+    graphical_spans, multiple_graphical_prints = _validate_645_print_flags(graphics) if graphical_645 else ((), False)
     records = _raw_records(lines, end + 1)
     if not records:
         message = "Missing RORB_GE computation records"
@@ -635,6 +778,8 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         )
     except ValueError as exc:
         raise _problem(str(exc)) from exc
+    if graphical_645 and (multiple_graphical_prints or len(model.print_locations) > 1):
+        graphical_spans = (*graphical_spans, *_bind_645_multiple_prints(graphics, model))
     dialect: Dialect = "rorb_ge_645" if graphical_645 else "rorb_ge_002"
     return ParsedDocument(dialect, source, model, (*graphical_spans, *spans), graphics)
 
