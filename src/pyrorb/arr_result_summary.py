@@ -482,7 +482,8 @@ class DeterministicSummary:
         )
         for cell in self.data["cell_sites"]:
             lines.extend(
-                f"  {member['tp_label']} (ARR event {member['original_tp_event_id']}; {member['event_id']}): "
+                f"  {cell['duration_min']} min / {cell['aep_label']} / {cell['site_id']} / "
+                f"{member['tp_label']} (ARR event {member['original_tp_event_id']}; {member['event_id']}): "
                 f"{member['metric_status']}; peak={member.get('peak_m3_s')} m3/s"
                 for member in cell["members"]
                 if member["tp_label"] is not None
@@ -747,7 +748,9 @@ def summarize_deterministic_results(
         }
     )
     if engineering_representative is not None:
-        summary.data["engineering_selection"] = select_engineering_design(summary, representative=engineering_representative)
+        summary.data["engineering_selection"] = select_engineering_design(
+            summary, representative=engineering_representative
+        )
     return summary
 
 

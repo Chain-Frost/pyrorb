@@ -416,7 +416,6 @@ def test_truncated_or_duplicate_input_fails_closed(
         read_deterministic_results(effective_path, routed_path)
 
 
-
 def test_engineering_selection_rejects_different_duration_grids(sample: tuple[dict[str, Any], dict[str, Any]]) -> None:
     effective, routed = _copy(sample)
     report = summarize_deterministic_results(effective, routed, engineering_representative="upper_middle")

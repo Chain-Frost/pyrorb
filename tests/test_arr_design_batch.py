@@ -6,6 +6,8 @@ import csv
 import hashlib
 import io
 import json
+import subprocess
+import sys
 from dataclasses import replace
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -21,7 +23,7 @@ from pyrorb.arr_design_batch import (
     run_design_batch,
     write_design_outputs,
 )
-from pyrorb.arr_result_summary import read_deterministic_results
+from pyrorb.arr_result_summary import read_deterministic_results, summarize_deterministic_results
 from pyrorb.engine_types import EngineSelection
 from pyrorb.project_batch import load_event_request, run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, write_project
@@ -728,7 +730,6 @@ def test_missing_arf_or_time_grid_is_explicit_failure(tmp_path: Path) -> None:
     assert all("dry tail" in cell["error"] for cell in _audit(result)["cells"])
 
 
-
 def test_common_horizon_and_nonmonotonic_source_labels(tmp_path: Path) -> None:
     lines = PATTERNS.read_text(encoding="utf-8").splitlines()
     patterns = tmp_path / "nonmonotonic.csv"
@@ -742,3 +743,93 @@ def test_common_horizon_and_nonmonotonic_source_labels(tmp_path: Path) -> None:
         assert [record["tp_label"] for record in records[start : start + 10]] == [f"TP{i:02d}" for i in range(1, 11)]
     assert all(record["calculation_end_seconds"] == 18000 for record in records)
     assert all(record["tp_source_sha256"] == hashlib.sha256(patterns.read_bytes()).hexdigest() for record in records)
+
+
+def test_engineering_median_brackets_do_not_relabel_by_rank(tmp_path: Path) -> None:
+    config, _ = _config(tmp_path)
+    result = run_design_batch(config, calculation_horizon_min=300)
+    assert result.succeeded
+    effective = _audit(result)
+    routed: dict[str, Any] = json.loads(result.routed.to_json())
+    by_id = {row["event_id"]: row for row in effective["members"]}
+    # Deliberately distinguish source ordinal from peak rank in an analytical reporting control.
+    peaks = (9, 2, 10, 5, 6, 1, 8, 4, 3, 7)
+    for outcome in routed["outcomes"]:
+        member = by_id[outcome["event_id"]]
+        peak = peaks[member["ensemble_order"] - 1] + (10 if member["duration_min"] == 120 else 0)
+        for graph in outcome["hydrographs"]:
+            graph["discharge_m3_s"] = [peak] * len(outcome["physical_time_hours"])
+        for volume in routed["volumes"]:
+            if volume["event_id"] == outcome["event_id"]:
+                volume["physical_trapezoidal_volume_m3"] = peak * 18000
+    report = summarize_deterministic_results(effective, routed, engineering_representative="lower_middle")
+    for row in report.data["engineering_selection"]:
+        assert row["status"] == "selected_engineering_only"
+        assert row["critical_durations_min"] == [120]
+        assert row["critical_median_peak_m3_s"] == 15.5
+        cell = row["duration_populations"][1]
+        assert cell["lower_middle"][0]["tp_label"] == "TP04"
+        assert cell["upper_middle"][0]["tp_label"] == "TP05"
+        assert row["adopted_event_id"] == cell["lower_middle"][0]["event_id"]
+        assert row["native_selection_status"] == "unverified"
+
+
+def test_public_design_recipe_and_relocated_input_identity(tmp_path: Path) -> None:
+    output = tmp_path / "workflow"
+    process = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            str(EXAMPLES / "deterministic_design_workflow.py"),
+            str(output),
+            "--initial-loss-mm",
+            "3",
+            "--continuing-loss-mm-per-hour",
+            "2",
+            "--representative",
+            "upper_middle",
+        ],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert process.returncode == 0, process.stdout + process.stderr
+    effective = json.loads((output / "design.effective.json").read_text(encoding="utf-8"))
+    routed = json.loads((output / "design.json").read_text(encoding="utf-8"))
+    exports = json.loads((output / "export-index.json").read_text(encoding="utf-8"))
+    assert effective["expected_population"] == effective["prepared_population"] == 20
+    assert routed["completed_event_count"] == 20
+    assert effective["selection"]["preburst_percentile"] == 50
+    assert effective["selection"]["storm_loss_source"] == "project"
+    assert len(exports) == 2
+    assert sum(row["adopted"] for row in exports) == 1
+    members = {row["event_id"]: row for row in effective["members"]}
+    outcomes = {row["event_id"]: row for row in routed["outcomes"]}
+    for export in exports:
+        event_id = export["event_id"]
+        member = members[event_id]
+        outcome = outcomes[event_id]
+        label = member["tp_label"]
+        assert export["tp_label"] == label == export["plot_legend"]
+        assert label in export["hydrograph_csv"] and label in export["gross_rainfall_csv"]
+        assert member["calculation_end_seconds"] == 18000
+        graph = next(graph for graph in outcome["hydrographs"] if graph["print_id"] == export["site_id"])
+        with (output / export["hydrograph_csv"]).open(encoding="utf-8") as handle:
+            hydrograph = list(csv.DictReader(handle))
+        assert [row["Time_hours"] for row in hydrograph] == outcome["physical_time_hours"]
+        assert [float(row["Discharge_m3_s"]) for row in hydrograph] == graph["discharge_m3_s"]
+        with (output / export["gross_rainfall_csv"]).open(encoding="utf-8") as handle:
+            rain = list(csv.DictReader(handle))
+        depths = [Decimal(value) for value in member["prepared_gross_increments_mm"]]
+        assert [Decimal(row[label]) for row in rain[1 : 1 + len(depths)]] == depths
+        assert [Decimal(row["Time_hours"]) * 3600 for row in rain[: len(depths) + 1]] == member["time_edges_seconds"]
+    relocated = output.rename(tmp_path / "relocated")
+    rerun = run_design_batch(relocated / "design-config.json", calculation_horizon_min=300)
+    assert rerun.succeeded
+    assert [
+        (row["event_id"], row["tp_label"], row["original_tp_id"], row["tp_source_sha256"])
+        for row in _audit(rerun)["members"]
+    ] == [
+        (row["event_id"], row["tp_label"], row["original_tp_id"], row["tp_source_sha256"])
+        for row in effective["members"]
+    ]

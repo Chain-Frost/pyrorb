@@ -52,9 +52,9 @@ write_summary(Path(".local/api-report"), report)
 - Source order (source_order), filtered ensemble order (ensemble_order), original source TP EventID (original_tp_event_id) and internal routed event_id are **different fields**. Repeated source EventIDs across different duration/AEP cells are valid. native_ordinal remains **null** until a source-qualified #142 report establishes it. Source/cell axis order is retained, not filename or sorted EventID order.
 - Each cell and requested S1 print ID has the exact expected denominator from #136 (ten for admitted ARR2019 selection cells); failures are distinguished as *not prepared*, *prepared but failed/partial*, and *computed with complete comparable output*. Unqualified source candidates have their own count/identities.
 - Peak is the maximum of the full **saved** discharge series (m³/s). Every exact-equality peak time/sample is preserved, including all samples for a zero-flow series. Physical volume comes from the existing #119 volumes array: no duplicate integration, native inclusive-volume substitution or second comparator is introduced.
-- Observed min/median/mean/max are statistics of **member peak discharges**, not an ARR design-flow quantile or a representative-event algorithm. The even-member median is the arithmetic average of the two centre values **for diagnostic display only**. Descending diagnostic ranks use competition ranking (1, 2, 2, 4) with all equal peaks retained in tie groups; no tie is broken by source, filename or event ID. The software does **not** select from this ranking.
+- Observed min/median/mean/max are statistics of **member peak discharges**, not an ARR design-flow quantile or a representative-event algorithm. The even-member median is the arithmetic average of the two centre values **for diagnostic display only**. Descending diagnostic ranks use competition ranking (1, 2, 2, 4) with all equal peaks retained in tie groups; no tie is broken by source, filename or event ID. The default diagnostic report does **not** select from this ranking; the separately declared engineering rule below may use it.
 - A cell/site is a complete comparable population only when all ten distinct prepared events have computed outcomes, a complete valid series/volume, exactly one graph for that print ID and identical physical time grid, timestep and site label. Each computed series must contain exactly `calculation_increments + 1` samples and its physical clock must follow the #136 Python-backend elapsed-time convention `t[i] = i × timestep_hours` (relative tolerance 1e-10, absolute tolerance 1e-9 hours); a uniformly truncated or shifted ensemble is incomplete, even if all saved member grids match. For incomplete series, JSON/CSV retain declared versus observed sample counts and a `metric_reason`, and do not attach potentially stale saved volume as a valid derived metric. Incompatible observed horizons/site labels suppress pooled statistics and ranking, while preserving per-member metrics. Partial *observed* statistics are allowed for a common-grid subset but never labelled a complete selection population. Different print sites, effective engines/numerical profiles, source project hashes and design-loss profiles cannot be mixed.
-- Critical duration has **no calculated winner** at this evidence stage. Even complete per-duration cells require an expressly declared comparable cross-duration population and independently supported duration aggregation. Native representative and critical-duration decisions always emit null with unverified status. The `comparable_across_durations` diagnostic is true only if **every** considered duration/AEP/site cell has its entire eligible complete population and a non-null common full-horizon time-grid signature, with equal signatures across all durations. A missing, partial or internally non-comparable duration makes this diagnostic false; it never creates a selected duration.
+- Native critical duration has **no calculated winner** at this evidence stage. Even complete per-duration cells require an expressly declared comparable cross-duration population and independently supported duration aggregation. Native representative and critical-duration decisions always emit null with unverified status. The `comparable_across_durations` diagnostic is true only if **every** considered duration/AEP/site cell has its entire eligible complete population and a non-null common full-horizon time-grid signature, with equal signatures across all durations. A missing, partial or internally non-comparable duration makes this diagnostic false; it never creates a selected duration.
 - Software success, #137 generated-input qualification, routed-native qualification and native-selection qualification are distinct. Routing computed_unvalidated never means a native match.
 
 ## Native-selection evidence gate
@@ -96,3 +96,41 @@ join different ensembles using the short label alone. The common routed result
 and event request identities remain unchanged. For saved MC plans,
 `sample_tp_label(plan, sample)` derives a conditional source-order alias
 without modifying the frozen plan/sample record or RNG.
+
+
+### Runnable engineering study
+
+From the checkout containing the synthetic example files, with the package
+installed:
+
+```bash
+python examples/deterministic_design_workflow.py .local/design-study --initial-loss-mm 3 --continuing-loss-mm-per-hour 2 --representative upper_middle
+```
+
+The recipe copies its source files unchanged to a new directory, writes the
+existing project and preparation configuration, uses 60- and 120-minute
+1% AEP events and a 300-minute common elapsed horizon, and writes the existing
+six batch and three summary artifacts. Both complete-storm rainfall and the
+explicit 30-minute wet/dry preburst profile are synthetic. ARF applies to the
+burst once; the full project IL/CL is passed to the existing engine once.
+The median preburst depth is the source-exported depth, not a second ARF
+calculation. No native or physical qualification is implied.
+
+The export index links the critical-duration bracketing hydrographs and
+gross TUFLOW STEPPED rainfall CSVs to original routed event IDs, roles,
+labels, site and source identities. Plot legends can use the recorded
+`plot_legend` (TP label) within a site/duration/AEP group. The complete
+routed JSON retains every actual member. The recipe exits nonzero for an
+ineligible or nonunique adoption; no arbitrary tie winner is manufactured.
+The existing TUFLOW writer defaults to event-ID columns; the recipe explicitly
+requests TP label columns with `use_tp_label=True`.
+
+For a separate no-preburst sensitivity run use a **new directory** and
+`--loss-mode project_il_cl` with explicit user IL/CL. The existing
+source-depth and ratio-derived burst-only configurations, including explicit
+reject/clamp excess policies, remain documented in
+[ARR design batch](ARR_DESIGN_BATCH.md). They use ARR source storm losses,
+not the project's supplied storm losses; they are distinct policies, not
+interchangeable numerical results. Do not use any of the synthetic data
+for an actual design. `--calculation-horizon-min 300` is also available
+on the existing design batch CLI.

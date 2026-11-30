@@ -114,7 +114,6 @@ class DesignConfig:
     preburst_depth_basis: PreburstDepthBasis | None = None
     preburst_profile: PreburstProfile | None = None
     storm_loss_source: StormLossSource | None = None
-
     calculation_horizon_min: int | None = None
 
     @property
@@ -1055,7 +1054,9 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
     return DesignBatchResult(effective, event_request, routed, succeeded)
 
 
-def build_design_tuflow_rainfall(result: DesignBatchResult, event_id: str) -> PreparedRainfallBoundary:
+def build_design_tuflow_rainfall(
+    result: DesignBatchResult, event_id: str, *, use_tp_label: bool = False
+) -> PreparedRainfallBoundary:
     """Export one already-prepared gross event without regenerating rain or applying losses.
 
     The member audit binds storm losses, percentile, profile and burst offset.
@@ -1077,7 +1078,7 @@ def build_design_tuflow_rainfall(result: DesignBatchResult, event_id: str) -> Pr
         _fail("Prepared event has invalid decimal gross rainfall")
     return build_prepared_tuflow_rainfall(
         kind="gross",
-        columns=(event_id,),
+        columns=(str(record["tp_label"]) if use_tp_label else event_id,),
         time_edges_seconds=cast("list[int]", edges),
         depths_mm=(tuple(Decimal(value) for value in cast("list[str]", increments)),),
     )
@@ -1231,6 +1232,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("config", type=Path, help="bounded design-rainfall JSON configuration")
     parser.add_argument("output_prefix", type=Path, help="new exclusive output prefix")
     parser.add_argument("--native-config", type=Path, help="explicit local executable profile for rorb-cmd")
+    parser.add_argument("--calculation-horizon-min", type=int, help="common elapsed horizon; configured tail is minimum")
     try:
         options = parser.parse_args(argv)
     except SystemExit as exc:
@@ -1244,6 +1246,9 @@ def main(argv: list[str] | None = None) -> int:
             f"depth basis: {config.preburst_depth_basis}; storm loss source: {config.storm_loss_source}",
             flush=True,
         )
+        if options.calculation_horizon_min is not None:
+            horizon = _positive_int(options.calculation_horizon_min, "Calculation horizon", 20160)
+            config = replace(config, calculation_horizon_min=horizon)
         native = NativeConfiguration.from_file(options.native_config) if options.native_config is not None else None
         result = _run_design_config(config, native_config=native)
         write_design_outputs(options.output_prefix, result)
