@@ -2,9 +2,9 @@
 
 - [Canonical interstation loss-table reader (#277/#251)](2026-11-30-issue277-interstation-loss-reader.md) - bounded source-preserving IL/CL area grammar, synthetic tests and final-wheel custody acceptance.
 
-- [Median preburst and complete-storm ARR preparation (#272/#273)](2026-11-30-median-complete-preburst.md) — owner-directed default, single full-storm loss application and shared gross TUFLOW forcing; canonical-stack candidate, with separate native/MC acceptance.
+- [Median preburst and complete-storm ARR preparation (#272/#273)](2026-11-30-median-complete-preburst.md) — #272 closed, released in [v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1); PY-H owns separate complete-storm MC/native treatment under #273.
 
-- [Canonical import migration (#266)](2026-11-29-issue266-namespace-migration.md) — owner-directed clean rename; source/artifact qualification and downstream cutover remain gated.
+- [Canonical import migration and protected release (#266/#213)](2026-11-29-issue266-namespace-migration.md) — #270/#276 merged. [v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1) published and independently verified from PyPI. #266 closed. Downstream cutover remains independently tracked.
 
 - [Combined CMD Monte Carlo acceleration (#258 C)](2026-11-29-issue258-integration.md) — accepted bounded delivery, #264 merged and #258 closed; [post-merge quality](https://github.com/Chain-Frost/pyrorb/actions/runs/46260571118) passed. [Measured 966.069 s](https://github.com/Chain-Frost/pyrorb/issues/258#issuecomment-7255332519) on `846390cd5f9f7dfc59fe28455b1d9454183222fd`, original 600 s target missed and superseded by owner; #265 deferred. No later frequency timing or scientific acceptance.
 
@@ -16,9 +16,11 @@
 
 - [Prepared gross TUFLOW BC data export (#257)](2026-11-29-issue257-prepared-tuflow-rainfall.md) — neutral-input Python API/shared STEPPED writer, merged #259 and released v26.11.29.2; downstream acceptance RT-D.
 
+- [Independent MC runtime and screening review (#148/#9/#228)](2026-11-29-issue148-independent-rorbwin-comparison.md) — [merged #268](https://github.com/Chain-Frost/pyrorb/pull/268); pinned runtime and completed screen accepted at receipt level, the owner removed elapsed-time limits and retained reference preflight and independent confirmation gates. Native and annual admission remain open.
+
 - [Compact MC reporting performance (#148)](2026-11-29-issue148-compact-cmd-performance.md) — historical bounded #256 delivery; omit unused detailed report construction; subsequent acceleration #258 above.
 
-- [Automatic protected software publication (#213)](2026-11-29-issue213-automatic-publication.md) — #261 merged, current-main trigger and opt-outs; [v26.11.29.2](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.29.2) published. Historical activation receipt retained; final MVP remains separate.
+- [Automatic protected software publication (#213)](2026-11-29-issue213-automatic-publication.md) — #261 merged; historical activation receipt retained. Latest [v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1); [namespace release receipt](2026-11-29-issue266-namespace-migration.md). Final MVP separate.
 
 - [Normal manual software release policy (#213)](2026-11-29-issue213-selected-release-policy.md) — historical manual-policy transition; superseded by reviewed #261 automatic policy.
 
