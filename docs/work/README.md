@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Canonical interstation loss-table reader (#277/#251)](2026-11-30-issue277-interstation-loss-reader.md) - bounded source-preserving IL/CL area grammar, synthetic tests and final-wheel custody acceptance.
+
 - [Median preburst and complete-storm ARR preparation (#272/#273)](2026-11-30-median-complete-preburst.md) — #272 closed, released in [v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1); PY-H owns separate complete-storm MC/native treatment under #273.
 
 - [Canonical import migration and protected release (#266/#213)](2026-11-29-issue266-namespace-migration.md) — #270/#276 merged. [v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1) published and independently verified from PyPI. #266 closed. Downstream cutover remains independently tracked.
