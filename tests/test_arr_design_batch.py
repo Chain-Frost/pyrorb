@@ -745,7 +745,41 @@ def test_common_horizon_and_nonmonotonic_source_labels(tmp_path: Path) -> None:
     assert all(record["tp_source_sha256"] == hashlib.sha256(patterns.read_bytes()).hexdigest() for record in records)
 
 
-def test_engineering_median_brackets_do_not_relabel_by_rank(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("peaks", "duration_offset", "status", "critical", "median_peak", "lower", "upper"),
+    [
+        ((9, 2, 10, 5, 6, 1, 8, 4, 3, 7), 10, "selected_engineering_only", [120], 15.5, ["TP04"], ["TP05"]),
+        (
+            (9, 2, 10, 5, 5, 1, 8, 4, 3, 7),
+            10,
+            "tied_representative_candidates",
+            [120],
+            15,
+            ["TP04", "TP05"],
+            ["TP04", "TP05"],
+        ),
+        ((9, 2, 10, 5, 6, 1, 8, 4, 3, 7), 0, "tied_critical_durations", [60, 120], 5.5, ["TP04"], ["TP05"]),
+        (
+            (0,) * 10,
+            0,
+            "no_positive_median",
+            [],
+            0,
+            [f"TP{i:02d}" for i in range(1, 11)],
+            [f"TP{i:02d}" for i in range(1, 11)],
+        ),
+    ],
+)
+def test_engineering_median_brackets_do_not_relabel_by_rank(
+    tmp_path: Path,
+    peaks: tuple[int, ...],
+    duration_offset: int,
+    status: str,
+    critical: list[int],
+    median_peak: float,
+    lower: list[str],
+    upper: list[str],
+) -> None:
     config, _ = _config(tmp_path)
     result = run_design_batch(config, calculation_horizon_min=300)
     assert result.succeeded
@@ -753,11 +787,10 @@ def test_engineering_median_brackets_do_not_relabel_by_rank(tmp_path: Path) -> N
     routed: dict[str, Any] = json.loads(result.routed.to_json())
     by_id = {row["event_id"]: row for row in effective["members"]}
     # Deliberately distinguish source ordinal from peak rank in an analytical reporting control.
-    peaks = (9, 2, 10, 5, 6, 1, 8, 4, 3, 7)
     for outcome in routed["outcomes"]:
         member = by_id[outcome["event_id"]]
         ordinal = cast("int", member["ensemble_order"])
-        peak = peaks[ordinal - 1] + (10 if member["duration_min"] == 120 else 0)
+        peak = peaks[ordinal - 1] + (duration_offset if member["duration_min"] == 120 else 0)
         for graph in outcome["hydrographs"]:
             graph["discharge_m3_s"] = [peak] * len(outcome["physical_time_hours"])
         for volume in routed["volumes"]:
@@ -765,13 +798,14 @@ def test_engineering_median_brackets_do_not_relabel_by_rank(tmp_path: Path) -> N
                 volume["physical_trapezoidal_volume_m3"] = peak * 18000
     report = summarize_deterministic_results(effective, routed, engineering_representative="lower_middle")
     for row in report.data["engineering_selection"]:
-        assert row["status"] == "selected_engineering_only"
-        assert row["critical_durations_min"] == [120]
-        assert row["critical_median_peak_m3_s"] == 15.5
+        assert row["status"] == status
+        assert row["critical_durations_min"] == critical
+        assert row["critical_median_peak_m3_s"] == median_peak
         cell = row["duration_populations"][1]
-        assert cell["lower_middle"][0]["tp_label"] == "TP04"
-        assert cell["upper_middle"][0]["tp_label"] == "TP05"
-        assert row["adopted_event_id"] == cell["lower_middle"][0]["event_id"]
+        assert [member["tp_label"] for member in cell["lower_middle"]] == lower
+        assert [member["tp_label"] for member in cell["upper_middle"]] == upper
+        expected_event_id = cell["lower_middle"][0]["event_id"] if status == "selected_engineering_only" else None
+        assert row["adopted_event_id"] == expected_event_id
         assert row["native_selection_status"] == "unverified"
 
 
@@ -804,6 +838,8 @@ def test_public_design_recipe_and_relocated_input_identity(tmp_path: Path) -> No
     assert effective["selection"]["storm_loss_source"] == "project"
     assert len(exports) == 2
     assert sum(row["adopted"] for row in exports) == 1
+    adopted = next(row for row in exports if row["adopted"])
+    assert f"adopted TP={adopted['tp_label']}; event ID={adopted['event_id']}" in process.stdout
     members = {row["event_id"]: row for row in effective["members"]}
     outcomes = {row["event_id"]: row for row in routed["outcomes"]}
     for export in exports:

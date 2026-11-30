@@ -347,7 +347,7 @@ def test_critical_duration_comparison_rejects_missing_grid_in_one_duration(
             outcome["physical_time_hours"] = outcome["physical_time_hours"][:2]
             for graph in outcome["hydrographs"]:
                 graph["discharge_m3_s"] = graph["discharge_m3_s"][:2]
-    report = summarize_deterministic_results(effective, routed)
+    report = summarize_deterministic_results(effective, routed, engineering_representative="upper_middle")
     relevant = [cell for cell in report.data["cell_sites"] if cell["aep_label"] == effective["cells"][0]["aep_label"]]
     assert len(relevant) == 2
     assert relevant[0]["time_grid_sha256"] is None
@@ -358,6 +358,12 @@ def test_critical_duration_comparison_rejects_missing_grid_in_one_duration(
     assert not duration["complete_comparable_within_each_duration"]
     assert not duration["comparable_across_durations"]
     assert duration["selected_duration_min"] is None
+    engineering = next(
+        row for row in report.data["engineering_selection"] if row["aep_label"] == relevant[0]["aep_label"]
+    )
+    assert engineering["status"] == "ineligible_population"
+    assert engineering["critical_durations_min"] == []
+    assert engineering["adopted_event_id"] is None
 
 
 def test_critical_duration_comparison_rejects_empty_observed_population(
@@ -422,3 +428,20 @@ def test_engineering_selection_rejects_different_duration_grids(sample: tuple[di
     assert all(row["status"] == "ineligible_population" for row in report.data["engineering_selection"])
     assert all(row["adopted_event_id"] is None for row in report.data["engineering_selection"])
     assert all(row["selected_duration_min"] is None for row in report.data["critical_durations"])
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [
+        ("original_tp_id", "0001", "Original source EventIDs"),
+        ("original_tp_id", "9999", "Original source EventIDs"),
+        ("source_order", 1, "Original source order"),
+    ],
+)
+def test_summary_rejects_inconsistent_ready_source_identity(
+    sample: tuple[dict[str, Any], dict[str, Any]], field: str, value: str | int, reason: str
+) -> None:
+    effective, routed = _copy(sample)
+    effective["members"][1][field] = value
+    with pytest.raises(ResultSummaryError, match=reason):
+        summarize_deterministic_results(effective, routed, engineering_representative="upper_middle")

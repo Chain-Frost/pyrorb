@@ -491,7 +491,8 @@ class DeterministicSummary:
         lines.extend(
             f"Engineering selection {record['aep_label']} / {record['site_id']}: "
             f"{record['status']}; durations={record['critical_durations_min']}; "
-            f"median peak={record['critical_median_peak_m3_s']}; adopted={record['adopted_event_id']}"
+            f"median peak={record['critical_median_peak_m3_s']}; "
+            f"adopted TP={record['adopted_tp_label']}; event ID={record['adopted_event_id']}"
             for record in self.data.get("engineering_selection", [])
         )
         return "\n".join(lines) + "\n"
@@ -511,9 +512,13 @@ def _validate_ready_members(
     orders = [_int(row.get("ensemble_order"), "ensemble order") for row in selected]
     if orders != list(range(1, len(orders) + 1)):
         _fail(f"Ensemble ordinal is not preserved for {key}")
+    event_ids = [_text(row.get("original_tp_id"), "original source EventID") for row in selected]
+    if len(set(event_ids)) != len(event_ids) or cell.get("original_tp_ids", event_ids) != event_ids:
+        _fail(f"Original source EventIDs do not match the selected ensemble for {key}")
+    source_orders = [_int(row.get("source_order"), "original source order") for row in selected]
+    if any(order < 1 for order in source_orders) or any(left >= right for left, right in pairwise(source_orders)):
+        _fail(f"Original source order is not preserved for {key}")
     for row in selected:
-        _text(row.get("original_tp_id"), "original source EventID")
-        _int(row.get("source_order"), "original source order")
         loss = _object(row.get("loss"), "effective loss selection")
         if loss.get("method") != selection.get("loss_profile"):
             _fail(f"Mixed design-loss method for {key}")
@@ -631,6 +636,7 @@ def _engineering_record(
         "critical_durations_min": [],
         "critical_median_peak_m3_s": None,
         "adopted_event_id": None,
+        "adopted_tp_label": None,
     }
     site_labels = {member.get("site_label") for cell in cells for member in cell["members"]}
     if (
@@ -654,6 +660,7 @@ def _engineering_record(
         record["status"] = "tied_representative_candidates"
         return record
     record["adopted_event_id"] = candidates[0]["event_id"]
+    record["adopted_tp_label"] = candidates[0]["tp_label"]
     record["status"] = "selected_engineering_only"
     return record
 
