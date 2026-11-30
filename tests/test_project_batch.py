@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -30,7 +31,7 @@ from pyrorb.project_json import (
     load_project,
     write_project,
 )
-from pyrorb.rorb_model import RunModel, from_json
+from pyrorb.rorb_model import LossMode, RunModel, from_json, to_json
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
 
@@ -116,6 +117,73 @@ def test_order_repeat_and_intervening_bad_event_do_not_change_results(tmp_path: 
     assert other.outcomes[0].model_sha256 == records.outcomes[1].model_sha256
     assert other.outcomes[2].model_sha256 == records.outcomes[0].model_sha256
     assert tuple(iter_project_events(project, (wet, invalid, base), selection=selected)) == other.outcomes
+
+
+@pytest.mark.parametrize("loss_mode", [LossMode.INITIAL_CONTINUING, LossMode.INITIAL_RUNOFF_COEFFICIENT])
+def test_prepared_model_digest_preserves_canonical_bytes(loss_mode: LossMode) -> None:
+    original = _model()
+    base = replace(
+        original,
+        catchment=replace(original.catchment, title='Unicode 洪水 "quoted"\ncatchment'),
+        parameters=replace(original.parameters, loss_model=loss_mode),
+    )
+    prepared = project_batch._prepare_model_digest(base)  # noqa: SLF001 - exercise exact internal hash reuse
+    assert prepared is not project_batch._model_digest  # noqa: SLF001 - ensure fast path is exercised
+    events = (
+        ProjectEvent("base"),
+        ProjectEvent("wet", storm={"title": 'event "洪水"\nline', "depths_mm": ["20.00"]}),
+        ProjectEvent("zero", storm={"depths_mm": ["-0.0"]}),
+        ProjectEvent("positive_zero", storm={"depths_mm": ["0.0"]}),
+        ProjectEvent("routing", routing={"kc": "0.5000", "m": "1.00"}),
+        ProjectEvent("loss", losses={"initial_loss_mm": "1.00", "continuing": "0.10"}),
+        ProjectEvent(
+            "complete",
+            storm={
+                "percentages": ["25", "0", "60", "40"],
+                "pattern_basis": "combined_preburst_percent",
+                "preburst_bins": 2,
+            },
+        ),
+        ProjectEvent("relative", storm={"percentages": ["2", "8"], "pattern_basis": "relative_weights"}),
+    )
+    models = tuple(project_batch.resolve_effective_model(base, event).run for event in events)
+    assert models[2] == models[3]  # Decimal equality is not provenance identity.
+    assert prepared(models[2]) != prepared(models[3])
+    assert prepared(models[0]) != prepared(models[4])
+    alternate = replace(base, catchment=replace(base.catchment, title="Different catchment"))
+    other_loss = (
+        LossMode.INITIAL_RUNOFF_COEFFICIENT
+        if loss_mode == LossMode.INITIAL_CONTINUING
+        else LossMode.INITIAL_CONTINUING
+    )
+    changed_loss_mode = replace(base, parameters=replace(base.parameters, loss_model=other_loss))
+    for model in (*models, alternate, changed_loss_mode):
+        assert prepared(model) == hashlib.sha256(to_json(model).encode("utf-8")).hexdigest()
+
+
+@pytest.mark.parametrize("engine", ["python", "python-cmd"])
+def test_batch_hashes_equal_full_canonical_serializer(tmp_path: Path, engine: str) -> None:
+    project = _project(tmp_path)
+    selection = EngineSelection.for_engine(engine)
+    base = load_project(project).run
+    events = (
+        ProjectEvent("first"),
+        ProjectEvent("wet", storm={"depths_mm": ["25.00"]}),
+        ProjectEvent("bad", storm={"calculation_increments": -1}),
+        ProjectEvent("routing", routing={"kc": "0.8"}),
+        ProjectEvent("after", losses={"initial_loss_mm": "2.00"}),
+    )
+    report = run_project_events(project, events, selection=selection)
+    assert [outcome.status for outcome in report.outcomes] == [
+        "computed_unvalidated",
+        "computed_unvalidated",
+        "invalid_input",
+        "computed_unvalidated",
+        "computed_unvalidated",
+    ]
+    for event, outcome in zip(events, report.outcomes, strict=True):
+        model = base if event.event_id == "bad" else project_batch.resolve_effective_model(base, event).run
+        assert outcome.model_sha256 == hashlib.sha256(to_json(model).encode("utf-8")).hexdigest()
 
 
 def test_original_rorb_and_equivalent_embedded_json_execute_identically(tmp_path: Path) -> None:

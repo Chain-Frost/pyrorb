@@ -374,6 +374,59 @@ def resolve_effective_model(
     return EffectiveModel(run, identifier, changed)
 
 
+def _model_digest(model: RunModel) -> str:
+    return hashlib.sha256(to_json(model).encode("utf-8")).hexdigest()
+
+
+def _prepare_model_digest(base: RunModel) -> Callable[[RunModel], str]:
+    """Reuse the exact canonical run JSON prefix and suffix for a fixed catchment.
+
+    The original serializer is the authority. Event resolution and all typed
+    validation remain unchanged; the digest is still SHA-256 of the entire
+    canonical document, including whitespace, Decimal spellings and units.
+    """
+
+    def encode(document: dict[str, object]) -> bytes:
+        return (json.dumps(document, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n").encode(
+            "utf-8"
+        )
+
+    template = cast("dict[str, object]", to_dict(base))
+    body = cast("dict[str, object]", template["model"])
+    body["parameters"] = None
+    body["storm"] = None
+    marker = b'\n    "parameters": null,\n    "storm": null'
+    prefix, separator, suffix = encode(template).partition(marker)
+    if not separator:
+        return _model_digest
+    prefix_hash = hashlib.sha256(prefix)
+    dynamic_prefix = b'{\n  "model": {'
+    dynamic_suffix = b"\n  }\n}\n"
+
+    def digest(model: RunModel) -> str:
+        # Never use a numeric/equality key for provenance: distinct Decimal
+        # representations can compare equal while their JSON bytes differ.
+        if model.catchment is not base.catchment or model.parameters.loss_model != base.parameters.loss_model:
+            return _model_digest(model)
+        dynamic = encode(
+            {
+                "model": {
+                    "parameters": to_dict(model.parameters)["model"],
+                    "storm": to_dict(model.storm)["model"],
+                }
+            }
+        )
+        fragment = dynamic.removeprefix(dynamic_prefix).removesuffix(dynamic_suffix)
+        hasher = prefix_hash.copy()
+        hasher.update(fragment)
+        hasher.update(suffix)
+        return hasher.hexdigest()
+
+    # If a later serializer revision changes the document layout, retain the
+    # ordinary canonical serializer rather than invent a new identity.
+    return digest if digest(base) == _model_digest(base) else _model_digest
+
+
 def _event_failure(base: EngineOutcome, status: EngineStatus, code: str, message: str) -> EngineOutcome:
     return replace(base, status=status, diagnostics=(EngineDiagnostic(code, message),))
 
@@ -439,6 +492,7 @@ class PreparedProjectEvents:
         native_config = self.native_config
         python_cache = self.python_cache
         cmd_cache = self.cmd_cache
+        model_digest = _prepare_model_digest(loaded.run)
         seen: set[str] = set()
         for ordinal, item in enumerate(events, start=1):
             identifier = _identifier(item, ordinal)
@@ -472,7 +526,7 @@ class PreparedProjectEvents:
             }
             event_base = replace(
                 event_base,
-                model_sha256=hashlib.sha256(to_json(model).encode("utf-8")).hexdigest(),
+                model_sha256=model_digest(model),
                 effective_inputs=effective_settings,
             )
             if attributed.diagnostics:
