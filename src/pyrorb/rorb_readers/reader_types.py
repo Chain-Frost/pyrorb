@@ -56,7 +56,13 @@ class Diagnostic:
 
 @dataclass
 class Section:
-    """A named, independently validated table; rows include their source line."""
+    """A named, independently validated table; rows include their source line.
+
+    ``interstation_losses`` keeps each printed ``area`` identity and IL/CL pair
+    separate from catchment-wide ``parameters``. Its rows retain loss units and
+    both heading line numbers; source_tokens retains the area and numeric text.
+    ``terminated`` requires the printed Catchment outlet row and blank boundary.
+    """
 
     name: str
     columns: list[str]

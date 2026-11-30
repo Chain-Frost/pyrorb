@@ -9,7 +9,12 @@ import pytest
 
 from pyrorb.rorb_readers.associations import associate_batch_csvs, batch_event_key, compare_output_csv
 from pyrorb.rorb_readers.output_reader import bind_output_site_columns
-from pyrorb.rorb_readers.readers import read_rorb_bytes, read_rorb_file, read_rorb_table_bytes
+from pyrorb.rorb_readers.readers import (
+    read_rorb_bytes,
+    read_rorb_file,
+    read_rorb_table_bytes,
+    read_rorb_table_file,
+)
 
 
 def batch_text(row: str = "1 24 hour 20% 2 100 0.9 12") -> str:
@@ -47,6 +52,132 @@ def cmd_text(loss: str = "1", bursts: str = "1") -> str:
         "# BEGIN\nCat file :model.catg\nStm file :storm.stm\nLumped kc:T\nVerbosity:3\n"
         f"Lossmodel:{loss}\nNum ISA  :1\nISA 1    :10,0.8\nNum burst:{bursts}\nISA 1    :20,2\n# END\n"
     )
+
+
+@pytest.fixture
+def interstation_loss_text() -> str:
+    """Artificial names/values, retaining only the observed CMD 6.44 table grammar."""
+    return (
+        " Loss parameters     Initial loss (mm)   Cont. loss (mm/h)\n"
+        "   Interstation area above:\n"
+        "   Synthetic-Ridge          17.25              1.50\n"
+        "   Synthetic Valley         23.75              2.25\n"
+        "   Catchment outlet          6.50              0.75\n\n"
+    )
+
+
+def test_interstation_loss_rows_preserve_identity_units_and_provenance(interstation_loss_text: str) -> None:
+    raw = output_text().replace("Hydrograph summary", interstation_loss_text + "Hydrograph summary").encode()
+    document = read_rorb_bytes(raw)
+    section = document.section("interstation_losses")
+    assert document.status == "partial"
+    assert section.valid
+    assert section.completeness == "terminated"
+    assert document.original_bytes == raw
+    assert [r["area"] for r in section.rows] == ["Synthetic-Ridge", "Synthetic Valley", "Catchment outlet"]
+    assert [(r["IL"], r["CL"]) for r in section.rows] == [(17.25, 1.5), (23.75, 2.25), (6.5, 0.75)]
+    assert document.section("parameters").rows == []
+    for row, tokens in zip(section.rows, section.source_tokens, strict=True):
+        assert row["loss_model"] == "IL/CL"
+        assert row["IL_unit"] == "mm"
+        assert row["CL_unit"] == "mm/h"
+        assert tokens["area"] == row["area"]
+        assert document.lines[int(str(row["line"])) - 1].strip().startswith(tokens["area"] + "  ")
+        assert document.lines[int(str(row["heading_line"])) - 1].strip().startswith("Loss parameters")
+        assert document.lines[int(str(row["area_heading_line"])) - 1].strip() == "Interstation area above:"
+    assert section.source_tokens[0] == {"area": "Synthetic-Ridge", "IL": "17.25", "CL": "1.50"}
+    assert document.section("hydrographs_1").valid
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "   Synthetic-Ridge          17.25",
+        "   Synthetic-Ridge          17.25              1.50  extra",
+        "   Synthetic-Ridge          17.25              1.50              9.0",
+        "   Synthetic-Ridge          invalid            1.50",
+        "   Synthetic-Ridge          17.25              NaN",
+        "   Synthetic-Ridge          ********           1.50",
+        "   Synthetic-Ridge          1e999              1.50",
+        "   17.25              1.50",
+        "   Synthetic-Ridge,17.25,1.50",
+    ],
+)
+def test_interstation_malformed_rows_are_invalid(interstation_loss_text: str, row: str) -> None:
+    text = interstation_loss_text.replace("   Synthetic-Ridge          17.25              1.50", row)
+    document = read_rorb_bytes(output_text().replace("Hydrograph summary", text + "Hydrograph summary").encode())
+    assert document.status == "invalid"
+    assert not document.section("interstation_losses").valid
+    assert any(d.code == "interstation_losses" and d.severity == "error" and d.line == 7 for d in document.diagnostics)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "empty",
+        "missing_outlet",
+        "duplicate",
+        "duplicate_case",
+        "truncated_row",
+        "eof_outlet",
+        "boundary",
+        "blank_inside",
+        "repeat_table",
+    ],
+)
+def test_interstation_table_boundaries_fail_closed(interstation_loss_text: str, mutation: str) -> None:
+    text = interstation_loss_text
+    if mutation == "empty":
+        text = "\n".join(text.splitlines()[:2]) + "\n"
+    elif mutation == "missing_outlet":
+        text = text.replace("   Catchment outlet          6.50              0.75\n", "")
+    elif mutation in {"duplicate", "duplicate_case"}:
+        text = text.replace("Synthetic Valley", "Synthetic-Ridge" if mutation == "duplicate" else "synthetic-ridge")
+    elif mutation == "truncated_row":
+        text = text.split("   Catchment outlet")[0] + "   Catchment outlet          6.50"
+    elif mutation == "eof_outlet":
+        text = text.rstrip("\n")
+    elif mutation == "boundary":
+        text = text.replace("\n\n", "\nUnknown table boundary\n")
+    elif mutation == "blank_inside":
+        text = text.replace("   Synthetic Valley", "\n   Synthetic Valley")
+    else:
+        text += text
+    # Put the loss block last to exercise real EOF truncation, independently of hydrograph validity.
+    document = read_rorb_bytes((output_text() + text).encode())
+    assert document.status == "invalid"
+    assert not document.section("interstation_losses").valid
+    assert any(d.code == "interstation_losses" and d.severity == "error" for d in document.diagnostics)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("Interstation area above:", "Interstation areas:"),
+        ("Cont. loss (mm/h)", "runoff coeff"),
+        ("Initial loss (mm)", "Initial loss (cm)"),
+    ],
+)
+def test_interstation_unobserved_headings_are_not_admitted(interstation_loss_text: str, old: str, new: str) -> None:
+    document = read_rorb_bytes((output_text() + interstation_loss_text.replace(old, new)).encode())
+    assert not any(s.name == "interstation_losses" for s in document.sections)
+    assert document.status == "invalid"
+    assert any(d.code == "unsupported_losses" and d.severity == "error" for d in document.diagnostics)
+
+
+def test_interstation_tables_do_not_enable_unsigned_reports(interstation_loss_text: str) -> None:
+    assert read_rorb_bytes(interstation_loss_text.encode()).status == "unsupported"
+    assert read_rorb_table_bytes(interstation_loss_text.encode()).status == "unsupported"
+
+
+@pytest.mark.parametrize(("model", "heading"), [("CL", "Cont. loss (mm/h)"), ("ROC", "runoff coeff")])
+def test_original_single_loss_pair_contract_unchanged(model: str, heading: str) -> None:
+    block = f"Loss parameters Initial loss (mm) {heading}\n17.250 0.125\n"
+    document = read_rorb_bytes(output_text().replace("Hydrograph summary", block + "Hydrograph summary").encode())
+    assert document.status == "partial"
+    section = document.section("parameters")
+    assert section.rows == [{"line": 6, "IL": 17.25, model: 0.125, "loss_model": "IL/" + model}]
+    assert section.source_tokens == [{"IL": "17.250", model: "0.125"}]
 
 
 def write(tmp_path: Path, content: str, name: str = "model_batch.out") -> Path:
@@ -619,6 +750,98 @@ def test_explicit_bare_table_rejects_incomplete_and_invalid_rows() -> None:
     assert any(d.code == "output_record" for d in malformed.diagnostics)
     rejected = read_rorb_table_bytes(b"not a characterised report\n")
     assert rejected.status == "unsupported"
+
+
+def test_calibration_bare_lowercase_end_preserves_original_positive_case(tmp_path: Path) -> None:
+    raw = b"junk\n Inc    Time    Hyd001   Hyd002\n 1  0.0  12.0  11.0\n 2  1.0  15.0  14.0\nend\n"
+    path = tmp_path / "sample.out"
+    path.write_bytes(raw)
+    assert read_rorb_bytes(raw).status == "unsupported"
+    for document in (read_rorb_table_bytes(raw), read_rorb_table_file(path)):
+        assert document.kind == "isolated_hydrograph_table"
+        assert document.status == "partial"
+        assert document.original_bytes == raw
+        assert any(d.code == "unverified_table_source" for d in document.diagnostics)
+        assert any(d.code == "completion_unverified" for d in document.diagnostics)
+        assert not any(d.code == "table_boundary" for d in document.diagnostics)
+        table = document.section("hydrographs_1")
+        assert table.valid
+        assert table.completeness == "terminated"
+        assert table.columns == ["line", "Inc", "Time", "Hyd001", "Hyd002"]
+        assert [(r["Inc"], r["Time"], r["Hyd001"], r["Hyd002"]) for r in table.rows] == [
+            (1, 0.0, 12.0, 11.0),
+            (2, 1.0, 15.0, 14.0),
+        ]
+        assert table.source_tokens[1] == {"Inc": "2", "Time": "1.0", "Hyd001": "15.0", "Hyd002": "14.0"}
+    assert path.read_bytes() == raw
+
+
+@pytest.mark.parametrize("footer", [b"end of hydrograph", b"ending", b"end extra", b"END", b"unknown"])
+def test_calibration_bare_lowercase_end_does_not_admit_other_boundaries(footer: bytes) -> None:
+    document = read_rorb_table_bytes(b"Inc Time Hyd001\n1 0 1\n2 1 2\n" + footer + b"\n")
+    assert document.status == "invalid"
+    assert not document.section("hydrographs_1").valid
+    assert any(d.code == "table_boundary" for d in document.diagnostics)
+
+
+@pytest.mark.parametrize(
+    ("body", "diagnostic"),
+    [
+        (b"Inc Time Hyd001 Hyd002\n1 0 1 1\n2 1 ******** 5\n3 2 3 4\n", "output_record"),
+        (b"Inc Time Hyd001 Hyd002\n1 0 1 1\n2 1 3\n3 2 3 4\n", "output_record"),
+        (b"Inc Time Hyd001 Hyd002\n1 0 1 1\n2 1 3 4 extra\n3 2 3 4\n", "output_record"),
+        (b"Inc Time Hyd001 Hyd002\n1 0 1 1\n2 1 3 nan\n3 2 3 4\n", "output_record"),
+        (b"Inc Time Hyd001 Hyd002\n1 0 invalid 2\n2 1 3 4\n", "output_record"),
+        (b"Inc Time Hyd001\n1 0 1\n3 2 3\n", "invalid_sequence"),
+        (b"Inc Time Hyd001\n1 0 1\n2 0 2\n", "invalid_sequence"),
+        (b"Inc Time Hyd001 Hyd0001\n1 0 1 2\n", "hydrograph_column_ambiguous"),
+        (b"Inc Time Hyd001 Hyd001\n1 0 1 2\n", "output_header"),
+        (b"Inc Time Hyd001\n1 0 1\nEnd\nInc Time Hyd001\n1 0 1\n", "multiple_summaries"),
+        (b"Inc Time Hyd001\n", "empty_table"),
+    ],
+)
+def test_calibration_bare_lowercase_end_retains_invalid_diagnostics(body: bytes, diagnostic: str) -> None:
+    document = read_rorb_table_bytes(body + b"end\n")
+    assert document.status == "invalid"
+    assert any(d.code == diagnostic and d.severity == "error" for d in document.diagnostics)
+
+
+def test_calibration_signed_report_keeps_existing_boundary_and_clock_contract() -> None:
+    raw = (output_text() + "End of hydrograph\n").encode()
+    normal = read_rorb_bytes(raw)
+    opted_in = read_rorb_table_bytes(raw)
+    for document in (normal, opted_in):
+        assert document.kind == "standard_output"
+        assert document.status == "partial"
+        table = document.section("hydrographs_1")
+        assert table.valid
+        assert table.completeness == "reported_increment_count"
+        assert [r["Inc"] for r in table.rows] == [0, 1, 2]
+        assert [r["Time"] for r in table.rows] == [0.0, 1.0, 2.0]
+    invalid = read_rorb_table_bytes((output_text() + "end\n").encode())
+    assert invalid.kind == "standard_output"
+    assert invalid.status == "invalid"
+    assert not invalid.section("hydrographs_1").valid
+    assert any(d.code == "table_boundary" for d in invalid.diagnostics)
+
+
+@pytest.mark.parametrize("bare", [False, True])
+def test_calibration_reader_bounds_apply_to_both_entry_points(tmp_path: Path, bare: bool) -> None:
+    raw = b"Inc Time Hyd001\n1 0 1\n2 1 2\nend\n" if bare else output_text().encode()
+    path = tmp_path / "bounded.out"
+    path.write_bytes(raw)
+    read_bytes = read_rorb_table_bytes if bare else read_rorb_bytes
+    read_file = read_rorb_table_file if bare else read_rorb_file
+    assert read_bytes(raw, max_bytes=len(raw)).section("hydrographs_1").valid
+    assert read_file(path, max_bytes=len(raw)).section("hydrographs_1").valid
+    with pytest.raises(ValueError, match="exceeds"):
+        read_bytes(raw, max_bytes=len(raw) - 1)
+    with pytest.raises(ValueError, match="exceeds"):
+        read_file(path, max_bytes=len(raw) - 1)
+    with pytest.raises(ValueError, match="positive"):
+        read_bytes(raw, max_bytes=0)
+    with pytest.raises(ValueError, match="positive"):
+        read_file(path, max_bytes=0)
 
 
 def test_explicit_companion_overrides_resolve_only_selected_event(tmp_path: Path) -> None:
