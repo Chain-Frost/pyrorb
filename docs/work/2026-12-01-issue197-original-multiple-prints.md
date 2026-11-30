@@ -4,7 +4,8 @@ Owner: PY-D; [#197](https://github.com/Chain-Frost/pyrorb/issues/197) and
 [#91](https://github.com/Chain-Frost/pyrorb/issues/91). Candidate based on
 `8afedb6dabc3a87675e9570ea1261e08780cb7d0` (integrated #284).
 The [preceding receipt](2026-11-30-issue197-current-project-compatibility.md) remains the measured
-8/47 admission baseline. This is a candidate implementation, not a new accepted original-population count.
+8/47 admission baseline. Workstation qualification below measures this candidate separately; independent
+scientific and implementation review remain required before coordinated integration.
 
 ## Evidence and bounded change
 
@@ -26,15 +27,82 @@ identifiers to the original graphical IDs. No model schema, renderer, engine or 
 reader change is required. Implicit-mode code 2 and non-unique reach mapping remain outside
 this bounded admission; do not manufacture a terminal output or infer a native diagnostic role.
 
-## Qualification outstanding
+## Executed original-file qualification
 
-Synthetic public controls are proposed for a non-ordinal reach layout with ordinary code 1/2/3/4/5/7,
-two named outputs and negative controls. This candidate has not yet been executed on the original
-population. On AGIL-5LFNZ54, reuse the authorised read-only W: archive and previous private ledger,
-reassess all 47 original CATGs and 394 retained sampled attempts, preserve all eight previous admissions,
-and compare the complete 97 affected attempts where effective settings, exact STM and reference
-outputs can be bound. Retain per-event source and wheel equality, complete physical Q, raw/physical
-clocks, peaks, reported scalars, integrated volume and adverse/indeterminate dispositions. A report
-projection is not a recovered saved PAR or authenticated historical native input. No new native
-launch or receiver search is requested. Full focused/source/wheel checks and independent review
-remain pending; neither #197 nor #91 is closed.
+On 1 December 2026, AGIL-5LFNZ54 / Windows / Python 3.14.5 executed source
+`06bf2467abe7b68ef01eaa80bd05134a39c0b3a3` and its isolated installed wheel outside the checkout.
+The authorised archive SHA-256 matched the retained custody identity. All 47 unchanged original CATGs
+were reclassified: **9 admitted / 38 rejected**, with all eight previous admissions preserved.
+M04 is the sole new admission. M03 retains its graphical/vector print-count exclusion; M06 retains
+unsupported implicit-mode code 2. Other first refusals are 27 GE 6.52, eight background-image layouts
+and one unqualified header. No original or reference bytes were edited.
+
+All **394** retained attempts were reassessed and all original STMs admitted: **296 blocked by their
+original CATG**, **97 M04 executions**, and **one previously admitted model's event not rerun** in this
+slice. The latter retains its preceding separate diagnostic receipt. Both M04 outputs bind through exact
+source-node/computational labels and named report legends, never output position alone. Exact original
+STM/report hashes and explicit report-declared CATG/STM references were checked using the retained
+Q-to-W drive alias. The existing report-projected parameters were independently rebound to original
+printed kc/m/IL/CL tokens. **Historical exact effective settings remain unverified for all 97**:
+no saved-PAR recovery, original historical run-input hashes or executable authentication is claimed.
+
+Fresh **97/97 projected-settings Q diagnostics** match the original printed intervals at both outputs:
+**194 complete series / 38,994 ordinates**, including 98 nonzero series and 96 all-zero series.
+These are valid original-file, source-bound diagnostics under explicitly projected settings;
+**zero historical native-equivalence acceptances** follow from them. Original observations are
+RORBwin-reported 6.45, separate from authenticated CMD 6.44 acceptance.
+
+| Maximum absolute difference across bound series | Absolute | Percent of original reference |
+| --- | ---: | ---: |
+| Peak discharge | 0.004956055 m3/s | 0.000431938% |
+| Maximum ordinate error | 0.004999564 m3/s | 0.001472796% of reference peak |
+| RMS ordinate error | 0.003054197 m3/s | 0.000803997% of reference peak |
+| Trapezoidal physical volume | 496.279444 m3 | 0.000810631% |
+| First-peak index / elapsed time | 0 / 0 h | Not a percentage |
+
+Absolute and percentage maxima need not belong to the same event. Signed per-site differences,
+complete Q/tokens, raw reported clocks, physical clocks, first-maximum indices and volume estimates
+remain private. Exact-zero denominators yield undefined percentages. Zero-flow peak indices are
+retained as array observations; a unique physical peak time is undefined.
+
+Named source scalar blocks, independently matched to the exact report legend, give **194 peak passes**,
+**98 peak-time passes / 96 undefined zero-flow times**, and **168 inclusive-volume diagnostic passes /
+26 failures**. Every volume failure is a native printed `4.96E-22 m3` against candidate zero:
+signed difference `-4.96E-22 m3` / `-100%`. Preserve these failures despite the tiny absolute magnitude.
+The inclusive-sum diagnostic does not independently establish RORBwin 6.45's internal volume method;
+it remains distinct from the integrated physical-volume comparison. **49 attempts** have all six
+defined reporting-scalar checks passing; this does not recover historical effective inputs.
+
+## Software validation and retained limits
+
+Source and installed wheel agree on every one of the 47 model dispositions and 394 attempt records,
+including all 97 complete numerical results and adverse/undefined fields. Wheel SHA-256:
+`d073218ae7733b1a2dc54cdebff6551f1ee98e11ec537f7a6824631f0ca2e241`.
+All 86 package source/typing files were checked byte-for-byte against source, wheel ZIP and installation;
+package identity is `package-code-v1-sha256:1aa2285d888d7a3f3ba1ac82c7a654c401a5bbb4070502ab37b555970440ef3c`.
+The two complete local public 50-case reports are equal: **50 printed-Q passes / 19,550 ordinates**,
+**48 scalar passes / two original zero-flow incompletes**. Full-index preflight verifies all 254 files.
+Local focused parser/roundtrip/authoring tests pass **177/177** with the pinned optional writer.
+Three separately attempted public 6.45 reader tests skipped because their external fixture was absent.
+
+[Candidate CI 46527457212](https://github.com/Chain-Frost/pyrorb/actions/runs/46527457212) passed on
+Windows Server 2025 / Python 3.11.9: Ruff lint/format, strict Pyright, **2,131 tests / seven expected skips**,
+build and installed-wheel gates. Both complete 50-case JSON reports were independently extracted from
+its job log and compared equal. Its merge tree `f95d6829a724d77308157a831544124dc28d9361` equals the
+candidate tree exactly. Local Ruff was policy-blocked (`WinError 5`); local full Pyright reported 160
+environment/type errors and is not a pass. Hosted quality is separately attributed evidence.
+Initial local writer failures were corrected by using the pinned writer in the authorised W: workspace;
+imports from the fresh C: writer target were policy-blocked. The wheel was built on C: after a W:
+temporary-directory cleanup failure, then installed outside the source tree on W: with isolated imports.
+
+Private [PR #95](https://github.com/Chain-Frost/runoff-routing-investigations/pull/95) receives append-only
+execution ledgers, full source/wheel reports, script hashes and artifact identities alongside earlier
+static observations. An initial audit clock assertion wrongly demanded unprinted exact decimal digits;
+its 36 incomplete checks are retained locally and corrected using the existing printed-token intervals,
+without clock shifting or changed tolerances. No engine/kernel, golden, source, register or native run
+changed. No repeat of #284 implementation or #269 receiver search occurred.
+
+Next action: independent PY-C scientific and implementation review of this exact package and the
+retained effective-input/volume limitations, followed by coordinator-controlled integration with PY-I.
+The bounded software/evidence batch is reviewable; historical/native/physical acceptance remains
+incomplete and #197/#91/#5/#7 remain open. No separate merge or release is authorised by this receipt.

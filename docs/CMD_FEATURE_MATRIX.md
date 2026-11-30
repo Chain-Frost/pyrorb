@@ -1,6 +1,20 @@
 # CMD 6.44 capability and acceptance matrix — single maintained inventory
 
-**Owner-authorised #197 follow-up candidate (#282):** unchanged-original CATG admission advances from
+**Original multiple-print candidate #287, 1 December 2026 (#197/#91):** source
+`06bf2467abe7b68ef01eaa80bd05134a39c0b3a3` and isolated wheel freshly admit **9/47 unchanged CATGs**,
+preserving the preceding eight. All 394 retained attempts are classified: 296 original-CATG exclusions,
+97 new executions with original STMs and explicitly report-projected settings, one prior diagnostic not rerun.
+The 97 attempts match **194 physically named series / 38,994 printed ordinates**; historical exact effective
+inputs remain unverified, so there are **zero historical native-equivalence acceptances**. Peak scalars:
+194 pass; peak times: 98 pass / 96 zero-flow undefined; inclusive-volume diagnostic: 168 pass / 26 fail
+(native `4.96E-22 m3`, candidate zero, signed -100%). Physical trapezoidal volumes are separately retained.
+M03 print-count mismatch and M06 implicit code 2 stay excluded. This is RORBwin-reported 6.45 evidence,
+not an extension of authenticated CMD 6.44 numerical acceptance. Source/wheel complete results agree;
+public 50-case source/wheel checks and candidate CI pass. Independent science/implementation review and
+coordinated integration remain outstanding; #5/#7/#91/#197 stay open. See the
+[exact qualification and limitations](work/2026-12-01-issue197-original-multiple-prints.md).
+
+**Preceding owner-authorised #197 follow-up (#282):** unchanged-original CATG admission advances from
 **7/47 to 8/47** through bounded GE 6.45 display-record and declared implicit-natural-mode parsing.
 One retained 201-ordinate event executes with explicit reconstructed report settings and matches printed Q;
 saved-PAR support remains 0/174 and historical/native identity remains unqualified. Two other node-record

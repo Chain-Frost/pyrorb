@@ -1,6 +1,6 @@
 # Current work and evidence index
 
-- [Original multiple-print CATG qualification (#197/#91)](2026-12-01-issue197-original-multiple-prints.md) — bounded candidate; original-population and numerical qualification pending.
+- [Original multiple-print CATG qualification (#197/#91)](2026-12-01-issue197-original-multiple-prints.md) — 9/47 original admissions; 97 projected-settings executions and 38,994 printed Q matches; native-effective/scalar limits and independent review retained.
 
 - [Current original-project compatibility (#197)](2026-11-30-issue197-current-project-compatibility.md) — fresh source reassessment and bounded GE 6.45 display/reach-mode reader fix; source and installed-wheel qualification recorded separately.
 
