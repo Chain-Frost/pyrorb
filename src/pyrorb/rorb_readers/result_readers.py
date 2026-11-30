@@ -104,9 +104,6 @@ def report_metadata(doc: RorbDocument) -> None:  # noqa: C901 - preserve ordered
                 if re.search(r"runoff coeff", line, re.IGNORECASE)
                 else None
             )
-            if model is None or "Initial loss (mm)" not in line:
-                doc.issue("unsupported_losses", "Loss layout retained as raw text; no values inferred.", i + 1)
-                continue
             j = i + 1
             while j < len(doc.lines) and not doc.lines[j].strip():
                 j += 1
@@ -119,6 +116,9 @@ def report_metadata(doc: RorbDocument) -> None:  # noqa: C901 - preserve ordered
                     doc.issue("unsupported_losses", "Unsupported interstation loss-table heading.", j + 1, error=True)
                 else:
                     _interstation_losses(doc, i, j)
+                continue
+            if model is None or "Initial loss (mm)" not in line:
+                doc.issue("unsupported_losses", "Loss layout retained as raw text; no values inferred.", i + 1)
                 continue
             try:
                 values = doc.lines[j].split() if j < len(doc.lines) else []

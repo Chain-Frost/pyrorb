@@ -161,7 +161,8 @@ def test_interstation_table_boundaries_fail_closed(interstation_loss_text: str, 
 def test_interstation_unobserved_headings_are_not_admitted(interstation_loss_text: str, old: str, new: str) -> None:
     document = read_rorb_bytes((output_text() + interstation_loss_text.replace(old, new)).encode())
     assert not any(s.name == "interstation_losses" for s in document.sections)
-    assert any(d.code == "unsupported_losses" for d in document.diagnostics)
+    assert document.status == "invalid"
+    assert any(d.code == "unsupported_losses" and d.severity == "error" for d in document.diagnostics)
 
 
 def test_interstation_tables_do_not_enable_unsigned_reports(interstation_loss_text: str) -> None:

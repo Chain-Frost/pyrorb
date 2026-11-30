@@ -45,7 +45,45 @@ the final pinned Ruff lint/format and whole-project strict Pyright gates.
 The initial whole-project local Pyright attempt reported 158 existing pytest
 `approx` typing diagnostics outside the edited files; no policy was weakened.
 Public fixture checkout is pinned to `4535ff86ea978666b990748d72d927695be2158c`.
-Full-index preflight authenticated all 50 cases and 254 indexed files.
+Full-index preflight reported 44 registered cases verified and 254 indexed files authenticated.
+
+## RT-D custody acceptance and heading validation follow-up
+
+The concurrent implementation commits `dae1280` and `a5fb5b7` were incorporated without overwriting
+their changes. A narrow follow-up validates the interstation heading before the generic unsupported-loss
+check: wrong units cannot downgrade a malformed table to a warning-only partial report. Its negative tests
+now require invalid status and error severity. The typed section contract documents separate area losses.
+
+On **RT345-CUSTODY-PC**, the corrected candidate wheel SHA-256 is
+`8cc9bb0e561a355e0ef0558be7afedf40ac4a495a417223591b90dab688bcb67`.
+Every installed product file matched its wheel and every wheel product file matched source. The import
+origin was asserted under an external target using `-I -B`. Source and isolated-wheel reader checks,
+including pinned public 6.45/6.52 controls, each passed **210 tests with one Windows symlink-privilege skip**.
+The complete existing 50-case fresh CMD source/wheel reports are exactly equal, including individual Q,
+scalar, status and identity fields: **50 printed-Q passes, 48 scalar passes, two undefined zero-flow peak
+times**. Fresh-probe code identity:
+`package-code-v1-sha256:5242e4c83516a43fa008048cb8c5f55317fd17aec683d8f510e845f8cf1737ec`.
+
+The original custody receipt matched its closeout pin; all five staged/original file pairs matched their
+manifest hashes and sizes. A private local record binds the actual computer name, workstation designation,
+archive, original project root and receipt locations. The corrected wheel reads the full report as
+**partial, not invalid**, retaining both distinct loss rows, original values/tokens, units and provenance.
+Rainfall/raw-section warnings remain. All **2,023 Q ordinates / 289 increments/times**, exact table tokens,
+other summary sections/tokens and explicit calculated/observed mapping match the completed diagnostic receipt.
+RMSE **95.1206399347255**, MSE **9047.936141591696**, NSE **-20.074156571084288**; calculated peak
+**467.856 at 5.75 h**, observed **101.09 at 11.5 h**. Current comparison plots are byte-identical under
+Matplotlib 3.11.2, including comparison with the prior current-environment plot. Original archive bytes are
+unchanged. **Zero native launches**, enforced by an audit hook. The historical three lanes were not repeated.
+
+Initial broad local tests used relative `PYTHONPATH` and the existing workstation PyRomb, yielding
+89 failures / 1,976 passes / 14 skips. This is not a passing quality gate; an absolute import path and the
+repository-pinned PyRomb are used for the follow-up run. Final issue receipts record its result and hosted
+quality/review disposition. No local Ruff or full Pyright success is inferred from focused checks.
+
+The existing downstream calibration branch and producer integration remain coordinated with PY-A and
+the ryan-tools coordinator under #346: bare `pyrorb`, no pin, legacy shim or fallback. Matched STM #349
+retains separate rainfall/catchment/reference pairing and recession-horizon gates. No such acceptance is
+claimed from this archive replay. No merge, release or new native run is authorised.
 
 Final commit, source/installed-wheel reader tests, complete 50-case comparison,
 wheel SHA-256/code fingerprint, final hosted CI and review disposition are recorded
