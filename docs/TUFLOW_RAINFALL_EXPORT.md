@@ -87,6 +87,59 @@ the new writer's numeric rows with the established control and check the
 recurring five-minute clock. No new native solver run is claimed. See
 [the work record](work/2026-11-29-issue257-prepared-tuflow-rainfall.md) for limits.
 
+## Complete ARR storms shared with routing
+
+The [deterministic ARR design workflow](ARR_DESIGN_BATCH.md) resolves omitted
+preburst percentile to 50 and omitted loss mode to `legacy_complete_storm` within
+its required `loss` object. The caller still supplies the supported ARR source,
+an explicit preburst depth basis, and an identified temporal profile. Median depth
+alone does not define the timing or reconstruct a native default profile.
+
+Use its prepared-event bridge to export the **same represented gross rainfall**
+used to construct the routing input:
+
+```python
+from pathlib import Path
+
+from pyrorb.arr_design_batch import build_design_tuflow_rainfall, run_design_batch
+
+result = run_design_batch(Path("design.json"))
+boundary = build_design_tuflow_rainfall(result, "arr-d60-a01-tp01")
+boundary.write_csv(Path("complete-storm-rain.csv"))
+```
+
+Select an actual prepared event ID from the effective manifest. The boundary has
+one column named by that ID, and copies the member's `prepared_gross_increments_mm`
+and `time_edges_seconds`. It does not reread source files, regenerate preburst,
+reapply ARF, or calculate rainfall excess. The simulation clock starts with the
+preburst; `burst_start_seconds` records the later burst start. Internal dry bins
+remain present. Zero preburst adds no artificial prefix. The physical rainfall
+horizon, the routing calculation tail, and any writer-only dry boundary tail are
+reported separately and must not be treated as interchangeable durations.
+
+For a complete-storm gross boundary, apply the recorded **full storm IL/CL** once
+through the intended TUFLOW loss mechanism, from the beginning of preburst. Do not
+also subtract preburst from IL. This preserves rainfall that may generate excess
+before the burst when preburst exceeds IL. The bridge writes rainfall only: it does
+not generate a loss CSV, connect variables to a model, or change materials/soils.
+The design manifest and design CSV/text summaries retain the selected loss source,
+percentile, depth basis and full storm losses needed to configure that model.
+
+The [TUFLOW 2026.3 manual, section 8.4.3.1.6](https://docs.tuflow.com/classic-hpc/manual/2026.3/07-Boundaries-and-Initial-Conditions.html)
+distinguishes rainfall losses applied before rainfall reaches the 2D cells from
+soil infiltration of ponded water after application. Use the appropriate model
+mechanism deliberately. A report-derived `kind="excess"` boundary must not receive
+the same rainfall losses a second time; separately intended soil processes require
+their own modelling justification.
+
+Sharing the gross rainfall and full-storm loss basis does not establish identical
+loss timing or hydraulic response across engines. PyRORB's selected engine applies
+its own IL-crossing-bin convention; TUFLOW applies the configured native mechanism.
+Precomputed interval-average excess can differ from native within-interval onset
+even when interval depths agree. The prepared bridge therefore remains gross-only,
+and makes no new native default-profile, RORB/TUFLOW numerical-equivalence or
+hydrological-acceptance claim.
+
 ## Reports with rounded timestep labels
 
 The default clock uses the printed timestep and checks it against available OUT time labels.

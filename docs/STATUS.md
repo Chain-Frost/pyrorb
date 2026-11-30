@@ -41,6 +41,8 @@ The reopened [CMD gate #5](https://github.com/Chain-Frost/pyrorb/issues/5) retai
 
 ## Active work outside the delivered slices
 
+- **ARR median preburst #272/#273:** this canonical-stack candidate adds median selection by default, explicit complete preburst rainfall with full storm losses, replay and a shared gross TUFLOW export. [Implementation and validation receipt](work/2026-11-30-median-complete-preburst.md). It is not yet a main/release claim; native default patterns, generated-event equivalence and MC sampling treatment remain separate. Existing saved explicit modes and frozen PB=0 studies retain their meanings.
+
 - **Publication #10/#213:** preliminary v26.11.24.1 was the consumed one-shot release; [historical upload and publisher-disable receipt](https://github.com/Chain-Frost/pyrorb/actions/runs/45392180579) remains valid. The separately reviewed protected unattended publisher now follows eligible current-main quality (#261); latest [v26.11.29.2](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.29.2) predates #264, whose merge retained `[skip release]`. Do not reactivate the historical one-shot or bypass release safeguards. Final MVP exact artifact and scientific acceptance are still gated.
 
 - **Rainfall science #8:** #192 closed under its [bounded owner decision](https://github.com/Chain-Frost/pyrorb/issues/192#issuecomment-7224371451); internal full-precision native ARF/effective-rainfall and routed equivalence remain not assessed, with adverse evidence retained. #193/#194 found no new ARR2026 ARF equation; no blanket SSP or native acceptance. #137/#175 remain closed.

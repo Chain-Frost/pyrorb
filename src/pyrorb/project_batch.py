@@ -75,6 +75,8 @@ _STORM_FIELDS = {
     "start_increment",
     "percentages",
     "depths_mm",
+    "pattern_basis",
+    "preburst_bins",
 }
 _LOSS_FIELDS = {"initial_loss_mm", "continuing", "continuing_loss_mm_h", "runoff_coefficient"}
 _ROUTING_FIELDS = {"kc", "m"}
