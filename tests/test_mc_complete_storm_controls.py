@@ -205,9 +205,7 @@ def test_clamp_reports_all_trials_and_refuses_changed_population(tmp_path: Path)
 
 
 @pytest.mark.parametrize(("preburst", "ratio_basis"), [(0, False), (7, False), (7, True)])
-def test_prepared_complete_storm_matches_scalar_request_bytes(
-    tmp_path: Path, preburst: int, ratio_basis: bool
-) -> None:
+def test_prepared_complete_storm_matches_scalar_request_bytes(tmp_path: Path, preburst: int, ratio_basis: bool) -> None:
     project, reference_request, _ = _population(tmp_path, preburst=preburst)
     model = load_project(project).run
     patterns = read_pattern_file(ROOT / "examples/arr-design-synthetic-patterns.csv", kind="point")

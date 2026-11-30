@@ -432,15 +432,15 @@ class EffectiveMCEvent:
         _int(self.original_tp_order, "original_tp_order")
         if not self.original_tp_id or any(ord(char) < 32 for char in self.original_tp_id):
             _fail("An original TP source identifier is mandatory")
-        for field, name in (
+        for value, name in (
             (self.tp_source_kind, "tp_source_kind"),
             (self.tp_aep_band, "tp_aep_band"),
             (self.tp_area_bin, "tp_area_bin"),
             (self.tp_region, "tp_region"),
             (self.tp_bin_id, "tp_bin_id"),
         ):
-            if field is not None:
-                _name(field, name)
+            if value is not None:
+                _name(value, name)
         if self.tp_source_kind is not None and self.tp_source_kind not in {"point", "areal"}:
             _fail("The recorded temporal-pattern source kind must be point or areal")
         if self.event.event_id != event_id_for_sample(self.sample_id) or self.event.routing is not None:

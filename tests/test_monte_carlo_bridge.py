@@ -92,19 +92,7 @@ def test_explicit_zero_count_stratum_is_preserved_in_header_and_verification(tmp
     assert len(tuple(iter_effective_events(request))) == 1
 
 
-@pytest.mark.parametrize(
-    "failure",
-    ["none", "ordinal", "duplicate", "allocation", "malformed", "missing", "exhaustion", "source", "transient_source"],
-)
-def test_stored_b_record_materialises_without_a_new_draw(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
-) -> None:
-    project = tmp_path / "project.json"
-    write_project(project, Project("mc_bridge_control", "explicit", EmbeddedRun(_model())))
-    pattern = tmp_path / "patterns.csv"
-    pattern.write_bytes((EXAMPLES / "arr-design-synthetic-patterns.csv").read_bytes())
-    ifd = tmp_path / "ifd.csv"
-    ifd.write_bytes((EXAMPLES / "arr-design-synthetic-ifd.csv").read_bytes())
+def _saved_bridge_samples(failure: str) -> tuple[SimpleNamespace, ...]:
     sample = SimpleNamespace(
         plan_id=hashlib.sha256(b"original-plan").hexdigest(),
         sample_id="mc:abcde123456:h1:00000000",
@@ -148,6 +136,24 @@ def test_stored_b_record_materialises_without_a_new_draw(
         samples[-1].event_probability_weight = Decimal("0.123")
     elif failure == "malformed":
         samples[-1].gross_ifd_depth_mm = Decimal("NaN")
+    return samples
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["none", "ordinal", "duplicate", "allocation", "malformed", "missing", "exhaustion", "source", "transient_source"],
+)
+def test_stored_b_record_materialises_without_a_new_draw(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    project = tmp_path / "project.json"
+    write_project(project, Project("mc_bridge_control", "explicit", EmbeddedRun(_model())))
+    pattern = tmp_path / "patterns.csv"
+    pattern.write_bytes((EXAMPLES / "arr-design-synthetic-patterns.csv").read_bytes())
+    ifd = tmp_path / "ifd.csv"
+    ifd.write_bytes((EXAMPLES / "arr-design-synthetic-ifd.csv").read_bytes())
+    samples = _saved_bridge_samples(failure)
+    sample = samples[0]
     spec: dict[str, object] = {
         "policy": {"id": "monte-carlo-statistics/1", "version": "1", "status": "reviewed"},
         "scenario_id": "control",
@@ -304,8 +310,8 @@ def test_prepared_pattern_reuse_is_bound_to_model_source_and_settings(tmp_path: 
             stratum_mass=Decimal("0.5"),
             stratum_size=1,
             rainfall_aep_percent=Decimal("2.00"),
-            gross_depth_mm=Decimal("20"),
-            storm_initial_loss_mm=Decimal("6"),
+            gross_depth_mm=Decimal(20),
+            storm_initial_loss_mm=Decimal(6),
             expected_original_tp_id="0001",
             tp_bin_id=tp_bin_id,
         )
@@ -318,7 +324,7 @@ def test_prepared_pattern_reuse_is_bound_to_model_source_and_settings(tmp_path: 
     assert other.event.storm is not None
     assert first.event.storm["percentages"] == ["10", "90"]
     assert other.event.storm["percentages"] == ["15", "85"]
-    area = replace(model.catchment.subareas[0], area_km2=Decimal("12"))
+    area = replace(model.catchment.subareas[0], area_km2=Decimal(12))
     changed_model = replace(model, catchment=replace(model.catchment, subareas=(area,)))
     assert draw(replace(original, model=changed_model)).arf_factor != first.arf_factor
     with pytest.raises(MCInputError, match="source AEP category"):
