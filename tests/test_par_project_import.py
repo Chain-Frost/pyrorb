@@ -491,7 +491,9 @@ def _saved_design_bytes(
 def _saved_design_inputs(root: Path) -> tuple[Path, Path, Path]:
     par, cat, stm, run = _inputs(root)
     areas = tuple(SubArea(f"area_{i}", Decimal(i + 1), chr(64 + i)) for i in range(1, 6))
-    reaches = tuple(Reach(f"reach_{i}", Decimal(i), f"Reach {i} Sub-area {area.label}") for i, area in enumerate(areas, 1))
+    reaches = tuple(
+        Reach(f"reach_{i}", Decimal(i), f"Reach {i} Sub-area {area.label}") for i, area in enumerate(areas, 1)
+    )
     controls = tuple(
         ControlStep(1, area.identifier, reach.identifier, label=reach.label)
         for area, reach in zip(areas, reaches, strict=True)

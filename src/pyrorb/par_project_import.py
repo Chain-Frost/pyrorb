@@ -167,7 +167,10 @@ def read_project_parameters(
                     original.num_isa,
                     original.num_bursts,
                     tuple(RoutingValue(item.isa, item.kc, item.m) for item in original.routing),
-                    tuple(LossValue(item.isa, item.burst, item.initial_loss_mm, item.continuing) for item in original.losses),
+                    tuple(
+                        LossValue(item.isa, item.burst, item.initial_loss_mm, item.continuing)
+                        for item in original.losses
+                    ),
                 ),
                 "rorbwin_saved_par",
             )
