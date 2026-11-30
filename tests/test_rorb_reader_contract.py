@@ -71,14 +71,16 @@ def test_interstation_loss_rows_preserve_identity_units_and_provenance(interstat
     document = read_rorb_bytes(raw)
     section = document.section("interstation_losses")
     assert document.status == "partial"
-    assert section.valid and section.completeness == "terminated"
+    assert section.valid
+    assert section.completeness == "terminated"
     assert document.original_bytes == raw
     assert [r["area"] for r in section.rows] == ["Synthetic-Ridge", "Synthetic Valley", "Catchment outlet"]
     assert [(r["IL"], r["CL"]) for r in section.rows] == [(17.25, 1.5), (23.75, 2.25), (6.5, 0.75)]
     assert document.section("parameters").rows == []
     for row, tokens in zip(section.rows, section.source_tokens, strict=True):
         assert row["loss_model"] == "IL/CL"
-        assert row["IL_unit"] == "mm" and row["CL_unit"] == "mm/h"
+        assert row["IL_unit"] == "mm"
+        assert row["CL_unit"] == "mm/h"
         assert tokens["area"] == row["area"]
         assert document.lines[int(str(row["line"])) - 1].strip().startswith(tokens["area"] + "  ")
         assert document.lines[int(str(row["heading_line"])) - 1].strip().startswith("Loss parameters")
