@@ -4,7 +4,7 @@
 
 ## Product boundary and engines
 
-Product/distribution and adopted import namespace: `pyrorb`; current source and import package: `runoff_routing`. PY-F owns the migration and compatibility policy; this reconciliation does not change code, schema, CLI or provenance identifiers.
+Product PyRORB; distribution and sole source/import package `pyrorb` on the #266 migration candidate. The owner rejected legacy import compatibility. Previously published artifacts retain their historical namespace. Publication and downstream cutover remain separately gated.
 
 Deliverables are CLI, Python API and text-file inputs/outputs. The temporary project/CLI default is `python-cmd/cmd-6.44`. Independent `python/engineering-v1` remains explicitly selectable and the intended long-term default; `rorb-cmd` is explicit and optional. Engine-less schema-1 projects retain their historical `python` meaning, and stored choices never migrate silently. Modern graphical CATG (including characterised content named `.cat`), STM and CMD PAR are supported within their documented subsets. Old plain computational CAT and combined DAT are excluded; saved RORBwin PAR remains deferred under #144. No GUI work or planning is included.
 
@@ -40,6 +40,8 @@ The maintained original CMD population retains **50/50 printed Q cases / 19,550 
 The reopened [CMD gate #5](https://github.com/Chain-Frost/pyrorb/issues/5) retains full feature, physical-site and scientific requirements. Successful native process execution and reader fidelity do not establish numerical equivalence; #143's native reader outcomes remain partial and physical-site/reference limits remain explicit. Original code-11/site, mode-2, reach/error and distinct PR16 producer qualification remain #90–#92/#96. Independent Python accuracy is not inferred from CMD-compatible printed matches.
 
 ## Active work outside the delivered slices
+
+- **ARR median preburst #272/#273:** this canonical-stack candidate adds median selection by default, explicit complete preburst rainfall with full storm losses, replay and a shared gross TUFLOW export. [Implementation and validation receipt](work/2026-11-30-median-complete-preburst.md). It is not yet a main/release claim; native default patterns, generated-event equivalence and MC sampling treatment remain separate. Existing saved explicit modes and frozen PB=0 studies retain their meanings.
 
 - **Publication #10/#213:** preliminary v26.11.24.1 was the consumed one-shot release; [historical upload and publisher-disable receipt](https://github.com/Chain-Frost/pyrorb/actions/runs/45392180579) remains valid. The separately reviewed protected unattended publisher now follows eligible current-main quality (#261); latest [v26.11.29.2](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.29.2) predates #264, whose merge retained `[skip release]`. Do not reactivate the historical one-shot or bypass release safeguards. Final MVP exact artifact and scientific acceptance are still gated.
 

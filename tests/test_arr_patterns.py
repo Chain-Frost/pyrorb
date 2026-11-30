@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.arr_data import ARRFormatError
-from runoff_routing.arr_import import parse_arr_json
-from runoff_routing.arr_patterns import parse_pattern_csv, parse_pattern_zip, read_pattern_file
-from runoff_routing.arr_storm import storm_from_arr_2026, storm_from_bom
-from runoff_routing.bom_ifd import parse_bom_ifd_csv
+from pyrorb.arr_data import ARRFormatError
+from pyrorb.arr_import import parse_arr_json
+from pyrorb.arr_patterns import parse_pattern_csv, parse_pattern_zip, read_pattern_file
+from pyrorb.arr_storm import storm_from_arr_2026, storm_from_bom
+from pyrorb.bom_ifd import parse_bom_ifd_csv
 
 
 def _point_csv(*, event_id: str = "0004", duration: int = 1440, timestep: int = 360) -> bytes:

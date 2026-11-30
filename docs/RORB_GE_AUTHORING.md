@@ -41,8 +41,8 @@ PyPI distribution metadata intentionally contains no PyRomb source URL or `catg`
 ## Pure authoring from an existing typed model
 
 ```python
-from runoff_routing.rorb_codec import parse_catg, write_new
-from runoff_routing.rorb_ge_authoring import (
+from pyrorb.rorb_codec import parse_catg, write_new
+from pyrorb.rorb_ge_authoring import (
     GeDrawing,
     GeNode,
     GeReach,
@@ -103,8 +103,8 @@ than silently rounding source model metadata.
 ## Optional PyROMB-style GIS layers
 
 ```python
-from runoff_routing.rorb_ge_gis import drawing_from_layers
-from runoff_routing.rorb_ge_authoring import serialize_catg_with_drawing
+from pyrorb.rorb_ge_gis import drawing_from_layers
+from pyrorb.rorb_ge_authoring import serialize_catg_with_drawing
 
 # PyROMB-compatible layer interface:
 #   len(layer), layer.record(i)["id"], layer.geometry(i) -> list[(x, y)]

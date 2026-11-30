@@ -24,11 +24,11 @@ execution choice is python-cmd/cmd-6.44, without silent fallback.
 
 CLI, with one existing project and a fully materialised request:
 
-    python -m runoff_routing.monte_carlo_execution validate effective.jsonl
-    python -m runoff_routing.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --engine python-cmd
-    python -m runoff_routing.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --resume
-    python -m runoff_routing.monte_carlo_execution inspect project.json effective.jsonl ledger.jsonl
-    python -m runoff_routing.monte_carlo_execution replay project.json effective.jsonl ledger.jsonl sample-1 selected-event
+    python -m pyrorb.monte_carlo_execution validate effective.jsonl
+    python -m pyrorb.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --engine python-cmd
+    python -m pyrorb.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --resume
+    python -m pyrorb.monte_carlo_execution inspect project.json effective.jsonl ledger.jsonl
+    python -m pyrorb.monte_carlo_execution replay project.json effective.jsonl ledger.jsonl sample-1 selected-event
 
 ### Explicit compiled CMD execution
 
@@ -39,11 +39,11 @@ The explicit `--cmd-implementation numba` choice uses compact CMD diagnostics
 and complete physical site hydrographs, without silent fallback.
 
 ```sh
-python -m runoff_routing.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --cmd-implementation numba --workers 4 --chunk-size 64 --checkpoint-batch-size 256 --timings
-python -m runoff_routing.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --cmd-implementation numba --workers 4 --resume
-python -m runoff_routing.monte_carlo_execution inspect project.json effective.jsonl ledger.jsonl --cmd-implementation numba
-python -m runoff_routing.monte_carlo_execution frequency project.json effective.jsonl ledger.jsonl frequency --cmd-implementation numba --aep 0.01
-python -m runoff_routing.monte_carlo_execution replay project.json effective.jsonl ledger.jsonl sample-1 selected-event --cmd-implementation numba
+python -m pyrorb.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --cmd-implementation numba --workers 4 --chunk-size 64 --checkpoint-batch-size 256 --timings
+python -m pyrorb.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --cmd-implementation numba --workers 4 --resume
+python -m pyrorb.monte_carlo_execution inspect project.json effective.jsonl ledger.jsonl --cmd-implementation numba
+python -m pyrorb.monte_carlo_execution frequency project.json effective.jsonl ledger.jsonl frequency --cmd-implementation numba --aep 0.01
+python -m pyrorb.monte_carlo_execution replay project.json effective.jsonl ledger.jsonl sample-1 selected-event --cmd-implementation numba
 ```
 
 Supply the same implementation and optional wheel artifact to all operations,
@@ -65,8 +65,8 @@ and `write_sample_plan` API), materialise that revision into a **new**
 effective request with `prepare`, then run:
 
 ```sh
-python -m runoff_routing.monte_carlo_execution extend project.json original-effective.jsonl original-ledger.jsonl extended-effective.jsonl extended-ledger.jsonl --engine python-cmd
-python -m runoff_routing.monte_carlo_execution frequency project.json extended-effective.jsonl extended-ledger.jsonl extended-frequency --aep 0.01
+python -m pyrorb.monte_carlo_execution extend project.json original-effective.jsonl original-ledger.jsonl extended-effective.jsonl extended-ledger.jsonl --engine python-cmd
+python -m pyrorb.monte_carlo_execution frequency project.json extended-effective.jsonl extended-ledger.jsonl extended-frequency --aep 0.01
 ```
 
 The extension operation requires the new plan's original
@@ -109,12 +109,12 @@ The #146 sampler and #147 results module are now incorporated into the
 without copying either implementation:
 
 ```sh
-python -m runoff_routing.monte_carlo_execution plan mc-spec.json study
-python -m runoff_routing.monte_carlo_execution prepare project.json study.plan.json study.samples.jsonl effective.jsonl --ifd bom-source.csv --patterns source-increments.csv --arf-region "South-West Western Australia" --dry-tail-min 120
-python -m runoff_routing.monte_carlo_execution validate effective.jsonl
-python -m runoff_routing.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --engine python-cmd
-python -m runoff_routing.monte_carlo_execution frequency project.json effective.jsonl ledger.jsonl study-frequency --aep 0.01 --aep 0.02
-python -m runoff_routing.monte_carlo_execution replay project.json effective.jsonl ledger.jsonl "mc:..." selected
+python -m pyrorb.monte_carlo_execution plan mc-spec.json study
+python -m pyrorb.monte_carlo_execution prepare project.json study.plan.json study.samples.jsonl effective.jsonl --ifd bom-source.csv --patterns source-increments.csv --arf-region "South-West Western Australia" --dry-tail-min 120
+python -m pyrorb.monte_carlo_execution validate effective.jsonl
+python -m pyrorb.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --engine python-cmd
+python -m pyrorb.monte_carlo_execution frequency project.json effective.jsonl ledger.jsonl study-frequency --aep 0.01 --aep 0.02
+python -m pyrorb.monte_carlo_execution replay project.json effective.jsonl ledger.jsonl "mc:..." selected
 ```
 
 `plan` delegates directly to B's **one** sample-plan schema and immutable

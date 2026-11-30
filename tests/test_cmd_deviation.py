@@ -6,7 +6,7 @@ import math
 
 import pytest
 
-from runoff_routing.cmd_deviation import assess_cmd_deviation
+from pyrorb.cmd_deviation import assess_cmd_deviation
 
 
 def test_peak_hydrograph_and_physical_volume_use_cmd_as_denominator() -> None:

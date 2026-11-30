@@ -17,14 +17,14 @@ from typing import Any
 
 import pytest
 
-from runoff_routing import regression_dataset as rd
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineOutcome, EngineSelection
-from runoff_routing.native_cmd import NativeConfiguration
-from runoff_routing.project_batch import ProjectBatchReport
-from runoff_routing.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, load_project, write_project
-from runoff_routing.rorb_codec import CatgWriterLossError, RorbFormatError, parse_catg, serialize_catg
-from runoff_routing.rorb_model import RunModel, from_json, to_json
+from pyrorb import regression_dataset as rd
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineOutcome, EngineSelection
+from pyrorb.native_cmd import NativeConfiguration
+from pyrorb.project_batch import ProjectBatchReport
+from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, load_project, write_project
+from pyrorb.rorb_codec import CatgWriterLossError, RorbFormatError, parse_catg, serialize_catg
+from pyrorb.rorb_model import RunModel, from_json, to_json
 
 DATA = Path(__file__).absolute().parent / "fixtures" / "regression-v1"
 REGISTER = DATA / "register.json"
@@ -53,6 +53,108 @@ def test_recovered_pinned_pr16_export_matches_historical_crlf_source() -> None:
     assert tuple(area.impervious_fraction for area in model.subareas) == tuple(
         map(Decimal, ("0", "0.5", "0.2", "0", "0", "0"))
     )
+
+
+@pytest.mark.parametrize("case_id", ["pyromb-pr2-full", "pyromb-novel-storm"])
+def test_actual_recovered_pr16_source_preserves_historical_execution(tmp_path: Path, case_id: str) -> None:
+    """Both retained byte identities execute the same historical inputs; not a new native reference."""
+    register = json.loads(REGISTER.read_bytes())
+    case = next(item for item in register["cases"] if item["case_id"] == case_id)
+    provenance = json.loads((DATA / "native-cmd" / "provenance.json").read_bytes())
+    export = provenance["independent_2026_11_15_closeout"]["upstream_pr16_export"]["output"]
+    recovered = (DATA / export["path"]).read_bytes()
+    assert len(recovered) == 2818
+    assert hashlib.sha256(recovered).hexdigest() == export["sha256"]
+    inputs: dict[str, bytes] = {}
+    for item in case["inputs"]:
+        suffix = Path(item["path"]).suffix
+        if suffix in {".par", ".catg", ".stm"}:
+            raw = (DATA / item["path"]).read_bytes()
+            assert len(raw) == item["size_bytes"]
+            assert hashlib.sha256(raw).hexdigest() == item["sha256"]
+            inputs[suffix] = raw
+    assert recovered.replace(b"\n", b"\r\n") == inputs[".catg"]
+
+    baseline: EngineOutcome | None = None
+    baseline_model: RunModel | None = None
+    for label, suffix, catg in (
+        ("historical", ".catg", inputs[".catg"]),
+        ("recovered_catg", ".catg", recovered),
+        ("recovered_cat", ".cat", recovered),
+    ):
+        root = tmp_path / label
+        root.mkdir()
+        sources: dict[str, SourceFile] = {}
+        for kind, name, raw in (
+            ("par", "input.par", inputs[".par"]),
+            ("cat", f"input{suffix}", catg),
+            ("stm", "input.stm", inputs[".stm"]),
+        ):
+            (root / name).write_bytes(raw)
+            sources[kind] = SourceFile(name, hashlib.sha256(raw).hexdigest())
+        path = root / "source.json"
+        write_project(
+            path,
+            Project(
+                case_id,
+                "legacy-rorb",
+                LegacyRunFiles(sources["par"], sources["cat"], sources["stm"]),
+                engine=EngineSelection.for_engine("python-cmd"),
+            ),
+        )
+        loaded = load_project(path)
+        assert dict(loaded.file_hashes)[f"input{suffix}"] == hashlib.sha256(catg).hexdigest()
+        outcome = run_engine_project(path)
+        assert outcome.status == "computed_unvalidated", outcome.diagnostics
+        assert outcome.native_parity_status == "not_assessed"
+        assert outcome.effective_selection == EngineSelection.for_engine("python-cmd")
+        assert len(outcome.hydrographs) == 1
+        assert len(outcome.hydrographs[0].discharge_m3_s) == case["clock"]["row_count"]
+        dt = Decimal(case["clock"]["timestep_hours"])
+        expected_clock = tuple(i * dt for i in range(case["clock"]["row_count"]))
+        assert tuple(map(Decimal, outcome.physical_time_hours)) == expected_clock
+        assert not outcome.native_raw_time_tokens
+        assert not outcome.native_raw_increment_tokens
+        assert outcome.python_diagnostics is not None
+        if baseline is None:
+            baseline = outcome
+            baseline_model = loaded.run
+        else:
+            assert loaded.run == baseline_model
+            assert outcome.hydrographs == baseline.hydrographs
+            assert outcome.diagnostic_flows == baseline.diagnostic_flows
+            assert outcome.physical_time_hours == baseline.physical_time_hours
+            assert outcome.control_order == baseline.control_order
+            assert outcome.requested_print_ids == baseline.requested_print_ids
+            assert baseline.python_diagnostics is not None
+            for field in ("ordered_source_ids", "ordered_reach_ids", "print_sites", "reaches"):
+                assert outcome.python_diagnostics[field] == baseline.python_diagnostics[field]
+
+
+@pytest.mark.parametrize(
+    ("case_id", "message"),
+    [
+        ("failure-zero-reach", "only as terminal code 5"),
+        ("failure-negative-reach", "must be nonnegative"),
+        ("failure-negative-reach-repeat", "must be nonnegative"),
+    ],
+)
+def test_retained_nonpositive_first_reach_is_not_terminal_copy(case_id: str, message: str) -> None:
+    """Complete native tables do not make these exact original inputs valid typed models."""
+    register = json.loads(REGISTER.read_bytes())
+    case = next(item for item in register["cases"] if item["case_id"] == case_id)
+    for item in case["files"]:
+        raw = (DATA / item["path"]).read_bytes()
+        assert len(raw) == item["size_bytes"]
+        assert hashlib.sha256(raw).hexdigest() == item["sha256"]
+    catchment = next(item for item in case["inputs"] if item["path"].endswith(".catg"))
+    raw = (DATA / catchment["path"]).read_bytes()
+    with pytest.raises(RorbFormatError, match=message) as caught:
+        parse_catg(raw)
+    assert caught.value.status == "invalid"
+    assert case["coverage"] == "gap"
+    assert case["expectations"]["rorb-cmd"]["original_outcome"] == "captured_unverified"
+    assert "cmd-eligible" not in case["sets"]
 
 
 def test_authenticated_feature_evidence_still_fails_closed_as_gap(tmp_path: Path) -> None:

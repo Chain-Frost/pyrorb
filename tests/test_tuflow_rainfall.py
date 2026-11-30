@@ -12,8 +12,8 @@ from typing import cast
 
 import pytest
 
-from runoff_routing.rorb_readers.readers import read_rorb_bytes, read_rorb_file
-from runoff_routing.tuflow_rainfall import (
+from pyrorb.rorb_readers.readers import read_rorb_bytes, read_rorb_file
+from pyrorb.tuflow_rainfall import (
     RainfallExportError,
     RainfallKind,
     build_prepared_tuflow_rainfall,

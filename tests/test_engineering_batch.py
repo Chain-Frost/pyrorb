@@ -7,9 +7,9 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from runoff_routing.engineering_batch import ExplicitEvent, iter_explicit_events, run_explicit_batch
-from runoff_routing.reach_routing import RoutingDomainError
-from runoff_routing.single_storm import (
+from pyrorb.engineering_batch import ExplicitEvent, iter_explicit_events, run_explicit_batch
+from pyrorb.reach_routing import RoutingDomainError
+from pyrorb.single_storm import (
     Catchment,
     Control,
     Losses,

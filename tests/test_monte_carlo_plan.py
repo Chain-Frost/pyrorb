@@ -14,8 +14,8 @@ from typing import Any, cast
 
 import pytest
 
-import runoff_routing.monte_carlo_plan as module
-from runoff_routing.monte_carlo_plan import (
+import pyrorb.monte_carlo_plan as module
+from pyrorb.monte_carlo_plan import (
     SamplePlan,
     SamplePlanError,
     interpolate_ifd_depth,

@@ -9,8 +9,8 @@ From the public checkout with the package installed, create the existing synthet
 ~~~sh
 python examples/create_cmd_project.py
 mkdir -p .local
-python -m runoff_routing.arr_design_batch examples/arr-design-config.json .local/demo
-python -m runoff_routing.arr_result_summary .local/demo.effective.json .local/demo.json .local/summary
+python -m pyrorb.arr_design_batch examples/arr-design-config.json .local/demo
+python -m pyrorb.arr_result_summary .local/demo.effective.json .local/demo.json .local/summary
 ~~~
 
 Create the .local directory first. Use new prefixes when rerunning: output files are **exclusive create** and never overwrite existing files. The first command writes cmd-example-project.json in the current directory. Input examples are authored synthetic control data, not original native rainfall or a hydrological design. Source preparation writes the six original #136 artifacts; this reporting step writes three non-destructive files:
@@ -28,7 +28,7 @@ If source selection failed for a cell, the original cell's **unqualified source 
 ~~~python
 from pathlib import Path
 
-from runoff_routing.arr_result_summary import (
+from pyrorb.arr_result_summary import (
     read_deterministic_results,
     summarize_deterministic_results,
     write_summary,
@@ -67,4 +67,4 @@ Open [#152](https://github.com/Chain-Frost/pyrorb/issues/152) tracks this eviden
 
 ## Source/installed-wheel verification
 
-Run python -m pytest tests/test_arr_result_summary.py and the standard [development checks](DEVELOPMENT.md) against source. Build the supported wheel, install **outside** the checkout, verify the imported runoff_routing package path is inside the installed wheel destination, and rerun the three CLI commands in the example plus the in-memory/file API outside the source tree. Compare complete .analysis.json/.analysis.csv/.analysis.txt bytes and the original routed outcomes between source and wheel. This is **software agreement** only, not RORBwin equivalence.
+Run python -m pytest tests/test_arr_result_summary.py and the standard [development checks](DEVELOPMENT.md) against source. Build the supported wheel, install **outside** the checkout, verify the imported pyrorb package path is inside the installed wheel destination, and rerun the three CLI commands in the example plus the in-memory/file API outside the source tree. Compare complete .analysis.json/.analysis.csv/.analysis.txt bytes and the original routed outcomes between source and wheel. This is **software agreement** only, not RORBwin equivalence.

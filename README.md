@@ -2,7 +2,7 @@
 
 **PyRORB** is an **in-development** Python package for selected RORB rainfall–runoff procedures, including canonical dependency-light RORB report readers maintained in PyRORB. Normal Python runs and the public regression suite require **no private repository and no native RORB executable**. This is not a certified full CMD replacement or a scientifically accepted hydrologic product. The latest selected software release is [v26.11.29.2](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.29.2); final MVP release acceptance remains open.
 
-The repository, distribution and adopted future import namespace are `pyrorb`; the current implementation still imports as `runoff_routing` until the reviewed compatibility migration is integrated. Use the public checkout instructions below for development; the selected software package is also published. The [naming and compatibility policy](docs/NAMING.md) distinguishes current branding from stable file-format and provenance identifiers.
+The repository, distribution and sole Python import namespace are `pyrorb`. The import-package rename in #266 intentionally removes the former `runoff_routing` package; update imports and module commands when installing a release containing this change. Older published wheels retain their original layout. See the [naming policy](docs/NAMING.md) for stable file-format and provenance identifiers.
 
 ## Install and execute a supplied storm
 
@@ -17,7 +17,7 @@ The first command installs the package, development tools and the optional PR-pi
 
 ```python
 from pathlib import Path
-from runoff_routing.integration import read_run_json, run_model
+from pyrorb.integration import read_run_json, run_model
 
 model = read_run_json(Path("examples/synthetic-run.json").read_text(encoding="utf-8"))
 result = run_model(model)

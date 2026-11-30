@@ -13,17 +13,17 @@ from typing import cast
 
 import pytest
 
-from runoff_routing._cmd644.geometry import ReachGeometry
-from runoff_routing._cmd644.power import bounded_power
-from runoff_routing._cmd644.precision import direct_binary32, internal_store, store
-from runoff_routing._cmd644.preparation import prepare
-from runoff_routing._cmd644.routing import route_reach
-from runoff_routing.cmd_engine import CMD_PROFILE, CmdBoundaryError, adapt_event
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineSelection, EngineStatus
-from runoff_routing.integration import canonical_run_bytes, parse_run_bytes
-from runoff_routing.project_json import EmbeddedRun, Project, load_project, write_project
-from runoff_routing.rorb_model import (
+from pyrorb._cmd644.geometry import ReachGeometry
+from pyrorb._cmd644.power import bounded_power
+from pyrorb._cmd644.precision import direct_binary32, internal_store, store
+from pyrorb._cmd644.preparation import prepare
+from pyrorb._cmd644.routing import route_reach
+from pyrorb.cmd_engine import CMD_PROFILE, CmdBoundaryError, adapt_event
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection, EngineStatus
+from pyrorb.integration import canonical_run_bytes, parse_run_bytes
+from pyrorb.project_json import EmbeddedRun, Project, load_project, write_project
+from pyrorb.rorb_model import (
     CatchmentModel,
     ControlStep,
     PrintLocation,
@@ -338,7 +338,7 @@ def test_no_reference_fallback_or_output_substitution(tmp_path: Path, monkeypatc
         status: EngineStatus = "numerical_error"
         raise CmdBoundaryError(status, "forced_computation_failure", "Forced fresh calculation failure")
 
-    monkeypatch.setattr("runoff_routing.cmd_engine.execute", interrupt)
+    monkeypatch.setattr("pyrorb.cmd_engine.execute", interrupt)
     outcome = run_engine_project(project, selection=EngineSelection.for_engine("python-cmd"))
     assert outcome.status == "numerical_error"
     assert outcome.diagnostics[0].code == "forced_computation_failure"
@@ -462,7 +462,7 @@ def test_compiled_cmd_cannot_select_other_engine(tmp_path: Path) -> None:
 def test_compiled_cmd_missing_dependency_never_falls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     source = _project(tmp_path, _model(), cmd_stored=True)
     # None is the import system's explicit missing-module sentinel, even when the extra is installed.
-    monkeypatch.setitem(cast("dict[str, object]", sys.modules), "runoff_routing._cmd644.compiled", None)
+    monkeypatch.setitem(cast("dict[str, object]", sys.modules), "pyrorb._cmd644.compiled", None)
     result = run_engine_project(source, cmd_implementation="numba", detailed_cmd_diagnostics=False)
     assert result.status == "unavailable_engine"
     assert result.diagnostics[0].code == "cmd_compiled_dependency"

@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.arr_data import ARRFormatError
-from runoff_routing.bom_ifd import BoMIFD, parse_bom_ifd_csv, read_bom_ifd_csv
+from pyrorb.arr_data import ARRFormatError
+from pyrorb.bom_ifd import BoMIFD, parse_bom_ifd_csv, read_bom_ifd_csv
 
 
 def _csv(*, all_design: bool = False, unit: str = "mm") -> bytes:

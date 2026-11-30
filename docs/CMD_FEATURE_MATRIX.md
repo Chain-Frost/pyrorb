@@ -106,19 +106,19 @@ This is an exact former source-exclusion record, **not** present-tense current m
 | ID / actual pinned CMD requirement and semantics | Observations, cases and grade | python-cmd R/X/O/Q | python R/X/O/Q | rorb-cmd R/X/O/Q | **One owner**; dependencies and verification | Delivery priority |
 | --- | --- | --- | --- | --- | --- | --- |
 | 01 Confirmed original .par, RORB_GE 002 .catg, DESIGN .stm supplied-source parsing, stable control order | C36 D/P | Y/Y/Y/P50 | Y/Y/Y/U | Y/Y/Y/U | **C** #3; A completed #79 and B/#100 independently binds source | MVP core #119 |
-| 02 Original 102.10%-total DESIGN patterns; native effective forcing must be established | F8 D, historical-source Q P50; other feature qualification outstanding | Y/Y/Y/P50 | Y/Y/Y/U (bounded same-STM F8 candidate source tests; [#242 receipt](work/2026-11-28-issue90-92-engineering-combined-preburst.md); wheel gate before merge) | ?/?/?/U | **C** #93; programme #5 original forcing, A/#5 only if numeric change proven | Historical-source admission complete; broader #5 qualification |
+| 02 Original 102.10%-total DESIGN patterns; native effective forcing must be established | F8 D, historical-source Q P50; other feature qualification outstanding | Y/Y/Y/P50 | Y/Y/Y/U (bounded same-STM F8 candidate source tests; [#242 receipt](work/2026-11-28-issue90-92-engineering-combined-preburst.md); merged #242; historical source comparison, not wider forcing acceptance) | ?/?/?/U | **C** #93; programme #5 original forcing, A/#5 only if numeric change proven | Historical-source admission complete; broader #5 qualification |
 | 03 Supplementary temporal marker dialects | H3 D, historical-source Q P50; other feature qualification outstanding | Y/Y/Y/P50 | Y/Y/Y/U (bounded raw-relative dialect #125; exact native H3 qualification U) | ?/?/?/U | **C** #94; A/#5 only for demonstrated numeric extension, B/#100 verifies | Historical-source admission complete; broader #5 qualification |
-| 04 PyRomb RORB_GE 6.45 graphical CATG, leading reach-type 0, explicit code-2 reaches and original per-source impervious fractions | P2 D (one CATG, two original storms); PR16 primary exporter distinct, separate upstream PR16 producer unqualified | Y/Y/Y/P50 | Y/Y/Y/U (historical subset #125) | ?/N/N/U | **C** #96 with #3/#7; A negotiated CMD code-2/impervious adapter; B/#100 original CMD Q/time/site and PR16 reference; D separate default feature counterpart | Active PyRomb #96 |
+| 04 PyRomb RORB_GE 6.45 graphical CATG, explicit mode 0, code-2 and per-source impervious fractions | P2 D (one historical CRLF CATG, two original storms); pinned 2,818-byte LF producer artifact independently authenticated; one bounded exact-LF native CMD 6.44 observation: 49 Q and 3 report-local scalar passes, physical binding incomplete | Y/Y/Y/P50 (historical only; separate LF report-local match demonstrated, no population admission) | Y/Y/Y/U (historical subset #125) | Y/?/?/U (bare native LF run demonstrated; separate public selected-adapter qualification not established by that launch) | **PY-D** #96 with #3/#7; see finite disposition below | Active PyRomb #96 residual site/adapter scope |
 | 05 N4 nested source re-addition / running control-stack semantics | N4 D, historical-source Q P50; other feature qualification outstanding | Y/Y/Y/P50 | Y/?/?/U (source recognised; exact N4 independent execution unverified) | ?/?/?/U | **C** #95; source/control order, negotiate A/#5 engine extension | Historical-source admission complete; broader #5 qualification |
 | 06 Bounded one supplied DESIGN event, one ISA/pluviograph/burst and lumped kc | C36 D/P; H3 D | Y/Y/Y/P50 | Y/Y/Y/U | Y/Y/Y/U | **A** completed bounded #79; C/#3 and bounded D/#6; CMD and ENG distinct | MVP core #119 |
 | 07 IL/CL initial loss crossing/equality, continuing loss and dry/zero-loss | C36 D/P; F8 and H3 D; pub-loss-equality and pub-loss-crossing A | Y/Y/Y/P50 | Y/Y/Y/U | Y/Y/Y/U | **A** completed bounded #79; C/#93/#94 and D/#6; CMD vs ENG distinct | MVP core #119 |
-| 08 **IL/runoff-coefficient flag 2:** S1 flag recognition/round-trip; bounded compatible #108 and independent Python #110 delivered; original IL 20 mm/RoC 0.5, kc 10, m 0.8 | fig67-ilroc G: authenticated source/report and 301/301 current-base printed Q on source/wheel; [25 Nov receipt](work/2026-11-15-four-profile-admission-review.md#25-november-2026--current-main-source-and-reporting-field-qualification); native forcing and three report-local scalar intervals consistent; registered scalar/physical-site admission incomplete; [28 Nov receipt](work/2026-11-15-four-profile-admission-review.md#28-november-2026--independent-source-arithmetic-scalar-bounds-and-engineering-exclusion) | Y/Y/Y/U | Y/Y/Y/U (bounded #110 and exact combined-storm #242 candidate; [#242 receipt](work/2026-11-28-issue90-92-engineering-combined-preburst.md)) | Y/N/N/U | **A** #90; B/#100 and #91 independent scalar/site binding, programme #5; numerical flag 2 | Active losses #90 |
+| 08 **IL/runoff-coefficient flag 2:** bounded compatible #108 and independent Python #110; original IL 20 mm/RoC 0.5, kc 10, m 0.8 | fig67-ilroc G: 301/301 compatible Q and 3/3 direct report-local scalars; effective forcing independently checked; #242 merged combined-preburst adapter; independent-engine residuals diagnostic only | Y/Y/Y/U (report-local demonstrated, formal register/site incomplete) | Y/Y/Y/U (exact original #242, no engineering acceptance) | Y/Y/Y/U (retained native report, independent site incomplete) | **PY-D** #90; #100/#91 formal binding; see finite disposition below | Active losses #90 |
 | 09 Original rainfall/loss → source conversion, source distance/coefficients and original source membership/order | C36 D/P; H1/H2/H3/N4 D; historical separate native operands H | Y/Y/Y/P50 | Y/Y/Y/U | Y/Y/Y/U | **A** completed #79; C/#94/#95 source additions; preserve CMD ordering | MVP core; #94/#95 extension |
 | 10 Natural nonlinear m>0 reach routing/translation, control codes 1/3/4/5/7, confluences | C36 D/P; H1/H2/H3/N4 D | Y/Y/Y/P50 | Y/Y/Y/U | Y/Y/Y/U | **A** completed #79; #92 linear/reach extension, C/#95 source semantics | MVP core; #92 edges |
-| 11 Linear m=1, m=0 legacy constant-storage distinction, extreme exponent/rounding | fig67-kc5-m1, failure-m-above-one, failure-m-below-one G: three successful original CMD reports, each 301/301 current-base printed Q on source/wheel; [25 Nov receipt](work/2026-11-15-four-profile-admission-review.md#25-november-2026--current-main-source-and-reporting-field-qualification); report-local scalar intervals consistent; registered scalar scope/site incomplete; [28 Nov receipt](work/2026-11-15-four-profile-admission-review.md#28-november-2026--independent-source-arithmetic-scalar-bounds-and-engineering-exclusion); pub-linear-pulse and pub-linear-recession A | Y/Y/Y/U (three positive profiles only, #111 authored controls; typed m=0 N; wider edges unqualified) | Y/Y/Y/U (three exact originals, #242 candidate; [#242 receipt](work/2026-11-28-issue90-92-engineering-combined-preburst.md); wider edges unqualified) | ?/?/?/U | **A** #92; B/#100 and #91 independent scalar/site binding, programme #5 native boundary, deferred D/#103 physical | Active CMD boundary #92 |
-| 12 Zero/negative/omitted reaches, invalid control, nonconvergence and fallback vs rejected source | failure-zero-reach, failure-negative-reach, failure-negative-reach-repeat, failure-invalid-code G | Y/Y/Y/U (only terminal zero-copy #202; other edges unsupported/unqualified) | Y/Y/Y/U (same bounded zero-copy #202) | ?/?/?/U | **A** #92; C/#3 source, programme #5 pinned error/reference verdict | Active negative #92 |
+| 11 Linear m=1, m=0 legacy constant-storage distinction, extreme exponent/rounding | fig67-kc5-m1, failure-m-above-one, failure-m-below-one G: three successful native reports, each 301/301 compatible Q and 3/3 direct report-local scalars; #242 merged; authored linear controls separate | Y/Y/Y/U (three positive profiles; frozen scalar scope excludes other exponents; m=0 excluded) | Y/Y/Y/U (linear within print intervals; nonlinear differences exceed print precision; no accepted engineering budget) | Y/Y/Y/U (three retained observations only, wider edges unqualified) | **PY-D** #92 with #100/#91; #103 separate | Active CMD boundary #92 |
+| 12 Zero/negative/omitted reaches, invalid control, nonconvergence and fallback vs rejected source | failure-zero-reach, failure-negative-reach and failure-negative-reach-repeat G: complete native outputs for changed first code-1 reach; negative repeats identical printed rows, not independent different inputs in numerical terms; invalid-code native error separately | Y/N/N/U (retained first-reach cases excluded; #202 terminal zero-copy alone executable) | Y/N/N/U (same narrow terminal exception) | Y/Y/Y/U (three retained outputs; no general physical validity or numeric rule) | **PY-D** #92; #3 domain; #5 broader edges | Active negative #92 |
 | 13 One terminal code-7 original physical print and source-to-Hyd001 mapping | 50 original D, C36 P | Y/Y/Y/P50 | Y/Y/Y/U | Y/Y/Y/U | **B** #100; bounded A/#79 source-to-terminal mapping; shared Hyd-ordinal binding #203, native site physically unverified | MVP core #119 |
-| 14 Multiple physical output sites / code-11 rainfall-excess print | fig67-code11 complete recovered native report #133, gap G; no qualified code-11/physical multi-site cohort | Y/Y/Y/U (ordinary code-7 #113 only; #203 shared Hyd binding does not qualify code-11 or physical association) | ?/?/?/U | ?/?/?/U | **A** #91; C/#3 input and B/#100 site/scalar reference qualification | Active outputs #91; code11 not base |
+| 14 Multiple physical output sites / code-11 rainfall-excess print | fig67-code11 complete retained 5 x 301 report; merged #240: 1,505 compatible Q and 14 defined scalar passes, one undefined all-zero peak time; four distinct diagnostic series and one terminal print; #113 ordinary code-7 software | Y/Y/Y/U (bounded first/only code-11 profile; report-local comparison demonstrated, physical/register/other variants incomplete) | ?/N/N/U (code-11 unsupported; ordinary code-7 separate) | Y/N/N/U (native report observed; selected adapter excludes diagnostic family) | **PY-D** #91 with #3/#100; see finite disposition below | Active outputs #91 |
 | 15 Original one-based increment/time tokens vs separately derived Python elapsed hours, all full original rows | 50 D / 19,550 original rows, C36 P | Y/Y/Y/P50 (elapsed, not original raw tokens) | Y/Y/Y/U (elapsed) | Y/Y/Y/U (native raw tokens when present) | **B** #100; A/#79 elapsed time, programme #5 original native clock | MVP core #119 |
 | 16 Peak magnitude, peak time/zero-flow undefined, exact stored-Q ties, sub-print time | 50 D/H peaks, 48 nonzero times H, fig67-zero/wheel-zero G, one linear plateau A, one N4 sub-print operand H | Y/Y/Y/P48+2I | Y/Y/Y/U | Y/Y/Y/U | **B** #100; programme #5 ties/timing, private #53 physical caveats | MVP reporting; incomplete ties visible |
 | 17 Native **inclusive-sample** reported volume and independent physical-horizon statistic | 50 D/H inclusive volumes; 48 historical endpoint differences H | Y/Y/Y/P50 (native-inclusive reported volume only; physical U) | Y/Y/Y/U | Y/Y/Y/U | **B** #100; D/#103 physical volume deferred; native inclusive separate | MVP native reported-volume; physical #103 deferred |
@@ -126,14 +126,245 @@ This is an exact former source-exclusion record, **not** present-tense current m
 | 19 Physical full-horizon flux/conservation, full recession, stability and timestep refinement | A10; pub-nonlinear-refinement gap; private diagnostics H | Y/Y/Y/U | Y/Y/Y/U | ?/?/?/U | **D** deferred #103; bounded #6 closed, B/#100 original reference; ENG | Deferred physical #103 |
 | 20 Exact selected API/CLI/JSON project engine, no implicit fallback, persisted source/profile/result/error provenance | merged #74/#77/#79; independent #100; synthetic controls | Y/Y/Y/U (merged bounded) | Y/Y/Y/U (main) | Y/Y/Y/U (configured native) | **A** completed #79; #7 project API, B/#100 source/wheel | MVP core #119 |
 | 21 Isolated installed public wheel/source identity, original reference comparator and fail-closed probe | C36 printed and scalar pass P; #79 failing PowerShell probe repaired; #100 independently qualified | Y/Y/Y/P50 (earlier exact source) | Y/Y/Y/U | Y/Y/Y/U (adapter scope) | **B** merged #100; #79 PowerShell failing-probe guard already repaired/tested | MVP source/wheel #119/#100 |
-| 22 Invalid catchment/truncated storm/invalid code and accurate non-success classifications | failure-truncated-storm, invalid-catchment, failure-invalid-code G; pub-invalid-negative-k and pub-unsupported-code authored gaps | ?/?/?/U | ?/?/?/U | ?/?/?/U | **B** #100 statuses; C/#3 malformed source, A/#92 native-invalid domain | MVP error contract #119; #92 boundaries |
+| 22 Invalid catchment/truncated storm/invalid code and accurate non-success classifications | failure-truncated-storm, invalid-catchment, failure-invalid-code G: authenticated native input errors (private OUT/LOG/manifest); zero process exits despite fatal diagnostics; no qualifying Q; authored controls separate | ?/?/?/U | ?/?/?/U | ?/N/N/U (retained native error, not a numerical pass) | **PY-D** #92 with #3/#100; original error classification demonstrated; other malformed profiles not qualified | MVP error contract #119; #92 boundaries |
 | 23 Repeated events, carry/reset, deterministic in-memory batch isolation | pub-event-isolation gap; A10; no independent native batch cohort | Y/Y/Y/U (bounded #119) | Y/Y/Y/U (bounded #6/#119) | ?/?/?/U | **D** #6 bounded batches complete; programme #5 native carry/reset unknown; B/#100 | MVP batches #119 |
 
 **Reporting qualifications:** All 48 nonzero historical candidate series have unique exact stored maxima, while fig67-zero and wheel-zero have 301 zero samples and undefined native peak-time acceptance. A single reviewed manufactured linear nonzero plateau selected the earliest native exact peak, **not** a universal tie policy. One N4 raw formatter operand distinguishes sub-print timing in that case, not all event formats. A nonzero inclusive-minus-trapezoid endpoint term in 48 old candidate outputs is a mathematical identity, **not** a conservation defect. The conditional 2^-12 m³ budget was only approved for one separate manufactured linear control, not nonlinear network conservation. Missing original S[1]/source prefixes and physical budgets remain open.
 
+### PY-D finite dispositions — 29 November 2026
+
+Reviewed public base `25a1d15fcd915d8446bec4ce30072e1ad5f9f55a`. Existing
+[main quality CI 46260571118](https://github.com/Chain-Frost/pyrorb/actions/runs/46260571118)
+succeeded on Python 3.11 and 3.14; this is prior-base evidence, not a
+fresh run of this change. [#240](https://github.com/Chain-Frost/pyrorb/pull/240)
+merged at `282a49201991da60efd16cb59a616dc2b9309421`;
+[#242](https://github.com/Chain-Frost/pyrorb/pull/242) merged at
+`dcfd6942eefa8071220d67714df06ed5980f49e8`. Their reviewed receipts
+supersede the earlier reader-only and combined-preburst-exclusion records.
+The single public register supplies exact case, CATG, STM, PAR, OUT and
+manifest identities. Native observations use CMD 6.44, executable SHA-256
+`10999ca29f9516c6a7abd26df37cafd433a1cd4ae70d7ac61aa7213845c5ab6f`.
+No register membership, original outcome, policy, tolerance or fixture
+bytes are changed. Report-local proof is not register or physical-site
+admission.
+
+**30 November software receipt:** [PR #269 quality run 46279124199](https://github.com/Chain-Frost/pyrorb/actions/runs/46279124199)
+succeeded for Windows/Python 3.11 at head `ea8afed982d8e06242f36cbe5897a0a82f787d6d`.
+The CI merge checkout `19418b393fb4d6eddc24e6a8382fa3833584bc36` and
+that PR head have the same tree `18adc959f5076084c0ff6433fc6e18e0b1d0cf6b`.
+Log audit: Ruff passed, strict Pyright zero errors, 1,999 source tests
+passed/5 skipped, and the three isolated-wheel test groups total 490
+passed/1 skipped. Wheel SHA-256
+`c37dd1375a803cc1f7bda5d4814cade1952e7fea6a543dfae454b6e706e088ab`;
+installed import origin verified under the external pip target. The
+complete two logged fresh-probe JSON records agree exactly, with 50
+printed passes, 48 complete reporting passes/two incomplete and retained
+code-11 diagnostics. The new PR16 cross-serialization and nonpositive
+source tests passed in both suites. These are audited hosted results,
+not fresh local execution or an independent review of this PR's changes.
+The coordinated namespace-migration candidate still requires its own
+integration acceptance; the prior source/wheel result must not be
+attributed to a different code tree. The follow-up matrix-only head
+`87ddb90a86f30324298378f2a85480e92543a393` also passed [quality run 46290635288](https://github.com/Chain-Frost/pyrorb/actions/runs/46290635288),
+with CI checkout `18c584ddc00b9941eaaab396272eab1e011a08b5` on
+main `e2b55041e6ab1407be3d8c9dfa84eadaeb1f5c2b`. Log audit again found
+1,999 source passes/5 skips, 490 installed-wheel passes/1 skip,
+Ruff and strict Pyright success and identical complete logged probe
+records (50 printed passes, 48 scalar passes/2 incomplete).
+Wheel SHA-256 `c103aa50b2e1997da0d2bc32d316f4ef7db530e014883aa271170ee6faff48bb`.
+
+**#90/#92 — demonstrated report-local comparisons, incomplete formal binding.**
+Use the [four-profile receipt](work/2026-11-15-four-profile-admission-review.md)
+and [#242 acceptance](https://github.com/Chain-Frost/pyrorb/pull/242#issuecomment-7231445549).
+All four have 301/301 Q and 3/3 directly compared peak/time/inclusive-volume
+fields, with source/wheel equality at the reviewed feature head. All use
+the original 102.10 combined-preburst STM, five ordered areas and 0.5 h
+stored timestep; raw Inc 1–301/Time 0.50–150.50 h is distinct from elapsed
+0–150 h. The single terminal code-7 `print_1` is computationally
+associated with Hyd001; its native physical label is blank.
+
+| Case | Effective profile | First peak index / elapsed h | Independent engineering-v1 diagnostic peak / max Q / RMS Q / physical volume error (%) |
+| --- | --- | --- | --- |
+| fig67-ilroc | kc=10, m=0.8, flag 2, IL 20 mm, RoC 0.5 | 73 / 36.5 | -0.036781323 / 0.056044472 / 0.019701328 / -0.177663131 |
+| fig67-kc5-m1 | kc=5, m=1, flag 1, IL 20 mm, CL 2 mm/h | 74 / 37.0 | +0.000051557 / 0.000319988 / 0.000100804 / +0.000042169 |
+| failure-m-above-one | kc=10, m=1.001, flag 1, IL 20 mm, CL 2 mm/h | 78 / 39.0 | +0.032549149 / 0.034743650 / 0.010331621 / +0.047148530 |
+| failure-m-below-one | kc=10, m=0.999, flag 1, IL 20 mm, CL 2 mm/h | 78 / 39.0 | -0.032184168 / 0.034529696 / 0.010298530 / -0.046820155 |
+
+All peak indices match. Max/RMS ordinate errors are divided by CMD peak;
+volumes compare physical trapezoids, not original inclusive summary tokens.
+The linear result lies within every original printed-Q interval; the
+nonlinear differences exceed print uncertainty, not proof of a particular
+native defect or an accepted engineering budget. The shared loss forcing
+receipt independently checks 1,728 rainfall and 1,728 excess tokens.
+The maintained frozen `cmd644-report-scalars-v1` covers the original
+50 nominal-m=.8 cases only. The four cases have no `scalar_binding`;
+the private register inspected at `345b0b00318a663b9c70c2fe421d1c2c283387ef`
+likewise has no independent physical site IDs for these cases. Keep the
+four gaps until a reviewed source/site binding and explicit policy scope
+decision are available; no new scalar arithmetic or comparator needed.
+The 30 November local custody investigation independently anchors the
+hypothetical Figure 6.7 outlet at schematic node 10, downstream of
+reach 9. The original four native reports leave Hyd001's location blank.
+No independently site-bearing native companion or documented eligible
+output channel was found. The location text is caller-entered; a repeat
+or artificial name cannot prove independent physical identity. The
+local investigation stopped with no site-only launch. Retain the four
+formal gaps and the frozen 50-case scalar-policy hash/scope; explicit
+report-local metrics remain demonstrated. No additional observation is
+currently justified.
+
+**#91 — demonstrated bounded diagnostic outputs, unsupported variants.**
+The retained `fig67-code11` comparison is separate from the 50-case
+population. [Merged #240](https://github.com/Chain-Frost/pyrorb/pull/240)
+and [integration CI](https://github.com/Chain-Frost/pyrorb/actions/runs/46094893667)
+qualify five full 301-sample flows and 14 defined scalars. Hyd001 is the
+zero upstream diagnostic (no unique peak time; native summary time is
+not accepted); Hyd002 is rainfall-excess **flow** (not depth); Hyd003
+is first-reach downstream flow; Hyd004 is first-reach upstream flow;
+Hyd005 is the sole ordinary terminal code-7 print. The two equal
+Hyd002/Hyd004 arrays retain distinct identities. All are m³/s; raw and
+elapsed clocks remain separate as above. Native report-local legend
+and selectors are verified, not independent graphical/geographic
+physical locations. First and only code 11 with implicit positive
+natural reaches, pervious IL/CL, m=0.8, one ISA/burst and zero rainfall
+start is the bounded profile. Other placements/repeats, alternative
+loss/reach/exponent settings, edited code-11 CATG export and independent
+Python/selected native adapter execution remain unsupported. Ordinary
+multiple code-7 software is not a native physical multi-site
+qualification. The 30 November custody investigation confirms that
+Hyd005's ordinary location is blank; the Figure 6.7 source anchor is
+node 10, not an independently observed native receiver. A new case or
+site-bearing companion must independently connect the actual receiver
+to the source graph before the physical claim can advance. No
+site-only launch was justified. Distinguish four diagnostic taps from
+physical sites and preserve undefined times.
+
+**#92 — demonstrated native reports, unsupported typed inputs.**
+Read-only comparison of the original public CATG, PAR and OUT records
+shows each nonpositive case differs from the ordinary Figure 6.7
+computational vector only at line 80, first code-1 reach length 5 km
+changed to 0 or -5 km. All have kc=10, m=0.8, flag 1, IL 20 mm,
+CL 2 mm/h, the same STM and a 301-row Hyd001 report. The two negative
+cases use the same CATG/STM but distinct PAR and OUT identities;
+all 301 printed increment/time/Q triples match. This is repeat
+reporting evidence, not a new independent feature or native rejection.
+Descriptive arithmetic on original printed Q at 1,800 s (not hidden
+stored Q or a fresh compatible computation):
+
+| Case | Printed peak m³/s / index | Native summary peak / time h / volume m³ | Inclusive sum m³ | Trapezoid m³ |
+| --- | --- | --- | ---: | ---: |
+| failure-zero-reach | 172.368 / 73 | 172.4 / 36.5 / 5.23E+06 | 5,225,706.0 | 5,225,704.2 |
+| failure-negative-reach | 163.577 / 73 | 163.6 / 36.5 / 5.23E+06 | 5,227,210.8 | 5,227,208.1 |
+| failure-negative-reach-repeat | 163.577 / 73 | 163.6 / 36.5 / 5.23E+06 | 5,227,210.8 | 5,227,208.1 |
+
+Raw peak row 74 / 37.00 h is elapsed 36.5 h. No native physical name,
+storage, conservation or general negative/zero-reach transformation
+is established. The current typed source rejects negative length
+and rejects a nonterminal zero reach. Only #202's terminal code-5
+zero-storage copy immediately before the last code-7 print is allowed.
+The focused public native test passed in the exact-head source and
+installed-wheel suites, checking recovered original file hashes and
+this fail-closed parser behavior. Do not introduce an absolute
+length, clamp, deletion or zero-copy generalization. The separate
+`failure-invalid-code`, `failure-truncated-storm`, and
+`invalid-catchment` have native-error dispositions in both registers;
+public raw error artifacts are intentionally absent. A read-only audit
+at private revision `345b0b00318a663b9c70c2fe421d1c2c283387ef` verified
+all nine original OUT/LOG/manifest byte lengths and SHA-256 hashes
+against the private register. The invalid-code case failed reading the
+first computational control; the truncated-storm case failed for
+insufficient pluviograph input; the invalid-catchment case failed at
+the reach-type flag. All three returned zero process exit status, with
+fatal log diagnostics and no qualifying Q. These are distinct native
+input-error classifications, not native numerical passes. Retain the
+restricted raw artifacts in private custody; no fresh capture required.
+
+**#96 — demonstrated producer custody, typed source and exact-LF native
+report-local qualification; independent physical binding incomplete.** The [recovery receipt](work/2026-11-15-native-closeout/pr16-recovery.json)
+pins exporter `a323d5709f7ce14c6adf46f01e0224b60668340c`,
+tree `1d9604ce8d415719e04510167d79646f2ca65d43`, Windows/Python 3.12.16,
+GDAL 3130300 and the 20 exact component hashes (basins, centroids,
+confluences, reaches; cpg/dbf/prj/shp/shx each). Read-only refreshed
+upstream tree contains all 20 components. A batched connector byte audit
+now independently matches all 20 SHA-256 hashes and lengths in the
+recovery receipt, plus both public CATG artifacts. This supersedes the
+initial connector call-limit restriction. The exact 95-line-ending
+relationship is also confirmed. Both identities
+remain distinct. No producer recovery or GIS dependency is needed.
+The focused source/wheel test, passed at the head in the software
+receipt above, compares the actual recovered LF
+artifact under both .catg and .cat names with the historical CRLF
+source, using each of the two unchanged historical PAR/STM pairs.
+It requires equal typed model, complete physical clocks, hydrographs,
+control identities, diagnostics and statuses, without treating those
+new combinations as native observations. Existing historical 49/61
+native Q comparisons remain separate.
+
+**30 November exact-LF observation.** [Sanitised local receipt](https://github.com/Chain-Frost/pyrorb/pull/269#issuecomment-7265692218)
+records one controlled Windows 10/Python 3.14.6 launch of pinned CMD 6.44
+using the unchanged LF CATG
+`67ae955b515a0594298fa1b0e48005d4d12db520e0a7dc582f37e6e06d6ad815`
+and the original `pyromb-pr2-full` PAR
+`7c4ce95174ff18ebca3f0df5fb550a88be65ddbc87e3e336442953d63c164c44`
+and STM `7eca0837070e534b9947e0b4ca832763959ec8d973b7b1a18b24fa361f42dda3`.
+The staged PAR and STM match the registered bytes, with lumped kc 0.5,
+m 0.8, IL 10 mm, CL 2 mm/h, one ISA/burst, h=0.25 h and 48 increments.
+The capture stopped on the first result (30 s timeout, no retry): exit
+0, no warnings/errors. Fresh raw OUT SHA-256
+`00a82d4a84107055102ce650bd03d6ef642f507d0c58ff815dda5395c9894a8c`.
+All 49 raw Inc/Time/Q rows and all three report-local scalar tokens
+match the historical CRLF reference. The maintained comparator at
+`87ddb90a86f30324298378f2a85480e92543a393` reports 49/49 compatible
+ordinates and 3/3 scalars within existing intervals. The new observation
+is not an independent hydrological event, nor an extension of the
+frozen original scalar population.
+
+| Field | Native observation | Fresh compatible comparison |
+| --- | --- | --- |
+| Peak discharge (m³/s) | 0.3865 | 0.38646796345710754 |
+| First peak index / elapsed h | 6 / 1.50 | 6 / 1.50 |
+| Raw native peak Inc / Time h | 7 / 1.75 | Matched native row, not candidate clock |
+| Native reported inclusive volume (m³) | 1.76E+03 | Report-local pass |
+| Printed-grid / computed trapezoid (m³) | 1759.815 | 1760.014519 |
+| Maximum Q / RMS Q difference (m³/s) | — | 0.000047363 / 0.000027194 |
+| Maximum Q / RMS Q error (% of native peak) | — | 0.0122543 / 0.0070361 |
+| Signed peak / trapezoidal-volume error (%) | — | -0.0082889 / +0.0113375 |
+
+Remote receipt audit read the committed private comparison and freeze
+records, checked the exact historical input identities and every
+recorded native row/scalar token against the public CRLF reference,
+verified raw/elapsed axes and recalculated the peak, trapezoids and
+ordinate differences (all 49 candidates within printed half-units).
+The raw fresh OUT and capture files are retained locally; the remote
+audit does not independently re-hash those files or re-execute CMD.
+No numerical implementation defect was identified. The pinned GIS
+source anchors outlet c1 at r7 downstream (exported graphical node 8,
+print flag 70); the native ordinary Hyd001 location remains blank in
+both historical reports and the LF report. This is source geometry
+and computational association, not independent native physical-site
+binding. Other reach types, output flags and the selected native
+adapter are not qualified by the raw executable observation.
+
+**Finite workpack disposition:** the authorised retained-evidence
+review and one exact-LF native observation are complete. The local
+physical-site search has reached its documented stop condition: no
+qualifying independent native receiver observation was found, and no
+further native launch is justified. Keep #90/#91/#92/#96 and #5 open
+for their explicitly incomplete or broader claims, without assigning
+another local sweep. Formal register/scalar-policy admission is
+blocked by the missing reviewed site binding and scope decision;
+retain existing frozen policy, case sets and zero-flow semantics.
+Reopen physical evidence collection only if a new independent
+site-bearing record or specific eligible discriminator is identified.
+No production changes are justified. The focused source/isolated-wheel
+checks and original-byte preflight passed at the software trees above.
+This follow-up is documentation-only; independent review and the
+coordinated namespace integration remain separate acceptance steps.
+No release or issue closure.
+
 ### Primary PyRomb import target — upstream PR #16 (updated live boundary)
 
-**Current:** merged #132 admits the historical original 2,913-byte CATG/code-2/FI and independently reviewed #135/#113 verifies its original CMD Q/scalars. Authentic separate upstream **2,818-byte** PR16 exporter LF bytes and eight original CMD captures are now **curated on main by [merged #133](https://github.com/Chain-Frost/pyrorb/pull/133)**, with #134 pinning the 95 LF→CRLF identity substitutions. All eight capture cases remain **gap records** pending independent native feature/physical admission; source byte recovery alone is not unrestricted producer/native acceptance. The older pre-#132 branch narratives below are dated, not active current-main parser status. #96 owns producer qualification and #139 selective writer reuse.
+**Current:** merged #132 admits the historical original 2,913-byte CATG/code-2/FI and independently reviewed #135/#113 verifies its original CMD Q/scalars. Authentic separate upstream **2,818-byte** PR16 exporter LF bytes and eight original CMD captures are now **curated on main by [merged #133](https://github.com/Chain-Frost/pyrorb/pull/133)**, with #134 pinning the 95 LF→CRLF identity substitutions. All eight capture cases remain **gap records** pending formal register/physical admission; bounded report-local comparisons and the producer byte relationship are demonstrated as recorded above. Source recovery is not unrestricted producer/native acceptance. The older pre-#132 branch narratives below are dated, not active current-main parser status. #96 owns producer qualification and #139 selective writer reuse.
 
 **Primary source, not yet merged upstream:** [norman-tom/pyromb PR #16](https://github.com/norman-tom/pyromb/pull/16), exporter fork `phantom-branch/pyromb:Shapely-catchment-matching`, **exact head** `a323d5709f7ce14c6adf46f01e0224b60668340c`, Git tree `1d9604ce8d415719e04510167d79646f2ca65d43`. Verified this tree matches reviewed internal candidate `2e947acde8367545fe6faef79e07e83875eec039`, but **PR #16 remains unmerged**. [RORB writer](https://github.com/phantom-branch/pyromb/blob/a323d5709f7ce14c6adf46f01e0224b60668340c/src/pyromb/models/rorb.py) and [graphical constants](https://github.com/phantom-branch/pyromb/blob/a323d5709f7ce14c6adf46f01e0224b60668340c/src/pyromb/resources/rorb.py) are the pinned exporter specification. Do not use upstream main, a moving branch or historic Chain-Frost/pyromb PR #2 as a substitute.
 
@@ -146,7 +377,7 @@ This is an exact former source-exclusion record, **not** present-tense current m
 
 **Grammar and source-owner acceptance (#96, #3/#7):** preserve the full graphical section and its original metadata; parse the actual leading `0` computation header, per-reach types/length/slope where present, code 2, area IDs/ordinals, impervious fractions, and exact node/reach/source order. Keep raw graphical metadata separate from independently typed calculation semantics. Historical CATG has ordered codes `1,3,1,4,2,3,1,2,4,5,2,7,0`, six sources, seven reaches and impervious fractions `0,0.5,0.2,0,0,0`. Original `Temporal weights` and arbitrary positive-total rainfall weights coordinate with #94/#93; do not re-label them 100% patterns. Accept recognised *graphical CATG content* through both `.catg` and `.cat` file names in the supported import entry point; this does **not** establish support for arbitrary plain `.cat` grammar or `.dat`.
 
-**Actual exporter fixtures:** upstream [four-layer tests/data](https://github.com/phantom-branch/pyromb/tree/a323d5709f7ce14c6adf46f01e0224b60668340c/tests/data) contains `basins`, `centroids`, `confluences` and `reaches` shapefiles; they are the complete writer input. The two 15-basin [bc_basins GeoPackages](https://github.com/phantom-branch/pyromb/tree/a323d5709f7ce14c6adf46f01e0224b60668340c/tests/data/bc_basins) contain **basins and centroids only** and are not valid complete RORB export fixtures. **C/#96** must independently qualify the recovered 2,818-byte parity artifact and complete four-layer producer evidence already curated by #133, retaining exporter/source-layer hashes and original topology/order; recovery itself is complete. Save only a small authorised export and negative cases so ordinary public validation requires **no PyRomb, GDAL, QGIS or private repository**.
+**Actual exporter fixtures:** upstream [four-layer tests/data](https://github.com/phantom-branch/pyromb/tree/a323d5709f7ce14c6adf46f01e0224b60668340c/tests/data) contains `basins`, `centroids`, `confluences` and `reaches` shapefiles; they are the complete writer input. The two 15-basin [bc_basins GeoPackages](https://github.com/phantom-branch/pyromb/tree/a323d5709f7ce14c6adf46f01e0224b60668340c/tests/data/bc_basins) contain **basins and centroids only** and are not valid complete RORB export fixtures. **C/#96** retains the recovered 2,818-byte parity artifact and complete four-layer producer evidence curated by #133, with exact source-layer hashes and original topology/order; the refreshed source-chain and remaining native observation are recorded above. Recovery itself is complete. Save only a small authorised export and negative cases so ordinary public validation requires **no PyRomb, GDAL, QGIS or private repository**.
 
 **Current public numerical interface:** merged #132 typed and adapted original historical graphical 6.45 code-2/per-source impervious inputs through `python-cmd` with original CMD Q matches; #120 guards code-2 domain. The **distinct upstream PR16 2,818-byte** producer remains to be independently qualified beyond matching historical 2,913-byte originals or recovered byte identity. Independent `python/engineering-v1` mode-2/code-2/FI counterparts and their typed adapter are merged through #110/#125; broader accuracy remains a separate open qualification; optional native adapter/source/physical site meanings are separate claims. Keep original CMD numerical policy intact.
 

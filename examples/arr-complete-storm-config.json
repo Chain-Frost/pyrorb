@@ -1,0 +1,25 @@
+{
+  "format": "python-runoff-routing-arr2019-design",
+  "schema_version": 1,
+  "project": "../cmd-example-project.json",
+  "bom_ifd": "arr-design-synthetic-ifd.csv",
+  "temporal_patterns": "arr-design-synthetic-patterns.csv",
+  "pattern_kind": "point",
+  "temporal_region": "SyntheticPoint",
+  "arf_region": "South-West Western Australia",
+  "catchment_area_km2": "2",
+  "durations_min": [60],
+  "aep_labels": ["1%"],
+  "dry_tail_min": 120,
+  "engine": "python-cmd",
+  "numerical_profile": "cmd-6.44",
+  "loss": {
+    "arr_txt": "../tests/fixtures/arr/2016-era-synthetic.txt",
+    "depth_basis": "as_exported_depth",
+    "preburst_profile": {
+      "id": "synthetic-30min-wet-bin-and-dry-gap",
+      "timestep_min": 30,
+      "percentages": ["100", "0"]
+    }
+  }
+}

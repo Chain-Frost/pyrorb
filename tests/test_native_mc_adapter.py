@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.monte_carlo_comparison import MCComparisonInputError, assess_native_comparison
-from runoff_routing.monte_carlo_report import native_mc_comparison_records, native_mc_report_json_ready
-from runoff_routing.rorb_readers.reader_types import RorbDocument
-from runoff_routing.rorb_readers.readers import read_rorb_bytes
+from pyrorb.monte_carlo_comparison import MCComparisonInputError, assess_native_comparison
+from pyrorb.monte_carlo_report import native_mc_comparison_records, native_mc_report_json_ready
+from pyrorb.rorb_readers.reader_types import RorbDocument
+from pyrorb.rorb_readers.readers import read_rorb_bytes
 
 REPORT = Path(__file__).parent / "fixtures" / "rorb" / "mc-artificial" / "candidate-artificial-mc-report.out"
 

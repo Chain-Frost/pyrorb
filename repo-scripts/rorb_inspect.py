@@ -6,9 +6,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from runoff_routing.rorb_ge_profile import profile_graphical_catg
-from runoff_routing.rorb_inspect import inspect_file
-from runoff_routing.rorb_report_views import inspect_report, report_csv, report_json
+from pyrorb.rorb_ge_profile import profile_graphical_catg
+from pyrorb.rorb_inspect import inspect_file
+from pyrorb.rorb_report_views import inspect_report, report_csv, report_json
 
 
 def main(argv: list[str] | None = None) -> int:

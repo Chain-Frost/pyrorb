@@ -12,13 +12,13 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.regression_metrics import bind_report_metrics
-from runoff_routing.rorb_documents import RorbSource
-from runoff_routing.rorb_out import inspect_output
-from runoff_routing.rorb_readers.output_reader import bind_cmd_diagnostic_columns, bind_output_site_columns
-from runoff_routing.rorb_readers.reader_types import RorbDocument
-from runoff_routing.rorb_readers.readers import read_rorb_bytes, read_rorb_file, read_rorb_table_file
-from runoff_routing.rorb_report_views import report_csv, report_json
+from pyrorb.regression_metrics import bind_report_metrics
+from pyrorb.rorb_documents import RorbSource
+from pyrorb.rorb_out import inspect_output
+from pyrorb.rorb_readers.output_reader import bind_cmd_diagnostic_columns, bind_output_site_columns
+from pyrorb.rorb_readers.reader_types import RorbDocument
+from pyrorb.rorb_readers.readers import read_rorb_bytes, read_rorb_file, read_rorb_table_file
+from pyrorb.rorb_report_views import report_csv, report_json
 
 
 def _report(increments: str = "1 0.50 0.000\n2 1.00 12.345000\n3 1.50 0.000\n") -> bytes:
@@ -32,7 +32,7 @@ def _report(increments: str = "1 0.50 0.000\n2 1.00 12.345000\n3 1.50 0.000\n") 
 
 
 def test_canonical_reader_package_is_pep561_typed() -> None:
-    assert files("runoff_routing").joinpath("py.typed").is_file()
+    assert files("pyrorb").joinpath("py.typed").is_file()
 
 
 def test_canonical_reader_preserves_native_bytes_and_one_based_report(tmp_path: Path) -> None:

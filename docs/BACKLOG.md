@@ -13,10 +13,11 @@
 | PY-C / #9/#148/#228 | Independently review PY-B, prespecify bounded RORBwin statistical comparison and assess conditional versus annual applicability. #150 exact-method reconstruction parked; no broad native campaign. |
 | PY-D / #90–#92/#96/#5 | Finite original loss, code-11/site, reach/error and distinct 2,818-byte PR16 producer qualification. #240/#242 are merged software; reuse existing original register/comparator and feature matrix. |
 | PY-E / #245 | Finish private PRs #89–#92 and bounded custody closeout; existing recovered documents/rainfall, permission/freeze and intake are complete. Separate physical/annual science #148/#228/#9. |
-| PY-F / namespace | Inventory immediately; create or reuse a single namespace issue. Adopted `pyrorb`, current `runoff_routing`. Agree integration base after overlapping B/D/G edits or explicitly stack them. Preserve CLI/schema/provenance and downstream compatibility. |
+| PY-F / namespace | [#266](https://github.com/Chain-Frost/pyrorb/issues/266), PR #270: clean rename to sole `pyrorb` package, no legacy shims. Qualify integrated source and artifacts; coordinate downstream cutover after publication. Preserve scientific, schema and provenance contracts. |
 | PY-G / #152/#241 | Native deterministic selection population/site/effective-event/tie/duration evidence and one bounded workflow recipe; existing reporting software delivered. |
 | RT-D / ryan-tools #346/#348/#349 | Continue existing downstream #352/#353 and upstream #251; no duplicate owner. |
 | Rainfall #8 | Bounded #137/#175/#192/#193 closed; internal effective-input/routed science remains open. |
+| ARR defaults #272/#273 | Integrate the owner-directed median/complete-storm candidate on canonical #270; preserve explicit saved burst-only modes. [Receipt](work/2026-11-30-median-complete-preburst.md). #273 retains separate native/MC treatment qualification; coordinate the workflow with #241. |
 | MC evidence-dependent #189/#190 | No speculative native-law implementation. #191/#232 completed via #223/#247/#248; #224 research-only. Await admissible native evidence. |
 | Deferred | #265 speed/storage, #103, #114–#118, #144, #63. Final MVP #10/#213 separate; no GUI. |
 

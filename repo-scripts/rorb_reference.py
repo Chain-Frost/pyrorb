@@ -8,8 +8,8 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from runoff_routing.reference import archive_reference, capture_cmd, verify_manifest
-from runoff_routing.reference_compare import Tolerance, compare_cached
+from pyrorb.reference import archive_reference, capture_cmd, verify_manifest
+from pyrorb.reference_compare import Tolerance, compare_cached
 
 
 def main(argv: list[str] | None = None) -> int:
