@@ -125,19 +125,19 @@ def test_authored_spatial_order_cannot_be_rebound(ids: tuple[str, ...]) -> None:
 
 
 @pytest.mark.parametrize(
-    "changes",
+    ("changes", "message"),
     [
-        {"depths_mm": (Decimal(12),)},
-        {"subarea_ids": ("area_1", "area_1")},
-        {"preburst_bins": 0},
-        {"percentages": (Decimal(20), Decimal(0), Decimal(40), Decimal(59))},
-        {"pluviograph_count": 2},
-        {"start_increment": -1},
-        {"calculation_increments": 3},
+        ({"depths_mm": (Decimal(12),)}, "one depth per ordered subarea"),
+        ({"subarea_ids": ("area_1", "area_1")}, "Duplicate storm subarea"),
+        ({"preburst_bins": 0}, "validated positive prefix"),
+        ({"percentages": (Decimal(20), Decimal(0), Decimal(40), Decimal(59))}, "full 100% burst"),
+        ({"pluviograph_count": 2}, "one explicit DESIGN pluviograph"),
+        ({"start_increment": -1}, "horizon must cover"),
+        ({"calculation_increments": 3}, "horizon must cover"),
     ],
 )
-def test_authored_spatial_invalid_layouts_are_refused(changes: dict[str, Any]) -> None:
-    with pytest.raises(ValueError):
+def test_authored_spatial_invalid_layouts_are_refused(changes: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
         replace(_model().storm, **changes)
 
 
