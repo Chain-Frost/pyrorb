@@ -672,7 +672,9 @@ def _parallel_chunks(
             # Context and prepared caches are independent for each thread.
             # Only the already validated immutable project snapshot is shared.
             setcontext(decimal_context.copy())
-            state.prepared = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header, cmd_implementation)
+            state.prepared = _prepare_mc_worker(
+                project_path, loaded, selected, wheel_artifact, header, cmd_implementation
+            )
 
         def route_thread(chunk: tuple[EffectiveMCEvent, ...], expected: tuple[Decimal, ...] | None) -> _ChunkResult:
             return _route_chunk(state.prepared, chunk, expected)

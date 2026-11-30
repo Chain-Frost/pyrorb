@@ -217,7 +217,10 @@ jobs:
           $completeStorm = (Resolve-Path 'tests/test_mc_complete_storm_controls.py').Path
           $checks = @(
             "${kernel}::test_multireach_full_state_and_loss_equivalence",
+            "${kernel}::test_existing_public_cmd_corpus",
             "${mc}::test_compiled_mc_serial_spawn_resume_and_frequency",
+            "${mc}::test_threaded_compiled_preserves_failure_order_and_resume",
+            "${mc}::test_threaded_compiled_worker_initialisation_failure_is_resumable",
             "${mc}::test_conditional_compiled_paired_window",
             "${mc}::test_mc_required_print_window",
             "${mc}::test_checkpoint_refuses_changed_package_code_identity",
