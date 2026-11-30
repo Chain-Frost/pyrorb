@@ -16,7 +16,7 @@ from typing import Any, cast
 import pytest
 
 from pyrorb._cmd644.geometry import ReachGeometry, compute_geometry
-from pyrorb._cmd644.models import Event, NumberInput
+from pyrorb._cmd644.models import Control, Event, NumberInput
 from pyrorb._cmd644.power import bounded_power
 from pyrorb._cmd644.precision import UnsupportedNumericPath, store
 from pyrorb._cmd644.preparation import prepare
@@ -32,6 +32,7 @@ from pyrorb._cmd644.compiled import (
     # Direct numerical-kernel equivalence requires the internal entry points.
     _normal,  # pyright: ignore[reportPrivateUsage]
     _power,  # pyright: ignore[reportPrivateUsage]
+    compute_compiled,
     prepare_compiled,
     route_reach_compiled,
 )
@@ -87,6 +88,7 @@ def test_multireach_full_state_and_loss_equivalence() -> None:
     namespace = runpy.run_path(str(ROOT / "repo-scripts" / "benchmark_cmd_compiled.py"))
     authored = cast("Callable[[], Event]", namespace["authored_event"])
     variant = cast("Callable[..., Event]", namespace["variant"])
+    number = cast("Callable[[float], NumberInput]", namespace["number"])
     base = authored()
     geometry = compute_geometry(base)
     successes = failures = 0
@@ -106,6 +108,78 @@ def test_multireach_full_state_and_loss_equivalence() -> None:
             actual = route_network(event, geometry, actual_preparation, compiled=True)
             _assert_network(expected, actual)
     assert (successes, failures) == (11, 1)
+    _assert_prepared_network_controls(base, number)
+
+
+def _assert_prepared_network_controls(base: Event, number: Callable[[float], NumberInput]) -> None:
+    """Exercise cache reuse, whole-incoming budgets, loss equality, dry gaps and code-11."""
+    geometry = compute_geometry(base)
+    previous = compute_compiled(base, geometry)
+    dry_gap_events = tuple(
+        replace(
+            base,
+            weights=tuple(number(x) for x in (1, 1, 0, 0, 4, 2)),
+            depths=(number(16),) * base.source_count,
+            il=number(il),
+            cl=number(0.5),
+            n=80,
+        )
+        for il in (3, 4, 5)
+    )
+    late_peak = replace(
+        base,
+        weights=tuple(number(x) for x in (1, 0, 0, 0, 9)),
+        depths=(number(50),) * base.source_count,
+        il=number(0),
+        n=100,
+    )
+    tap = replace(
+        base,
+        controls=(Control(11, number(1.2)), Control(5, number(0)), Control(7, number(0))),
+        areas=base.areas[:1],
+        depths=base.depths[:1],
+        impervious=base.impervious[:1],
+        n=80,
+    )
+    cases = (
+        *dry_gap_events,
+        late_peak,
+        tap,
+        replace(base, kc=number(3.2), h=number(0.25), n=110),
+        replace(base, m=number(1), n=len(base.weights)),
+        replace(base, m=number(0), n=len(base.weights)),
+    )
+    for event in cases:
+        event_geometry = compute_geometry(event)
+        expected_preparation = prepare(event)
+        expected = route_network(event, event_geometry, expected_preparation)
+        actual_preparation, actual = compute_compiled(event, event_geometry)
+        assert actual_preparation == expected_preparation
+        assert len(actual.outlet) == event.n + 1
+        _assert_network(expected, actual)
+        if event is dry_gap_events[1]:
+            assert actual_preparation.crossings[0].equality_bins_before_crossing == (2, 3, 4)
+            assert actual_preparation.crossings[0].bin_one_based == 5
+
+    # The full linear tail is an existing numerical refusal; no stale event state may survive it.
+    long_linear = replace(base, m=number(1))
+    with pytest.raises(UnsupportedNumericPath):
+        route_network(long_linear, geometry, prepare(long_linear))
+    with pytest.raises(UnsupportedNumericPath):
+        compute_compiled(long_linear, geometry)
+
+    # A geometry with the same topology must bind actual coefficients, including signed-zero guards.
+    bad_geometry = replace(
+        geometry,
+        reaches=(replace(geometry.reaches[0], coefficient=-0.0), *geometry.reaches[1:]),
+    )
+    with pytest.raises(UnsupportedNumericPath, match="negative zero"):
+        compute_compiled(base, bad_geometry)
+
+    # Subsequent successful execution and previously published immutable results must remain exact.
+    assert compute_compiled(base, geometry) == previous
+    assert previous[0] == prepare(base)
+    _assert_network(route_network(base, geometry, previous[0]), previous[1])
 
 
 @pytest.mark.parametrize("exponent", [0.0, 1.0])

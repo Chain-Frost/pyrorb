@@ -298,13 +298,9 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
 ) -> NetworkResult:
     """Execute ordered controls, retaining the characterised first-source code 11."""
     if compiled:
-        from .compiled import add_stored_compiled, route_reach_compiled  # noqa: PLC0415 -- optional dependency
+        from .compiled import route_network_compiled  # noqa: PLC0415 -- optional dependency
 
-        route = route_reach_compiled
-        add = add_stored_compiled
-    else:
-        route = route_reach
-        add = _add_stored
+        return route_network_compiled(event, geometry, preparation)
     event.validate_code11_layout()
     active: tuple[float, ...] | None = None
     members: tuple[int, ...] = ()
@@ -322,7 +318,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
                 active = source
                 members = (next_source,)
             else:
-                active = add(active, source)
+                active = _add_stored(active, source)
                 members = (*members, next_source)
         elif control.code == 3:
             if active is None:
@@ -332,7 +328,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             active = None
             members = ()
         elif control.code == 4:
-            active, members = _join_branch(active, members, stack, add)
+            active, members = _join_branch(active, members, stack)
         elif control.code == 7:
             if active is None:
                 message = "code-7 print has no active hydrograph"
@@ -344,7 +340,9 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
                 raise UnsupportedNumericPath(message)
             geom = geometry.reaches[next_reach]
             next_reach += 1
-            reached = route(active, geom, preparation.seconds, members, exponent=event.m.stored, hours=event.h.stored)
+            reached = route_reach(
+                active, geom, preparation.seconds, members, exponent=event.m.stored, hours=event.h.stored
+            )
             reaches.append(reached)
             active = reached.q
     if active is None or stack or next_source != event.source_count:
