@@ -26,8 +26,14 @@ The existing read-only `read_verified_cohort` and `read_verified_pair` now
 forward `cmd_implementation` to the canonical verified iterator; default remains
 `reference`. Its existing header check rejects wrong code, wheel, backend,
 compiler dependencies, Python/platform/architecture, project and request.
-The paired scope also distinguishes backends. The full iterator must be
-exhausted and all externally pinned bytes rechecked before pooling. External
+The paired scope also distinguishes backends. A new scientific run can use
+an externally verified clean source checkout at an exact Git commit, without
+building a wheel: omit wheel_artifact in execution and pass source_commit
+instead of wheel to the paired reader. The scope retains that commit, actual
+package-code fingerprint and canonical CMD runtime identity. The commit-to-
+imported-bytes correspondence must be independently verified, not inferred
+from the string. Existing wheel-pinned reads remain supported. The full iterator
+must be exhausted and all externally pinned bytes rechecked before pooling. External
 custody must still establish independent root membership, equal source law and
 one common exact runtime for the whole non-intake family.
 
@@ -42,21 +48,23 @@ an error, stops execution and leaves all uncommitted slots unknown. No fallback,
 new parser/runner, numerical formula, namespace migration or ledger schema change.
 The compact ledger alone is not proof of a full observed window: the private
 operational binding must attest exact code, input, invocation and guard for each
-execution (including any separately authorised resume). Do not use the old
+execution (including any resume allowed by the frozen failure policy). Do not use the old
 monkeypatch observer with spawn.
 
 ## Prospective append-only private runtime binding (not yet effective)
 
 Preserve the seven frozen manifests and private #92 receipts; add a new receipt
 without editing their bytes. Before observations, record the exact reviewed
-adoption source commit (not moving main), clean local wheel path/SHA-256,
-package-code fingerprint, all package members/source correspondence, installed
-module path, Python and OS/machine, exact Numba/NumPy/llvmlite and other pinned
-dependencies, research script and launcher/observer SHA-256. Record original
-intake identities separately. Do not copy private model, forcing, loss, seed
-values, actual peak rows or source hashes to public. Use a clean installed
-runtime outside the checkout and a guarded spawn entry point. No dependency
-on private Git at runtime.
+adoption source commit (not moving main), clean source-tree verification,
+actual imported module path and package-code fingerprint, correspondence of all
+package members to that commit, Python and OS/machine, exact Numba/NumPy/llvmlite
+and other pinned dependencies, research script and launcher/observer SHA-256.
+No new local wheel is necessary: use a pinned checkout and dedicated environment
+with a guarded spawn entry point. The existing hosted source/wheel qualification
+covers packaging; an optional wheel, if actually used, must still be pinned.
+Record original intake identities separately, retaining its old wheel.
+Do not copy private model, forcing, loss, seed values, actual peak rows or
+source hashes to public. No dependency on private Git at runtime.
 
 Proposed fixed screening configuration: explicit `python-cmd/cmd-6.44`,
 `cmd_implementation="numba"`, four workers, chunk size 64, checkpoint batch
@@ -73,12 +81,12 @@ performance predictions: the previous #258 authored 10k four-worker measurement
 was 17.148 s, with different inputs and overhead, and the original serial intake
 is no longer a reliable predictor. Four workers rather than eight is a proposed
 resource/startup tradeoff, not a measured optimum for 1,000. Record actual timing
-on the bounded already-retained effective-input comparison, then on each authorised
+on the bounded already-retained effective-input comparison, then on each screened
 cohort; no new timing draw or adaptive outcome-based extension. If those limits
 cannot accommodate the declared work, stop before further observations and retain
 unknown slots. The former special quota/VHDX/Job Object gates were withdrawn
 for the intake; propose ordinary resource checks for screening with 4 GiB/process
-and 8 GiB combined as monitoring thresholds, subject to the new stage decision.
+and 8 GiB combined as monitoring thresholds under the simplified procedure.
 No new reference/confirmation operational cap is adopted here.
 
 Before screening, independently review only any remaining study-specific
@@ -90,15 +98,20 @@ intake, no new random draws, no inference; retain all differences, including
 unsupported outcomes. Reuse existing #256 bounded reference comparison and #264
 compiled public controls; no repeat of their broad qualification.
 
-## Exact screening authority and disposition
+## Standing execution permission and scientific stage disposition
 
-Private #92 and #148/#245 record intake-only authority and completion; the latest
-[#148 integration receipt](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7255588095)
-expressly separates scientific adoption and stage authority. No screening start
-is authorised by this proposal or by software CI. Obtain PY-C independent
-disposition on the exact compiled runtime, observer, law and unchanged scientific
-protocol, and explicit owner screening-only authority for this amendment. No
-fresh source-use/loss/freeze decision is required.
+Owner clarification, 29 November 2026: no separate approval is required to run
+PyRORB with the python-cmd engine (reference or explicit compiled implementation)
+or the legitimate local RORB_CMD executable. This supersedes earlier intake-only
+execution-permission wording in #148/#245 and private #92. Proceed with routine
+qualification and bounded retained-input comparisons without another permission
+request. The assigned 30-cohort screen proceeds after exact runtime qualification
+and PY-C's independent scientific disposition, without an additional owner launch
+decision. Preserve the frozen protocol, scientific eligibility checks, privacy,
+experiment boundaries, sequencing, stop rules and prior receipts. No fresh
+source-use/loss/freeze decision is required. Standing permission does not
+authorise hosted native execution, executable modification, redistribution or
+imply scientific acceptance.
 
 Use the 30 already reserved independent screening plans, each 50 frozen strata
 x 20 draws, 1,000 per cohort, 30,000 planned events. Preserve exact masses, 24 h
@@ -108,7 +121,7 @@ population, not calibrated physical-catchment accuracy, RORBwin equivalence or
 annual flood AEP. Original physical `simulation_authorised=false` remains.
 
 After full paired verification, report all planned/started/retained/failed/
-unknown counts, exact weights and source/plan/wheel/ledger identities privately.
+unknown counts, exact weights and source/runtime/plan/ledger identities privately.
 A partial or failed screen cannot freeze scales/grid from survivors. For a
 complete screen, apply the already frozen section 4 grid/median rules in
 [the protocol](2026-11-28-issue148-python-only-conditional-study.md), using the
@@ -121,9 +134,89 @@ margin-offset points per target. Deduplicate/sort, enforce total K<=256, and
 freeze grid and scales before any reference observation. Keep the adopted
 split Hoeffding/KL reference alpha .01+.01, CP tails .015/.015 and confirmation
 criteria unchanged. PY-C independently reviews the realized screen and next-stage
-feasibility. Reference 10 x 50,000 and confirmation 300 x 1,000 are separately
-controlled; no implicit launch. A screen is not a reliability verdict.
+feasibility. Reference 10 x 50,000 and confirmation 300 x 1,000 remain sequential
+scientific stages, not an implicit launch of the entire programme. Satisfy their
+scientific prerequisites and operational limits; no additional permission to run
+python-cmd is required. A screen is not a reliability verdict.
 
 No new private events or campaign execution by this remote preparation. Exact
-local wheel/hash, study-specific comparison, independent disposition, owner
-screening authority and local evidence receipt remain open. No merge/release.
+local source/runtime binding, study-specific comparison, independent disposition
+and local evidence receipt remain open. No merge/release.
+
+## First software qualification receipt
+
+[Windows Python 3.11 quality run 46279583951](https://github.com/Chain-Frost/pyrorb/actions/runs/46279583951)
+completed successfully for candidate `6c209386a1415e89721d50832c8381c266008607`. Source:
+1,997 passed, six skipped; strict Pyright zero errors/warnings/information.
+Ordinary installed MC tests: 55 passed, two optional compiled skips.
+The temporary compiled qualification separately executed all three targeted
+tests from source and all three against the isolated installed wheel, with zero
+skips. Wheel SHA-256 `82227abb0e89514a7acf09d51fd83bbc9cef60454ecf7a1b532a9184f0fb3829`.
+This is the hosted qualification artifact, not the local study runtime.
+[Exact-head Codex review](https://github.com/Chain-Frost/pyrorb/pull/271#issuecomment-7258286188)
+completed without findings. The subsequent commit-pinned reader option requires
+focused qualification; retain the temporary compiled check for that change,
+then restore the ordinary workflow. No need to repeat the broader #264 compiled
+corpus or performance benchmark.
+
+## Final source-pinned software qualification — 29 November 2026
+
+The commit-pinned option initially failed strict Pyright private-helper usage
+([46280897767](https://github.com/Chain-Frost/pyrorb/actions/runs/46280897767)).
+Expose the shared runtime identity helper without changing its arithmetic.
+[Windows Python 3.11 run 46281050336](https://github.com/Chain-Frost/pyrorb/actions/runs/46281050336)
+passed on `bbd843eafd6a3e869ba46c954bd5b079aa4d819d`: repository hygiene, Ruff and strict Pyright (zero errors),
+1,998 source tests passed, six skipped; 55 ordinary installed MC tests passed,
+two optional skips; targeted compiled source and installed-wheel checks each
+three passed, zero skips. Hosted wheel SHA-256:
+`41aaa797da6fe98ec0265c9e22fc2633be60a47f9280a01f845632ba8f16f555`.
+[Independent code review](https://github.com/Chain-Frost/pyrorb/pull/271#issuecomment-7258491962)
+completed without findings; no unresolved review threads. Restore ordinary main
+quality workflow byte-for-byte in this documentation/workflow-only cleanup.
+The exact qualified code/test blobs are unchanged. No new study wheel needed.
+
+[PY-C independent disposition](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7258490884)
+accepts bounded software design; operational adoption remains conditional on
+local source/import/dependency provenance and the five fixed retained cases
+(first planned draw of ordered strata 1, 13, 26, 38, 50; at most ten actual
+reference/compiled evaluations, reuse independently verified matching evidence).
+Follow section 8 of PY-C #268 for exact response comparisons and stop rules.
+After scientific response disposition, execute the assigned 30 x 1,000 screen
+without a further owner execution approval. Record all cohort identities,
+counts, timings, complete-window evidence and frozen scale/grid disposition.
+No reference or confirmation launch implied. No new private events in this
+remote cleanup. Keep the original intake runtime, wheel and records unchanged.
+
+## Retained-input comparison — 30 November 2026
+
+The local compiled candidate used the clean source checkout at
+`bbd843eafd6a3e869ba46c954bd5b079aa4d819d`, tree
+`143b34d6b9ce2b47a251221d94f0d69710007d69`. All 86 package members matched
+their Git bytes. The imported package-code SHA-256 was
+`b4fd6b5fbc116d1f17babb8b3cfeda9cb2981e23da76af40b711ffd4a25491d0`.
+The runtime was Windows 10 build 19045 AMD64, CPython 3.14.6, Numba 0.65.1,
+NumPy 2.4.6 and llvmlite 0.47.0. The private receipt binds the actual import
+paths and installed dependency binary hashes. The reference used the
+original installed intake wheel from `08c1681a63f2ce2b6632777c38762a129e66e811`.
+
+The first planned draw in each of ordered strata 1, 13, 26, 38 and 50
+completed against both runtimes. All 2,010 paired ordinates matched exactly,
+along with both sites' inclusive 0–200 h clocks, first peak values, indices
+and times, independently integrated trapezoidal volumes, effective input and
+model identities, and computed-unvalidated statuses. The five reference
+replays each matched their retained checkpoint. The first comparison
+initially flagged four compiled-runtime attribution fields. Comparison
+verified those fields against the loaded runtime and reused both saved
+outputs. The compact path omitted reference-only internal histories.
+
+The ten routed evaluations took 26.85 s of active bridge time, including
+launch and comparison overhead. One earlier startup stopped before routing
+because the old runtime lacked the newer validated iterator. Both launch
+records are retained. The original ledger, 35-row prefix, wheel, seven
+frozen manifests and root reservation were rechecked unchanged. There were
+zero new study draws or cohort launches.
+
+[PY-C disposition requested](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7259828761).
+Local comparison passed for the five retained inputs. Independent operational
+disposition remains pending before the 30-cohort screen. Screening grid and
+scales remain unfrozen.

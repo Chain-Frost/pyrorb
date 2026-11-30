@@ -899,17 +899,24 @@ def test_conditional_compiled_paired_window(tmp_path: Path) -> None:
         project_pin, request_pin, pin(prefix), site_id="outlet", wheel=wheel_pin, cmd_implementation="numba"
     )
     assert partial.unknown_mass == Fraction(147, 400)
-    if wheel_pin is not None:
-        pair = module.read_verified_pair(
-            project_pin,
-            request_pin,
-            compiled_pin,
-            site_ids=("upstream", "outlet"),
-            wheel=wheel_pin,
-            cmd_implementation="numba",
-        )
-        assert pair.scope.cmd_implementation == "numba"
-        assert all(curve.unknown_mass == 0 for curve in pair.curves)
+    # The source checkout commit is an external pin; use an authored identity for this test.
+    source_commit = "a" * 40 if wheel_pin is None else None
+    pair = module.read_verified_pair(
+        project_pin,
+        request_pin,
+        compiled_pin,
+        site_ids=("upstream", "outlet"),
+        wheel=wheel_pin,
+        cmd_implementation="numba",
+        source_commit=source_commit,
+    )
+    assert pair.scope.cmd_implementation == "numba"
+    assert pair.scope.source_commit == source_commit
+    assert pair.scope.wheel_sha256 == (None if wheel is None else hashlib.sha256(wheel.read_bytes()).hexdigest())
+    assert all(curve.unknown_mass == 0 for curve in pair.curves)
+    if wheel_pin is None:
+        assert pair.scope.implementation_revision == _rows(compiled)[0]["implementation_revision"]
+        assert dict(pair.scope.cmd_runtime) == _rows(compiled)[0]["cmd_runtime"]
     changed = tmp_path / "wrong-runtime.jsonl"
     altered_header = _rows(compiled)[0]
     runtime = cast("dict[str, str]", altered_header["cmd_runtime"])

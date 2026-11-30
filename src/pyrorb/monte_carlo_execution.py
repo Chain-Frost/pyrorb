@@ -149,7 +149,7 @@ def _fixed_parameters(record: EffectiveMCEvent, loaded: LoadedProject) -> None:
         raise MCRunError(message)
 
 
-def _mc_cmd_runtime(implementation: CmdImplementation) -> dict[str, str]:
+def mc_cmd_runtime_identity(implementation: CmdImplementation) -> dict[str, str]:
     """Bind the opt-in implementation and its installed runtime."""
     if implementation not in ("reference", "numba"):
         message = "Unknown CMD implementation"
@@ -176,7 +176,7 @@ def _header(
     if selection.engine != "python-cmd" or selection.numerical_profile != "cmd-6.44":
         message = "Current MC routing supports only explicitly selected python-cmd/cmd-6.44"
         raise MCRunError(message)
-    runtime = _mc_cmd_runtime(cmd_implementation)
+    runtime = mc_cmd_runtime_identity(cmd_implementation)
     identity = identify_implementation()
     wheel_sha256 = verify_installed_wheel(wheel_artifact) if wheel_artifact is not None else None
     header = read_header(request_path) if request_header is None else request_header
@@ -531,7 +531,7 @@ def _prepare_mc_worker(
         or attributed.implementation_revision != header["implementation_revision"]
         or attributed.package_version != header["package_version"]
         or attributed.verified_wheel_sha256 != header["wheel_sha256"]
-        or _mc_cmd_runtime(cmd_implementation) != header.get("cmd_runtime", {})
+        or mc_cmd_runtime_identity(cmd_implementation) != header.get("cmd_runtime", {})
     ):
         message = "MC worker implementation/wheel identity differs from the ledger header"
         raise MCRunError(message)
