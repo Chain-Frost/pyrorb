@@ -247,6 +247,24 @@ jobs:
             Remove-Item Env:RUNOFF_ENGINE_WHEEL -ErrorAction SilentlyContinue
             Pop-Location
           }
+      # Retain only public, already built artifacts for exact opt-in qualification replay.
+      - name: Retain qualified compiled distributions and benchmark inputs
+        if: matrix.python-version == '3.11' && github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[compiled check]')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pyrorb-compiled-qualification
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            repo-scripts/benchmark_mc_execution.py
+            repo-scripts/mc265-baseline.json
+            examples/synthetic-run.json
+            examples/arr-design-synthetic-ifd.csv
+            examples/arr-design-synthetic-patterns.csv
+            examples/mc-preburst-config.json
+            tests/fixtures/arr/2016-era-synthetic.txt
+          if-no-files-found: error
+          retention-days: 7
       - name: Preflight release artifacts before merging activation PR
         if: matrix.python-version == '3.11' && github.event_name == 'pull_request' && github.event.pull_request.number == 220
         shell: pwsh

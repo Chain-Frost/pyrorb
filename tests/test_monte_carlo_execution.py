@@ -516,13 +516,36 @@ def test_authored_mc_benchmark_frequency_smoke(
     assert receipt["event_count"] == 4
     assert receipt["project_sha256"] == hashlib.sha256((output / "project.json").read_bytes()).hexdigest()
     frozen = tmp_path / "authored-inputs"
-    assert module.main(["--output", str(frozen), "--events", "4", "--prepare-only"]) == 0
+    assert module.main(["--output", str(frozen), "--events", "4", "--prepare-only", "--scalar-preparation"]) == 0
     freeze_receipt = json.loads((frozen / "benchmark.json").read_bytes())
     assert freeze_receipt["routed"] is False
     assert freeze_receipt["runs"] == []
     assert freeze_receipt["request_sha256"] == receipt["request_sha256"]
     assert freeze_receipt["project_sha256"] == receipt["project_sha256"]
     assert freeze_receipt["patterns_sha256"] == receipt["patterns_sha256"]
+    assert freeze_receipt["preparation_mode"] == "scalar"
+    assert receipt["preparation_mode"] == "prepared"
+    assert (frozen / "effective.jsonl").read_bytes() == (output / "effective.jsonl").read_bytes()
+
+
+def test_frozen_authored_hash_mismatch_refuses_before_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "benchmark_mc_execution", ROOT / "repo-scripts" / "benchmark_mc_execution.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    manifest = json.loads((ROOT / "repo-scripts" / "mc265-baseline.json").read_bytes())
+    manifest["generated_input_hashes"]["authored"]["4"] = "0" * 64
+    wrong_manifest = tmp_path / "wrong-manifest.json"
+    wrong_manifest.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(module, "BASELINE_MANIFEST", wrong_manifest)
+    output = tmp_path / "refused"
+    with pytest.raises(ValueError, match="Frozen benchmark input differs"):
+        module.main(["--output", str(output), "--events", "4", "--workers", "1"])
+    assert not list(output.glob("w*-sync*.jsonl"))
+    assert not (output / "benchmark.json").exists()
 
 
 def test_frozen_saved_plan_preparation_cohort(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
