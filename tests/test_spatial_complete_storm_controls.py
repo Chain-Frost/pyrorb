@@ -92,7 +92,9 @@ def test_authored_spatial_loss_crossing_and_continuous_routing(
 def test_authored_spatial_gross_conservation_and_existing_tuflow_columns() -> None:
     model = _model()
     total = sum(model.storm.percentages)
-    gross = tuple(tuple(depth * weight / total for weight in model.storm.percentages) for depth in model.storm.depths_mm)
+    gross = tuple(
+        tuple(depth * weight / total for weight in model.storm.percentages) for depth in model.storm.depths_mm
+    )
     assert gross == GROSS
     assert tuple(map(sum, gross)) == model.storm.depths_mm
     weighted_depth = sum(
@@ -150,8 +152,10 @@ def test_authored_spatial_invalid_layouts_are_refused(changes: dict[str, Any], m
     ],
 )
 def test_nonuniform_annotations_do_not_silently_admit_spatial_source(annotations: bytes) -> None:
-    raw = b"AUTHORED\nDESIGN\n" + annotations + (
-        b"0.5,12,1,1,1,-99\n0,4\nTemporal pattern (% of depth)\n20,0,40,60,-99\n12,24,-99\n"
+    raw = (
+        b"AUTHORED\nDESIGN\n"
+        + annotations
+        + (b"0.5,12,1,1,1,-99\n0,4\nTemporal pattern (% of depth)\n20,0,40,60,-99\n12,24,-99\n")
     )
     with pytest.raises(FormatProblem):
         parse_design_stm(raw)
