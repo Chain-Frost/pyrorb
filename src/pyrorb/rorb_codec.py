@@ -331,6 +331,40 @@ def _graphical(lines: tuple[str, ...]) -> tuple[int, tuple[str, ...]]:
     return end, header
 
 
+def _is_node_text(tokens: list[str]) -> bool:
+    return (
+        len(tokens) >= 2
+        and tokens[0] == "C"
+        and _NUMBER.fullmatch(tokens[1]) is None
+        and not tokens[1].startswith("#")
+    )
+
+
+def _graphical_node_records(header: tuple[str, ...], start: int, end: int) -> tuple[tuple[int, str], ...]:
+    """Retain bounded 6.45 node names without treating them as numeric records.
+
+    Native project nodes may omit the inline display name and may have one
+    following text-only name/annotation record. Neither supplies computational
+    order or a physical print location; the original header retains both.
+    """
+    records: list[tuple[int, str]] = []
+    annotated = False
+    for i in range(start, end):
+        raw = header[i].strip()
+        if not raw or raw == "C":
+            continue
+        tokens = raw.split()
+        if len(tokens) >= 13 and tokens[0] == "C" and _NUMBER.fullmatch(tokens[1]) is not None:
+            records.append((i, raw))
+            annotated = False
+        elif records and not annotated and _is_node_text(tokens):
+            annotated = True
+        else:
+            message = "Uncharacterised or unattached #NODES graphical record"
+            raise _problem(message, i + 1, unsupported=True)
+    return tuple(records)
+
+
 def _graphic_entity_rows(
     header: tuple[str, ...], section: str, *, columns: int
 ) -> tuple[tuple[int, tuple[str, ...]], ...]:
@@ -346,8 +380,12 @@ def _graphic_entity_rows(
     )
     rows: list[tuple[int, tuple[str, ...]]] = []
     reach_coordinate_components = 0
-    for i in range(marker + 2, end):
-        line = header[i].strip()
+    records = (
+        _graphical_node_records(header, marker + 2, end)
+        if section == "#NODES"
+        else tuple((i, header[i].strip()) for i in range(marker + 2, end))
+    )
+    for i, line in records:
         if not line or line == "C":
             continue
         tokens = tuple(line.split())
@@ -382,8 +420,8 @@ def _graphic_entity_rows(
 
 def _validate_645_print_flags(header: tuple[str, ...]) -> tuple[SourceSpan, ...]:
     """Recognise PR16's fixed *ordinary-export* print/excess settings only."""
-    nodes = _graphic_entity_rows(header, "#NODES", columns=14)
-    reaches = _graphic_entity_rows(header, "#REACHES", columns=12)
+    nodes = _graphic_entity_rows(header, "#NODES", columns=13)
+    reaches = _graphic_entity_rows(header, "#REACHES", columns=11)
     if not nodes or not reaches:
         message = "RORB_GE 6.45 requires graphical nodes and reaches"
         raise _problem(message)
@@ -392,6 +430,9 @@ def _validate_645_print_flags(header: tuple[str, ...]) -> tuple[SourceSpan, ...]
     for line, tokens in nodes:
         _number(tokens[2], line)
         _number(tokens[3], line)
+        _number(tokens[4], line)
+        _integer(tokens[5], line, maximum=1)
+        _integer(tokens[7], line, maximum=len(nodes))
         _number(tokens[-5], line)
         fi = _number(tokens[-4], line)
         if not Decimal(0) <= fi <= Decimal(1):
@@ -410,6 +451,10 @@ def _validate_645_print_flags(header: tuple[str, ...]) -> tuple[SourceSpan, ...]
         message = "PR16 graphical header requires exactly one outlet print 70"
         raise _problem(message, unsupported=True)
     for line, tokens in reaches:
+        # A blank inline name leaves nine required numerical suffix fields.
+        # Validate those fields before relying on right-anchored flag offsets.
+        for token in tokens[-9:]:
+            _number(token, line)
         # Upstream ordinary writer sets reach translation, reach print and
         # comment to zero; other flag values need output/feature review.
         translation = _integer(tokens[-7], line)
@@ -429,15 +474,16 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         message = "Empty RORB_GE catchment"
         raise _problem(message)
     end, graphics = _graphical(lines)
-    explicit_types = any(line.strip() == "C RORB_GE 6.45" for line in graphics)
-    graphical_spans = _validate_645_print_flags(graphics) if explicit_types else ()
+    graphical_645 = any(line.strip() == "C RORB_GE 6.45" for line in graphics)
+    graphical_spans = _validate_645_print_flags(graphics) if graphical_645 else ()
     records = _raw_records(lines, end + 1)
     if not records:
         message = "Missing RORB_GE computation records"
         raise _problem(message)
-    if records[0][1] != ("0" if explicit_types else "1"):
+    if records[0][1] not in (("0", "1") if graphical_645 else ("1",)):
         message = "Unsupported reach mode for the declared graphical dialect"
         raise _problem(message, records[0][0], unsupported=True)
+    explicit_types = records[0][1] == "0"
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
     names: list[str] = []
@@ -455,7 +501,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 raise _problem(message, line_no)
             end_index = cursor + 1
             break
-        if code == 11 and (explicit_types or cursor != 1):
+        if code == 11 and (graphical_645 or cursor != 1):
             message = "Code 11 is characterised only as the first implicit natural source control"
             raise _problem(message, line_no, unsupported=True)
         if code not in ((1, 2, 3, 4, 5, 7) if explicit_types else (1, 3, 4, 5, 7, 11)):
@@ -592,7 +638,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         )
     except ValueError as exc:
         raise _problem(str(exc)) from exc
-    dialect: Dialect = "rorb_ge_645" if explicit_types else "rorb_ge_002"
+    dialect: Dialect = "rorb_ge_645" if graphical_645 else "rorb_ge_002"
     return ParsedDocument(dialect, source, model, (*graphical_spans, *spans), graphics)
 
 

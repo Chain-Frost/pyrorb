@@ -557,7 +557,7 @@ def test_pyromb_graphical_rejects_unrecognised_sections_without_source_mutation(
 @pytest.mark.parametrize(
     ("before", "after", "status"),
     [
-        ("\\n0\\n1,1,0.112,-99", "\\n1\\n1,1,0.112,-99", "unsupported"),
+        ("\\n0\\n1,1,0.112,-99", "\\n1\\n1,1,0.112,-99", "invalid"),
         ("1,1,0.112,-99", "1,2,0.112,0.001,-99", "unsupported"),
         ("1,1,0.112,-99", "1,1,0,-99", "invalid"),
         ("1,1,0.112,-99", "1,1,-0.112,-99", "invalid"),
