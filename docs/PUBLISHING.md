@@ -18,7 +18,7 @@ The [old inert template](../packaging/pypi/publish.yml.in) is historical only.
 | Publishing workflow filename | `publish.yml` |
 | Publishing environment | `pypi` |
 
-The project name does not require an import rename or a new CLI executable. Serialized format identifiers, fixture bytes and established provenance domains remain unchanged. The [quickstart](QUICKSTART.md) documents the available module commands.
+The owner-directed clean import rename (#266/#270) is integrated on main. The `runoff_routing` package and its old module entry points are intentionally removed; no compatibility shim or new CLI executable is provided. Serialized format identifiers, fixture bytes and established provenance domains remain unchanged. The [quickstart](QUICKSTART.md) documents the available module commands.
 
 ## Final MVP release gates
 
@@ -31,6 +31,10 @@ Qualify the migrated canonical source, wheel and sdist reader APIs (including me
 The preliminary run qualified and uploaded its exact wheel/sdist, including isolated installs and protected OIDC upload. For the final MVP, select the integrated revision and supported claims; review dependency APIs/extras, licence/provenance, contents and exact artifact metadata, clean index-backed installation, source/installed-wheel evidence and supported platform/interpreter boundaries. Ordinary PRs run Python 3.11; main runs 3.11 and 3.14 before release; 3.12/3.13 remain supported. Obtain separate owner approval for any new publishing policy and final scientific MVP designation; routine bounded software releases use the approved automatic policy. The [compatibility qualifications](COMPATIBILITY.md), [feature matrix](CMD_FEATURE_MATRIX.md) and [status](STATUS.md) define the bounded numerical scope.
 
 ## Normal automatic release
+
+The [30 November 2026 owner decision](https://github.com/Chain-Frost/pyrorb/issues/213#issuecomment-7278896821) accepts downstream import breakage. Do not hold a routine PyRORB release for migration of ryan-tools, PMP Toolkit or other callers. Notify affected consumers; migration and their installed acceptance remain their follow-up work. The automatic publication safeguards below are unchanged. Do not rewrite a skipped merge or bypass its immutable opt-out; use the next eligible, independently reviewed PR and successful exact-main quality run.
+
+For a PR requiring the optional compiled backend qualification, include `[compiled check]` in the PR title when opening it. The existing Windows 3.11 PR quality job then also installs the compiled extra, checks the actual source/wheel implementation identity and runs bounded compiled kernel, spawn/replay, producer-window and checkpoint controls against source and the already built isolated wheel. This adds no ordinary PR or main matrix lane and runs no native executable or performance campaign. Check the step result explicitly before integrating that PR.
 
 The owner selected reuse of the existing PyPI Trusted Publisher
 (`Chain-Frost` / `pyrorb` / `publish.yml` / `pypi`) and Australia/Perth

@@ -197,6 +197,48 @@ jobs:
             Pop-Location
           }
 
+      # Opt in only for PRs that require compiled source/installed-wheel qualification.
+      - name: Qualify opt-in compiled CMD source and installed wheel
+        if: matrix.python-version == '3.11' && github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[compiled check]')
+        shell: pwsh
+        run: |
+          python -m pip install -e ".[compiled]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wheelFiles = @(Get-ChildItem 'dist/*.whl')
+          if ($wheelFiles.Count -ne 1) { throw 'Expected exactly one checked wheel' }
+          $wheel = $wheelFiles[0].FullName
+          $source = (Resolve-Path 'src').Path
+          $target = Join-Path $env:RUNNER_TEMP 'runoff-wheel-smoke'
+          $kernel = (Resolve-Path 'tests/test_cmd_compiled.py').Path
+          $mc = (Resolve-Path 'tests/test_monte_carlo_execution.py').Path
+          $checks = @(
+            "${kernel}::test_multireach_full_state_and_loss_equivalence",
+            "${mc}::test_compiled_mc_serial_spawn_resume_and_frequency",
+            "${mc}::test_conditional_compiled_paired_window",
+            "${mc}::test_mc_required_print_window",
+            "${mc}::test_checkpoint_refuses_changed_package_code_identity"
+          )
+          Remove-Item Env:RUNOFF_ENGINE_WHEEL -ErrorAction SilentlyContinue
+          python -c "import numba, numpy, llvmlite; print(numba.__version__, numpy.__version__, llvmlite.__version__)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $identity = python -c "import sys,pathlib,pyrorb; from pyrorb.engine_provenance import identify_implementation,verify_installed_wheel; assert pathlib.Path(pyrorb.__file__).resolve().is_relative_to(pathlib.Path(sys.argv[1]).resolve()); verify_installed_wheel(pathlib.Path(sys.argv[2])); print(identify_implementation().revision)" $source $wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "Compiled source identity: $identity"
+          python -m pytest -q @checks
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $env:RUNNER_TEMP
+          try {
+            $env:PYTHONPATH = $target
+            $env:RUNOFF_ENGINE_WHEEL = $wheel
+            python -c "import sys,pathlib,pyrorb,numba; from pyrorb.engine_provenance import identify_implementation,verify_installed_wheel; assert pathlib.Path(pyrorb.__file__).resolve().is_relative_to(pathlib.Path(sys.argv[1]).resolve()); assert identify_implementation().revision == sys.argv[3]; print(verify_installed_wheel(pathlib.Path(sys.argv[2])))" $target $wheel $identity
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -m pytest -q @checks
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+            Remove-Item Env:RUNOFF_ENGINE_WHEEL -ErrorAction SilentlyContinue
+            Pop-Location
+          }
       - name: Preflight release artifacts before merging activation PR
         if: matrix.python-version == '3.11' && github.event_name == 'pull_request' && github.event.pull_request.number == 220
         shell: pwsh
