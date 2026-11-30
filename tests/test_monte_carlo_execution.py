@@ -7,15 +7,18 @@ import importlib.util
 import json
 import time
 import tracemalloc
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from decimal import ROUND_DOWN, ROUND_HALF_EVEN, ROUND_UP, Decimal, Inexact, localcontext
 from fractions import Fraction
 from pathlib import Path
-from typing import cast
+from typing import Never, cast
 
 import pytest
 
+from runoff_routing._cmd644.native_diagnostics import TargetOperands
 from runoff_routing.arr_patterns import PatternSet, parse_pattern_csv, read_pattern_file
+from runoff_routing.cmd_engine import CmdImplementation
 from runoff_routing.engine_types import EngineSelection
 from runoff_routing.monte_carlo_effective import (
     EffectiveMCEvent,
@@ -25,6 +28,7 @@ from runoff_routing.monte_carlo_effective import (
     MCRequestHeader,
     encode_jsonl_line,
     is_contained_mc_source,
+    iter_effective_events,
     materialise_arr_sample,
     preparation_model_sha256,
     read_header,
@@ -33,7 +37,9 @@ from runoff_routing.monte_carlo_effective import (
 )
 from runoff_routing.monte_carlo_execution import (
     MCRunError,
+    MCRunTimings,
     execute_mc_request,
+    iter_verified_mc_results,
     main,
     replay_mc_event,
     summarise_ledger,
@@ -215,7 +221,9 @@ def test_areal_mc_pattern_must_match_arr2019_size_bin() -> None:
         materialise(areal_source("1000", "frequent"))
 
 
-def test_materialise_once_and_replay_matches_existing_event_runner(tmp_path: Path) -> None:
+def test_materialise_once_and_replay_matches_existing_event_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     project, request, events = _input(tmp_path)
     _, digest = validate_effective_request(request)
     assert len(digest) == 64
@@ -234,8 +242,17 @@ def test_materialise_once_and_replay_matches_existing_event_runner(tmp_path: Pat
     assert sample.event.storm["depths_mm"] == [str(expected_areal_depth)]
     assert sample.event.losses["initial_loss_mm"] == "5"
     direct = run_project_events(project, (sample.event,), selection=CMD).outcomes[0]
+    assert direct.python_diagnostics is not None
+    assert direct.python_diagnostics["reaches"]
+
+    def unexpected_diagnostics(_operands: TargetOperands) -> Never:
+        message = "Compact MC must not expand per-step reporting diagnostics"
+        raise AssertionError(message)
+
     ledger = tmp_path / "ledger.jsonl"
-    report = execute_mc_request(project, request, ledger)
+    with monkeypatch.context() as compact:
+        compact.setattr("runoff_routing.cmd_engine.target_diagnostic", unexpected_diagnostics)
+        report = execute_mc_request(project, request, ledger)
     assert report.complete
     site_records = cast("list[dict[str, object]]", _rows(ledger)[1]["sites"])
     assert site_records[0]["peak_m3_s"] == max(direct.hydrographs[0].discharge_m3_s)
@@ -247,6 +264,7 @@ def test_materialise_once_and_replay_matches_existing_event_runner(tmp_path: Pat
     assert replayed.outcomes[0].model_sha256 == direct.model_sha256
     assert replayed.outcomes[0].hydrographs == direct.hydrographs
     assert replayed.outcomes[0].physical_time_hours == direct.physical_time_hours
+    assert replayed.outcomes[0].python_diagnostics == direct.python_diagnostics
     assert (tmp_path / "selected.json").is_file()
     assert (tmp_path / "selected.csv").is_file()
     assert (tmp_path / "selected.txt").is_file()
@@ -358,6 +376,179 @@ def test_resume_exact_prefix_without_rerouting_or_weight_change(tmp_path: Path) 
     with pytest.raises(MCRunError, match="already exists"):
         execute_mc_request(project, request, ledger)
     assert summarise_ledger(ledger, request, _rows(ledger)[0]).complete
+
+
+def test_parallel_mc_exact_order_and_partial_tail_recovery(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    project, request, _ = _input(tmp_path, count=5, b_ids=True)
+    serial = tmp_path / "serial.jsonl"
+    parallel = tmp_path / "parallel.jsonl"
+    serial_metrics = MCRunTimings()
+    metrics = MCRunTimings()
+    serial_summary = execute_mc_request(
+        project, request, serial, workers=1, chunk_size=2, checkpoint_batch_size=1, timings=serial_metrics
+    )
+    parallel_summary = execute_mc_request(
+        project, request, parallel, workers=2, chunk_size=2, checkpoint_batch_size=3, timings=metrics
+    )
+    assert serial_summary.complete
+    assert parallel_summary.complete
+    assert serial_summary == summarise_ledger(serial, request, _rows(serial)[0])
+    assert parallel_summary == summarise_ledger(parallel, request, _rows(parallel)[0])
+    with capsys.disabled():
+        print(
+            f"MC258 5-event synthetic smoke: serial={serial_metrics}; spawn2={metrics}; "
+            f"ledger_bytes={parallel.stat().st_size}",
+            flush=True,
+        )
+    original = serial.read_bytes()
+    assert parallel.read_bytes() == original
+    assert metrics.worker_routing_seconds > 0
+    assert metrics.checkpoint_seconds > 0
+    assert metrics.validation_seconds > 0
+    assert metrics.aggregation_seconds > 0
+    lines = original.splitlines(keepends=True)
+    parallel.write_bytes(b"".join(lines[:3]) + lines[3][: len(lines[3]) // 2])
+    resumed = execute_mc_request(
+        project, request, parallel, resume=True, workers=2, chunk_size=1, recover_partial_tail=True
+    )
+    assert resumed.complete
+    assert parallel.read_bytes() == original
+    replay = replay_mc_event(project, request, parallel, "mc:0123456789abcdef:h1:00000003", tmp_path / "replay")
+    assert replay.succeeded
+
+
+def test_dispatch_binds_consumed_request_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project, request, _ = _input(tmp_path)
+    ledger = tmp_path / "changed-dispatch.jsonl"
+    original = request.read_bytes()
+    lines = original.splitlines(keepends=True)
+    # Change only whitespace during dispatch; restore the exact original after
+    # exhausting the stream. A final file hash alone cannot detect this.
+    changed = lines[0] + lines[1][:-1] + b" \n" + b"".join(lines[2:])
+
+    def changed_stream(
+        path: Path,
+        *,
+        update_digest: Callable[[bytes], None] | None = None,
+        expected_header: MCRequestHeader | None = None,
+    ) -> Iterator[EffectiveMCEvent]:
+        path.write_bytes(changed)
+        try:
+            yield from iter_effective_events(path, update_digest=update_digest, expected_header=expected_header)
+        finally:
+            path.write_bytes(original)
+
+    monkeypatch.setattr("runoff_routing.monte_carlo_execution.iter_effective_events", changed_stream)
+    with pytest.raises(MCRunError, match="request changed during execution"):
+        execute_mc_request(project, request, ledger)
+    assert request.read_bytes() == original
+
+
+def test_fresh_summary_detects_persisted_ledger_mismatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project, request, _ = _input(tmp_path)
+    ledger = tmp_path / "changed-ledger.jsonl"
+    original_sha = hashlib.sha256
+
+    def corrupted_ledger_digest(path: Path) -> str:
+        if path == ledger:
+            path.write_bytes(path.read_bytes() + b"\n")
+        return original_sha(path.read_bytes()).hexdigest()
+
+    monkeypatch.setattr("runoff_routing.monte_carlo_execution.sha256_file", corrupted_ledger_digest)
+    with pytest.raises(MCRunError, match="persisted ledger differs"):
+        execute_mc_request(project, request, ledger)
+
+
+def test_authored_mc_benchmark_frequency_smoke(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "benchmark_mc_execution", ROOT / "repo-scripts" / "benchmark_mc_execution.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    reader_calls = 0
+
+    def counted_reader(
+        project_path: Path,
+        request_path: Path,
+        ledger_path: Path,
+        *,
+        selection: EngineSelection | None = None,
+        wheel_artifact: Path | None = None,
+        cmd_implementation: CmdImplementation = "reference",
+    ) -> Iterator[dict[str, object]]:
+        nonlocal reader_calls
+        reader_calls += 1
+        return iter_verified_mc_results(
+            project_path,
+            request_path,
+            ledger_path,
+            selection=selection,
+            wheel_artifact=wheel_artifact,
+            cmd_implementation=cmd_implementation,
+        )
+
+    monkeypatch.setattr(module, "iter_verified_mc_results", counted_reader)
+    output = tmp_path / "authored-benchmark"
+    args = ["--output", str(output), "--events", "4", "--workers", "1", "2", "--chunk-size", "2", "--compare-serial"]
+    assert module.main(args) == 0
+    receipt = json.loads((output / "benchmark.json").read_text(encoding="utf-8"))
+    assert len(receipt["runs"]) == 3
+    assert reader_calls == 3  # One verified pass per configuration, not per site.
+    assert receipt["inclusive_ordinates"] == 201
+    for run in receipt["runs"]:
+        assert run["events"] == 4
+        assert run["status_counts"] == {"computed_unvalidated": 4}
+        assert run["zero_peak_events"] == 1
+        assert run["positive_peak_events"] == 3
+        assert run["frequency_scopes"] == 2
+        assert run["frequency_point_results_complete"] is True
+    with capsys.disabled():
+        print(f"MC258 authored 17-reach stage receipt: {json.dumps(receipt, sort_keys=True)}", flush=True)
+    rows = _rows(output / "w2-sync256.jsonl")
+    assert all(len(cast("list[object]", row["sites"])) == 2 for row in rows[1:])
+
+
+def test_parallel_mc_failure_records_match_serial(tmp_path: Path) -> None:
+    project, request, _ = _input(tmp_path, count=3, bad=True)
+    serial = tmp_path / "serial.jsonl"
+    parallel = tmp_path / "parallel.jsonl"
+    first = execute_mc_request(project, request, serial)
+    second = execute_mc_request(project, request, parallel, workers=2, chunk_size=1, checkpoint_batch_size=2)
+    assert first == second
+    assert not second.complete
+    assert second.recorded == 3
+    assert serial.read_bytes() == parallel.read_bytes()
+
+
+def test_recovery_refuses_corrupt_complete_row(tmp_path: Path) -> None:
+    project, request, _ = _input(tmp_path)
+    ledger = tmp_path / "ledger.jsonl"
+    assert execute_mc_request(project, request, ledger).complete
+    lines = ledger.read_bytes().splitlines(keepends=True)
+    broken = lines[0] + lines[1].replace(b"computed_unvalidated", b"invalid_input") + lines[2][:-5]
+    ledger.write_bytes(broken)
+    with pytest.raises(MCRunError, match="checksum/chain"):
+        execute_mc_request(project, request, ledger, resume=True, recover_partial_tail=True)
+    assert ledger.read_bytes() == broken
+
+
+@pytest.mark.parametrize(("workers", "chunk_size", "checkpoint_batch_size"), [(0, 1, 1), (1, 0, 1), (1, 1, 0)])
+def test_mc_invalid_execution_sizes(tmp_path: Path, workers: int, chunk_size: int, checkpoint_batch_size: int) -> None:
+    ledger = tmp_path / "ledger.jsonl"
+    with pytest.raises(MCRunError, match="positive integers"):
+        execute_mc_request(
+            tmp_path / "missing.json",
+            tmp_path / "missing.jsonl",
+            ledger,
+            workers=workers,
+            chunk_size=chunk_size,
+            checkpoint_batch_size=checkpoint_batch_size,
+        )
+    assert not ledger.exists()
 
 
 def test_changed_request_or_engine_rejected_even_with_same_sample_id(tmp_path: Path) -> None:
@@ -591,3 +782,89 @@ def test_conditional_research_uses_verified_ledger(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="digest mismatch"):
         module.read_verified_cohort(project_pin, request_pin, module.Artifact(ledger, "0" * 64), site_id=site_id)
     assert ledger.read_bytes() == ledger_bytes
+
+
+def test_reference_mc_header_rejects_compiled_resume(tmp_path: Path) -> None:
+    project, request, _ = _input(tmp_path)
+    ledger = tmp_path / "reference.jsonl"
+    assert execute_mc_request(project, request, ledger).complete
+    original = ledger.read_bytes()
+    assert "cmd_runtime" not in _rows(ledger)[0]
+    with pytest.raises(MCRunError, match=r"different|Compiled CMD requires"):
+        execute_mc_request(project, request, ledger, resume=True, cmd_implementation="numba")
+    assert ledger.read_bytes() == original
+
+
+def test_compiled_mc_serial_spawn_resume_and_frequency(tmp_path: Path) -> None:
+    pytest.importorskip("numba")
+    project, request, events = _input(tmp_path, count=3)
+    allocated_request = tmp_path / "allocated.jsonl"
+    write_effective_request(
+        allocated_request,
+        replace(read_header(request), strata=(MCAllocation("base", 60, "h1", Decimal(1), 3),)),
+        events,
+    )
+    reference = tmp_path / "reference.jsonl"
+    serial = tmp_path / "compiled-serial.jsonl"
+    parallel = tmp_path / "compiled-parallel.jsonl"
+    assert execute_mc_request(project, allocated_request, reference).complete
+    assert execute_mc_request(project, allocated_request, serial, cmd_implementation="numba").complete
+    assert execute_mc_request(
+        project, allocated_request, parallel, workers=2, chunk_size=1, cmd_implementation="numba"
+    ).complete
+    original = serial.read_bytes()
+    assert parallel.read_bytes() == original
+    runtime = cast("dict[str, str]", _rows(serial)[0]["cmd_runtime"])
+    assert runtime["cmd_implementation"] == "numba"
+    assert all(
+        runtime[name] != "unavailable" for name in ("cmd_numba_version", "cmd_numpy_version", "cmd_llvmlite_version")
+    )
+    assert [row["sites"] for row in _rows(reference)[1:]] == [row["sites"] for row in _rows(serial)[1:]]
+    with pytest.raises(MCRunError, match="different"):
+        execute_mc_request(project, allocated_request, parallel, resume=True)
+    lines = original.splitlines(keepends=True)
+    parallel.write_bytes(b"".join(lines[:2]))
+    assert execute_mc_request(
+        project, allocated_request, parallel, resume=True, workers=2, cmd_implementation="numba"
+    ).complete
+    assert parallel.read_bytes() == original
+    replay = replay_mc_event(
+        project, allocated_request, parallel, "sample-1", tmp_path / "compiled-replay", cmd_implementation="numba"
+    )
+    assert replay.succeeded
+    assert replay.outcomes[0].effective_inputs["cmd_implementation"] == "numba"
+    assert main(["inspect", str(project), str(allocated_request), str(parallel), "--cmd-implementation", "numba"]) == 0
+    assert (
+        main(
+            [
+                "frequency",
+                str(project),
+                str(allocated_request),
+                str(parallel),
+                str(tmp_path / "frequency"),
+                "--cmd-implementation",
+                "numba",
+                "--aep",
+                "0.1",
+            ]
+        )
+        == 0
+    )
+
+
+def test_verified_frequency_prefix_checks_entire_request(tmp_path: Path) -> None:
+    project, request, _ = _input(tmp_path, count=3)
+    ledger = tmp_path / "ledger.jsonl"
+    assert execute_mc_request(project, request, ledger).complete
+    original = ledger.read_bytes().splitlines(keepends=True)
+    ledger.write_bytes(b"".join(original[:2]))
+    assert len(list(iter_verified_mc_results(project, request, ledger))) == 1
+
+    # Even with no committed rows, a newly hash-bound but incomplete
+    # request must fail the full planned allocation check.
+    request.write_bytes(b"".join(request.read_bytes().splitlines(keepends=True)[:-1]))
+    header = _rows(ledger)[0]
+    header["request_sha256"] = hashlib.sha256(request.read_bytes()).hexdigest()
+    ledger.write_bytes(encode_jsonl_line(header))
+    with pytest.raises(MCInputError, match="event count"):
+        list(iter_verified_mc_results(project, request, ledger))

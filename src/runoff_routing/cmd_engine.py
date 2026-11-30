@@ -10,6 +10,8 @@ import hashlib
 import math
 from dataclasses import asdict, dataclass
 from decimal import Decimal
+from functools import lru_cache
+from importlib.metadata import PackageNotFoundError, version
 from typing import Literal
 
 from ._cmd644.geometry import Geometry, compute_geometry
@@ -22,12 +24,33 @@ from .project_json import LoadedProject
 from .rorb_model import CatchmentModel, RoutingValue, to_json
 
 CMD_PROFILE = "cmd-6.44"
+CmdImplementation = Literal["reference", "numba"]
 CANDIDATE_SOURCE = "fea9c80c521127325b779ea0ea87ddf77795b290"
 
 _INVALID_INPUT: EngineStatus = "invalid_input"
 _UNSUPPORTED_FEATURE: EngineStatus = "unsupported_feature"
 _NUMERICAL_ERROR: EngineStatus = "numerical_error"
 _INCOMPLETE_OUTPUT: EngineStatus = "incomplete_output"
+_UNAVAILABLE_ENGINE: EngineStatus = "unavailable_engine"
+
+
+@lru_cache(maxsize=1)
+def _compiled_runtime_versions() -> tuple[tuple[str, str], ...]:
+    versions: list[tuple[str, str]] = []
+    for distribution in ("numba", "numpy", "llvmlite"):
+        try:
+            installed_version = version(distribution)
+        except PackageNotFoundError:
+            installed_version = "unavailable"
+        versions.append((f"cmd_{distribution}_version", installed_version))
+    return tuple(versions)
+
+
+def cmd_implementation_identity(implementation: CmdImplementation) -> dict[str, str]:
+    """Record explicit compiler identity without importing optional packages."""
+    if implementation == "reference":
+        return {}
+    return {"cmd_implementation": implementation, **dict(_compiled_runtime_versions())}
 
 
 class CmdBoundaryError(ValueError):
@@ -231,20 +254,52 @@ def _code11_flows(loaded: LoadedProject, result: CandidateResult) -> tuple[Engin
     )
 
 
+def _validate_cmd_implementation(implementation: CmdImplementation, detailed_diagnostics: bool) -> None:
+    if implementation not in ("reference", "numba"):
+        raise CmdBoundaryError(_INVALID_INPUT, "cmd_implementation", "Unknown CMD implementation")
+    if implementation == "numba" and detailed_diagnostics:
+        raise CmdBoundaryError(
+            _UNSUPPORTED_FEATURE, "cmd_compiled_diagnostics", "Compiled CMD requires compact diagnostics"
+        )
+
+
+def _execute_cmd(
+    event: Event, revision: str, geometry: Geometry | None, implementation: CmdImplementation
+) -> CandidateResult:
+    """Preserve the reference call contract; only the explicit compiled path uses its extra flag."""
+    try:
+        if implementation == "reference":
+            return execute(event, revision, geometry=geometry)
+        try:
+            return execute(event, revision, geometry=geometry, compiled=True)
+        except ImportError as exc:
+            raise CmdBoundaryError(_UNAVAILABLE_ENGINE, "cmd_compiled_dependency", str(exc)) from exc
+    except UnsupportedNumericPath as exc:
+        raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_arithmetic", str(exc)) from exc
+
+
 def run_cmd_model(
-    loaded: LoadedProject, implementation_revision: str, *, prepared: PreparedCmdModel | None = None
+    loaded: LoadedProject,
+    implementation_revision: str,
+    *,
+    prepared: PreparedCmdModel | None = None,
+    detailed_diagnostics: bool = True,
+    implementation: CmdImplementation = "reference",
 ) -> CmdComputed:
-    """Calculate each fresh CMD event with optional invariant prepared geometry."""
+    """Calculate fresh CMD events using an explicit implementation of the same profile.
+
+    Compiled execution retains full physical prints and code-11 flows, not candidate histories.
+    """
 
     event = adapt_event(loaded)
     if prepared is not None and (
         prepared.catchment != loaded.run.catchment or prepared.routing != loaded.run.parameters.routing
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
-    try:
-        result = execute(event, implementation_revision, geometry=prepared.geometry if prepared is not None else None)
-    except UnsupportedNumericPath as exc:
-        raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_arithmetic", str(exc)) from exc
+    _validate_cmd_implementation(implementation, detailed_diagnostics)
+    result = _execute_cmd(
+        event, implementation_revision, prepared.geometry if prepared is not None else None, implementation
+    )
     if len(result.network.outlet) != event.n + 1:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_horizon", "CMD backend returned a truncated horizon")
     if len(result.network.reaches) != event.reach_count:
@@ -269,6 +324,21 @@ def run_cmd_model(
         )
     if result.network.prints[-1].q != result.network.outlet:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_final_print", "Final print does not match connected outlet")
+    diagnostics = _detailed_cmd_diagnostics(loaded, event, result) if detailed_diagnostics else {}
+    return CmdComputed(
+        tuple(
+            EngineHydrograph(location.identifier, location.label, record.q)
+            for location, record in zip(print_locations, result.network.prints, strict=True)
+        ),
+        tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1)),
+        diagnostics,
+        _code11_flows(loaded, result),
+    )
+
+
+def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: CandidateResult) -> dict[str, object]:
+    """Build full report-only diagnostics after numerical and output checks."""
+    print_locations = loaded.run.catchment.print_locations
     reach_ids = tuple(item.identifier for item in loaded.run.catchment.reaches)
     per_reach: list[dict[str, object]] = []
     for reach, reach_id in zip(result.network.reaches, reach_ids, strict=True):
@@ -314,7 +384,7 @@ def run_cmd_model(
         }
         for crossing in result.preparation.crossings
     )
-    diagnostics: dict[str, object] = {
+    return {
         "cmd_profile": CMD_PROFILE,
         "loss_model": event.loss_model,
         "continuing_loss_mm_h_stored": event.cl.stored if event.loss_model == 1 else None,
@@ -346,12 +416,3 @@ def run_cmd_model(
         "reaches": per_reach,
         "native_reporting_and_physical_conservation": "not_assessed_for_this_public_source_or_wheel",
     }
-    return CmdComputed(
-        tuple(
-            EngineHydrograph(location.identifier, location.label, record.q)
-            for location, record in zip(print_locations, result.network.prints, strict=True)
-        ),
-        tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1)),
-        diagnostics,
-        _code11_flows(loaded, result),
-    )

@@ -15,6 +15,7 @@ import json
 import math
 import re
 import sys
+import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, replace
@@ -22,7 +23,13 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
-from .cmd_engine import CmdBoundaryError, PreparedCmdModel, prepare_cmd_model
+from .cmd_engine import (
+    CmdBoundaryError,
+    CmdImplementation,
+    PreparedCmdModel,
+    cmd_implementation_identity,
+    prepare_cmd_model,
+)
 from .engine_execution import (
     SelectionSource,
     attribute_engine_outcome,
@@ -398,26 +405,107 @@ def _event_preparation(
     return None, None
 
 
-def iter_project_events(
+@dataclass(slots=True)
+class RoutingTiming:
+    seconds: float = 0.0
+
+
+@dataclass(slots=True)
+class PreparedProjectEvents:
+    """One attributed project snapshot and geometry cache per execution context."""
+
+    project_path: Path
+    loaded: LoadedProject
+    effective: EngineSelection
+    attributed: EngineOutcome
+    source_kind: str
+    native_config: NativeConfiguration | None
+    detailed_cmd_diagnostics: bool
+    cmd_implementation: CmdImplementation
+    python_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCatchment]
+    cmd_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCmdModel]
+
+    def iter_events(
+        self, events: Iterable[object], *, routing_timing: RoutingTiming | None = None
+    ) -> Iterator[EngineOutcome]:
+        """Execute one ordered cohort; geometry survives across cohorts."""
+        project_path = self.project_path
+        loaded = self.loaded
+        effective = self.effective
+        attributed = self.attributed
+        source_kind = self.source_kind
+        native_config = self.native_config
+        python_cache = self.python_cache
+        cmd_cache = self.cmd_cache
+        seen: set[str] = set()
+        for ordinal, item in enumerate(events, start=1):
+            identifier = _identifier(item, ordinal)
+            event_base = replace(
+                attributed,
+                event_id=identifier,
+                effective_inputs={**attributed.effective_inputs, "source_kind": source_kind, "event_overrides": "none"},
+            )
+            if identifier.startswith("<request:"):
+                yield _event_failure(
+                    event_base, "invalid_input", "event_id", "Event ID must be a stable, nonempty ASCII identifier"
+                )
+                continue
+            if identifier in seen:
+                yield _event_failure(event_base, "invalid_input", "duplicate_event_id", "Duplicate event ID")
+                continue
+            seen.add(identifier)
+            try:
+                resolved = resolve_effective_model(loaded.run, cast("ProjectEvent | dict[str, object]", item))
+                model, override = resolved.run, resolved.override_label
+            except EventConfigError as exc:
+                yield _event_failure(event_base, exc.status, exc.code, str(exc))
+                continue
+            effective_settings = {
+                **event_base.effective_inputs,
+                "timestep_hours": str(model.storm.timestep_hours),
+                "calculation_increments": model.storm.calculation_increments,
+                "loss_model": model.parameters.loss_model,
+                "event_overrides": override,
+                "source_kind": source_kind,
+            }
+            event_base = replace(
+                event_base,
+                model_sha256=hashlib.sha256(to_json(model).encode("utf-8")).hexdigest(),
+                effective_inputs=effective_settings,
+            )
+            if attributed.diagnostics:
+                yield replace(event_base, status=attributed.status)
+                continue
+            event_loaded = replace(loaded, run=model)
+            prepared_python, prepared_cmd = _event_preparation(event_loaded, effective, python_cache, cmd_cache)
+            started = time.perf_counter() if routing_timing is not None else 0.0
+            outcome = execute_loaded_engine(
+                event_loaded,
+                event_base,
+                project_path=project_path,
+                native_config=native_config,
+                prepared_python=prepared_python,
+                prepared_cmd=prepared_cmd,
+                materialize_native_event=effective.engine == "rorb-cmd" and override != "none",
+                detailed_cmd_diagnostics=self.detailed_cmd_diagnostics,
+                cmd_implementation=self.cmd_implementation,
+            )
+            if routing_timing is not None:
+                routing_timing.seconds += time.perf_counter() - started
+            yield outcome
+
+
+def prepare_project_events(
     project_path: Path,
-    events: Iterable[object],
     *,
     selection: EngineSelection | None = None,
     selection_source: SelectionSource = "api_override",
     native_config: NativeConfiguration | None = None,
     wheel_artifact: Path | None = None,
     _loaded_project: LoadedProject | None = None,
-) -> Iterator[EngineOutcome]:
-    """Execute requested events in order, with one result per input and no file-per-event.
-
-    Source hashes and package/wheel attribution are verified once. The typed
-    project source is unchanged; every event has an independent immutable model
-    and numerical calculation. No solver or native engine is substituted.
-
-    _loaded_project is an internal-only trusted source snapshot for E's sealed
-    MC requests; it must be validated and identified before entering this
-    iterator, so routing cannot independently reopen a changed model.
-    """
+    _detailed_cmd_diagnostics: bool = True,
+    cmd_implementation: CmdImplementation = "reference",
+) -> PreparedProjectEvents:
     loaded = load_project(project_path) if _loaded_project is None else _loaded_project
     effective = loaded.project.engine if selection is None else selection
     if _loaded_project is not None and effective.engine == "rorb-cmd":
@@ -428,59 +516,61 @@ def iter_project_events(
         raise BatchConfigError(message)
     source: SelectionSource = "project" if selection is None else selection_source
     attributed = attribute_engine_outcome(create_engine_outcome_base(loaded, effective, source), wheel_artifact)
-    source_kind = "embedded-run" if isinstance(loaded.project.model_source, EmbeddedRun) else "rorb-files"
-    python_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCatchment] = {}
-    cmd_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCmdModel] = {}
-    seen: set[str] = set()
-    for ordinal, item in enumerate(events, start=1):
-        identifier = _identifier(item, ordinal)
-        event_base = replace(
+    if cmd_implementation != "reference":
+        attributed = replace(
             attributed,
-            event_id=identifier,
-            effective_inputs={**attributed.effective_inputs, "source_kind": source_kind, "event_overrides": "none"},
+            effective_inputs={**attributed.effective_inputs, **cmd_implementation_identity(cmd_implementation)},
         )
-        if identifier.startswith("<request:"):
-            yield _event_failure(
-                event_base, "invalid_input", "event_id", "Event ID must be a stable, nonempty ASCII identifier"
-            )
-            continue
-        if identifier in seen:
-            yield _event_failure(event_base, "invalid_input", "duplicate_event_id", "Duplicate event ID")
-            continue
-        seen.add(identifier)
-        try:
-            resolved = resolve_effective_model(loaded.run, cast("ProjectEvent | dict[str, object]", item))
-            model, override = resolved.run, resolved.override_label
-        except EventConfigError as exc:
-            yield _event_failure(event_base, exc.status, exc.code, str(exc))
-            continue
-        effective_settings = {
-            **event_base.effective_inputs,
-            "timestep_hours": str(model.storm.timestep_hours),
-            "calculation_increments": model.storm.calculation_increments,
-            "loss_model": model.parameters.loss_model,
-            "event_overrides": override,
-            "source_kind": source_kind,
-        }
-        event_base = replace(
-            event_base,
-            model_sha256=hashlib.sha256(to_json(model).encode("utf-8")).hexdigest(),
-            effective_inputs=effective_settings,
-        )
-        if attributed.diagnostics:
-            yield replace(event_base, status=attributed.status)
-            continue
-        event_loaded = replace(loaded, run=model)
-        prepared_python, prepared_cmd = _event_preparation(event_loaded, effective, python_cache, cmd_cache)
-        yield execute_loaded_engine(
-            event_loaded,
-            event_base,
-            project_path=project_path,
-            native_config=native_config,
-            prepared_python=prepared_python,
-            prepared_cmd=prepared_cmd,
-            materialize_native_event=effective.engine == "rorb-cmd" and override != "none",
-        )
+    source_kind = "embedded-run" if isinstance(loaded.project.model_source, EmbeddedRun) else "rorb-files"
+    return PreparedProjectEvents(
+        project_path,
+        loaded,
+        effective,
+        attributed,
+        source_kind,
+        native_config,
+        _detailed_cmd_diagnostics,
+        cmd_implementation,
+        {},
+        {},
+    )
+
+
+def iter_project_events(
+    project_path: Path,
+    events: Iterable[object],
+    *,
+    selection: EngineSelection | None = None,
+    selection_source: SelectionSource = "api_override",
+    native_config: NativeConfiguration | None = None,
+    wheel_artifact: Path | None = None,
+    _loaded_project: LoadedProject | None = None,
+    _detailed_cmd_diagnostics: bool = True,
+    cmd_implementation: CmdImplementation = "reference",
+) -> Iterator[EngineOutcome]:
+    """Execute requested events in order, with one result per input and no file-per-event.
+
+    Source hashes and package/wheel attribution are verified once. The typed
+    project source is unchanged; every event has an independent immutable model
+    and numerical calculation. No solver or native engine is substituted.
+
+    _loaded_project is an internal-only trusted source snapshot for E's sealed
+    MC requests; it must be validated and identified before entering this
+    iterator, so routing cannot independently reopen a changed model.
+    _detailed_cmd_diagnostics is internal-only: compact MC consumers can omit
+    report-only data without changing the calculation or physical output checks.
+    """
+    prepared = prepare_project_events(
+        project_path,
+        selection=selection,
+        selection_source=selection_source,
+        native_config=native_config,
+        wheel_artifact=wheel_artifact,
+        _loaded_project=_loaded_project,
+        _detailed_cmd_diagnostics=_detailed_cmd_diagnostics,
+        cmd_implementation=cmd_implementation,
+    )
+    yield from prepared.iter_events(events)
 
 
 def _trapezoidal_volume(outcome: EngineOutcome, values: tuple[float, ...]) -> float | None:
@@ -661,6 +751,7 @@ def run_project_events(
     native_config: NativeConfiguration | None = None,
     wheel_artifact: Path | None = None,
     _loaded_project: LoadedProject | None = None,
+    cmd_implementation: CmdImplementation = "reference",
 ) -> ProjectBatchReport:
     """Materialise the streaming results; never hide failed/unsupported events."""
     outcomes = tuple(
@@ -672,6 +763,8 @@ def run_project_events(
             native_config=native_config,
             wheel_artifact=wheel_artifact,
             _loaded_project=_loaded_project,
+            _detailed_cmd_diagnostics=cmd_implementation == "reference",
+            cmd_implementation=cmd_implementation,
         )
     )
     if not outcomes:
