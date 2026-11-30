@@ -1011,7 +1011,9 @@ def _arr2016_saved_records(record_count: int, anchor: int, mode: str) -> list[st
         (818, 535, "MCARR16"),
     ],
 )
-def test_arr2016_saved_candidates_keep_exact_tokens_without_admission(record_count: int, anchor: int, mode: str) -> None:
+def test_arr2016_saved_candidates_keep_exact_tokens_without_admission(
+    record_count: int, anchor: int, mode: str
+) -> None:
     records = _arr2016_saved_records(record_count, anchor, mode)
     raw = ("\r\n".join(records) + "\r\n").encode("ascii")
     document = read_rorb_bytes(raw)

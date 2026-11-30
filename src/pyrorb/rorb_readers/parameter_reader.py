@@ -233,6 +233,7 @@ def read_saved_settings(doc: RorbDocument) -> None:
         "Conditional flags, activity, loss-model interpretation and other positional records are unverified; raw records retained. Do not use candidate pairs as active model parameters.",
     )
 
+
 @dataclass(frozen=True, slots=True)
 class SuppliedDesignSettings:
     """Exact effective settings for the characterised existing-storm DESIGN profile."""
