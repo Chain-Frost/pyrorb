@@ -19,6 +19,8 @@ from pathlib import Path
 from statistics import NormalDist
 from typing import TYPE_CHECKING, Never, cast
 
+from pyrorb.arr_selection import temporal_pattern_label
+
 PLAN_FORMAT = "python-runoff-routing-mc-sample-plan"
 SCHEMA_VERSION = 1
 RNG_ALGORITHM = "hmac-sha256-53-v1"
@@ -715,6 +717,29 @@ class SampleRecord:
             else _decimal(obj[nullable[1]], "sample.storm_il_ratio_to_median"),
             storm_initial_loss_mm=_decimal(obj["storm_initial_loss_mm"], "sample.storm_initial_loss_mm"),
         )
+
+
+def sample_tp_label(plan: SamplePlan, sample: SampleRecord) -> str:
+    """Derive a display alias from the plan's selected source order, not the draw order.
+
+    Does not alter the plan, sample schema, random stream, or event identities.
+    The plan and conditional bin remain necessary context for interpreting the label.
+    """
+    if sample.plan_id != plan.plan_id:
+        _fail("Sample TP label requires the corresponding plan revision")
+    for raw in _list(plan.spec()["tp_bins"], "TP bins"):
+        band = _obj(raw, "TP bin")
+        if band["id"] != sample.tp_bin_id:
+            continue
+        choices = [_obj(choice, "TP choice") for choice in _list(band["choices"], "TP choices")]
+        orders = [_int(choice["source_order"], "TP source order", 1, 1_000_000) for choice in choices]
+        if not any(
+            choice["event_id"] == sample.tp_event_id and order == sample.tp_source_order
+            for choice, order in zip(choices, orders, strict=True)
+        ):
+            _fail("Sample TP source identity is absent from the selected conditional bin")
+        return temporal_pattern_label(1 + sum(order < sample.tp_source_order for order in orders))
+    _fail("Sample TP conditional bin is absent from the plan")
 
 
 def _sample_id(plan: SamplePlan, stratum_id: str, index: int) -> str:

@@ -36,7 +36,7 @@ from .arr_losses import (
     verify_legacy_bom_source_point,
 )
 from .arr_patterns import Pattern, PatternSet, read_pattern_file
-from .arr_selection import TemporalPatternSelection, select_arr2019_ensemble
+from .arr_selection import TemporalPatternSelection, select_arr2019_ensemble, temporal_pattern_label
 from .arr_storm import storm_from_bom
 from .bom_ifd import BoMIFD, read_bom_ifd_csv
 from .engine_types import EngineSelection
@@ -114,6 +114,8 @@ class DesignConfig:
     preburst_depth_basis: PreburstDepthBasis | None = None
     preburst_profile: PreburstProfile | None = None
     storm_loss_source: StormLossSource | None = None
+
+    calculation_horizon_min: int | None = None
 
     @property
     def method_profile(self) -> str:
@@ -653,7 +655,13 @@ def _prepared_event_storm(
         represented_total = sum(represented, Decimal(0))
         total_difference = represented_total - total
     step_seconds = pattern.timestep_min * 60
-    calculation_increments = len(weights) + config.dry_tail_min // pattern.timestep_min
+    dry_tail_min = config.dry_tail_min
+    if config.calculation_horizon_min is not None:
+        dry_tail_min = config.calculation_horizon_min - len(weights) * pattern.timestep_min
+        if not config.dry_tail_min <= dry_tail_min <= 10080 or dry_tail_min % pattern.timestep_min:
+            message = "Common calculation horizon cannot retain the minimum dry tail on the selected timestep"
+            raise ARRFormatError(message)
+    calculation_increments = len(weights) + dry_tail_min // pattern.timestep_min
     override: dict[str, object] = {
         "title": title,
         "timestep_hours": str(Decimal(pattern.timestep_min) / Decimal(60)),
@@ -730,6 +738,9 @@ def _event(
         "original_tp_id": pattern.event_id,
         "source_order": source_ordinal,
         "ensemble_order": ordinal,
+        "tp_label": temporal_pattern_label(ordinal),
+        "tp_source_sha256": patterns.source_sha256,
+        "pattern_kind": selection.source_kind,
         "tp_region": pattern.region,
         "tp_aep_band": pattern.aep_band,
         "tp_area_bin": pattern.area_bin,
@@ -861,6 +872,18 @@ def _prepare_cell(
             cell["unqualified_source_candidate_orders"] = [source_orders[pattern] for pattern in candidates]
             cell["unqualified_source_candidate_count"] = len(candidates)
             rejected[0]["unqualified_source_candidate_ids"] = cell["unqualified_source_candidate_ids"]
+        else:
+            for ordinal, (record, pattern) in enumerate(zip(rejected, ensemble.patterns, strict=True), start=1):
+                record.update(
+                    source_order=source_orders[pattern],
+                    ensemble_order=ordinal,
+                    tp_label=temporal_pattern_label(ordinal),
+                    tp_source_sha256=patterns.source_sha256,
+                    pattern_kind=ensemble.source_kind,
+                    tp_region=pattern.region,
+                    tp_aep_band=pattern.aep_band,
+                    tp_area_bin=pattern.area_bin,
+                )
         return cell, [], rejected
     cell: dict[str, object] = {
         "duration_min": duration,
@@ -878,9 +901,18 @@ def _prepare_cell(
     return cell, local, records
 
 
-def run_design_batch(path: Path, *, native_config: NativeConfiguration | None = None) -> DesignBatchResult:
-    """Construct all requested input cells, then dispatch only materialised events via #119."""
-    return _run_design_config(read_design_config(path), native_config=native_config)
+def run_design_batch(
+    path: Path, *, native_config: NativeConfiguration | None = None, calculation_horizon_min: int | None = None
+) -> DesignBatchResult:
+    """Dispatch the existing design batch, optionally declaring a common elapsed calculation horizon.
+
+    The configured dry tail is then a minimum; no rainfall or routing input is silently truncated.
+    """
+    config = read_design_config(path)
+    if calculation_horizon_min is not None:
+        horizon = _positive_int(calculation_horizon_min, "Calculation horizon", 20160)
+        config = replace(config, calculation_horizon_min=horizon)
+    return _run_design_config(config, native_config=native_config)
 
 
 def _run_design_config(config: DesignConfig, *, native_config: NativeConfiguration | None) -> DesignBatchResult:
@@ -985,6 +1017,7 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
             "arf_region": config.arf_region,
             "pattern_kind": config.pattern_kind,
             "dry_tail_min": config.dry_tail_min,
+            "calculation_horizon_min": config.calculation_horizon_min,
             "engine": config.engine.engine,
             "numerical_profile": config.engine.numerical_profile,
             "loss_profile": config.loss_profile,
@@ -1059,7 +1092,8 @@ def _loss_summary(record: dict[str, object]) -> str:
     selected = loss.get("preburst_percentile")
     default = " (default)" if loss.get("preburst_percentile_defaulted") else ""
     return (
-        f"{record['event_id']}: {loss['method']}; preburst percentile={selected}{default}; "
+        f"{record['tp_label']} (ARR event {record['original_tp_id']}; {record['event_id']}): "
+        f"{loss['method']}; preburst percentile={selected}{default}; "
         f"PB={loss['preburst_applied_depth_mm']} mm ({loss['preburst_depth_basis']}); "
         f"source PB={loss['preburst_source_depth_mm']} mm; ratio={loss['preburst_ratio']}; "
         f"loss source={loss['storm_loss_source']}; basis={loss['loss_basis']}; "
@@ -1103,7 +1137,20 @@ def design_summary(result: DesignBatchResult) -> str:
 def _design_csv(result: DesignBatchResult) -> str:
     """Append producer loss provenance without changing the common routed CSV contract."""
     records = cast("list[dict[str, object]]", result.effective["members"])
-    losses = {str(record["event_id"]): record["loss"] for record in records if record["status"] == "ready"}
+    members = {str(record["event_id"]): record for record in records if record["status"] == "ready"}
+    tp_fields = (
+        "tp_label",
+        "original_tp_id",
+        "source_order",
+        "ensemble_order",
+        "duration_min",
+        "aep_label",
+        "pattern_kind",
+        "tp_region",
+        "tp_aep_band",
+        "tp_area_bin",
+        "tp_source_sha256",
+    )
     source = csv.DictReader(io.StringIO(result.routed.to_csv()))
     fields = (
         "method",
@@ -1130,6 +1177,7 @@ def _design_csv(result: DesignBatchResult) -> str:
         output,
         fieldnames=(
             *(source.fieldnames or ()),
+            *tp_fields,
             *(f"design_{field}" for field in fields),
             "design_preburst_profile_id",
         ),
@@ -1137,11 +1185,13 @@ def _design_csv(result: DesignBatchResult) -> str:
     )
     writer.writeheader()
     for row in source:
-        loss = cast("dict[str, object]", losses.get(row["event_id"], {}))
+        member = members.get(row["event_id"], {})
+        loss = cast("dict[str, object]", member.get("loss", {}))
         profile = cast("dict[str, object]", loss.get("preburst_profile") or {})
         writer.writerow(
             {
                 **row,
+                **{field: member.get(field) for field in tp_fields},
                 **{f"design_{field}": loss.get(field) for field in fields},
                 "design_preburst_profile_id": profile.get("id"),
             }

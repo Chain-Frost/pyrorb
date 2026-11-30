@@ -520,6 +520,7 @@ def test_complete_duration_aep_tp_population_replays_through_common_api(tmp_path
     assert [record["original_tp_id"] for record in records[:10]] == [f"{value:04d}" for value in range(1, 11)]
     assert [record["source_order"] for record in records[:10]] == list(range(1, 11))
     assert [record["ensemble_order"] for record in records[:10]] == list(range(1, 11))
+    assert [record["tp_label"] for record in records[:10]] == [f"TP{i:02d}" for i in range(1, 11)]
     assert [record["original_tp_id"] for record in records[20:30]] == [f"{value:04d}" for value in range(101, 111)]
     assert [item["status"] for item in _audit(result)["cells"]] == ["ready"] * 4
     assert len({outcome.event_id for outcome in result.routed.outcomes}) == 40
@@ -725,3 +726,19 @@ def test_missing_arf_or_time_grid_is_explicit_failure(tmp_path: Path) -> None:
     assert _audit(result)["prepared_population"] == 0
     assert all(cell["status"] == "input_error" for cell in _audit(result)["cells"])
     assert all("dry tail" in cell["error"] for cell in _audit(result)["cells"])
+
+
+
+def test_common_horizon_and_nonmonotonic_source_labels(tmp_path: Path) -> None:
+    lines = PATTERNS.read_text(encoding="utf-8").splitlines()
+    patterns = tmp_path / "nonmonotonic.csv"
+    patterns.write_text("\n".join([lines[0], *reversed(lines[1:11]), *lines[11:]]) + "\n", encoding="utf-8")
+    config, _ = _config(tmp_path, patterns=patterns)
+    result = run_design_batch(config, calculation_horizon_min=300)
+    assert result.succeeded
+    records = _audit(result)["members"]
+    assert [record["original_tp_id"] for record in records[:10]] == [f"{i:04d}" for i in range(10, 0, -1)]
+    for start in range(0, 40, 10):
+        assert [record["tp_label"] for record in records[start : start + 10]] == [f"TP{i:02d}" for i in range(1, 11)]
+    assert all(record["calculation_end_seconds"] == 18000 for record in records)
+    assert all(record["tp_source_sha256"] == hashlib.sha256(patterns.read_bytes()).hexdigest() for record in records)

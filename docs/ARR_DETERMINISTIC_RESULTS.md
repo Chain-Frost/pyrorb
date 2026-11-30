@@ -68,3 +68,31 @@ Open [#152](https://github.com/Chain-Frost/pyrorb/issues/152) tracks this eviden
 ## Source/installed-wheel verification
 
 Run python -m pytest tests/test_arr_result_summary.py and the standard [development checks](DEVELOPMENT.md) against source. Build the supported wheel, install **outside** the checkout, verify the imported pyrorb package path is inside the installed wheel destination, and rerun the three CLI commands in the example plus the in-memory/file API outside the source tree. Compare complete .analysis.json/.analysis.csv/.analysis.txt bytes and the original routed outcomes between source and wheel. This is **software agreement** only, not RORBwin equivalence.
+
+
+## Explicit engineering design selection (#241/#274)
+
+The existing reporter accepts `engineering_representative="lower_middle"` or
+`"upper_middle"` (CLI: `--engineering-representative upper_middle`).
+This is not a native rule. Every requested duration must contain ten complete
+comparable member hydrographs, and all durations must share the physical time
+grid and site label. The maximum of the duration medians is the declared
+engineering critical-duration statistic. The fifth and sixth **ascending**
+peak values bracket each median; the mean of these two peaks is not a
+hydrograph. Every tied member and tied duration is retained. No unique
+representative is chosen from a tie or all-zero medians. The native selection
+fields remain null/unverified.
+
+Use `run_design_batch(config_path, calculation_horizon_min=...)` to declare
+a common elapsed horizon explicitly. The configured dry tail becomes a minimum,
+and incompatible or too-short horizons refuse the corresponding cell. Omitting
+this keyword preserves the existing preparation and event identities. Exact
+common clocks are still required; different timesteps are not resampled.
+
+`TP01` through `TP10` are presentation labels derived solely from the selected
+ensemble order. The original source EventID, source order, region, frequency
+and area bin, pattern source hash and routed event ID remain distinct. Never
+join different ensembles using the short label alone. The common routed result
+and event request identities remain unchanged. For saved MC plans,
+`sample_tp_label(plan, sample)` derives a conditional source-order alias
+without modifying the frozen plan/sample record or RNG.

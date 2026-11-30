@@ -90,6 +90,7 @@ def test_complete_population_and_distinct_source_native_internal_identities(
     ]
     assert first["members"][0]["event_id"] != same_duration_other_aep["members"][0]["event_id"]
     assert [row["ensemble_order"] for row in first["members"]] == list(range(1, 11))
+    assert [row["tp_label"] for row in first["members"]] == [f"TP{i:02d}" for i in range(1, 11)]
     assert [row["source_order"] for row in first["members"]] == list(range(1, 11))
     assert all(row["native_ordinal"] is None for row in first["members"])
     assert all(cell["representative_selection"]["calculated_by_package"] is None for cell in data["cell_sites"])
@@ -413,3 +414,12 @@ def test_truncated_or_duplicate_input_fails_closed(
     routed_path.write_text('{"format":1,"outcomes":[', encoding="utf-8")
     with pytest.raises(ResultSummaryError, match="Invalid JSON"):
         read_deterministic_results(effective_path, routed_path)
+
+
+
+def test_engineering_selection_rejects_different_duration_grids(sample: tuple[dict[str, Any], dict[str, Any]]) -> None:
+    effective, routed = _copy(sample)
+    report = summarize_deterministic_results(effective, routed, engineering_representative="upper_middle")
+    assert all(row["status"] == "ineligible_population" for row in report.data["engineering_selection"])
+    assert all(row["adopted_event_id"] is None for row in report.data["engineering_selection"])
+    assert all(row["selected_duration_min"] is None for row in report.data["critical_durations"])

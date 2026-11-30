@@ -26,6 +26,7 @@ from pyrorb.monte_carlo_plan import (
     normal_coordinate_strata,
     read_sample_plan,
     read_sample_records,
+    sample_tp_label,
     select_temporal_pattern,
     validate_sample_records,
     write_sample_plan,
@@ -149,6 +150,8 @@ def test_exact_conditional_tp_bin_edges_and_original_source_ids() -> None:
     rows = list(iter_plan_samples(plan))
     assert {row.tp_event_id for row in rows[:2]} <= {"0001", "0101"}
     assert {row.tp_event_id for row in rows[2:]} == {"0201"}
+    assert all(sample_tp_label(plan, row) == "TP01" for row in rows[2:])
+    assert len({row.sample_id for row in rows[2:]}) == len(rows[2:])
 
 
 def test_plan_roundtrip_and_explicit_replay_never_redraws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

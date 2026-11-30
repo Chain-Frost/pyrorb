@@ -59,6 +59,14 @@ class TemporalPatternSelection:
         return tuple(pattern.event_id for pattern in self.patterns)
 
 
+def temporal_pattern_label(ensemble_order: int) -> str:
+    """Presentation alias for a one-based selected ensemble ordinal, never a peak rank."""
+    if type(ensemble_order) is not int or ensemble_order < 1:
+        msg = "Temporal-pattern ensemble order must be a positive integer"
+        raise ARRFormatError(msg)
+    return f"TP{ensemble_order:02d}"
+
+
 def arr2019_area_bin(area_km2: Decimal) -> str | None:
     """Return ARR2019 prescribed areal size bin, or None for point patterns."""
     if not area_km2.is_finite() or area_km2 <= 0:
