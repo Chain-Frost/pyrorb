@@ -18,7 +18,14 @@ from pathlib import Path
 from typing import Any, Never, Protocol, cast
 
 from .engine_types import EngineSelection
-from .monte_carlo_effective import MCAllocation, MCInputError, MCPopulation, read_header
+from .monte_carlo_effective import (
+    CONDITIONAL_PREBURST_POLICY,
+    MCAllocation,
+    MCInputError,
+    MCPopulation,
+    MCRequestHeader,
+    read_header,
+)
 from .project_json import load_project
 
 
@@ -252,6 +259,15 @@ def format_selected_aep_table(
     return lines, any_review
 
 
+def _frequency_header(request: Path) -> MCRequestHeader:
+    header = read_header(request)
+    if header.policy_id == CONDITIONAL_PREBURST_POLICY:
+        _fail("Fixed preburst table-cell sensitivity does not support annual flood-frequency output")
+    if not header.strata:
+        _fail("Frequency output requires the complete explicit #146 allocation, including zero-count strata")
+    return header
+
+
 def _report(
     project: Path,
     request: Path,
@@ -270,9 +286,7 @@ def _report(
         _fail("sampling confidence level must be strictly between zero and one")
     if not math.isfinite(relative_aep_screen) or relative_aep_screen <= 0:
         _fail("relative AEP screen must be finite and positive")
-    header = read_header(request)
-    if not header.strata:
-        _fail("Frequency output requires the complete explicit #146 allocation, including zero-count strata")
+    header = _frequency_header(request)
     loaded = load_project(project)
     sites = tuple(item.identifier for item in loaded.run.catchment.print_locations)
     if not sites:

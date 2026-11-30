@@ -378,3 +378,116 @@ def test_extended_plan_reuses_identical_computations_with_new_stratum_weights(tm
     with pytest.raises(MCRunError, match="parent"):
         extend_mc_execution(project, old_request, old_ledger, old_request, tmp_path / "not-an-extension.jsonl")
     assert not (tmp_path / "not-an-extension.jsonl").exists()
+
+
+@pytest.mark.parametrize("basis", ["as_exported_depth", "ratio_x_areal_reduced_design_depth"])
+def test_fixed_cell_preburst_cli_replay_and_frequency_boundary(tmp_path: Path, basis: str) -> None:
+    project, spec, ifd, patterns = _fixture(tmp_path)
+    loss_source = tmp_path / "authored-loss.json"
+    loss = {
+        "mode": "empirical_scaled_storm_il",
+        "source_id": "synthetic-CDF",
+        "median_storm_il_mm": "2",
+        "cdf_quantiles": [
+            {"nonexceedance": "0", "ratio_to_median": "0"},
+            {"nonexceedance": "1", "ratio_to_median": "2"},
+        ],
+    }
+    loss_source.write_text(json.dumps(loss), encoding="utf-8")
+    spec_data = json.loads(spec.read_bytes())
+    spec_data["loss"] = loss
+    spec_data["sources"]["initial_loss"] = hashlib.sha256(loss_source.read_bytes()).hexdigest()
+    spec.write_text(json.dumps(spec_data), encoding="utf-8")
+    assert main(["plan", str(spec), str(tmp_path / "study")]) == 0
+    source = tmp_path / "2016-era-synthetic.txt"
+    source.write_bytes((EXAMPLES.parent / "tests" / "fixtures" / "arr" / source.name).read_bytes())
+    config = tmp_path / "pb.json"
+    config_data = json.loads((EXAMPLES / "mc-preburst-config.json").read_text(encoding="utf-8"))
+    config_data["loss"]["depth_basis"] = basis
+    config.write_text(json.dumps(config_data), encoding="utf-8")
+    request = tmp_path / "complete.jsonl"
+    args = [
+        "prepare",
+        str(project),
+        str(tmp_path / "study.plan.json"),
+        str(tmp_path / "study.samples.jsonl"),
+        str(request),
+        "--ifd",
+        str(ifd),
+        "--patterns",
+        str(patterns),
+        "--arf-region",
+        "South-West Western Australia",
+        "--loss-source",
+        str(loss_source),
+        "--preburst-config",
+        str(config),
+    ]
+    assert main(args) == 0
+    header, _ = validate_effective_request(request)
+    assert {source.name, config.name} <= {item.path for item in header.source_files}
+    saved = [json.loads(line) for line in (tmp_path / "study.samples.jsonl").read_bytes().splitlines()]
+    assert len({sample["storm_initial_loss_mm"] for sample in saved}) == 2
+    for event, sample in zip(iter_effective_events(request), saved, strict=True):
+        assert event.event.storm
+        assert event.event.losses
+        burst_weights = (10, 90) if event.original_tp_id == "0001" else (20, 80)
+        burst_depth = sum((event.gross_depth_mm * pct / 100 * event.arf_factor for pct in burst_weights), Decimal(0))
+        expected = Decimal(7) if basis == "as_exported_depth" else Decimal("1.020") * burst_depth
+        assert event.preburst_depth_mm == expected
+        assert event.sample_id == sample["sample_id"]
+        assert event.probability_weight == Decimal(sample["event_probability_weight"])
+        with localcontext() as context:
+            context.prec = 60
+            assert event.storm_initial_loss_mm == Decimal(sample["storm_il_ratio_to_median"]) * 2
+        assert Decimal(str(event.event.losses["initial_loss_mm"])) == Decimal(sample["storm_initial_loss_mm"])
+        assert event.event.storm["preburst_bins"] == 2
+    replay = tmp_path / "same.jsonl"
+    args[4] = str(replay)
+    assert main(args) == 0
+    assert replay.read_bytes() == request.read_bytes()
+    output = tmp_path / "annual"
+    assert main(["frequency", str(project), str(request), str(tmp_path / "unused"), str(output), "--aep", "0.01"]) == 2
+    assert not list(tmp_path.glob("annual.*"))
+    source.write_bytes(source.read_bytes() + b"\n")
+    with pytest.raises(MCInputError, match="source"):
+        validate_effective_request(request)
+
+
+def test_explicit_mc_preburst_clamp_and_refusal(tmp_path: Path) -> None:
+    project, spec, ifd, patterns = _fixture(tmp_path)
+    assert main(["plan", str(spec), str(tmp_path / "study")]) == 0
+    source = tmp_path / "arr.txt"
+    source.write_bytes((EXAMPLES.parent / "tests" / "fixtures" / "arr" / "2016-era-synthetic.txt").read_bytes())
+    config = tmp_path / "pb.json"
+    request = tmp_path / "reduced.jsonl"
+    args = [
+        "prepare",
+        str(project),
+        str(tmp_path / "study.plan.json"),
+        str(tmp_path / "study.samples.jsonl"),
+        str(request),
+        "--ifd",
+        str(ifd),
+        "--patterns",
+        str(patterns),
+        "--arf-region",
+        "South-West Western Australia",
+        "--preburst-config",
+        str(config),
+    ]
+    loss = {"mode": "legacy_source_depth_burst_only", "arr_txt": source.name, "excess_policy": "reject"}
+    config.write_text(json.dumps({"table_aep_percent": "1", "loss": loss}), encoding="utf-8")
+    assert main(args) == 2
+    assert not request.exists()
+    loss["excess_policy"] = "clamp_burst_il_to_zero"
+    config.write_text(json.dumps({"table_aep_percent": "1", "loss": loss}), encoding="utf-8")
+    assert main(args) == 0
+    events = tuple(iter_effective_events(request))
+    assert len(events) == 2
+    for event in events:
+        assert event.loss_policy == "subtract_clamp"
+        assert event.event.losses
+        assert Decimal(str(event.event.losses["initial_loss_mm"])) == 0
+        assert event.event.storm
+        assert "preburst_bins" not in event.event.storm

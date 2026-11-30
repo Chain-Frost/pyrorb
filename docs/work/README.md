@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Conditional complete-storm Monte Carlo (#273)](2026-11-30-mc-complete-storm.md) records saved-plan preparation, numerical controls, cost and remaining native evidence.
+
 - [Median preburst and complete-storm ARR preparation (#272/#273)](2026-11-30-median-complete-preburst.md) — owner-directed default, single full-storm loss application and shared gross TUFLOW forcing; canonical-stack candidate, with separate native/MC acceptance.
 
 - [Canonical import migration (#266)](2026-11-29-issue266-namespace-migration.md) — owner-directed clean rename; source/artifact qualification and downstream cutover remain gated.

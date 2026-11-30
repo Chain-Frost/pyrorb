@@ -30,6 +30,7 @@ from .arr_losses import (
     MAX_EXPLICIT_PREBURST_STEPS,
     PreburstDepthBasis,
     PreburstLossSelection,
+    combined_storm_weights,
     derive_preburst_from_areal_rainfall,
     prepend_explicit_preburst,
     select_legacy_preburst_loss,
@@ -77,7 +78,7 @@ class PreburstProfile:
 
 
 @dataclass(frozen=True, slots=True)
-class _LossConfig:
+class ARRLossConfig:
     mode: LossProfile
     source: Path | None = None
     percentile: PreburstPercentile | None = None
@@ -223,7 +224,7 @@ def _read_preburst_profile(raw: object) -> PreburstProfile:
     )
 
 
-def _read_complete_loss(loss: dict[str, object], selected: _LossConfig) -> _LossConfig:
+def _read_complete_loss(loss: dict[str, object], selected: ARRLossConfig) -> ARRLossConfig:
     required = {"arr_txt", "depth_basis", "preburst_profile"}
     if not required <= set(loss) or set(loss) - required - {"mode", "percentile", "storm_loss_source"}:
         _fail("Complete storm requires arr_txt, depth_basis and preburst_profile; excess_policy is burst-only")
@@ -241,7 +242,7 @@ def _read_complete_loss(loss: dict[str, object], selected: _LossConfig) -> _Loss
     )
 
 
-def _read_loss_config(config_path: Path, raw: object) -> _LossConfig:
+def read_arr_loss_config(config_path: Path, raw: object) -> ARRLossConfig:
     """Validate the method-specific source/preburst options separately from the axes."""
     loss = _object(raw, "loss")
     mode = _string(loss.get("mode", "legacy_complete_storm"), "loss.mode")
@@ -255,11 +256,11 @@ def _read_loss_config(config_path: Path, raw: object) -> _LossConfig:
     if mode == "project_il_cl":
         if set(loss) != {"mode"}:
             _fail("project_il_cl may not include a preburst/legacy ARR source")
-        return _LossConfig(mode)
+        return ARRLossConfig(mode)
     raw_percentile = loss.get("percentile", 50)
     if type(raw_percentile) is not int or raw_percentile not in (10, 25, 50, 75, 90):
         _fail("Preburst percentile must be a supported 10/25/50/75/90 (default 50)")
-    selected = _LossConfig(
+    selected = ARRLossConfig(
         cast("LossProfile", mode),
         source=_file(config_path, loss.get("arr_txt"), "loss.arr_txt (required preburst source)"),
         percentile=raw_percentile,
@@ -336,7 +337,7 @@ def read_design_config(path: Path) -> DesignConfig:
     kind = _string(source["pattern_kind"], "pattern_kind")
     if kind not in ("point", "areal"):
         _fail("pattern_kind must explicitly be point or areal")
-    loss = _read_loss_config(path, source["loss"])
+    loss = read_arr_loss_config(path, source["loss"])
     selected = EngineSelection.for_engine(
         _string(source["engine"], "engine"), _string(source["numerical_profile"], "numerical_profile")
     )
@@ -635,13 +636,9 @@ def _prepared_event_storm(
         )
         # Zero is a valid selected depth, not a positive combined-storm prefix.
         if selected.preburst_depth_mm > 0:
-            if areal.total_mm <= 0:
-                message = "A combined preburst storm requires a positive design-burst depth"
-                raise ARRFormatError(message)
             preburst_bins = len(profile.percentages)
-            weights = (
-                *(value * 100 / areal.total_mm for value in complete.preburst_increments_mm),
-                *pattern.increments_percent,
+            weights = combined_storm_weights(
+                areal.total_mm, pattern.increments_percent, complete.preburst_increments_mm
             )
             intended = complete.combined_gross_increments_mm
             total = complete.combined_gross_total_mm
