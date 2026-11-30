@@ -110,11 +110,23 @@ def _number(value: Decimal) -> NumberInput:
         raise CmdBoundaryError(
             _UNSUPPORTED_FEATURE, "cmd_input_representation", "Nonzero CMD decimal operand underflows binary64"
         )
+    # Keep the exact spelling in the key, including signed zero and trailing
+    # zeros. The finite/underflow checks above still execute for every operand.
+    # Very long decimal tokens are not retained in the bounded cache.
+    if len(lexeme) <= 128:
+        return _cached_stored_number(lexeme, widened)
+    return _stored_number(lexeme, widened)
+
+
+def _stored_number(lexeme: str, widened: float) -> NumberInput:
     try:
         stored = store(widened)
     except UnsupportedNumericPath as exc:
         raise CmdBoundaryError(_UNSUPPORTED_FEATURE, "cmd_input_representation", str(exc)) from exc
     return NumberInput(lexeme, widened, stored)
+
+
+_cached_stored_number = lru_cache(maxsize=4096)(_stored_number)
 
 
 def _check_code11_scope(loaded: LoadedProject) -> None:
