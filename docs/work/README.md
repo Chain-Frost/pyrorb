@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Saved RORBwin PAR characterisation (#144)](2026-12-01-issue144-saved-par-characterisation.md) — verified original-byte inventory, inactive dependency candidates and bounded activation disposition; no saved-project admission.
+
 - [Current original-project compatibility (#197)](2026-11-30-issue197-current-project-compatibility.md) — fresh source reassessment and bounded GE 6.45 display/reach-mode reader fix; source and installed-wheel qualification recorded separately.
 
 - [Deterministic engineering workflow and TP labels (#274/#241/#152)](2026-11-30-issue274-deterministic-design-workflow.md) — bounded engineering selection, shared gross forcing and source-order aliases; native selection and MC representative consumers remain separate.

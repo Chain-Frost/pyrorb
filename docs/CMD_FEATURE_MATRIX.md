@@ -16,8 +16,11 @@ matched; original saved-project replay and physical/native/scientific qualificat
 Remaining first CATG gates: 27 GE 6.52, eight background flags, three graphical multiple-print and one
 GE 6.49. Do not sum or conflate these denominators. PY-D first owns the three multiple-print exclusions
 (97 retained attempts); proposed PY-I characterises one bounded asset-free GE 6.52 profile without
-competing shared-reader changes. Proposed PY-J saved-PAR implementation remains deferred under #144
-pending explicit narrow scheduling; PY-K is proposed independent matched-replay qualification.
+competing shared-reader changes. PY-J's read-only [saved-PAR characterisation](work/2026-12-01-issue144-saved-par-characterisation.md)
+confirms 172 recognised / 32 fixed-position ensemble signatures / 0 admitted out of 174;
+the sole admitted-dependency candidate is MC-labelled with conflicting candidate/event settings.
+#144 production implementation remains gated on one independently evidenced deterministic
+scenario, explicit owner activation and dependency closure; PY-K independently qualifies matched replay.
 The [sole live workpack register](https://github.com/Chain-Frost/pyrorb/issues/1) controls sequencing.
 Preserve source recognition, admission, effective parameters, execution, physical output binding, and
 numerical/scientific acceptance separately; no new reference, tolerance or engine-default change.
