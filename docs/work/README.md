@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Current original-project compatibility (#197)](2026-11-30-issue197-current-project-compatibility.md) — fresh 7/47 original CATG admissions, 0/174 saved PAR support, no demonstrated original-project event execution in the retained sample; bounded 6.45 node-grammar amendment for scheduling.
+
 - [Median preburst and complete-storm ARR preparation (#272/#273)](2026-11-30-median-complete-preburst.md) — owner-directed default, single full-storm loss application and shared gross TUFLOW forcing; canonical-stack candidate, with separate native/MC acceptance.
 
 - [Canonical import migration (#266)](2026-11-29-issue266-namespace-migration.md) — owner-directed clean rename; source/artifact qualification and downstream cutover remain gated.
