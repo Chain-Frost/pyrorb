@@ -34,7 +34,7 @@ from pyrorb.monte_carlo_effective import (
     validate_effective_request,
     write_effective_request,
 )
-from pyrorb.monte_carlo_execution import MCRunTimings, execute_mc_request, iter_verified_mc_results
+from pyrorb.monte_carlo_execution import MCRunTimings, MCWorkerMode, execute_mc_request, iter_verified_mc_results
 from pyrorb.monte_carlo_frequency_bridge import write_mc_frequency
 from pyrorb.monte_carlo_plan import ifd_from_bom
 from pyrorb.project_json import EmbeddedRun, Project, SourceFile, write_project
@@ -159,6 +159,7 @@ def _measure(
     wheel_artifact: Path | None,
     preparation_seconds: float,
     cmd_implementation: CmdImplementation,
+    worker_mode: MCWorkerMode = "process",
 ) -> dict[str, object]:
     stem = f"w{workers}-sync{checkpoint_size}"
     ledger = project.parent / f"{stem}.jsonl"
@@ -174,6 +175,7 @@ def _measure(
         wheel_artifact=wheel_artifact,
         timings=timings,
         cmd_implementation=cmd_implementation,
+        worker_mode=worker_mode,
     )
     execution_seconds = perf_counter() - started
     if not summary.complete or not 0 < summary.zero_peak_events < summary.recorded:
@@ -196,6 +198,7 @@ def _measure(
     total_seconds = preparation_seconds + execution_seconds + frequency_seconds
     return {
         "workers": workers,
+        "worker_mode": worker_mode,
         "chunk_size": chunk_size,
         "checkpoint_batch_size": checkpoint_size,
         "events": summary.recorded,
@@ -458,6 +461,7 @@ def main(argv: list[str] | None = None) -> int:
     modes.add_argument("--prepare-only", action="store_true", help="freeze authored inputs without routing")
     modes.add_argument("--saved-plan-cohort", action="store_true", help="fixed 256-draw saved-plan preparation control")
     parser.add_argument("--workers", nargs="+", type=int, default=[1, 2, 4])
+    parser.add_argument("--worker-mode", choices=("process", "thread"), default="process")
     parser.add_argument("--chunk-size", type=int, default=4)
     parser.add_argument("--checkpoint-batch-size", type=int, default=256)
     parser.add_argument("--compare-serial", action="store_true", help="also run the per-event sync baseline")
@@ -475,6 +479,9 @@ def main(argv: list[str] | None = None) -> int:
     worker_counts: list[int] = args.workers
     checkpoint_size: int = args.checkpoint_batch_size
     implementation: CmdImplementation = args.cmd_implementation
+    worker_mode: MCWorkerMode = args.worker_mode
+    if worker_mode == "thread" and implementation != "numba":
+        parser.error("Thread workers require --cmd-implementation numba")
     if count < 2 or min(args.chunk_size, checkpoint_size, *worker_counts) < 1:
         parser.error("At least two events and positive worker, chunk and checkpoint sizes are required")
     output.mkdir(parents=True, exist_ok=False)
@@ -494,6 +501,7 @@ def main(argv: list[str] | None = None) -> int:
             wheel_artifact=args.wheel_artifact,
             preparation_seconds=preparation_seconds,
             cmd_implementation=implementation,
+            worker_mode=worker_mode,
         )
         for workers, checkpoint in configs
     ]

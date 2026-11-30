@@ -105,6 +105,15 @@ API: `execute_mc_request(..., cmd_implementation="numba", workers=4)` and
 frequency reader use `functools.partial(iter_verified_mc_results, cmd_implementation="numba")`.
 Spawn workers require a guarded Python entry point. Only the parent writes the ledger.
 
+The optional `--worker-mode thread` (API `worker_mode="thread"`) is restricted
+to explicit `numba` execution; `process` remains the default. One worker uses
+the serial path. Thread workers share only the immutable validated project
+snapshot; each has its own Decimal context and prepared caches. Both modes
+use the same bounded ordered consumer and checkpoint writer. Worker mode does
+not change the engine/profile, persisted schema or resume identity. Choose
+worker counts within the available physical resources; no nested numerical
+thread pool is added. Target-host performance qualification remains separate.
+
 ### Extending an immutable B plan without discarding earlier event work
 
 After B creates an explicitly extended plan (using its `SamplePlan.extend`

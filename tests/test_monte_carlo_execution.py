@@ -1037,6 +1037,17 @@ def test_compiled_mc_serial_spawn_resume_and_frequency(tmp_path: Path) -> None:
     ).complete
     original = serial.read_bytes()
     assert parallel.read_bytes() == original
+    threaded = tmp_path / "compiled-threaded.jsonl"
+    assert execute_mc_request(
+        project,
+        allocated_request,
+        threaded,
+        workers=2,
+        chunk_size=1,
+        cmd_implementation="numba",
+        worker_mode="thread",
+    ).complete
+    assert threaded.read_bytes() == original
     runtime = cast("dict[str, str]", _rows(serial)[0]["cmd_runtime"])
     assert runtime["cmd_implementation"] == "numba"
     assert all(
@@ -1048,7 +1059,7 @@ def test_compiled_mc_serial_spawn_resume_and_frequency(tmp_path: Path) -> None:
     lines = original.splitlines(keepends=True)
     parallel.write_bytes(b"".join(lines[:2]))
     assert execute_mc_request(
-        project, allocated_request, parallel, resume=True, workers=2, cmd_implementation="numba"
+        project, allocated_request, parallel, resume=True, workers=2, cmd_implementation="numba", worker_mode="thread"
     ).complete
     assert parallel.read_bytes() == original
     replay = replay_mc_event(
@@ -1073,6 +1084,85 @@ def test_compiled_mc_serial_spawn_resume_and_frequency(tmp_path: Path) -> None:
         )
         == 0
     )
+
+
+def test_threaded_compiled_preserves_failure_order_and_resume(tmp_path: Path) -> None:
+    pytest.importorskip("numba")
+    project, request, events = _input(tmp_path, count=5, bad=True)
+    last = events[-1]
+    assert last.event.storm is not None
+    last = replace(last, event=replace(last.event, storm={**last.event.storm, "calculation_increments": 12}))
+    mixed = tmp_path / "mixed.jsonl"
+    write_effective_request(mixed, read_header(request), (events[1], events[0], *events[2:-1], last))
+    serial = tmp_path / "serial.jsonl"
+    threaded = tmp_path / "threaded.jsonl"
+    with localcontext() as context:
+        context.prec = 24
+        context.rounding = ROUND_DOWN
+        expected = execute_mc_request(project, mixed, serial, cmd_implementation="numba")
+        actual = execute_mc_request(
+            project,
+            mixed,
+            threaded,
+            workers=2,
+            chunk_size=2,
+            checkpoint_batch_size=1,
+            cmd_implementation="numba",
+            worker_mode="thread",
+        )
+        assert actual == expected
+        assert actual.recorded == 5
+        assert actual.status_counts == {"computed_unvalidated": 4, "invalid_input": 1}
+        original = serial.read_bytes()
+        assert threaded.read_bytes() == original
+        assert [row["status"] for row in _rows(threaded)[1:3]] == ["computed_unvalidated", "invalid_input"]
+        lines = original.splitlines(keepends=True)
+        threaded.write_bytes(b"".join(lines[:3]) + lines[3][:10])
+        resumed = execute_mc_request(
+            project,
+            mixed,
+            threaded,
+            resume=True,
+            recover_partial_tail=True,
+            workers=3,
+            chunk_size=1,
+            checkpoint_batch_size=2,
+            cmd_implementation="numba",
+            worker_mode="thread",
+        )
+        assert resumed == expected
+    assert threaded.read_bytes() == original
+
+
+def test_threaded_compiled_worker_initialisation_failure_is_resumable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("numba")
+    project, request, _ = _input(tmp_path, count=3)
+    ledger = tmp_path / "threaded.jsonl"
+
+    def fail_worker(*_args: object, **_kwargs: object) -> Never:
+        message = "Injected worker initialisation failure"
+        raise MCRunError(message)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("pyrorb.monte_carlo_execution._prepare_mc_worker", fail_worker)
+        with pytest.raises(MCRunError, match="worker terminated"):
+            execute_mc_request(project, request, ledger, workers=2, cmd_implementation="numba", worker_mode="thread")
+    assert len(_rows(ledger)) == 1  # Only the verified header is durable.
+    assert execute_mc_request(
+        project, request, ledger, resume=True, workers=2, cmd_implementation="numba", worker_mode="thread"
+    ).complete
+    expected = tmp_path / "serial.jsonl"
+    assert execute_mc_request(project, request, expected, cmd_implementation="numba").complete
+    assert ledger.read_bytes() == expected.read_bytes()
+
+
+def test_thread_mode_requires_explicit_compiled_implementation(tmp_path: Path) -> None:
+    ledger = tmp_path / "ledger.jsonl"
+    with pytest.raises(MCRunError, match="require explicit compiled"):
+        execute_mc_request(tmp_path / "missing.json", tmp_path / "missing.jsonl", ledger, worker_mode="thread")
+    assert not ledger.exists()
 
 
 def test_verified_frequency_prefix_checks_entire_request(tmp_path: Path) -> None:

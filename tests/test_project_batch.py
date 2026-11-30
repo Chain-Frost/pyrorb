@@ -152,9 +152,7 @@ def test_prepared_model_digest_preserves_canonical_bytes(loss_mode: LossMode) ->
     assert prepared(models[0]) != prepared(models[4])
     alternate = replace(base, catchment=replace(base.catchment, title="Different catchment"))
     other_loss = (
-        LossMode.INITIAL_RUNOFF_COEFFICIENT
-        if loss_mode == LossMode.INITIAL_CONTINUING
-        else LossMode.INITIAL_CONTINUING
+        LossMode.INITIAL_RUNOFF_COEFFICIENT if loss_mode == LossMode.INITIAL_CONTINUING else LossMode.INITIAL_CONTINUING
     )
     changed_loss_mode = replace(base, parameters=replace(base.parameters, loss_model=other_loss))
     for model in (*models, alternate, changed_loss_mode):
