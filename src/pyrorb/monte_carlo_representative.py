@@ -64,6 +64,8 @@ def _check_plan(plan: SamplePlan, header: MCRequestHeader) -> str:
     duration = cast("int", spec["duration_min"])
     policy = cast("dict[str, str]", spec["policy"])
     sources = cast("dict[str, str]", spec["sources"])
+    version_suffix = f"/{policy['version']}"
+    policy_id = policy["id"] if policy["id"].endswith(version_suffix) else policy["id"] + version_suffix
     allocations = tuple(
         MCAllocation(
             scenario,
@@ -86,7 +88,7 @@ def _check_plan(plan: SamplePlan, header: MCRequestHeader) -> str:
         != (plan.plan_id, plan.population_id, plan.parent_plan_id)
         or header.strata != allocations
         or header.populations != (population,)
-        or header.policy_id not in (f"{policy['id']}/{policy['version']}", CONDITIONAL_PREBURST_POLICY)
+        or header.policy_id not in (policy_id, CONDITIONAL_PREBURST_POLICY)
         or not set(sources.values()).issubset({item.sha256 for item in header.source_files})
     ):
         _fail("Representative request differs from the original saved sample plan/population")

@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import os
 from collections.abc import Callable
 from dataclasses import replace
 from decimal import Decimal, localcontext
@@ -568,3 +569,31 @@ def test_actual_mc_representative_reports_and_replay(tmp_path: Path) -> None:
             project, plan_path, samples_path, request, prefix, refused, site_id="print_1", adopt="lower"
         )
     assert not refused.exists()
+    with pytest.raises(ValueError, match="output site is absent"):
+        write_mc_representative(
+            project, plan_path, samples_path, request, ledger, refused, site_id="unknown", adopt="lower"
+        )
+    assert not refused.exists()
+    spec["scenario_id"] = "incompatible"
+    config.write_text(json.dumps(spec), encoding="utf-8")
+    assert main(["plan", str(config), str(tmp_path / "other")]) == 0
+    with pytest.raises(MCInputError, match="original saved sample plan/population"):
+        write_mc_representative(
+            project,
+            tmp_path / "other.plan.json",
+            tmp_path / "other.samples.jsonl",
+            request,
+            ledger,
+            refused,
+            site_id="print_1",
+            adopt="lower",
+        )
+    assert not refused.exists()
+    # The ordinary source and installed-wheel lanes already execute this test.
+    # Capture their exact output inventories, with no numeric normalisation.
+    receipt_path = os.environ.get("PYRORB_MC_REPRESENTATIVE_RECEIPT")
+    if receipt_path is not None:
+        hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in receipt.paths}
+        assert set(hashes) == {path.name for path in destination.iterdir()}
+        with Path(receipt_path).open("x", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(hashes, sort_keys=True, indent=2) + "\n")

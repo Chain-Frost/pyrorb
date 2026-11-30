@@ -89,9 +89,14 @@ Analytical and integrated source/wheel test modules are already included
 in ordinary quality CI. The new tests exercise exact weighted boundaries,
 nonuniform weights, ties, zero-flow atoms, missing/failed/unsupported and
 unallocated members, and actual saved-plan replay/report identities.
-Exact artifact comparison, lint/format, strict Pyright, full source and
-isolated-wheel checks and independent review must be recorded against
-the final candidate. No new native execution or evidence is needed for
+Ordinary quality CI now captures the exact SHA-256 inventory of all actual-
+event report artifacts from the existing integrated test, in the source
+and verified isolated-wheel lanes. It compares the receipts without numeric
+normalisation; a missing receipt or difference fails the existing quality
+job. No extra test execution or new workflow is required. Lint/format,
+strict Pyright, full source and isolated-wheel checks, exact artifact
+comparison and independent review remain to be recorded against the final
+candidate. No new native execution or evidence is needed for
 this software increment. Do not modify frozen #148 runtime/inputs or
 recreate the deterministic #281 workflow. ARR2026 integration follows
 accepted reporting, using the existing staged proposal and #8/#63.
