@@ -7,12 +7,14 @@ native acceptance, representative event, critical-duration inference or GUI.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
+import io
 import json
 import sys
 from collections import Counter
 from dataclasses import dataclass, replace
-from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
 from pathlib import Path
 from typing import Literal, Never, cast
 
@@ -25,8 +27,11 @@ from .arr_arf import (
 from .arr_data import ARRDocument, ARRFormatError
 from .arr_import import read_arr_file
 from .arr_losses import (
+    MAX_EXPLICIT_PREBURST_STEPS,
+    PreburstDepthBasis,
     PreburstLossSelection,
     derive_preburst_from_areal_rainfall,
+    prepend_explicit_preburst,
     select_legacy_preburst_loss,
     verify_legacy_bom_source_point,
 )
@@ -38,14 +43,20 @@ from .engine_types import EngineSelection
 from .native_cmd import NativeConfiguration
 from .project_batch import REQUEST_FORMAT, REQUEST_VERSION, ProjectBatchReport, ProjectEvent, run_project_events
 from .project_json import LoadedProject, load_project
+from .tuflow_rainfall import PreparedRainfallBoundary, build_prepared_tuflow_rainfall
 
 DESIGN_FORMAT = "python-runoff-routing-arr2019-design"
 EFFECTIVE_FORMAT = "python-runoff-routing-arr2019-effective-events"
 DESIGN_VERSION = 1
 METHOD_PROFILE = "arr2019-bom-published-arf-burst-only-v1"
 WRITTEN_METHOD_PROFILE = "arr2019-bom-published-arf-stm-2dp-burst-only-v1"
+COMPLETE_METHOD_PROFILE = "arr2019-bom-published-arf-complete-storm-v1"
 RainfallPreparation = Literal["published_decimal", "published_arf_stm_2dp"]
-LossProfile = Literal["project_il_cl", "legacy_source_depth_burst_only", "legacy_ratio_areal_burst_only"]
+LossProfile = Literal[
+    "project_il_cl", "legacy_source_depth_burst_only", "legacy_ratio_areal_burst_only", "legacy_complete_storm"
+]
+PreburstPercentile = Literal[10, 25, 50, 75, 90]
+StormLossSource = Literal["project", "arr"]
 PatternKind = Literal["point", "areal"]
 MAX_CONFIG_BYTES = 128 * 1024
 MAX_DURATION_AXIS = 8
@@ -54,6 +65,28 @@ MAX_AEP_AXIS = 6
 
 class DesignConfigError(ValueError):
     """Whole-request error; selected-cell failures are recorded separately."""
+
+
+@dataclass(frozen=True, slots=True)
+class PreburstProfile:
+    """Deliberately supplied timing; no inferred native GSAM/Jordan pattern."""
+
+    identifier: str
+    timestep_min: int
+    percentages: tuple[Decimal, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _LossConfig:
+    mode: LossProfile
+    source: Path | None = None
+    percentile: PreburstPercentile | None = None
+    excess_policy: Literal["reject", "clamp_burst_il_to_zero"] | None = None
+    percentile_defaulted: bool = False
+    mode_defaulted: bool = False
+    depth_basis: PreburstDepthBasis | None = None
+    profile: PreburstProfile | None = None
+    storm_loss_source: StormLossSource | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,9 +109,16 @@ class DesignConfig:
     preburst_percentile: Literal[10, 25, 50, 75, 90] | None
     excess_policy: Literal["reject", "clamp_burst_il_to_zero"] | None
     rainfall_preparation: RainfallPreparation = "published_decimal"
+    preburst_percentile_defaulted: bool = False
+    loss_mode_defaulted: bool = False
+    preburst_depth_basis: PreburstDepthBasis | None = None
+    preburst_profile: PreburstProfile | None = None
+    storm_loss_source: StormLossSource | None = None
 
     @property
     def method_profile(self) -> str:
+        if self.loss_profile == "legacy_complete_storm":
+            return COMPLETE_METHOD_PROFILE
         return METHOD_PROFILE if self.rainfall_preparation == "published_decimal" else WRITTEN_METHOD_PROFILE
 
 
@@ -154,38 +194,86 @@ def _axis(value: object, label: str, limit: int) -> list[object]:
     return items
 
 
-def _read_loss_config(
-    config_path: Path, raw: object
-) -> tuple[
-    LossProfile,
-    Path | None,
-    Literal[10, 25, 50, 75, 90] | None,
-    Literal["reject", "clamp_burst_il_to_zero"] | None,
-]:
+def _preburst_percentage(value: object) -> Decimal:
+    if not isinstance(value, str):
+        _fail("Preburst percentages must be decimal strings")
+    try:
+        number = Decimal(value)
+    except InvalidOperation:
+        _fail("Invalid preburst percentage decimal string")
+    if not number.is_finite() or not 0 <= number <= 100:
+        _fail("Preburst percentages must be finite and in [0, 100]")
+    return number
+
+
+def _read_preburst_profile(raw: object) -> PreburstProfile:
+    profile = _object(raw, "loss.preburst_profile (explicit temporal profile required)")
+    if set(profile) != {"id", "timestep_min", "percentages"}:
+        _fail("preburst_profile requires exactly id, timestep_min and percentages")
+    percentages = tuple(
+        _preburst_percentage(value)
+        for value in _axis(profile["percentages"], "preburst_profile.percentages", MAX_EXPLICIT_PREBURST_STEPS)
+    )
+    if sum(percentages, Decimal(0)) != 100:
+        _fail("Preburst percentages must total exactly 100; no rescaling")
+    return PreburstProfile(
+        _string(profile["id"], "preburst_profile.id"),
+        _positive_int(profile["timestep_min"], "preburst_profile.timestep_min", 10080),
+        percentages,
+    )
+
+
+def _read_complete_loss(loss: dict[str, object], selected: _LossConfig) -> _LossConfig:
+    required = {"arr_txt", "depth_basis", "preburst_profile"}
+    if not required <= set(loss) or set(loss) - required - {"mode", "percentile", "storm_loss_source"}:
+        _fail("Complete storm requires arr_txt, depth_basis and preburst_profile; excess_policy is burst-only")
+    basis = loss["depth_basis"]
+    if basis not in ("as_exported_depth", "ratio_x_areal_reduced_design_depth"):
+        _fail("Complete storm requires an explicit supported preburst depth_basis")
+    source = loss.get("storm_loss_source", "project")
+    if source not in ("project", "arr"):
+        _fail("storm_loss_source must be project or arr (full storm IL/CL)")
+    return replace(
+        selected,
+        depth_basis=basis,
+        profile=_read_preburst_profile(loss["preburst_profile"]),
+        storm_loss_source=source,
+    )
+
+
+def _read_loss_config(config_path: Path, raw: object) -> _LossConfig:
     """Validate the method-specific source/preburst options separately from the axes."""
     loss = _object(raw, "loss")
-    mode = _string(loss.get("mode"), "loss.mode")
-    if mode not in {"project_il_cl", "legacy_source_depth_burst_only", "legacy_ratio_areal_burst_only"}:
-        _fail("Unrecognised loss method; no automatic preburst convention")
-    legacy_path: Path | None = None
-    percentile: Literal[10, 25, 50, 75, 90] | None = None
-    excess_policy: Literal["reject", "clamp_burst_il_to_zero"] | None = None
+    mode = _string(loss.get("mode", "legacy_complete_storm"), "loss.mode")
+    if mode not in {
+        "project_il_cl",
+        "legacy_source_depth_burst_only",
+        "legacy_ratio_areal_burst_only",
+        "legacy_complete_storm",
+    }:
+        _fail("Unrecognised loss method; use complete storm or an explicit burst-only option")
     if mode == "project_il_cl":
         if set(loss) != {"mode"}:
             _fail("project_il_cl may not include a preburst/legacy ARR source")
-    else:
-        if set(loss) != {"mode", "arr_txt", "percentile", "excess_policy"}:
-            _fail("Legacy burst-only requires arr_txt, percentile and excess_policy")
-        raw_percentile = loss["percentile"]
-        if type(raw_percentile) is not int or raw_percentile not in (10, 25, 50, 75, 90):
-            _fail("Preburst percentile must be an explicit supported 10/25/50/75/90")
-        raw_policy = loss["excess_policy"]
-        if raw_policy not in ("reject", "clamp_burst_il_to_zero"):
-            _fail("Unsupported excess-preburst policy")
-        percentile = raw_percentile
-        excess_policy = raw_policy
-        legacy_path = _file(config_path, loss["arr_txt"], "loss.arr_txt")
-    return cast("LossProfile", mode), legacy_path, percentile, excess_policy
+        return _LossConfig(mode)
+    raw_percentile = loss.get("percentile", 50)
+    if type(raw_percentile) is not int or raw_percentile not in (10, 25, 50, 75, 90):
+        _fail("Preburst percentile must be a supported 10/25/50/75/90 (default 50)")
+    selected = _LossConfig(
+        cast("LossProfile", mode),
+        source=_file(config_path, loss.get("arr_txt"), "loss.arr_txt (required preburst source)"),
+        percentile=raw_percentile,
+        percentile_defaulted="percentile" not in loss,
+        mode_defaulted="mode" not in loss,
+    )
+    if mode == "legacy_complete_storm":
+        return _read_complete_loss(loss, selected)
+    if set(loss) - {"percentile"} != {"mode", "arr_txt", "excess_policy"}:
+        _fail("Legacy burst-only requires arr_txt and excess_policy; percentile defaults to 50")
+    raw_policy = loss["excess_policy"]
+    if raw_policy not in ("reject", "clamp_burst_il_to_zero"):
+        _fail("Unsupported excess-preburst policy")
+    return replace(selected, excess_policy=raw_policy)
 
 
 def _read_preparation(raw: object, loss: LossProfile, engine: EngineSelection) -> RainfallPreparation:
@@ -248,11 +336,11 @@ def read_design_config(path: Path) -> DesignConfig:
     kind = _string(source["pattern_kind"], "pattern_kind")
     if kind not in ("point", "areal"):
         _fail("pattern_kind must explicitly be point or areal")
-    mode, legacy_path, percentile, excess_policy = _read_loss_config(path, source["loss"])
+    loss = _read_loss_config(path, source["loss"])
     selected = EngineSelection.for_engine(
         _string(source["engine"], "engine"), _string(source["numerical_profile"], "numerical_profile")
     )
-    preparation = _read_preparation(source.get("rainfall_preparation", "published_decimal"), mode, selected)
+    preparation = _read_preparation(source.get("rainfall_preparation", "published_decimal"), loss.mode, selected)
     return DesignConfig(
         path=path.absolute(),
         source_sha256=hashlib.sha256(raw).hexdigest(),
@@ -267,11 +355,16 @@ def read_design_config(path: Path) -> DesignConfig:
         aep_labels=labels,
         dry_tail_min=dry_tail,
         engine=selected,
-        loss_profile=mode,
-        legacy_arr_txt=legacy_path,
-        preburst_percentile=percentile,
-        excess_policy=excess_policy,
+        loss_profile=loss.mode,
+        legacy_arr_txt=loss.source,
+        preburst_percentile=loss.percentile,
+        excess_policy=loss.excess_policy,
         rainfall_preparation=preparation,
+        preburst_percentile_defaulted=loss.percentile_defaulted,
+        loss_mode_defaulted=loss.mode_defaulted,
+        preburst_depth_basis=loss.depth_basis,
+        preburst_profile=loss.profile,
+        storm_loss_source=loss.storm_loss_source,
     )
 
 
@@ -300,23 +393,36 @@ def _loss_for_event(
     aep: Decimal,
     adjusted: AreaAdjustedHyetograph,
     loaded: LoadedProject,
-) -> tuple[dict[str, object] | None, dict[str, object]]:
+) -> tuple[dict[str, object] | None, dict[str, object], PreburstLossSelection | None]:
     baseline = loaded.run.parameters.losses[0]
     if config.loss_profile == "project_il_cl":
-        return None, {
-            "method": "project_il_cl",
-            "storm_initial_loss_mm": str(baseline.initial_loss_mm),
-            "burst_initial_loss_mm": str(baseline.initial_loss_mm),
-            "continuing_loss_mm_per_hour": str(baseline.continuing),
-            "preburst_applied_depth_mm": "0",
-            "preburst_source_depth_mm": None,
-            "preburst_ratio": None,
-            "preburst_depth_basis": "none",
-            "source_sha256": None,
-            "operations": ["PROJECT_IL_CL_APPLIED_BY_ENGINE_ONCE"],
-        }
-    if legacy is None or config.preburst_percentile is None or config.excess_policy is None:
+        return (
+            None,
+            {
+                "method": "project_il_cl",
+                "storm_initial_loss_mm": str(baseline.initial_loss_mm),
+                "burst_initial_loss_mm": str(baseline.initial_loss_mm),
+                "continuing_loss_mm_per_hour": str(baseline.continuing),
+                "preburst_applied_depth_mm": "0",
+                "preburst_source_depth_mm": None,
+                "preburst_ratio": None,
+                "preburst_depth_basis": "none",
+                "source_sha256": None,
+                "storm_loss_source": "project",
+                "loss_basis": "adopted_burst",
+                "preburst_percentile": None,
+                "preburst_percentile_defaulted": False,
+                "preburst_excess_handling": "no_preburst",
+                "operations": ["PROJECT_IL_CL_APPLIED_BY_ENGINE_ONCE"],
+            },
+            None,
+        )
+    if legacy is None or config.preburst_percentile is None:
         _fail("Legacy loss selection requires an explicit parsed ARR source and preburst policy")
+    if config.loss_profile == "legacy_complete_storm":
+        return _complete_loss_for_event(config, bom, legacy, duration, aep, adjusted, loaded)
+    if config.excess_policy is None:
+        _fail("Burst-only preburst requires an explicit excess policy")
     use_ratio = config.loss_profile == "legacy_ratio_areal_burst_only"
     # The source depth is retained as evidence for the ratio method, but is
     # NOT its applied depth. Defer the configured rejection until the ratio
@@ -351,14 +457,98 @@ def _loss_for_event(
         )
     if selected.burst_initial_loss_mm is None:
         _fail("A burst-only design cannot use unmaterialised explicit preburst rainfall")
+    return (
+        {
+            "initial_loss_mm": str(selected.burst_initial_loss_mm),
+            "continuing": str(selected.continuing_loss_mm_per_hour),
+        },
+        {
+            "method": config.loss_profile,
+            "storm_initial_loss_mm": str(selected.storm_initial_loss_mm),
+            "burst_initial_loss_mm": str(selected.burst_initial_loss_mm),
+            "continuing_loss_mm_per_hour": str(selected.continuing_loss_mm_per_hour),
+            "preburst_applied_depth_mm": str(selected.preburst_depth_mm),
+            "preburst_source_depth_mm": str(selected.source_preburst_depth_mm),
+            "preburst_ratio": str(selected.preburst_ratio),
+            "preburst_depth_basis": selected.depth_basis,
+            "rainfall_basis_total_mm": (
+                str(selected.rainfall_basis_total_mm) if selected.rainfall_basis_total_mm is not None else None
+            ),
+            "source_sha256": selected.source_sha256,
+            "source_profile": selected.source_profile,
+            "source_preburst_tag": selected.source_preburst_tag,
+            "source_preburst_metadata": dict(selected.source_preburst_metadata),
+            "source_loss_metadata": dict(selected.source_loss_metadata),
+            "source_preburst_version": dict(selected.source_preburst_metadata).get("Version"),
+            "source_loss_version": dict(selected.source_loss_metadata).get("Version"),
+            "policy_version": selected.policy_version,
+            "storm_loss_source": "arr",
+            "loss_basis": "reduced_burst",
+            "preburst_percentile": config.preburst_percentile,
+            "preburst_percentile_defaulted": config.preburst_percentile_defaulted,
+            "excess_policy": config.excess_policy,
+            "preburst_excess_handling": config.excess_policy,
+            "omitted_preburst_above_storm_il_mm": str(selected.preburst_above_storm_il_mm),
+            "operations": [*selected.operations, "BURST_IL_CL_APPLIED_BY_ENGINE_ONCE"],
+        },
+        None,
+    )
+
+
+def _profile_audit(profile: PreburstProfile | None) -> dict[str, object] | None:
+    if profile is None:
+        return None
     return {
-        "initial_loss_mm": str(selected.burst_initial_loss_mm),
-        "continuing": str(selected.continuing_loss_mm_per_hour),
-    }, {
+        "id": profile.identifier,
+        "timestep_min": profile.timestep_min,
+        "percentages": [str(value) for value in profile.percentages],
+    }
+
+
+def _complete_loss_for_event(
+    config: DesignConfig,
+    bom: BoMIFD,
+    legacy: ARRDocument,
+    duration: int,
+    aep: Decimal,
+    adjusted: AreaAdjustedHyetograph,
+    loaded: LoadedProject,
+) -> tuple[dict[str, object], dict[str, object], PreburstLossSelection]:
+    if config.preburst_percentile is None:
+        _fail("Complete storm requires a resolved preburst percentile")
+    selected = select_legacy_preburst_loss(
+        legacy,
+        duration_min=duration,
+        aep_percent=aep,
+        percentile=config.preburst_percentile,
+        method="explicit_preburst",
+    )
+    verify_legacy_bom_source_point(bom, selected, adjusted)
+    if config.preburst_depth_basis == "ratio_x_areal_reduced_design_depth":
+        selected = derive_preburst_from_areal_rainfall(selected, adjusted)
+    source_il = selected.storm_initial_loss_mm
+    source_cl = selected.continuing_loss_mm_per_hour
+    if config.storm_loss_source == "project":
+        supplied = loaded.run.parameters.losses[0]
+        selected = replace(
+            selected,
+            storm_initial_loss_mm=supplied.initial_loss_mm,
+            continuing_loss_mm_per_hour=supplied.continuing,
+            preburst_above_storm_il_mm=max(Decimal(0), selected.preburst_depth_mm - supplied.initial_loss_mm),
+            operations=(
+                *(step for step in selected.operations if step != "STORM_LOSSES_FROM_SAME_LEGACY_DATAHUB_SOURCE"),
+                "FULL_STORM_LOSSES_FROM_PROJECT",
+            ),
+        )
+    audit: dict[str, object] = {
         "method": config.loss_profile,
+        "loss_basis": "storm",
+        "storm_loss_source": config.storm_loss_source,
         "storm_initial_loss_mm": str(selected.storm_initial_loss_mm),
-        "burst_initial_loss_mm": str(selected.burst_initial_loss_mm),
+        "burst_initial_loss_mm": None,
         "continuing_loss_mm_per_hour": str(selected.continuing_loss_mm_per_hour),
+        "source_storm_initial_loss_mm": str(source_il),
+        "source_continuing_loss_mm_per_hour": str(source_cl),
         "preburst_applied_depth_mm": str(selected.preburst_depth_mm),
         "preburst_source_depth_mm": str(selected.source_preburst_depth_mm),
         "preburst_ratio": str(selected.preburst_ratio),
@@ -366,10 +556,30 @@ def _loss_for_event(
         "rainfall_basis_total_mm": (
             str(selected.rainfall_basis_total_mm) if selected.rainfall_basis_total_mm is not None else None
         ),
+        "preburst_percentile": config.preburst_percentile,
+        "preburst_percentile_defaulted": config.preburst_percentile_defaulted,
+        "preburst_profile": _profile_audit(config.preburst_profile),
+        "preburst_above_storm_il_mm": str(selected.preburst_above_storm_il_mm),
+        "excess_policy": "retained_in_complete_storm",
+        "preburst_excess_handling": "retained_in_complete_storm",
         "source_sha256": selected.source_sha256,
+        "source_profile": selected.source_profile,
+        "source_preburst_tag": selected.source_preburst_tag,
+        "source_preburst_metadata": dict(selected.source_preburst_metadata),
+        "source_loss_metadata": dict(selected.source_loss_metadata),
+        "source_preburst_version": dict(selected.source_preburst_metadata).get("Version"),
+        "source_loss_version": dict(selected.source_loss_metadata).get("Version"),
         "policy_version": selected.policy_version,
-        "operations": [*selected.operations, "BURST_IL_CL_APPLIED_BY_ENGINE_ONCE"],
+        "operations": [*selected.operations, "COMPLETE_GROSS_RAINFALL_STORM_IL_CL_APPLIED_BY_ENGINE_ONCE"],
     }
+    return (
+        {
+            "initial_loss_mm": str(selected.storm_initial_loss_mm),
+            "continuing": str(selected.continuing_loss_mm_per_hour),
+        },
+        audit,
+        selected,
+    )
 
 
 def _prepared_areal_rainfall(
@@ -394,6 +604,82 @@ def _prepared_areal_rainfall(
         increments_mm=increments,
         operations=(*areal.operations, "PUBLISHED_ARF_DEPTH_SERIALIZED_0P01MM_HALF_EVEN"),
     )
+
+
+def _prepared_event_storm(
+    config: DesignConfig,
+    areal: AreaAdjustedHyetograph,
+    pattern: Pattern,
+    selected: PreburstLossSelection | None,
+    *,
+    subarea_count: int,
+    title: str,
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Represent gross rainfall once; the routed engine alone applies losses.
+
+    Combined STM weights are percentages of the burst, with a complete-storm
+    depth. Decimal representation may differ minutely from the intended series;
+    retain both rather than treating exported decimals as engine binary storage.
+    """
+    weights = pattern.increments_percent
+    intended = areal.increments_mm
+    total = areal.total_mm
+    preburst_bins = 0
+    if selected is not None:
+        profile = config.preburst_profile
+        if profile is None or profile.timestep_min != pattern.timestep_min:
+            message = "Explicit preburst profile timestep must equal the selected burst timestep; no resampling"
+            raise ARRFormatError(message)
+        complete = prepend_explicit_preburst(
+            areal, selected, percentages=profile.percentages, declared_profile_id=profile.identifier
+        )
+        # Zero is a valid selected depth, not a positive combined-storm prefix.
+        if selected.preburst_depth_mm > 0:
+            if areal.total_mm <= 0:
+                message = "A combined preburst storm requires a positive design-burst depth"
+                raise ARRFormatError(message)
+            preburst_bins = len(profile.percentages)
+            weights = (
+                *(value * 100 / areal.total_mm for value in complete.preburst_increments_mm),
+                *pattern.increments_percent,
+            )
+            intended = complete.combined_gross_increments_mm
+            total = complete.combined_gross_total_mm
+    denominator = sum(weights, Decimal(0))
+    represented = tuple(total * value / denominator for value in weights)
+    # Match the prepared TUFLOW writer's exact decimal summation. A default
+    # precision sum could hide the representation residual retained below.
+    with localcontext(Context(prec=100)):
+        represented_total = sum(represented, Decimal(0))
+        total_difference = represented_total - total
+    step_seconds = pattern.timestep_min * 60
+    calculation_increments = len(weights) + config.dry_tail_min // pattern.timestep_min
+    override: dict[str, object] = {
+        "title": title,
+        "timestep_hours": str(Decimal(pattern.timestep_min) / Decimal(60)),
+        "start_increment": 0,
+        "calculation_increments": calculation_increments,
+        "percentages": [str(value) for value in weights],
+        "depths_mm": [str(total)] * subarea_count,
+    }
+    if preburst_bins:
+        override.update(pattern_basis="combined_preburst_percent", preburst_bins=preburst_bins)
+    audit: dict[str, object] = {
+        "intended_gross_increments_mm": [str(value) for value in intended],
+        "prepared_gross_increments_mm": [str(value) for value in represented],
+        "prepared_gross_total_mm": str(represented_total),
+        "prepared_total_minus_declared_depth_mm": str(total_difference),
+        "prepared_minus_intended_increments_mm": [
+            str(prepared - source) for prepared, source in zip(represented, intended, strict=True)
+        ],
+        "prepared_gross_basis": "decimal_total_times_weight_over_sum_weights_before_engine_storage",
+        "time_edges_seconds": list(range(0, (len(weights) + 1) * step_seconds, step_seconds)),
+        "preburst_bins": preburst_bins,
+        "burst_start_seconds": preburst_bins * step_seconds,
+        "rainfall_end_seconds": len(weights) * step_seconds,
+        "calculation_end_seconds": calculation_increments * step_seconds,
+    }
+    return override, audit
 
 
 def _event(
@@ -423,18 +709,18 @@ def _event(
     if config.dry_tail_min % pattern.timestep_min:
         message = "Requested dry tail is not an integer number of selected temporal-pattern timesteps"
         raise ARRFormatError(message)
-    losses, loss_audit = _loss_for_event(
+    losses, loss_audit, preburst = _loss_for_event(
         config, bom, legacy, selection.duration_min, selection.aep_percent, areal, loaded
     )
     event_id = f"arr-d{selection.duration_min}-a{aep_index:02d}-tp{ordinal:02d}"
-    override: dict[str, object] = {
-        "title": f"ARR2019 {selection.duration_min} min {aep_label} source TP {pattern.event_id}",
-        "timestep_hours": str(Decimal(pattern.timestep_min) / Decimal(60)),
-        "start_increment": 0,
-        "calculation_increments": len(pattern.increments_percent) + config.dry_tail_min // pattern.timestep_min,
-        "percentages": [str(value) for value in pattern.increments_percent],
-        "depths_mm": [str(areal.total_mm)] * len(loaded.run.storm.subarea_ids),
-    }
+    override, rainfall_audit = _prepared_event_storm(
+        config,
+        areal,
+        pattern,
+        preburst,
+        subarea_count=len(loaded.run.storm.subarea_ids),
+        title=f"ARR2019 {selection.duration_min} min {aep_label} source TP {pattern.event_id}",
+    )
     record: dict[str, object] = {
         "event_id": event_id,
         "status": "ready",
@@ -465,6 +751,7 @@ def _event(
         "source_ifd_depth_mm": str(gross.source_rainfall_depth_mm),
         "source_units": bom.rainfall_unit,
         "effective_rainfall_units": "mm",
+        **rainfall_audit,
         "loss": loss_audit,
         "engine_loss_application": "once_by_selected_engine",
         "effective_storm": override,
@@ -593,7 +880,10 @@ def _prepare_cell(
 
 def run_design_batch(path: Path, *, native_config: NativeConfiguration | None = None) -> DesignBatchResult:
     """Construct all requested input cells, then dispatch only materialised events via #119."""
-    config = read_design_config(path)
+    return _run_design_config(read_design_config(path), native_config=native_config)
+
+
+def _run_design_config(config: DesignConfig, *, native_config: NativeConfiguration | None) -> DesignBatchResult:
     if config.engine.engine == "rorb-cmd" and native_config is None:
         _fail("rorb-cmd requires an explicit native configuration; no Python engine substitution")
     if config.engine.engine != "rorb-cmd" and native_config is not None:
@@ -700,7 +990,14 @@ def run_design_batch(path: Path, *, native_config: NativeConfiguration | None = 
             "loss_profile": config.loss_profile,
             "rainfall_preparation": config.rainfall_preparation,
             "preburst_percentile": config.preburst_percentile,
-            "excess_policy": config.excess_policy,
+            "preburst_percentile_defaulted": config.preburst_percentile_defaulted,
+            "loss_mode_defaulted": config.loss_mode_defaulted,
+            "preburst_depth_basis": config.preburst_depth_basis,
+            "preburst_profile": _profile_audit(config.preburst_profile),
+            "storm_loss_source": config.storm_loss_source,
+            "excess_policy": (
+                "retained_in_complete_storm" if config.loss_profile == "legacy_complete_storm" else config.excess_policy
+            ),
         },
         "expected_population": expected_count,
         "prepared_population": len(events),
@@ -725,8 +1022,54 @@ def run_design_batch(path: Path, *, native_config: NativeConfiguration | None = 
     return DesignBatchResult(effective, event_request, routed, succeeded)
 
 
+def build_design_tuflow_rainfall(result: DesignBatchResult, event_id: str) -> PreparedRainfallBoundary:
+    """Export one already-prepared gross event without regenerating rain or applying losses.
+
+    The member audit binds storm losses, percentile, profile and burst offset.
+    TUFLOW receives decimal represented rainfall; engine binary storage and
+    TUFLOW's loss arithmetic are separate, not claimed numerically equivalent.
+    """
+    records = cast("list[dict[str, object]]", result.effective["members"])
+    matches = [record for record in records if record.get("event_id") == event_id and record.get("status") == "ready"]
+    if len(matches) != 1:
+        _fail("TUFLOW export requires exactly one prepared event_id")
+    record = matches[0]
+    edges = record["time_edges_seconds"]
+    increments = record["prepared_gross_increments_mm"]
+    if not isinstance(edges, list) or any(type(value) is not int for value in cast("list[object]", edges)):
+        _fail("Prepared event has invalid integer-second time edges")
+    if not isinstance(increments, list) or any(
+        not isinstance(value, str) for value in cast("list[object]", increments)
+    ):
+        _fail("Prepared event has invalid decimal gross rainfall")
+    return build_prepared_tuflow_rainfall(
+        kind="gross",
+        columns=(event_id,),
+        time_edges_seconds=cast("list[int]", edges),
+        depths_mm=(tuple(Decimal(value) for value in cast("list[str]", increments)),),
+    )
+
+
 def _json_text(data: dict[str, object]) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n"
+
+
+def _loss_summary(record: dict[str, object]) -> str:
+    loss = cast("dict[str, object]", record["loss"])
+    selected = loss.get("preburst_percentile")
+    default = " (default)" if loss.get("preburst_percentile_defaulted") else ""
+    return (
+        f"{record['event_id']}: {loss['method']}; preburst percentile={selected}{default}; "
+        f"PB={loss['preburst_applied_depth_mm']} mm ({loss['preburst_depth_basis']}); "
+        f"source PB={loss['preburst_source_depth_mm']} mm; ratio={loss['preburst_ratio']}; "
+        f"loss source={loss['storm_loss_source']}; basis={loss['loss_basis']}; "
+        f"storm IL={loss['storm_initial_loss_mm']} mm; burst IL={loss['burst_initial_loss_mm']}; "
+        f"CL={loss['continuing_loss_mm_per_hour']} mm/h; excess={loss['preburst_excess_handling']}; "
+        f"burst start={record['burst_start_seconds']} s; "
+        f"source={loss.get('source_profile')}/{loss.get('policy_version')}/{loss['source_sha256']}; "
+        f"source versions PB/loss={loss.get('source_preburst_version')}/{loss.get('source_loss_version')}; "
+        f"profile={json.dumps(loss.get('preburst_profile'), ensure_ascii=False, sort_keys=True)}"
+    )
 
 
 def design_summary(result: DesignBatchResult) -> str:
@@ -749,7 +1092,61 @@ def design_summary(result: DesignBatchResult) -> str:
         for cell in cast("list[dict[str, object]]", effective["cells"])
         if cell["status"] != "ready"
     )
+    lines.extend(
+        _loss_summary(record)
+        for record in cast("list[dict[str, object]]", effective["members"])
+        if record["status"] == "ready"
+    )
     return "\n".join(lines) + "\n"
+
+
+def _design_csv(result: DesignBatchResult) -> str:
+    """Append producer loss provenance without changing the common routed CSV contract."""
+    records = cast("list[dict[str, object]]", result.effective["members"])
+    losses = {str(record["event_id"]): record["loss"] for record in records if record["status"] == "ready"}
+    source = csv.DictReader(io.StringIO(result.routed.to_csv()))
+    fields = (
+        "method",
+        "preburst_percentile",
+        "preburst_percentile_defaulted",
+        "preburst_applied_depth_mm",
+        "preburst_source_depth_mm",
+        "preburst_ratio",
+        "preburst_depth_basis",
+        "storm_loss_source",
+        "loss_basis",
+        "storm_initial_loss_mm",
+        "burst_initial_loss_mm",
+        "continuing_loss_mm_per_hour",
+        "preburst_excess_handling",
+        "source_sha256",
+        "source_profile",
+        "policy_version",
+        "source_preburst_version",
+        "source_loss_version",
+    )
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(
+        output,
+        fieldnames=(
+            *(source.fieldnames or ()),
+            *(f"design_{field}" for field in fields),
+            "design_preburst_profile_id",
+        ),
+        lineterminator="\n",
+    )
+    writer.writeheader()
+    for row in source:
+        loss = cast("dict[str, object]", losses.get(row["event_id"], {}))
+        profile = cast("dict[str, object]", loss.get("preburst_profile") or {})
+        writer.writerow(
+            {
+                **row,
+                **{f"design_{field}": loss.get(field) for field in fields},
+                "design_preburst_profile_id": profile.get("id"),
+            }
+        )
+    return output.getvalue()
 
 
 def write_design_outputs(prefix: Path, result: DesignBatchResult) -> tuple[Path, ...]:
@@ -758,8 +1155,8 @@ def write_design_outputs(prefix: Path, result: DesignBatchResult) -> tuple[Path,
         (".effective.json", _json_text(result.effective)),
         (".events.json", _json_text(result.event_request)),
         (".json", result.routed.to_json()),
-        (".csv", result.routed.to_csv()),
-        (".txt", result.routed.to_text()),
+        (".csv", _design_csv(result)),
+        (".txt", result.routed.to_text() + "\n" + design_summary(result)),
         (".summary.txt", design_summary(result)),
     )
     paths = tuple(Path(f"{prefix}{suffix}") for suffix, _ in contents)
@@ -789,8 +1186,16 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
     try:
+        config = read_design_config(options.config)
+        defaulted = " (default)" if config.preburst_percentile_defaulted else ""
+        print(
+            f"Resolved loss method: {config.loss_profile}; "
+            f"preburst percentile: {config.preburst_percentile}{defaulted}; "
+            f"depth basis: {config.preburst_depth_basis}; storm loss source: {config.storm_loss_source}",
+            flush=True,
+        )
         native = NativeConfiguration.from_file(options.native_config) if options.native_config is not None else None
-        result = run_design_batch(options.config, native_config=native)
+        result = _run_design_config(config, native_config=native)
         write_design_outputs(options.output_prefix, result)
     except (DesignConfigError, ARRFormatError, OSError, ValueError, TypeError) as exc:
         print(f"Design rainfall batch failed: {exc}", file=sys.stderr)

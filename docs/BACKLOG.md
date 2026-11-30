@@ -17,6 +17,7 @@
 | PY-G / #152/#241 | Native deterministic selection population/site/effective-event/tie/duration evidence and one bounded workflow recipe; existing reporting software delivered. |
 | RT-D / ryan-tools #346/#348/#349 | Continue existing downstream #352/#353 and upstream #251; no duplicate owner. |
 | Rainfall #8 | Bounded #137/#175/#192/#193 closed; internal effective-input/routed science remains open. |
+| ARR defaults #272/#273 | Integrate the owner-directed median/complete-storm candidate on canonical #270; preserve explicit saved burst-only modes. [Receipt](work/2026-11-30-median-complete-preburst.md). #273 retains separate native/MC treatment qualification; coordinate the workflow with #241. |
 | MC evidence-dependent #189/#190 | No speculative native-law implementation. #191/#232 completed via #223/#247/#248; #224 research-only. Await admissible native evidence. |
 | Deferred | #265 speed/storage, #103, #114–#118, #144, #63. Final MVP #10/#213 separate; no GUI. |
 

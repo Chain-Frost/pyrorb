@@ -106,6 +106,7 @@ def _format_check(effective: Mapping[str, Any], routed: Mapping[str, Any]) -> No
     if effective.get("method_profile") not in (
         "arr2019-bom-published-arf-burst-only-v1",
         "arr2019-bom-published-arf-stm-2dp-burst-only-v1",
+        "arr2019-bom-published-arf-complete-storm-v1",
     ):
         _fail("Unrecognised generated-rainfall method profile")
 

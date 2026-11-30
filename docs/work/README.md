@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Median preburst and complete-storm ARR preparation (#272/#273)](2026-11-30-median-complete-preburst.md) — owner-directed default, single full-storm loss application and shared gross TUFLOW forcing; canonical-stack candidate, with separate native/MC acceptance.
+
 - [Canonical import migration (#266)](2026-11-29-issue266-namespace-migration.md) — owner-directed clean rename; source/artifact qualification and downstream cutover remain gated.
 
 - [Combined CMD Monte Carlo acceleration (#258 C)](2026-11-29-issue258-integration.md) — accepted bounded delivery, #264 merged and #258 closed; [post-merge quality](https://github.com/Chain-Frost/pyrorb/actions/runs/46260571118) passed. [Measured 966.069 s](https://github.com/Chain-Frost/pyrorb/issues/258#issuecomment-7255332519) on `846390cd5f9f7dfc59fe28455b1d9454183222fd`, original 600 s target missed and superseded by owner; #265 deferred. No later frequency timing or scientific acceptance.

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import json
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any, cast
 
@@ -14,6 +16,7 @@ import pytest
 from pyrorb.arr_design_batch import (
     DesignBatchResult,
     DesignConfigError,
+    build_design_tuflow_rainfall,
     read_design_config,
     run_design_batch,
     write_design_outputs,
@@ -70,6 +73,320 @@ def _config(directory: Path, *, ifd: Path = IFD, patterns: Path = PATTERNS) -> t
 
 def _write_config(path: Path, data: dict[str, object]) -> None:
     path.write_text(json.dumps(data) + "\n", encoding="utf-8")
+
+
+def _complete_config(
+    directory: Path,
+    *,
+    preburst_mm: str = "7.00",
+    initial_loss_mm: str = "3",
+    continuing_loss_mm_h: str = "2",
+) -> tuple[Path, dict[str, object]]:
+    """One synthetic cell, unity ARF and deliberately distinct project/source IL."""
+    config, data = _config(directory)
+    run = from_json(MODEL.read_text(encoding="utf-8"))
+    assert isinstance(run, RunModel)
+    catchment = replace(run.catchment, subareas=(replace(run.catchment.subareas[0], area_km2=Decimal(1)),))
+    losses = replace(
+        run.parameters.losses[0],
+        initial_loss_mm=Decimal(initial_loss_mm),
+        continuing=Decimal(continuing_loss_mm_h),
+    )
+    parameters = replace(run.parameters, losses=(losses,))
+    project = directory / "unit-area.json"
+    write_project(
+        project, Project("unit_area", "explicit", EmbeddedRun(replace(run, catchment=catchment, parameters=parameters)))
+    )
+    source = directory / "legacy.txt"
+    source.write_text(
+        LEGACY.read_text(encoding="utf-8").replace(
+            "60 (1.0),2.0 (0.010),7.00 (1.020),",
+            f"60 (1.0),2.0 (0.010),{preburst_mm} (1.020),",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    data.update(project=str(project), catchment_area_km2="1", durations_min=[60], aep_labels=["1%"])
+    # Omitted mode and percentile exercise the user-facing defaults. The
+    # prefix's dry bin deliberately tests loss-state continuity before burst.
+    data["loss"] = {
+        "arr_txt": str(source),
+        "depth_basis": "as_exported_depth",
+        "preburst_profile": {"id": "synthetic-wet-dry-prefix", "timestep_min": 30, "percentages": ["100", "0"]},
+    }
+    _write_config(config, data)
+    return config, data
+
+
+def test_complete_storm_defaults_to_median_and_keeps_project_storm_losses(tmp_path: Path) -> None:
+    config, data = _complete_config(tmp_path)
+    omitted = run_design_batch(config)
+    assert omitted.succeeded
+    member = _audit(omitted)["members"][0]
+    loss = member["loss"]
+    assert loss["method"] == "legacy_complete_storm"
+    assert loss["preburst_percentile"] == 50
+    assert loss["preburst_percentile_defaulted"] is True
+    assert loss["storm_loss_source"] == "project"
+    assert Decimal(loss["storm_initial_loss_mm"]) == 3
+    assert Decimal(loss["source_storm_initial_loss_mm"]) == 21
+    assert loss["burst_initial_loss_mm"] is None
+    assert loss["excess_policy"] == "retained_in_complete_storm"
+    assert loss["preburst_excess_handling"] == "retained_in_complete_storm"
+    assert member["effective_losses"] == {"initial_loss_mm": "3", "continuing": "2"}
+    assert member["engine_loss_application"] == "once_by_selected_engine"
+    assert _audit(omitted)["method_profile"] == "arr2019-bom-published-arf-complete-storm-v1"
+    options = cast("dict[str, object]", data["loss"])
+    options.update(mode="legacy_complete_storm", percentile=50, storm_loss_source="project")
+    _write_config(config, data)
+    explicit = run_design_batch(config)
+    assert explicit.succeeded
+    assert _audit(explicit)["members"][0]["loss"]["preburst_percentile_defaulted"] is False
+    assert omitted.event_request["events"] == explicit.event_request["events"]
+    assert [item.hydrographs for item in omitted.routed.outcomes] == [
+        item.hydrographs for item in explicit.routed.outcomes
+    ]
+
+
+def test_complete_storm_percentile_override_selects_distinct_source_depth(tmp_path: Path) -> None:
+    config, data = _complete_config(tmp_path)
+    options = cast("dict[str, object]", data["loss"])
+    source = Path(str(options["arr_txt"]))
+    text = source.read_text(encoding="utf-8")
+    old = "[PREBURST75]\nmin (h)\\AEP(%),50,1,\n60 (1.0),8.0 (0.010),7.00 (1.020),"
+    assert text.count(old) == 1
+    source.write_text(text.replace(old, old.replace("7.00 (1.020)", "9.00 (1.020)")), encoding="utf-8")
+    options["percentile"] = 75
+    _write_config(config, data)
+    result = run_design_batch(config)
+    assert result.succeeded
+    member = _audit(result)["members"][0]
+    assert member["loss"]["preburst_percentile"] == 75
+    assert member["loss"]["preburst_percentile_defaulted"] is False
+    assert Decimal(member["loss"]["preburst_applied_depth_mm"]) == 9
+    assert Decimal(member["loss"]["storm_initial_loss_mm"]) == 3
+    assert abs(Decimal(member["prepared_gross_total_mm"]) - Decimal(21)) <= Decimal("1e-24")
+
+
+@pytest.mark.parametrize(
+    ("preburst", "initial", "expected_prefix"),
+    [("2", "3", 0.0), ("3", "3", 0.0), ("7", "3", 4.0)],
+)
+def test_complete_storm_retains_preburst_below_equal_and_above_il(
+    tmp_path: Path, preburst: str, initial: str, expected_prefix: float
+) -> None:
+    config, _ = _complete_config(tmp_path, preburst_mm=preburst, initial_loss_mm=initial, continuing_loss_mm_h="0")
+    result = run_design_batch(config)
+    assert result.succeeded
+    member = _audit(result)["members"][0]
+    assert Decimal(member["effective_losses"]["initial_loss_mm"]) == Decimal(initial)
+    assert member["preburst_bins"] == 2
+    diagnostics = result.routed.outcomes[0].python_diagnostics
+    assert diagnostics is not None
+    excess = cast("tuple[tuple[float, ...], ...]", diagnostics["source_rainfall_excess_mm_stored"])[0]
+    # Single-precision CMD storage is separate from exact Decimal preparation.
+    assert excess[:2] == pytest.approx((expected_prefix, 0.0), abs=1e-6, rel=0)
+    assert sum(excess) == pytest.approx(float(Decimal(preburst) + 12 - Decimal(initial)), abs=2e-6, rel=0)
+
+
+def test_complete_storm_zero_preburst_adds_no_artificial_prefix(tmp_path: Path) -> None:
+    config, _ = _complete_config(tmp_path, preburst_mm="0")
+    result = run_design_batch(config)
+    assert result.succeeded
+    member = _audit(result)["members"][0]
+    assert member["preburst_bins"] == 0
+    assert member["burst_start_seconds"] == 0
+    assert member["time_edges_seconds"] == [0, 1800, 3600]
+    assert member["rainfall_end_seconds"] == 3600
+    assert member["calculation_end_seconds"] == 10800
+    assert tuple(map(Decimal, member["prepared_gross_increments_mm"])) == (Decimal("1.2"), Decimal("10.8"))
+    assert member["effective_storm"].get("preburst_bins", 0) == 0
+
+
+def test_complete_storm_nonzero_cl_keeps_loss_state_and_shared_tuflow_rainfall(tmp_path: Path) -> None:
+    config, data = _complete_config(tmp_path)
+    result = run_design_batch(config)
+    assert result.succeeded
+    member = _audit(result)["members"][0]
+    intended = (Decimal(7), Decimal(0), Decimal("1.2"), Decimal("10.8"))
+    prepared = tuple(map(Decimal, member["prepared_gross_increments_mm"]))
+    assert tuple(map(Decimal, member["intended_gross_increments_mm"])) == intended
+    differences = tuple(map(Decimal, member["prepared_minus_intended_increments_mm"]))
+    assert differences == tuple(actual - target for actual, target in zip(prepared, intended, strict=True))
+    assert all(abs(difference) <= Decimal("1e-24") for difference in differences)
+    with localcontext() as context:
+        context.prec = 80
+        exact_prepared_total = sum(prepared, Decimal(0))
+    assert Decimal(member["prepared_gross_total_mm"]) == exact_prepared_total
+    assert member["preburst_bins"] == 2
+    assert member["burst_start_seconds"] == 3600
+    assert member["rainfall_end_seconds"] == 7200
+    assert member["calculation_end_seconds"] == 14400
+    assert member["time_edges_seconds"] == [0, 1800, 3600, 5400, 7200]
+    assert member["effective_storm"]["calculation_increments"] == 8
+
+    diagnostics = result.routed.outcomes[0].python_diagnostics
+    assert diagnostics is not None
+    excess = cast("tuple[tuple[float, ...], ...]", diagnostics["source_rainfall_excess_mm_stored"])[0]
+    # Hand calculation under the selected CMD full-bin CL rule: 7 - 3 - 1;
+    # dry bin; 1.2 - 1; 10.8 - 1. No loss reset or fractional-CL helper.
+    assert excess == pytest.approx((3.0, 0.0, 0.2, 9.8), abs=1e-6, rel=0)
+    assert sum(excess) == pytest.approx(13.0, abs=2e-6, rel=0)
+
+    # The public bridge consumes the accepted prepared event, even if original
+    # sources are no longer available. It must not reread or regenerate it.
+    Path(str(cast("dict[str, object]", data["loss"])["arr_txt"])).unlink()
+    config.unlink()
+    boundary = build_design_tuflow_rainfall(result, member["event_id"])
+    assert boundary.kind == "gross"
+    assert boundary.columns == (member["event_id"],)
+    assert boundary.time_edges_seconds == tuple(member["time_edges_seconds"])
+    assert boundary.totals_mm == (exact_prepared_total,)
+    rows = list(csv.DictReader(io.StringIO(boundary.to_csv())))
+    assert tuple(Decimal(row[member["event_id"]]) for row in rows) == (Decimal(0), *prepared, Decimal(0))
+    assert tuple(Decimal(row["Time_hours"]) for row in rows) == tuple(
+        map(Decimal, ("0", "0.5", "1", "1.5", "2", "2.5"))
+    )
+    assert _audit(result)["generated_input_reference_status"] == "not_assessed"
+    assert _audit(result)["routed_native_reference_status"] == "not_assessed"
+
+
+def test_complete_storm_arr_losses_require_explicit_source_selection(tmp_path: Path) -> None:
+    config, data = _complete_config(tmp_path)
+    cast("dict[str, object]", data["loss"])["storm_loss_source"] = "arr"
+    _write_config(config, data)
+    result = run_design_batch(config)
+    assert result.succeeded
+    member = _audit(result)["members"][0]
+    assert member["loss"]["storm_loss_source"] == "arr"
+    assert Decimal(member["effective_losses"]["initial_loss_mm"]) == 21
+    assert Decimal(member["effective_losses"]["continuing"]) == 2
+    diagnostics = result.routed.outcomes[0].python_diagnostics
+    assert diagnostics is not None
+    assert all(
+        value == 0
+        for value in cast("tuple[tuple[float, ...], ...]", diagnostics["source_rainfall_excess_mm_stored"])[0]
+    )
+
+
+def test_complete_storm_ratio_depth_is_applied_once_without_il_subtraction(tmp_path: Path) -> None:
+    config, data = _complete_config(tmp_path)
+    cast("dict[str, object]", data["loss"])["depth_basis"] = "ratio_x_areal_reduced_design_depth"
+    _write_config(config, data)
+    result = run_design_batch(config)
+    assert result.succeeded
+    member = _audit(result)["members"][0]
+    loss = member["loss"]
+    assert Decimal(loss["preburst_source_depth_mm"]) == 7
+    assert Decimal(loss["preburst_applied_depth_mm"]) == Decimal("12.24")
+    assert Decimal(loss["rainfall_basis_total_mm"]) == 12
+    assert Decimal(loss["storm_initial_loss_mm"]) == 3
+    assert loss["burst_initial_loss_mm"] is None
+    assert abs(Decimal(member["prepared_gross_total_mm"]) - Decimal("24.24")) <= Decimal("1e-24")
+
+
+def test_complete_storm_replay_and_readable_provenance(tmp_path: Path) -> None:
+    config, data = _complete_config(tmp_path)
+    result = run_design_batch(config)
+    paths = write_design_outputs(tmp_path / "complete", result)
+    assert result.succeeded
+    assert len(paths) == 6
+    request = load_event_request(tmp_path / "complete.events.json")
+    replay = run_project_events(Path(str(data["project"])), request, selection=EngineSelection.for_engine("python-cmd"))
+    assert replay.succeeded
+    assert [(a.event_id, a.model_sha256, a.hydrographs, a.physical_time_hours) for a in replay.outcomes] == [
+        (a.event_id, a.model_sha256, a.hydrographs, a.physical_time_hours) for a in result.routed.outcomes
+    ]
+    summary = read_deterministic_results(tmp_path / "complete.effective.json", tmp_path / "complete.json")
+    assert summary.data["method_profile"] == "arr2019-bom-published-arf-complete-storm-v1"
+    assert summary.data["source_files"] == _audit(result)["source_files"]
+    with (tmp_path / "complete.csv").open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert rows
+    assert {row["design_method"] for row in rows} == {"legacy_complete_storm"}
+    assert {row["design_preburst_percentile"] for row in rows} == {"50"}
+    assert {row["design_storm_loss_source"] for row in rows} == {"project"}
+    assert {row["design_storm_initial_loss_mm"] for row in rows} == {"3"}
+    assert {row["design_preburst_excess_handling"] for row in rows} == {"retained_in_complete_storm"}
+    assert {row["design_burst_initial_loss_mm"] for row in rows} == {""}
+    assert {row["design_preburst_profile_id"] for row in rows} == {"synthetic-wet-dry-prefix"}
+    assert {row["design_source_profile"] for row in rows} == {"arr2016_txt"}
+    assert {row["design_source_preburst_version"] for row in rows} == {"2018_v1"}
+    assert {row["design_source_loss_version"] for row in rows} == {"2016_v1"}
+    assert {Decimal(row["design_preburst_source_depth_mm"]) for row in rows} == {Decimal(7)}
+    assert {Decimal(row["design_preburst_ratio"]) for row in rows} == {Decimal("1.020")}
+    source = Path(str(cast("dict[str, object]", data["loss"])["arr_txt"]))
+    assert {row["design_source_sha256"] for row in rows} == {hashlib.sha256(source.read_bytes()).hexdigest()}
+    assert all(row["design_policy_version"] for row in rows)
+    for suffix in ("csv", "txt", "summary.txt"):
+        report = (tmp_path / f"complete.{suffix}").read_text(encoding="utf-8")
+        assert "legacy_complete_storm" in report
+        assert "50" in report
+        assert "retained_in_complete_storm" in report
+
+
+@pytest.mark.parametrize("missing", ["arr_txt", "depth_basis", "preburst_profile"])
+def test_complete_storm_requires_source_basis_and_deliberate_profile(tmp_path: Path, missing: str) -> None:
+    config, data = _complete_config(tmp_path)
+    del cast("dict[str, object]", data["loss"])[missing]
+    _write_config(config, data)
+    with pytest.raises(DesignConfigError):
+        read_design_config(config)
+
+
+@pytest.mark.parametrize("percentages", [[], ["50", "49"], ["-1", "101"], ["100", *(["0"] * 512)]])
+def test_complete_storm_profile_rejects_invalid_mass_or_size(tmp_path: Path, percentages: list[str]) -> None:
+    config, data = _complete_config(tmp_path)
+    profile = cast("dict[str, object]", cast("dict[str, object]", data["loss"])["preburst_profile"])
+    profile["percentages"] = percentages
+    _write_config(config, data)
+    with pytest.raises(DesignConfigError):
+        read_design_config(config)
+
+
+@pytest.mark.parametrize("policy", ["reject", "clamp_burst_il_to_zero"])
+def test_complete_storm_refuses_burst_only_excess_policy(tmp_path: Path, policy: str) -> None:
+    config, data = _complete_config(tmp_path)
+    cast("dict[str, object]", data["loss"])["excess_policy"] = policy
+    _write_config(config, data)
+    with pytest.raises(DesignConfigError):
+        read_design_config(config)
+
+
+def test_complete_storm_profile_timestep_must_match_burst(tmp_path: Path) -> None:
+    config, data = _complete_config(tmp_path)
+    profile = cast("dict[str, object]", cast("dict[str, object]", data["loss"])["preburst_profile"])
+    profile["timestep_min"] = 15
+    _write_config(config, data)
+    result = run_design_batch(config)
+    assert not result.succeeded
+    assert _audit(result)["prepared_population"] == 0
+    assert "timestep" in _audit(result)["cells"][0]["error"].lower()
+    assert not result.routed.outcomes
+
+
+def test_complete_storm_preserves_written_profile_restriction(tmp_path: Path) -> None:
+    config, data = _complete_config(tmp_path)
+    data["rainfall_preparation"] = "published_arf_stm_2dp"
+    _write_config(config, data)
+    with pytest.raises(DesignConfigError, match="without preburst adjustment"):
+        read_design_config(config)
+
+
+@pytest.mark.parametrize("mode", ["legacy_source_depth_burst_only", "legacy_ratio_areal_burst_only"])
+def test_legacy_preburst_modes_default_percentile_without_changing_explicit_mode(tmp_path: Path, mode: str) -> None:
+    config, data = _config(tmp_path)
+    data.update(durations_min=[60], aep_labels=["1%"])
+    data["loss"] = {"mode": mode, "arr_txt": str(LEGACY), "excess_policy": "reject"}
+    _write_config(config, data)
+    result = run_design_batch(config)
+    assert result.succeeded
+    member = _audit(result)["members"][0]
+    assert member["loss"]["method"] == mode
+    assert member["loss"]["preburst_percentile"] == 50
+    assert member["loss"]["preburst_percentile_defaulted"] is True
+    assert member["preburst_bins"] == 0
+    assert member["effective_losses"]["initial_loss_mm"] == member["loss"]["burst_initial_loss_mm"]
 
 
 @pytest.mark.parametrize(
