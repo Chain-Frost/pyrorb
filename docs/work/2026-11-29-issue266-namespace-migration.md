@@ -28,3 +28,40 @@ The exact integrated tree inventory was compared before committing. Source paths
 ## Repository hygiene follow-up
 
 On candidate `bda967a30f9427846cf0abf4aa3e27d9fb6640f6`, [quality run 46282079818](https://github.com/Chain-Frost/pyrorb/actions/runs/46282079818) stopped at the repository link check: 11 relative links in four historical work records referred to the removed package directory. Their targets are now linked to the source revisions named in the corresponding records; all 11 target files were verified through GitHub. Only link destinations changed in those four records. No historical observations, receipts or source bytes were changed. Subsequent lint, typing, tests and artifact checks were skipped in that run; the correction requires fresh CI.
+
+## Post-publication disposition — 30 November 2026
+
+The prior preparation/validation gates above are historical. [#270](https://github.com/Chain-Frost/pyrorb/pull/270) integrated #269/#271/#275 and merged at `298a2ac45c27215b30146bf38c4e69fe8719af3d`; [#276](https://github.com/Chain-Frost/pyrorb/pull/276) passed independent exact-head review and [PR quality with explicit compiled source/installed-wheel qualification](https://github.com/Chain-Frost/pyrorb/actions/runs/46422342808) on `d3b942c0db9781ee0722ce962d67b39f603626ba`. Its merge `f8cb603319ac63af88ae1dffb2a77a41cff20f96` passed [main 3.11/3.14 quality](https://github.com/Chain-Frost/pyrorb/actions/runs/46423720505). Verified complete source tree: 86 canonical package blobs including py.typed, no legacy package tree.
+
+[v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1) is a published non-draft release; the tag directly resolves to `f8cb603319ac63af88ae1dffb2a77a41cff20f96`. [protected publisher](https://github.com/Chain-Frost/pyrorb/actions/runs/46424762883) succeeded in all five jobs (eligibility/build/tag/publish/release). Build job 141868841297 verified source and built metadata, strict Twine checks, independent wheel and sdist installation outside the checkout and matching `package-code-v1-sha256:f4a52e3666de61ae5430fa2b96af2c872bc522c04179423c48a188117a35855b`; both imports resolve to site-packages/pyrorb/__init__.py. Publish job 141870536869 verified the exact uploaded distributions and logged their attestations and hashes:
+
+| Artifact | Publisher-side SHA-256 |
+| --- | --- |
+| pyrorb-26.11.30.1-py3-none-any.whl | `3781f16ed90f757d2b4a14dafe0e6f235cd0230fd42eb1e865b389db066c729e` |
+| pyrorb-26.11.30.1.tar.gz | `4b12998b65068d42cbcfb821b64957f4449d31592c6e7f10826eec88734d31ed` |
+
+The independent [PyPI index closeout](https://github.com/Chain-Frost/pyrorb/issues/266#issuecomment-7280312939)
+downloaded the 366,127-byte wheel and 560,148-byte sdist listed in the version record. Both digests matched the index
+and publisher. Both distributions identify `pyrorb` 26.11.30.1 and require Python >=3.11. All 86 canonical package
+files matched each other and the tagged Git blobs byte for byte, including `py.typed`. On Windows CPython 3.14.6,
+an external install of the downloaded wheel resolved canonical imports from its installed target under `-I -B`.
+The retired package was absent.
+
+The audited publisher receipts show separate outside-checkout wheel and sdist installs on Linux CPython 3.13.18.
+The publisher source and installed-wheel CMD reports are byte-identical for all 50 cases and 19,550 ordinates.
+The two fresh zero-flow reporting incompletes remain recorded. [#266](https://github.com/Chain-Frost/pyrorb/issues/266)
+is closed. Downstream teams own adoption of the published package with bare dependencies. Final scientific MVP
+#10/#213 remains open. [Merged #268](https://github.com/Chain-Frost/pyrorb/pull/268) preserves the separately frozen
+study runtime.
+
+## Corroborating PyPI distribution receipt
+
+A second Windows download independently confirmed the index lengths and both publisher digests above.
+Archive metadata agrees on `pyrorb` 26.11.30.1 and Python >=3.11. The wheel tag is `py3-none-any`.
+All 86 canonical files matched the released Git blobs and include `py.typed`. Both archives omit the retired package.
+The package-code digest recomputed directly from the downloaded archive members is
+`f4a52e3666de61ae5430fa2b96af2c872bc522c04179423c48a188117a35855b`.
+The [publisher install job](https://github.com/Chain-Frost/pyrorb/actions/runs/46424762883/job/141868841297)
+reported that digest for both byte-identical distributions, with `site-packages/pyrorb/__init__.py` as the import origin.
+See [the corroborating receipt](https://github.com/Chain-Frost/pyrorb/issues/266#issuecomment-7280354689)
+and [the #213 handoff](https://github.com/Chain-Frost/pyrorb/issues/213#issuecomment-7280358486).
