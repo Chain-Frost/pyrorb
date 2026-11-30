@@ -512,6 +512,49 @@ def test_authored_mc_benchmark_frequency_smoke(
         print(f"MC258 authored 17-reach stage receipt: {json.dumps(receipt, sort_keys=True)}", flush=True)
     rows = _rows(output / "w2-sync256.jsonl")
     assert all(len(cast("list[object]", row["sites"])) == 2 for row in rows[1:])
+    assert receipt["routed"] is True
+    assert receipt["event_count"] == 4
+    assert receipt["project_sha256"] == hashlib.sha256((output / "project.json").read_bytes()).hexdigest()
+    frozen = tmp_path / "authored-inputs"
+    assert module.main(["--output", str(frozen), "--events", "4", "--prepare-only"]) == 0
+    freeze_receipt = json.loads((frozen / "benchmark.json").read_bytes())
+    assert freeze_receipt["routed"] is False
+    assert freeze_receipt["runs"] == []
+    assert freeze_receipt["request_sha256"] == receipt["request_sha256"]
+    assert freeze_receipt["project_sha256"] == receipt["project_sha256"]
+    assert freeze_receipt["patterns_sha256"] == receipt["patterns_sha256"]
+
+
+def test_frozen_saved_plan_preparation_cohort(tmp_path: Path) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "benchmark_mc_execution", ROOT / "repo-scripts" / "benchmark_mc_execution.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    reports: list[dict[str, object]] = []
+    for name in ("baseline", "repeat"):
+        output = tmp_path / name
+        assert module.main(["--output", str(output), "--saved-plan-cohort"]) == 0
+        report = cast("dict[str, object]", json.loads((output / "benchmark.json").read_bytes()))
+        assert report["routed"] is False
+        assert report["purpose"] == "saved_plan_preparation_cohort_not_routed_or_annual_frequency"
+        variants = cast("list[dict[str, object]]", report["variants"])
+        assert [variant["variant"] for variant in variants] == [
+            "none",
+            "as_exported_depth",
+            "ratio_x_areal_reduced_design_depth",
+        ]
+        assert [variant["positive_preburst_events"] for variant in variants] == [0, 256, 256]
+        for variant in variants:
+            assert variant["events"] == 256
+            assert variant["distinct_tp_source_orders"] == 2
+            assert cast("int", variant["distinct_rainfall_aeps"]) > 1
+            assert cast("int", variant["distinct_storm_initial_losses"]) > 1
+        reports.append(report)
+    assert reports[0]["files"] == reports[1]["files"]
+
 
 
 def test_parallel_mc_failure_records_match_serial(tmp_path: Path) -> None:
