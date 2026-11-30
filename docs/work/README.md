@@ -14,7 +14,7 @@
 
 - [Prepared gross TUFLOW BC data export (#257)](2026-11-29-issue257-prepared-tuflow-rainfall.md) — neutral-input Python API/shared STEPPED writer, merged #259 and released v26.11.29.2; downstream acceptance RT-D.
 
-- [Independent MC runtime and screening review (#148/#9/#228)](2026-11-29-issue148-independent-rorbwin-comparison.md) — [merged #268](https://github.com/Chain-Frost/pyrorb/pull/268); pinned runtime and completed screen accepted at receipt level, reference preflight and actual interval feasibility remain gated; no native/annual admission.
+- [Independent MC runtime and screening review (#148/#9/#228)](2026-11-29-issue148-independent-rorbwin-comparison.md) — [merged #268](https://github.com/Chain-Frost/pyrorb/pull/268); pinned runtime and completed screen accepted at receipt level, the owner removed elapsed-time limits and retained reference preflight and independent confirmation gates. Native and annual admission remain open.
 
 - [Compact MC reporting performance (#148)](2026-11-29-issue148-compact-cmd-performance.md) — historical bounded #256 delivery; omit unused detailed report construction; subsequent acceleration #258 above.
 
