@@ -756,7 +756,8 @@ def test_engineering_median_brackets_do_not_relabel_by_rank(tmp_path: Path) -> N
     peaks = (9, 2, 10, 5, 6, 1, 8, 4, 3, 7)
     for outcome in routed["outcomes"]:
         member = by_id[outcome["event_id"]]
-        peak = peaks[member["ensemble_order"] - 1] + (10 if member["duration_min"] == 120 else 0)
+        ordinal = cast("int", member["ensemble_order"])
+        peak = peaks[ordinal - 1] + (10 if member["duration_min"] == 120 else 0)
         for graph in outcome["hydrographs"]:
             graph["discharge_m3_s"] = [peak] * len(outcome["physical_time_hours"])
         for volume in routed["volumes"]:
