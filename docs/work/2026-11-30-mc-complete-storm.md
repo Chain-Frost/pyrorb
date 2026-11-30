@@ -251,3 +251,104 @@ synthetic controls, fresh original per-locator source/wheel dispositions,
 affected regressions and complete existing 50-case source/wheel reports.
 Keep #273/#8/#197 open and #114 deferred beyond the specifically scheduled
 bounded slice. No merge or release.
+
+## 1 December continuation: explicit direct-depth execution and spatial boundaries
+
+On AGIL-5LFNZ54, Windows 11 build 26100, CPython 3.14.5, PY-H continued from
+`bb2742ca911bf65c41f72f4fb8e276358848c04c`, based on main
+`8afedb6dabc3a87675e9570ea1261e08780cb7d0`. This batch adds executable synthetic
+safeguards and evidence; it does not change product parsing or numerical kernels.
+Shared CATG/codec dependencies were reported to PY-D/PY-I on #273/#197 before editing.
+
+### Original direct-depth API qualification
+
+The existing `parse_direct_design_stm` API admitted **24/24 rainfall-only locators,
+17 distinct original byte objects**. Original ZIP SHA-256, compressed ledger SHA-256,
+and selected object sizes/SHA-256/CRCs were verified. Every literal interval-depth
+vector matched the typed Decimal vector, including zeros and its complete length.
+Original bytes, all source spans, timestep, rainfall interval edges and complete
+calculation clocks were retained. The isolated installed wheel produced byte-identical
+complete per-locator records. The two additional-record files and the FIT file were
+refused by that API. This is explicit format-only admission: no generic project
+import, direct-depth routing, new historical active settings or native equivalence.
+The earlier generic 531/594 STM intake and 394-attempt populations are unchanged.
+
+### Spatial source associations and remaining admission gates
+
+For all **12** combined candidates, the entire declared CATG path after its drive
+letter matches exactly one retained CATG locator. Substituting only that locator's
+drive yields a live file whose SHA-256 equals the retained object. These are bounded
+exact-path/content associations; they do not establish a global historical drive
+alias or prove the model was active in a historical native calculation.
+
+All 12 ordered area/depth tables reconcile to the declared areal-average depth
+within the existing 0.01 mm allowance using exact rational arithmetic. Complete
+written weight tokens and per-depth gross vectors are preserved; each vector
+conserves its original depth exactly. This checks the literal tables without
+silently sorting graphical labels or admitting computational bindings.
+The lexical generation-control order is recorded separately: some GE6.52 models
+include storage and nonalphabetic source labels. Their general computational
+interpretation remains owned by the CATG workstream.
+
+The two priority candidates without filtering annotations have simple six-source
+vectors and exact table closure. Both original CATGs remain refused for
+uncharacterised GE6.45 background-image flags; the other ten candidates reference
+unqualified GE6.52 CATGs and carry filtering annotations. **0/12 combined storms
+are newly admitted**. No original spatial event was routed and no site hydrograph
+comparison was manufactured. PY-D/PY-I must independently qualify the CATG source
+contracts; spatial annotation/native forcing acceptance remains separate.
+
+### Authored spatial safeguards and software evidence
+
+The authored two-source control above now has 17 executable tests. They cover
+unequal depths, full IL 0/1/3 with CL 2, continuous dry-gap routing, source order/IDs,
+invalid counts/timing/suffixes, incomplete source annotations and preserved export
+refusals. At IL 1 the existing CMD backend produces exactly [0,0,3,5] and
+[2,0,7,11] mm excess from gross [2,0,4,6] and [4,0,8,12] mm.
+Source and wheel complete outcomes, including all Q, clocks and source diagnostics,
+are byte-identical. The existing prepared TUFLOW writer preserves both gross
+columns and depths on edges 0/1800/3600/5400/7200 s. This caller-bound synthetic
+export does not admit original spatial sources; edited nonuniform STM export
+still refuses. No average replaces spatial rainfall.
+
+Package-code fingerprint is
+`5cdb0be95c9049dc73322ccfd4c09d4d5ec0d7475aa373b6be07b3f10631bde9`;
+wheel SHA-256 is `b40ea523624eb6b4d279965e31056c7e2614dea05fd4332b51e57f8f50fd9a2a`.
+The wheel was built from the exact continuation head; subsequent edits are tests
+and documentation only. Its package bytes were verified against both runtimes.
+Execution used `-B -I`, explicit import roots and asserted package origins from
+outside the checkout. An explicit existing dependency location supplied typing
+extensions; its `.pth` files were not processed. A local C: target had unreadable
+Python files, so the successful fresh installed target is outside the checkout on W:.
+The private receipt records exact paths, package file hashes and dependency context.
+
+Both fresh existing CMD probes passed all **50 cases / 19,550 printed ordinates**,
+48 scalar passes and the two original zero-flow peak-time incompletes. The complete
+individual reports are byte-identical, SHA-256
+`706eaab131546e5fcff3ab3ab31b7ff1b83aafd103b02a4bc8bd10bd2a0c7c50`.
+Both full-index preflights passed. No snapshots were presented as fresh execution.
+The new 17-test file and its strict Pyright check passed. Repository/link and
+whitespace checks passed. Broader local quality is not a pass: Ruff launch was
+denied; full strict Pyright encountered existing `pytest.approx` unknown types;
+affected suites encountered the installed PyRomb missing `OrderedControl` and
+temporary copied-helper provenance failures. Complete logs and initial setup
+failures remain in the private receipt. Hosted exact-head quality is separate.
+
+### Native disposition and next action
+
+Native calculations in this continuation: **zero**. The installed RORBwin executable
+matches the retained SHA-256
+`0ca65bcef548f26a5f9bceda6c99ed4f545a9498b61c93aa59a00400732d1aea`.
+The previously independently authenticated R4b IL21/CL2 evidence is reused as the
+high-IL observation, preserving its precision and clock discrepancies. No current
+low-IL observation, exact effective-settings preflight or operational R4b capture
+mechanism has been verified here. The prespecified single IL2 deterministic control
+therefore remains **not run**, rather than launching from unverified settings.
+The two-source native comparison is also not run. Neither would supply the missing
+coincident native MC sampled-loss/gross/excess/site-Q record by itself.
+
+Next: independent PY-K review of the direct-depth records and synthetic controls;
+PY-D/PY-I qualification of the exact priority CATGs; then establish the source/native
+spatial binding and operational capture preflight before any bounded native calculation.
+Keep #273/#8/#197 open. No frozen PB=0 files, native references, tolerances, register
+membership, product source, engines, releases or historical receipts were changed.
