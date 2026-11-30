@@ -242,6 +242,7 @@ def test_frequency_report_many_matches_scalar_and_exhausts_reader(
             )
         )
     )
+
     def read_header(_path: Path) -> SimpleNamespace:
         return header
 
