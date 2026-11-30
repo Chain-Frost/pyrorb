@@ -558,18 +558,35 @@ def _bind_645_multiple_prints(header: tuple[str, ...], model: CatchmentModel) ->
         message = "Graphical print count differs from the ordinary code-7 vector"
         raise _problem(message, unsupported=True)
     edges = _645_multiple_print_reaches(header, nodes, outlet)
-    source_nodes = {node for node, (line, tokens) in nodes.items() if _integer(tokens[5], line) == 1}
-    return _walk_645_multiple_prints(model, nodes, points, edges, source_nodes, outlet)
+    return _walk_645_multiple_prints(model, nodes, points, edges, outlet)
 
 
-def _walk_645_multiple_prints(  # noqa: PLR0913 -- distinct validated source-binding inputs
+def _645_take_reach(
+    edges: dict[Decimal, _GraphicalReach645],
+    length: Decimal,
+    running: int | None,
+    source_nodes: set[int],
+    *,
+    consumes_source: bool,
+) -> _GraphicalReach645:
+    edge = edges.pop(length, None)
+    if edge is None:
+        message = "Computational reach has no unique exact graphical length match"
+        raise _problem(message, unsupported=True)
+    if (running is not None and running != edge.start) or (consumes_source != (edge.start in source_nodes)):
+        message = "Computational reach does not follow the graphical running node and source role"
+        raise _problem(message, edge.line, unsupported=True)
+    return edge
+
+
+def _walk_645_multiple_prints(
     model: CatchmentModel,
     nodes: dict[int, tuple[int, tuple[str, ...]]],
     points: dict[int, tuple[int, str]],
     edges: dict[Decimal, _GraphicalReach645],
-    source_nodes: set[int],
     outlet: int,
 ) -> tuple[SourceSpan, ...]:
+    source_nodes = {node for node, (line, tokens) in nodes.items() if _integer(tokens[5], line) == 1}
     lengths = {reach.identifier: reach.length_km for reach in model.reaches}
     prints = {point.identifier: point for point in model.print_locations}
     spans: list[SourceSpan] = []
@@ -577,15 +594,9 @@ def _walk_645_multiple_prints(  # noqa: PLR0913 -- distinct validated source-bin
     stack: list[int] = []
     for step in model.controls:
         if step.reach_id is not None:
-            edge = edges.pop(lengths[step.reach_id], None)
-            if edge is None:
-                message = "Computational reach has no unique exact graphical length match"
-                raise _problem(message, unsupported=True)
-            if (running is not None and running != edge.start) or (
-                (step.subarea_id is not None) != (edge.start in source_nodes)
-            ):
-                message = "Computational reach does not follow the graphical running node and source role"
-                raise _problem(message, edge.line, unsupported=True)
+            edge = _645_take_reach(
+                edges, lengths[step.reach_id], running, source_nodes, consumes_source=step.subarea_id is not None
+            )
             running = edge.finish
             spans.append(SourceSpan(f"{step.reach_id}_graphical_reach_id", edge.line, edge.identifier))
         elif step.code == 3:

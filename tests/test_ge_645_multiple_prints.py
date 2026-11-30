@@ -106,3 +106,11 @@ def test_graphical_confluence_must_match_running_stack_nodes() -> None:
     raw = raw.replace("C 1 Branch 3 4", "C 1 Branch 3 5")
     with pytest.raises(FormatProblem, match="confluence"):
         parse_catg(raw.encode())
+
+
+def test_implicit_reach_mode_with_code_two_is_still_unsupported() -> None:
+    raw = _source().replace("C END RORB_GE\n0", "C END RORB_GE\n1")
+    raw = raw.replace("1,1,2,-99", "1,2,-99").replace("2,1,4,-99", "2,4,-99")
+    raw = raw.replace("1,1,1,-99", "1,1,-99").replace("5,1,3,-99", "5,3,-99")
+    with pytest.raises(FormatProblem, match="Uncharacterised numerical control code 2"):
+        parse_catg(raw.encode())
