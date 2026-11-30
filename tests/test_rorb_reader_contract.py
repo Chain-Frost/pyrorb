@@ -54,6 +54,129 @@ def cmd_text(loss: str = "1", bursts: str = "1") -> str:
     )
 
 
+@pytest.fixture
+def interstation_loss_text() -> str:
+    """Artificial names/values, retaining only the observed CMD 6.44 table grammar."""
+    return (
+        " Loss parameters     Initial loss (mm)   Cont. loss (mm/h)\n"
+        "   Interstation area above:\n"
+        "   Synthetic-Ridge          17.25              1.50\n"
+        "   Synthetic Valley         23.75              2.25\n"
+        "   Catchment outlet          6.50              0.75\n\n"
+    )
+
+
+def test_interstation_loss_rows_preserve_identity_units_and_provenance(interstation_loss_text: str) -> None:
+    raw = output_text().replace("Hydrograph summary", interstation_loss_text + "Hydrograph summary").encode()
+    document = read_rorb_bytes(raw)
+    section = document.section("interstation_losses")
+    assert document.status == "partial"
+    assert section.valid and section.completeness == "terminated"
+    assert document.original_bytes == raw
+    assert [r["area"] for r in section.rows] == ["Synthetic-Ridge", "Synthetic Valley", "Catchment outlet"]
+    assert [(r["IL"], r["CL"]) for r in section.rows] == [(17.25, 1.5), (23.75, 2.25), (6.5, 0.75)]
+    assert document.section("parameters").rows == []
+    for row, tokens in zip(section.rows, section.source_tokens, strict=True):
+        assert row["loss_model"] == "IL/CL"
+        assert row["IL_unit"] == "mm" and row["CL_unit"] == "mm/h"
+        assert tokens["area"] == row["area"]
+        assert document.lines[int(str(row["line"])) - 1].strip().startswith(tokens["area"] + "  ")
+        assert document.lines[int(str(row["heading_line"])) - 1].strip().startswith("Loss parameters")
+        assert document.lines[int(str(row["area_heading_line"])) - 1].strip() == "Interstation area above:"
+    assert section.source_tokens[0] == {"area": "Synthetic-Ridge", "IL": "17.25", "CL": "1.50"}
+    assert document.section("hydrographs_1").valid
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "   Synthetic-Ridge          17.25",
+        "   Synthetic-Ridge          17.25              1.50  extra",
+        "   Synthetic-Ridge          17.25              1.50              9.0",
+        "   Synthetic-Ridge          invalid            1.50",
+        "   Synthetic-Ridge          17.25              NaN",
+        "   Synthetic-Ridge          ********           1.50",
+        "   Synthetic-Ridge          1e999              1.50",
+        "   17.25              1.50",
+        "   Synthetic-Ridge,17.25,1.50",
+    ],
+)
+def test_interstation_malformed_rows_are_invalid(interstation_loss_text: str, row: str) -> None:
+    text = interstation_loss_text.replace("   Synthetic-Ridge          17.25              1.50", row)
+    document = read_rorb_bytes(output_text().replace("Hydrograph summary", text + "Hydrograph summary").encode())
+    assert document.status == "invalid"
+    assert not document.section("interstation_losses").valid
+    assert any(d.code == "interstation_losses" and d.severity == "error" and d.line == 7 for d in document.diagnostics)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "empty",
+        "missing_outlet",
+        "duplicate",
+        "duplicate_case",
+        "truncated_row",
+        "eof_outlet",
+        "boundary",
+        "blank_inside",
+        "repeat_table",
+    ],
+)
+def test_interstation_table_boundaries_fail_closed(interstation_loss_text: str, mutation: str) -> None:
+    text = interstation_loss_text
+    if mutation == "empty":
+        text = "\n".join(text.splitlines()[:2]) + "\n"
+    elif mutation == "missing_outlet":
+        text = text.replace("   Catchment outlet          6.50              0.75\n", "")
+    elif mutation in {"duplicate", "duplicate_case"}:
+        text = text.replace("Synthetic Valley", "Synthetic-Ridge" if mutation == "duplicate" else "synthetic-ridge")
+    elif mutation == "truncated_row":
+        text = text.split("   Catchment outlet")[0] + "   Catchment outlet          6.50"
+    elif mutation == "eof_outlet":
+        text = text.rstrip("\n")
+    elif mutation == "boundary":
+        text = text.replace("\n\n", "\nUnknown table boundary\n")
+    elif mutation == "blank_inside":
+        text = text.replace("   Synthetic Valley", "\n   Synthetic Valley")
+    else:
+        text += text
+    # Put the loss block last to exercise real EOF truncation, independently of hydrograph validity.
+    document = read_rorb_bytes((output_text() + text).encode())
+    assert document.status == "invalid"
+    assert not document.section("interstation_losses").valid
+    assert any(d.code == "interstation_losses" and d.severity == "error" for d in document.diagnostics)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("Interstation area above:", "Interstation areas:"),
+        ("Cont. loss (mm/h)", "runoff coeff"),
+        ("Initial loss (mm)", "Initial loss (cm)"),
+    ],
+)
+def test_interstation_unobserved_headings_are_not_admitted(interstation_loss_text: str, old: str, new: str) -> None:
+    document = read_rorb_bytes((output_text() + interstation_loss_text.replace(old, new)).encode())
+    assert not any(s.name == "interstation_losses" for s in document.sections)
+    assert any(d.code == "unsupported_losses" for d in document.diagnostics)
+
+
+def test_interstation_tables_do_not_enable_unsigned_reports(interstation_loss_text: str) -> None:
+    assert read_rorb_bytes(interstation_loss_text.encode()).status == "unsupported"
+    assert read_rorb_table_bytes(interstation_loss_text.encode()).status == "unsupported"
+
+
+@pytest.mark.parametrize(("model", "heading"), [("CL", "Cont. loss (mm/h)"), ("ROC", "runoff coeff")])
+def test_original_single_loss_pair_contract_unchanged(model: str, heading: str) -> None:
+    block = f"Loss parameters Initial loss (mm) {heading}\n17.250 0.125\n"
+    document = read_rorb_bytes(output_text().replace("Hydrograph summary", block + "Hydrograph summary").encode())
+    assert document.status == "partial"
+    section = document.section("parameters")
+    assert section.rows == [{"line": 6, "IL": 17.25, model: 0.125, "loss_model": "IL/" + model}]
+    assert section.source_tokens == [{"IL": "17.250", model: "0.125"}]
+
+
 def write(tmp_path: Path, content: str, name: str = "model_batch.out") -> Path:
     path = tmp_path / name
     path.write_text(content, encoding="utf-8")

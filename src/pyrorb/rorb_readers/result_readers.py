@@ -6,6 +6,60 @@ import re
 from .reader_types import Record, RorbDocument, Section, integer, number, validate_series
 
 
+def _interstation_losses(doc: RorbDocument, heading: int, start: int) -> None:
+    """Read the observed IL/CL area table, including its explicit outlet and blank boundary."""
+    section = Section(
+        "interstation_losses",
+        ["line", "area", "IL", "CL", "loss_model", "IL_unit", "CL_unit", "heading_line", "area_heading_line"],
+    )
+    if any(s.name == section.name for s in doc.sections):
+        doc.issue("interstation_losses", "Repeated interstation loss table is ambiguous.", start + 1, error=True)
+        doc.section(section.name).valid = False
+        return
+    doc.sections.append(section)
+    seen: set[str] = set()
+    line_number = start + 1
+    try:
+        for i in range(start + 1, len(doc.lines)):
+            line_number = i + 1
+            # Single spaces belong to printed names; multiple spaces delimit the two numeric fields.
+            match = re.fullmatch(r"(\S+(?: \S+)*) {2,}(\S+) {2,}(\S+)", doc.lines[i].strip())
+            if match is None:
+                msg = "Expected an area identity and two loss values before the outlet terminator."
+                raise ValueError(msg)  # noqa: TRY301 -- retain the failing table line in the diagnostic
+            area, il, cl = match.groups()
+            identity = area.casefold()
+            if identity in seen:
+                msg = "Repeated interstation area identity."
+                raise ValueError(msg)  # noqa: TRY301 -- duplicate identities must invalidate this table
+            seen.add(identity)
+            section.rows.append(
+                {
+                    "line": i + 1,
+                    "area": area,
+                    "IL": number(il),
+                    "CL": number(cl),
+                    "loss_model": "IL/CL",
+                    "IL_unit": "mm",
+                    "CL_unit": "mm/h",
+                    "heading_line": heading + 1,
+                    "area_heading_line": start + 1,
+                }
+            )
+            section.source_tokens.append({"area": area, "IL": il, "CL": cl})
+            if area == "Catchment outlet":
+                if len(section.rows) < 2 or i + 1 == len(doc.lines) or doc.lines[i + 1].strip():
+                    msg = "Expected named area rows and a blank boundary after Catchment outlet."
+                    raise ValueError(msg)  # noqa: TRY301 -- EOF or another record cannot prove table termination
+                section.completeness = "terminated"
+                return
+        msg = "Interstation loss table ends before Catchment outlet."
+        raise ValueError(msg)  # noqa: TRY301 -- preserve truncation as an error rather than a partial success
+    except ValueError as exc:
+        section.valid = False
+        doc.issue("interstation_losses", str(exc), line_number, error=True)
+
+
 def report_metadata(doc: RorbDocument) -> None:  # noqa: C901 - preserve ordered format state and diagnostic scope
     """Retain labelled report metadata and each parameter occurrence with provenance."""
     parameters = Section("parameters", ["line", "kc", "m", "IL", "CL", "ROC", "loss_model"])
@@ -56,6 +110,16 @@ def report_metadata(doc: RorbDocument) -> None:  # noqa: C901 - preserve ordered
             j = i + 1
             while j < len(doc.lines) and not doc.lines[j].strip():
                 j += 1
+            if j < len(doc.lines) and doc.lines[j].strip().startswith("Interstation"):
+                if (
+                    doc.lines[j].strip() != "Interstation area above:"
+                    or stripped != "Loss parameters     Initial loss (mm)   Cont. loss (mm/h)"
+                ):
+                    parameters.valid = False
+                    doc.issue("unsupported_losses", "Unsupported interstation loss-table heading.", j + 1, error=True)
+                else:
+                    _interstation_losses(doc, i, j)
+                continue
             try:
                 values = doc.lines[j].split() if j < len(doc.lines) else []
                 if len(values) != 2:
