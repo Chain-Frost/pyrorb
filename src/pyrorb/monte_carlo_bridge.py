@@ -31,8 +31,8 @@ from .monte_carlo_effective import (
     MCInputError,
     MCPopulation,
     MCRequestHeader,
+    PreparedARRMaterialiser,
     is_contained_mc_source,
-    materialise_arr_sample,
     preparation_model_sha256,
     sha256_file,
     write_effective_request,
@@ -302,6 +302,7 @@ def _materialised(
     model: RunModel,
     patterns_path: Path,
     pattern_kind: str,
+    pattern_sha256: str,
     strata: tuple[MCAllocation, ...],
     bom_sha256: str,
     arf_region: str,
@@ -310,7 +311,11 @@ def _materialised(
 ) -> Iterator[EffectiveMCEvent]:
     if pattern_kind not in {"point", "areal"}:
         _fail("Unexpected pattern source kind")
-    patterns = read_pattern_file(patterns_path, kind=cast("PatternKind", pattern_kind))
+    with localcontext(MC_ARR_DECIMAL_CONTEXT):
+        patterns = read_pattern_file(patterns_path, kind=cast("PatternKind", pattern_kind))
+    if patterns.source_sha256 != pattern_sha256:
+        _fail("Temporal-pattern source changed after the saved sample-plan source check")
+    materialiser: PreparedARRMaterialiser | None = None
     allocation = {item.stratum_id: item for item in strata}
     for record in records:
         planned = allocation.get(record.stratum_id)
@@ -324,9 +329,20 @@ def _materialised(
             _fail("Sample scenario/duration/stratum allocation differs from its plan")
         with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
             aep_percent = record.aep_fraction * 100
-        event = materialise_arr_sample(
-            model=model,
-            pattern_set=patterns,
+        if materialiser is None:
+            materialiser = PreparedARRMaterialiser(
+                model=model,
+                pattern_set=patterns,
+                bom_source_sha256=bom_sha256,
+                arf_region=arf_region,
+                dry_tail_min=dry_tail_min,
+                preburst_depth_mm=Decimal(0),
+                preburst_policy=preburst.policy,
+                preburst_selection=preburst.selection,
+                preburst_ratio_basis=preburst.ratio_basis,
+                preburst_profile=preburst.profile,
+            )
+        event = materialiser.materialise(
             pattern_source_order=record.tp_source_order,
             expected_original_tp_id=record.tp_event_id,
             tp_bin_id=record.tp_bin_id,
@@ -337,15 +353,7 @@ def _materialised(
             stratum_size=planned.planned_samples,
             rainfall_aep_percent=aep_percent,
             gross_depth_mm=record.gross_ifd_depth_mm,
-            bom_source_sha256=bom_sha256,
-            arf_region=arf_region,
             storm_initial_loss_mm=record.storm_initial_loss_mm,
-            preburst_depth_mm=Decimal(0),
-            preburst_policy=preburst.policy,
-            preburst_selection=preburst.selection,
-            preburst_ratio_basis=preburst.ratio_basis,
-            preburst_profile=preburst.profile,
-            dry_tail_min=dry_tail_min,
         )
         if event.probability_weight != record.event_probability_weight:
             _fail("The submitted B sample has a stale weight from a different plan revision")
@@ -415,6 +423,7 @@ def prepare_saved_sample_plan(
         model=model,
         patterns_path=patterns_path,
         pattern_kind=kind,
+        pattern_sha256=cast("str", _obj(spec["sources"], "sources")["temporal_patterns"]),
         strata=allocations,
         bom_sha256=cast("str", _obj(spec["sources"], "sources")["ifd"]),
         arf_region=arf_region,

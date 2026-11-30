@@ -12,15 +12,15 @@ import json
 import re
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
 from pathlib import Path
 from typing import Literal, Never, cast
 
-from .arr_arf import apply_arr2019_arf_to_bom_storm, calculate_arr2019_arf, published_coefficients
+from .arr_arf import ARFCoefficients, apply_arr2019_arf_to_bom_storm, calculate_arr2019_arf, published_coefficients
 from .arr_design_batch import PreburstProfile
 from .arr_losses import PreburstLossSelection, combined_storm_weights, explicit_preburst_increments
-from .arr_patterns import PatternSet
+from .arr_patterns import Pattern, PatternSet
 from .arr_selection import arr2019_area_bin
 from .arr_storm import RawHyetograph
 from .project_batch import ProjectEvent
@@ -973,6 +973,201 @@ def _selected_preburst_cell(
     return cell
 
 
+# Cache only the first selected source ordinals, not whole-event or AEP results.
+# At most 128 * MAX_PATTERN_INCREMENTS clock integers plus small metadata are retained.
+_MAX_PREPARED_PATTERNS = 128
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedPattern:
+    pattern: Pattern
+    timestep_hours: str
+    end_times_min: tuple[int, ...]
+    dry_tail_steps: int
+    preburst_cell: MCPreburstCell | None
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedARRMaterialiser:
+    """Internal request-local reuse of fixed, immutable ARR materialisation inputs.
+
+    Each instance holds the exact model and ordered PatternSet, including the
+    source bytes/hash, and all fixed preparation settings. Ordinal metadata is
+    never shared across instances. The caller still validates the persisted
+    request independently; no event, weight, depth, or ARF result is cached.
+    """
+
+    model: RunModel
+    pattern_set: PatternSet
+    bom_source_sha256: str
+    arf_region: str
+    dry_tail_min: int
+    preburst_depth_mm: Decimal
+    preburst_policy: LossPolicy
+    preburst_selection: PreburstLossSelection | None = None
+    preburst_ratio_basis: bool = False
+    preburst_profile: PreburstProfile | None = None
+    _area: Decimal = field(init=False, repr=False)
+    _coefficients: ARFCoefficients = field(init=False, repr=False)
+    _patterns: dict[int, _PreparedPattern] = field(default_factory=dict, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        model = self.model
+        dry_tail_min = self.dry_tail_min
+        bom_source_sha256 = self.bom_source_sha256
+        if (
+            model.parameters.num_isa != 1
+            or model.parameters.loss_model != 1
+            or len(model.parameters.losses) != 1
+            or model.parameters.num_bursts != 1
+            or len(model.storm.subarea_ids) != len(model.catchment.subareas)
+            or any(area.impervious_fraction != 0 for area in model.catchment.subareas)
+            or model.storm.preburst_bins
+            or model.storm.pattern_basis != "percent_of_depth"
+        ):
+            _fail("MC materialisation requires one pervious ISA/burst/pluviograph with IL/CL")
+        if type(dry_tail_min) is not int or dry_tail_min < 0:
+            _fail("dry_tail_min must be a nonnegative whole number")
+        _sha(bom_source_sha256, "BoM input SHA-256")
+        object.__setattr__(self, "_area", _sum_precise(a.area_km2 for a in model.catchment.subareas))
+        object.__setattr__(self, "_coefficients", published_coefficients(self.arf_region))
+
+    def _pattern_for(
+        self, source_order: int, expected_original_tp_id: str | None, tp_bin_id: str | None
+    ) -> _PreparedPattern:
+        if source_order <= 0 or source_order > len(self.pattern_set.patterns):
+            _fail("TP source ordinal is missing from the original pattern file")
+        pattern = self.pattern_set.patterns[source_order - 1]
+        _validate_tp_source_id(pattern.event_id, expected_original_tp_id)
+        cached = self._patterns.get(source_order)
+        if cached is not None:
+            _validate_tp_source_aep_band(pattern.aep_band, tp_bin_id)
+            return cached
+        if self.pattern_set.kind != ("point" if self._area < 75 else "areal"):
+            _fail("MC project restriction requires point TP below 75 km2 and areal TP above; stricter than native advice")
+        _validate_tp_area_bin(self.pattern_set.kind, pattern.area_bin, self._area)
+        _validate_tp_source_aep_band(pattern.aep_band, tp_bin_id)
+        if pattern.duration_min % pattern.timestep_min or self.dry_tail_min % pattern.timestep_min:
+            _fail("Storm duration and dry tail must divide exactly by the source TP timestep")
+        if _sum_precise(pattern.increments_percent) != 100:
+            _fail("MC requires exact original 100% TP increments")
+        with localcontext(MC_ARR_DECIMAL_CONTEXT):
+            prepared = _PreparedPattern(
+                pattern,
+                str(Decimal(pattern.timestep_min) / 60),
+                tuple(range(pattern.timestep_min, pattern.duration_min + 1, pattern.timestep_min)),
+                self.dry_tail_min // pattern.timestep_min,
+                _selected_preburst_cell(
+                    pattern.duration_min,
+                    self.preburst_selection,
+                    self.preburst_depth_mm,
+                    self.preburst_policy,
+                    self.preburst_ratio_basis,
+                    self.preburst_profile,
+                ),
+            )
+        if len(self._patterns) < _MAX_PREPARED_PATTERNS:
+            self._patterns[source_order] = prepared
+        return prepared
+
+    def materialise(
+        self,
+        *,
+        pattern_source_order: int,
+        sample_id: str,
+        scenario_id: str,
+        stratum_id: str,
+        stratum_mass: Decimal,
+        stratum_size: int,
+        rainfall_aep_percent: Decimal,
+        gross_depth_mm: Decimal,
+        storm_initial_loss_mm: Decimal,
+        expected_original_tp_id: str | None = None,
+        tp_bin_id: str | None = None,
+    ) -> EffectiveMCEvent:
+        """Materialise one draw without sharing mutable event arrays or changing arithmetic."""
+        prepared = self._pattern_for(pattern_source_order, expected_original_tp_id, tp_bin_id)
+        pattern = prepared.pattern
+        preburst_depth_mm = self.preburst_depth_mm
+        if not gross_depth_mm.is_finite() or gross_depth_mm < 0:
+            _fail("B-sampled gross depth is not finite and nonnegative mm")
+        # Pin the established #136 ARR arithmetic independently of caller context.
+        with localcontext(MC_ARR_DECIMAL_CONTEXT):
+            gross = RawHyetograph(
+                duration_min=pattern.duration_min,
+                timestep_min=pattern.timestep_min,
+                pattern_event_id=pattern.event_id,
+                pattern_region=pattern.region,
+                pattern_aep_band=pattern.aep_band,
+                pattern_area_bin=pattern.area_bin,
+                source_label="BoM 2016 IFD (raw gross rainfall)",
+                source_sha256=self.bom_source_sha256,
+                pattern_source_sha256=self.pattern_set.source_sha256,
+                probability_label=f"{rainfall_aep_percent}%",
+                source_rainfall_depth_mm=gross_depth_mm,
+                increments_mm=tuple(gross_depth_mm * step / 100 for step in pattern.increments_percent),
+                end_times_min=prepared.end_times_min,
+                total_mm=gross_depth_mm,
+                operations=("B_EXPLICIT_GROSS_DEPTH_MM", "SOURCE_TP_PERCENT_ONLY", "NO_ARF_OR_LOSS_YET"),
+            )
+            factor = calculate_arr2019_arf(
+                catchment_area_km2=self._area,
+                duration_min=pattern.duration_min,
+                aep_percent=rainfall_aep_percent,
+                coefficients=self._coefficients,
+            )
+            areal = apply_arr2019_arf_to_bom_storm(gross, factor)
+            weights = pattern.increments_percent
+            total = areal.total_mm
+            bins = 0
+            cell = prepared.preburst_cell
+            if cell is not None:
+                preburst_depth_mm, weights, total = cell.prepare(pattern.duration_min, total, weights)
+                bins = len(weights) - len(pattern.increments_percent)
+        burst_initial_loss = _engine_initial_loss(self.preburst_policy, storm_initial_loss_mm, preburst_depth_mm)
+        override: dict[str, object] = {
+            "title": f"MC {pattern.duration_min} min {rainfall_aep_percent}% TP {pattern.event_id}",
+            "timestep_hours": prepared.timestep_hours,
+            "start_increment": 0,
+            "calculation_increments": len(weights) + prepared.dry_tail_steps,
+            "percentages": [str(value) for value in weights],
+            "depths_mm": [str(total)] * len(self.model.storm.subarea_ids),
+        }
+        if bins:
+            override.update(pattern_basis="combined_preburst_percent", preburst_bins=bins)
+        return EffectiveMCEvent(
+            preburst_cell=cell,
+            sample_id=sample_id,
+            scenario_id=scenario_id,
+            duration_min=pattern.duration_min,
+            stratum_id=stratum_id,
+            stratum_mass=stratum_mass,
+            stratum_size=stratum_size,
+            probability_weight=_event_weight(stratum_mass, stratum_size),
+            original_tp_id=pattern.event_id,
+            original_tp_order=pattern_source_order,
+            rainfall_aep_percent=rainfall_aep_percent,
+            gross_depth_mm=gross_depth_mm,
+            arf_factor=factor.factor,
+            storm_initial_loss_mm=storm_initial_loss_mm,
+            preburst_depth_mm=preburst_depth_mm,
+            loss_policy=self.preburst_policy,
+            tp_source_kind=self.pattern_set.kind,
+            tp_aep_band=pattern.aep_band,
+            tp_area_bin=pattern.area_bin,
+            tp_region=pattern.region,
+            tp_bin_id=tp_bin_id,
+            event=ProjectEvent(
+                event_id_for_sample(sample_id),
+                storm=override,
+                losses={
+                    "initial_loss_mm": str(burst_initial_loss),
+                    "continuing": str(self.model.parameters.losses[0].continuing),
+                },
+            ),
+        )
+
+
 def materialise_arr_sample(
     *,
     model: RunModel,
@@ -1002,117 +1197,29 @@ def materialise_arr_sample(
     No rainfall-depth interpolation, TP draw or stochastic loss draw is made here.
     Only fixed IL/CL, one ISA/pluviograph, pervious subareas and fixed kc/m apply.
     """
-    if (
-        model.parameters.num_isa != 1
-        or model.parameters.loss_model != 1
-        or len(model.parameters.losses) != 1
-        or model.parameters.num_bursts != 1
-        or len(model.storm.subarea_ids) != len(model.catchment.subareas)
-        or any(area.impervious_fraction != 0 for area in model.catchment.subareas)
-        or model.storm.preburst_bins
-        or model.storm.pattern_basis != "percent_of_depth"
-    ):
-        _fail("MC materialisation requires one pervious ISA/burst/pluviograph with IL/CL")
-    if type(dry_tail_min) is not int or dry_tail_min < 0:
-        _fail("dry_tail_min must be a nonnegative whole number")
-    _sha(bom_source_sha256, "BoM input SHA-256")
-    if pattern_source_order <= 0 or pattern_source_order > len(pattern_set.patterns):
-        _fail("TP source ordinal is missing from the original pattern file")
-    pattern = pattern_set.patterns[pattern_source_order - 1]
-    _validate_tp_source_id(pattern.event_id, expected_original_tp_id)
-    area = _sum_precise(a.area_km2 for a in model.catchment.subareas)
-    if pattern_set.kind != ("point" if area < 75 else "areal"):
-        _fail("MC project restriction requires point TP below 75 km2 and areal TP above; stricter than native advice")
-    _validate_tp_area_bin(pattern_set.kind, pattern.area_bin, area)
-    _validate_tp_source_aep_band(pattern.aep_band, tp_bin_id)
-    if pattern.duration_min % pattern.timestep_min or dry_tail_min % pattern.timestep_min:
-        _fail("Storm duration and dry tail must divide exactly by the source TP timestep")
-    if _sum_precise(pattern.increments_percent) != 100:
-        _fail("MC requires exact original 100% TP increments")
-    if not gross_depth_mm.is_finite() or gross_depth_mm < 0:
-        _fail("B-sampled gross depth is not finite and nonnegative mm")
-    # Pin the established #136 ARR arithmetic independently of caller context.
-    with localcontext(MC_ARR_DECIMAL_CONTEXT):
-        gross = RawHyetograph(
-            duration_min=pattern.duration_min,
-            timestep_min=pattern.timestep_min,
-            pattern_event_id=pattern.event_id,
-            pattern_region=pattern.region,
-            pattern_aep_band=pattern.aep_band,
-            pattern_area_bin=pattern.area_bin,
-            source_label="BoM 2016 IFD (raw gross rainfall)",
-            source_sha256=bom_source_sha256,
-            pattern_source_sha256=pattern_set.source_sha256,
-            probability_label=f"{rainfall_aep_percent}%",
-            source_rainfall_depth_mm=gross_depth_mm,
-            increments_mm=tuple(gross_depth_mm * step / 100 for step in pattern.increments_percent),
-            end_times_min=tuple(range(pattern.timestep_min, pattern.duration_min + 1, pattern.timestep_min)),
-            total_mm=gross_depth_mm,
-            operations=("B_EXPLICIT_GROSS_DEPTH_MM", "SOURCE_TP_PERCENT_ONLY", "NO_ARF_OR_LOSS_YET"),
-        )
-        factor = calculate_arr2019_arf(
-            catchment_area_km2=area,
-            duration_min=pattern.duration_min,
-            aep_percent=rainfall_aep_percent,
-            coefficients=published_coefficients(arf_region),
-        )
-        areal = apply_arr2019_arf_to_bom_storm(gross, factor)
-        timestep_hours = str(Decimal(pattern.timestep_min) / 60)
-        weights = pattern.increments_percent
-        total = areal.total_mm
-        bins = 0
-        cell = _selected_preburst_cell(
-            pattern.duration_min,
-            preburst_selection,
-            preburst_depth_mm,
-            preburst_policy,
-            preburst_ratio_basis,
-            preburst_profile,
-        )
-        if cell is not None:
-            preburst_depth_mm, weights, total = cell.prepare(pattern.duration_min, total, weights)
-            bins = len(weights) - len(pattern.increments_percent)
-    burst_initial_loss = _engine_initial_loss(preburst_policy, storm_initial_loss_mm, preburst_depth_mm)
-    override: dict[str, object] = {
-        "title": f"MC {pattern.duration_min} min {rainfall_aep_percent}% TP {pattern.event_id}",
-        "timestep_hours": timestep_hours,
-        "start_increment": 0,
-        "calculation_increments": len(weights) + dry_tail_min // pattern.timestep_min,
-        "percentages": [str(value) for value in weights],
-        "depths_mm": [str(total)] * len(model.storm.subarea_ids),
-    }
-    if bins:
-        override.update(pattern_basis="combined_preburst_percent", preburst_bins=bins)
-    return EffectiveMCEvent(
-        preburst_cell=cell,
+    return PreparedARRMaterialiser(
+        model=model,
+        pattern_set=pattern_set,
+        bom_source_sha256=bom_source_sha256,
+        arf_region=arf_region,
+        dry_tail_min=dry_tail_min,
+        preburst_depth_mm=preburst_depth_mm,
+        preburst_policy=preburst_policy,
+        preburst_selection=preburst_selection,
+        preburst_ratio_basis=preburst_ratio_basis,
+        preburst_profile=preburst_profile,
+    ).materialise(
+        pattern_source_order=pattern_source_order,
         sample_id=sample_id,
         scenario_id=scenario_id,
-        duration_min=pattern.duration_min,
         stratum_id=stratum_id,
         stratum_mass=stratum_mass,
         stratum_size=stratum_size,
-        probability_weight=_event_weight(stratum_mass, stratum_size),
-        original_tp_id=pattern.event_id,
-        original_tp_order=pattern_source_order,
         rainfall_aep_percent=rainfall_aep_percent,
         gross_depth_mm=gross_depth_mm,
-        arf_factor=factor.factor,
         storm_initial_loss_mm=storm_initial_loss_mm,
-        preburst_depth_mm=preburst_depth_mm,
-        loss_policy=preburst_policy,
-        tp_source_kind=pattern_set.kind,
-        tp_aep_band=pattern.aep_band,
-        tp_area_bin=pattern.area_bin,
-        tp_region=pattern.region,
+        expected_original_tp_id=expected_original_tp_id,
         tp_bin_id=tp_bin_id,
-        event=ProjectEvent(
-            event_id_for_sample(sample_id),
-            storm=override,
-            losses={
-                "initial_loss_mm": str(burst_initial_loss),
-                "continuing": str(model.parameters.losses[0].continuing),
-            },
-        ),
     )
 
 
