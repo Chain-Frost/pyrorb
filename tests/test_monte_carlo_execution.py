@@ -560,7 +560,6 @@ def test_frozen_saved_plan_preparation_cohort(tmp_path: Path, capsys: pytest.Cap
         print(f"MC265 frozen saved-plan input hashes: {json.dumps(reports[0]['files'], sort_keys=True)}", flush=True)
 
 
-
 def test_parallel_mc_failure_records_match_serial(tmp_path: Path) -> None:
     project, request, _ = _input(tmp_path, count=3, bad=True)
     serial = tmp_path / "serial.jsonl"
