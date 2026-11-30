@@ -311,8 +311,7 @@ def _materialised(
 ) -> Iterator[EffectiveMCEvent]:
     if pattern_kind not in {"point", "areal"}:
         _fail("Unexpected pattern source kind")
-    with localcontext(MC_ARR_DECIMAL_CONTEXT):
-        patterns = read_pattern_file(patterns_path, kind=cast("PatternKind", pattern_kind))
+    patterns = read_pattern_file(patterns_path, kind=cast("PatternKind", pattern_kind))
     if patterns.source_sha256 != pattern_sha256:
         _fail("Temporal-pattern source changed after the saved sample-plan source check")
     materialiser: PreparedARRMaterialiser | None = None

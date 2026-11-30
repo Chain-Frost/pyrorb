@@ -18,6 +18,7 @@ from typing import cast
 import pytest
 
 from pyrorb import monte_carlo_execution as mc_execution
+from pyrorb.arr_data import ARRFormatError
 from pyrorb.bom_ifd import read_bom_ifd_csv
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import MCInputError, iter_effective_events, validate_effective_request
@@ -161,6 +162,53 @@ def test_saved_b_to_e_request_is_decimal_context_independent(tmp_path: Path) -> 
             )
         outputs.append(request.read_bytes())
     assert outputs[0] == outputs[1] == outputs[2]
+
+
+@pytest.mark.parametrize("selected", [False, True])
+def test_saved_plan_preserves_pattern_reader_context_and_selected_exact_sum(tmp_path: Path, selected: bool) -> None:
+    project, config, ifd, patterns = _fixture(tmp_path)
+    original = patterns.read_bytes()
+    edited = (
+        original.replace(b"rare,10,90\n", b"rare,50.01,50.00\n").replace(b"rare,20,80\n", b"rare,50.01,50.00\n")
+        if selected
+        else original.replace(b"rare,30,70\n", b"rare,50.01,50.00\n")
+    )
+    assert edited != original
+    patterns.write_bytes(edited)
+    spec = json.loads(config.read_text(encoding="utf-8"))
+    spec["sources"]["temporal_patterns"] = hashlib.sha256(edited).hexdigest()
+    config.write_text(json.dumps(spec) + "\n", encoding="utf-8")
+    prefix = tmp_path / "reader-context"
+    assert main(["plan", str(config), str(prefix)]) == 0
+
+    def prepare(request: Path) -> None:
+        prepare_saved_sample_plan(
+            project,
+            prefix.with_suffix(".plan.json"),
+            prefix.with_suffix(".samples.jsonl"),
+            request,
+            ifd_path=ifd,
+            patterns_path=patterns,
+            arf_region="South-West Western Australia",
+            dry_tail_min=120,
+        )
+
+    rejected = tmp_path / "reader-rejected.jsonl"
+    with localcontext() as context:
+        context.prec = 28
+        with pytest.raises(ARRFormatError, match="percentages do not sum"):
+            prepare(rejected)
+    assert not rejected.exists()
+    request = tmp_path / "reader-low-precision.jsonl"
+    with localcontext() as context:
+        context.prec = 3
+        if selected:
+            with pytest.raises(MCInputError, match="exact original 100%"):
+                prepare(request)
+            assert not request.exists()
+        else:
+            prepare(request)
+            assert len(tuple(iter_effective_events(request))) == 2
 
 
 @pytest.mark.parametrize("model_change", ["routing_kc", "catchment_area"])
