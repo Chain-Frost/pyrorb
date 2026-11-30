@@ -29,7 +29,7 @@ For multiple local CATGs, call the same pure API without uploading the originals
 import json
 from pathlib import Path
 
-from runoff_routing.rorb_ge_profile import profile_graphical_catg
+from pyrorb.rorb_ge_profile import profile_graphical_catg
 
 root = Path(r"D:\Private\Models")
 profiles = []

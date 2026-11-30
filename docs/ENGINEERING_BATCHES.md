@@ -8,12 +8,12 @@ engine and does not alter the named `python-cmd` or native `rorb-cmd` paths.
 ## API
 
 ```python
-from runoff_routing.engineering_batch import (
+from pyrorb.engineering_batch import (
     ExplicitEvent,
     iter_explicit_events,
     run_explicit_batch,
 )
-from runoff_routing.single_storm import (
+from pyrorb.single_storm import (
     Catchment,
     Control,
     Losses,

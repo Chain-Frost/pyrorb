@@ -9,22 +9,35 @@ From the checkout root, with Python 3.13 or 3.14 and the package installed:
 ```sh
 python examples/create_cmd_project.py
 mkdir -p .local
-python -m runoff_routing.arr_design_batch examples/arr-design-config.json .local/arr-design
-python -m runoff_routing.project_batch cmd-example-project.json .local/arr-replayed --events .local/arr-design.events.json --engine python-cmd
+python -m pyrorb.arr_design_batch examples/arr-design-config.json .local/arr-design
+python -m pyrorb.project_batch cmd-example-project.json .local/arr-replayed --events .local/arr-design.events.json --engine python-cmd
 ```
 
 On Windows, create `.local` with `mkdir .local` if absent. Use new filenames for every run: all six output paths are created exclusively and cannot overwrite prior results. The sample IFD and pattern CSV files are authored synthetic controls; **none of their values, coordinates or TP labels is genuine design data**.
+
+The existing sample explicitly selects `project_il_cl`, preserving the no-preburst
+workflow. The [complete-storm sample](../examples/arr-complete-storm-config.json)
+instead omits mode and percentile to exercise the median complete-storm defaults,
+with a deliberately selected synthetic 30-minute `[100, 0]` preburst profile:
+
+```sh
+python -m pyrorb.arr_design_batch examples/arr-complete-storm-config.json .local/arr-complete
+```
+
+Run `examples/create_cmd_project.py` first as above. The complete-storm sample keeps
+the project's supplied IL/CL as full storm losses. Its profile is a test input,
+not a calibrated catchment assumption or native default-pattern dataset.
 
 The six outputs are:
 
 | File | Meaning |
 | --- | --- |
-| `PREFIX.effective.json` | Exact-source hashes, BoM input units, original TP IDs/source and ensemble order, gross and once-ARF-adjusted series, raw/applied losses, named method and profile, complete requested axes, failed/unsupported input cells, per-event execution status and missing qualification |
+| `PREFIX.effective.json` | Exact-source hashes, BoM input units, original TP IDs/source and ensemble order, gross and once-ARF-adjusted series, prepared complete rainfall and clock, raw/applied losses, resolved preburst policy, complete requested axes, failed/unsupported input cells, per-event execution status and missing qualification |
 | `PREFIX.events.json` | Standard, replayable [#119 explicit-event request](PROJECT_BATCH_MVP.md) with each prepared storm and applicable loss override; it contains no duplicate rainfall or loss transformation |
 | `PREFIX.json` | Unmodified common #119 full structured routed outcomes, sites, complete time/hydrograph series and native-versus-physical volume conventions |
-| `PREFIX.csv` | Unmodified common #119 per-event/per-site full-horizon CSV, including failure rows for prepared events that cannot route |
-| `PREFIX.txt` | Unmodified common #119 concise routing summary |
-| `PREFIX.summary.txt` | Design-level requested/produced population, explicit input-cell failures, overall non-success status and both evidence limitations |
+| `PREFIX.csv` | Common #119 per-event/per-site full-horizon CSV with design loss/preburst provenance columns, including failure rows for prepared events that cannot route |
+| `PREFIX.txt` | Common #119 concise routing summary with design loss/preburst provenance |
+| `PREFIX.summary.txt` | Design-level requested/produced population, resolved loss/preburst selections, explicit input-cell failures, overall non-success status and both evidence limitations |
 
 The `.events.json` file is valid for #119 replay **when at least one event was prepared**. When no input cell could be prepared, it contains an empty `events` array for audit only; this is intentionally rejected by the #119 request parser. No invented storm or hydrograph is substituted.
 
@@ -36,17 +49,140 @@ The explicit `catchment_area_km2` must equal the sum of the project's source sub
 
 Each duration/AEP cell must contain **all ten** source-order patterns. A missing member, non-100% increments, unsupported bin, missing IFD label, incompatible timestep or unsupported loss/preburst adjustment fails that entire cell. Where the required frequency/area bin cannot be accepted, `unqualified_source_candidate_ids` and their original source orders remain visible, explicitly as **unqualified source candidates**, not as an invented accepted ensemble. It remains visible in `.effective.json` and `.summary.txt`; it **does not** become an incomplete ten-event numerical success. When an ensemble has ten selected members but event preparation fails, their original source IDs are still visible as input-error members, not fabricated replacement storms.
 
-`dry_tail_min` provides an explicit, whole-minute dry routing tail; it must divide exactly by every selected TP timestep. For each event, the adjusted ARF rainfall depth is repeated across the original ordered pervious subareas without spatial variability. The published source TP percentages are passed directly to the maintained S1 `StormModel`; no rescaling, filtering, reordering or temporal-pattern renumbering is performed. The source raw rainfall and adjusted increments are both retained. This is an explicit DESIGN burst for one pluviograph/ISA/loss model 1, with existing supported natural network controls and print sites.
+`dry_tail_min` provides an explicit, whole-minute dry routing tail after the final rainfall interval; it must divide exactly by every selected TP timestep. For each event, the adjusted ARF burst depth is repeated across the original ordered pervious subareas without spatial variability. Original burst percentages, source order and TP identities remain available unchanged. Complete-storm preparation prepends the deliberately selected profile, preserving the burst distribution and retaining both intended and represented gross increments. This workflow supports one pluviograph/ISA/loss model 1, with existing supported natural network controls and print sites.
 
 ## Loss and preburst policies
 
-The required `loss.mode` has three explicit options:
+The `loss` object is required. Its omitted `mode` resolves to `legacy_complete_storm`;
+an omitted `percentile` resolves to **50**, the median, for complete-storm and legacy
+preburst modes. Explicit overrides are 10, 25, 50, 75 and 90. The resolved value and
+whether it was defaulted are recorded. This is the owner-selected product default,
+not a universal jurisdictional design recommendation; select the percentile appropriate
+to the project and its source guidance.
 
-- `project_il_cl`: unchanged project initial/continuing losses, applied by the selected #119 engine **once**. No preburst deduction.
-- `legacy_source_depth_burst_only`: use `arr_txt` with `legacy_profile=arr2016`, one exact `percentile` (10/25/50/75/90) and `excess_policy`. The maintained selector computes burst IL = max(0, original storm IL minus **source** preburst depth), once. Pass reduced IL and original CL to the engine, not pre-computed runoff excess.
-- `legacy_ratio_areal_burst_only`: same source and controls but explicitly use the maintained, **unaccepted RORBwin-oriented hypothesis** of source preburst ratio × **once-ARF-adjusted** design rainfall depth. The independent original source preburst depth is retained, and no second ARF or IL reduction is performed.
+The CLI prints the resolved loss mode, percentile, depth basis and storm-loss source
+before calculation. The effective manifest and design CSV/text reports retain those
+selections with the source and profile provenance.
 
-Both legacy methods require exactly matching BoM/ARR requested WGS84 coordinates and original source hashes. The default `excess_policy=reject` must be explicit; `clamp_burst_il_to_zero` is a separately labelled, potentially physically incomplete opt-in. Neither method invents a GSAM/Jordan preburst temporal profile, nor applies the experimental excess kernel as a second loss. For this slice, full explicit preburst temporal distribution is **not supported**; it requires a separately evidenced pattern/profile contract.
+| `loss.mode` | Rainfall passed to the engine | Initial loss passed to the engine |
+| --- | --- | --- |
+| `legacy_complete_storm` (default) | Explicit preburst profile followed by the unchanged design burst | Full storm IL, applied once from the start of preburst |
+| `project_il_cl` | Design burst only; explicit no-preburst/adopted-loss option | Existing project IL/CL unchanged |
+| `legacy_source_depth_burst_only` | Design burst only | ARR storm IL minus the exported source preburst depth, subject to explicit excess policy |
+| `legacy_ratio_areal_burst_only` | Design burst only | ARR storm IL minus source ratio × once-ARF-adjusted burst depth, subject to explicit excess policy |
+
+All preburst modes require `arr_txt`, read through the maintained `arr2016` legacy
+profile, exactly matching BoM/ARR requested WGS84 coordinates, and original source
+hashes. Missing source cells, unsupported durations or invalid data fail explicitly.
+The complete-storm route currently requires valid ARR storm IL/CL fields even when
+project losses are selected, because it uses the existing maintained source selector.
+Those source values remain provenance; they do not replace the selected project losses.
+This bounded legacy route does not silently convert ARR 2026 JSON into legacy data.
+
+### Complete-storm configuration
+
+Replace the sample configuration's `loss` object with an explicit source and profile:
+
+```json
+"loss": {
+  "arr_txt": "inputs/legacy-arr.txt",
+  "depth_basis": "as_exported_depth",
+  "preburst_profile": {
+    "id": "user-selected-60-minute-constant-prefix",
+    "timestep_min": 30,
+    "percentages": ["50", "50"]
+  }
+}
+```
+
+Here the omitted mode is `legacy_complete_storm`, percentile is 50, and
+`storm_loss_source` is `project`. The project's supplied IL/CL are interpreted as
+**full storm losses**. Set `storm_loss_source` explicitly to `arr` to use the ARR
+source storm IL/CL instead. The audit retains both the selected and source values.
+The example profile is a deliberate user choice, not a retrieved native default.
+
+`depth_basis` must explicitly be one of:
+
+- `as_exported_depth`: use the selected source preburst depth in mm.
+- `ratio_x_areal_reduced_design_depth`: multiply its source ratio by the
+  once-ARF-adjusted design-burst depth. Preserve the independent source depth and
+  do not apply ARF again. This remains a separately identified preparation policy;
+  it does not establish native RORBwin arithmetic equivalence.
+
+`preburst_profile` requires a nonempty `id`, a positive integer `timestep_min`, and
+1–512 finite nonnegative decimal-string percentages summing to exactly 100. Its
+timestep must match each selected burst member. Its duration is the number of
+percentages multiplied by that timestep; choosing a percentile alone supplies no
+duration or temporal distribution. No GSAM/Jordan profile is invented or inferred.
+A zero selected preburst depth produces an ordinary burst with no artificial prefix.
+
+Do not supply `excess_policy` in complete-storm mode: it is rejected. Preburst greater
+than storm IL is legitimate; all its rainfall remains in the sequence and may generate
+excess before the burst. The audit records `retained_in_complete_storm`. No IL
+subtraction, clipping, loss reset at the burst boundary, or precomputed experimental
+rainfall-excess transformation is applied. The selected routing engine applies its
+own IL/CL rules once to the complete sequence, including any dry preburst bins.
+
+For example, a synthetic 7 mm preburst `[7, 0]` followed by a 12 mm burst `[1.2, 10.8]`,
+all at 30-minute intervals, has 19 mm gross rainfall. With full storm IL 3 mm and
+CL 2 mm/h, the existing `python-cmd` full-bin CL rule gives excess `[3, 0, 0.2, 9.8]`
+mm before its numerical storage rounding. The first 3 mm of excess occurs during
+preburst. This is a synthetic accounting example, not a new native observation.
+
+The complete-storm method ID is `arr2019-bom-published-arf-complete-storm-v1`.
+Per-member provenance includes `prepared_gross_increments_mm`,
+`prepared_gross_total_mm`, `time_edges_seconds`, `preburst_bins`,
+`burst_start_seconds`, `rainfall_end_seconds` and `calculation_end_seconds`.
+Simulation time zero is the start of the complete rainfall. The burst starts after
+the preburst duration; the calculation horizon includes the requested dry routing tail.
+`areal_increments_mm` and `areal_total_mm` continue to describe the prepared **burst**.
+
+The combined storm's Decimal percentage representation can introduce very small
+differences from the intended prefix-plus-burst depths. Both
+`intended_gross_increments_mm` and `prepared_minus_intended_increments_mm` retain
+that difference. `prepared_gross_total_mm` is the exact sum of the represented
+increments; `prepared_total_minus_declared_depth_mm` records any difference from
+the combined storm's declared depth. TUFLOW export uses the represented `prepared_gross_increments_mm`,
+not a second independently constructed hyetograph. Engine-specific numerical storage
+remains distinct from these Decimal preparation values.
+
+### Existing burst-only requests
+
+Previously saved, explicit modes keep their meaning. `project_il_cl` still applies
+the supplied losses to the burst without adding preburst. It does not reinterpret
+an adopted burst IL as storm IL. The two explicit legacy burst-only modes still
+require `excess_policy`: choose `reject`, or the separately labelled
+`clamp_burst_il_to_zero` approximation. The percentile may now be omitted to select
+50, but an existing supplied percentile is retained.
+
+The reduced IL is passed to the selected engine; rainfall excess is not calculated
+and supplied to that engine a second time. Zero-clamping omits possible preburst
+excess and associated routing/storage effects, so it is not interchangeable with
+complete-storm preparation. Existing storm files, saved engine selections and
+Monte Carlo sampling protocols are not silently migrated by this deterministic default.
+
+### TUFLOW rainfall from the same prepared event
+
+After preparing the batch, select an actual event ID and build its gross boundary:
+
+```python
+from pathlib import Path
+
+from pyrorb.arr_design_batch import build_design_tuflow_rainfall, run_design_batch
+
+result = run_design_batch(Path("design.json"))
+boundary = build_design_tuflow_rainfall(result, "arr-d60-a01-tp01")
+boundary.write_csv(Path("complete-storm-rain.csv"))
+```
+
+The bridge reuses the selected prepared event and its integer-second clock, without
+rereading sources or repeating ARF, preburst or loss calculations. Its one column is
+the event ID. It exports **gross** rainfall, including the full prefix, and does not
+write or configure TUFLOW loss controls. For complete-storm input, configure the
+intended TUFLOW loss mechanism with the recorded **full storm** IL/CL once; do not
+subtract preburst again. The writer-only zero tail is distinct from both rainfall
+duration and the routing tail. See [TUFLOW rainfall export](TUFLOW_RAINFALL_EXPORT.md)
+for STEPPED timing, gross/excess distinctions and native qualification limits.
 
 `engine` and `numerical_profile` are required, normally `python-cmd` / `cmd-6.44`.
 Explicit `python` / `engineering-v1` is allowed but must be independently qualified.
@@ -92,7 +228,7 @@ Matching input preparation does not establish RORBwin/CMD solver equivalence.
 For a native run, use `engine=rorb-cmd`, `numerical_profile=cmd-6.44` and:
 
 ```powershell
-py -3.13 -m runoff_routing.arr_design_batch design.json results/design --native-config native.json
+py -3.13 -m pyrorb.arr_design_batch design.json results/design --native-config native.json
 ```
 
 The native configuration must explicitly bind the installed executable, SHA-256,
@@ -107,6 +243,6 @@ only genuine inspected native results populate a successful native outcome.
 
 No universal representative-event rule or critical-duration selection is applied. The manifest records both as **not selected / unverified**. Neither an ensemble median nor first-above-median/tie ordering is asserted without a pinned build/mode-specific reference. Every selected duration, AEP and original TP remains available for a later independently evidenced selection study.
 
-Validation levels: synthetic source/pattern/ARF/IL checks; separate generated-input manifest/replay checks; current #119 routing source/wheel tests; **pending** original-native effective storm comparisons; **pending** generated-storm routed comparisons. Do not promote any one level to a later one. Advanced #114–#118 capabilities remain deferred. Monte Carlo #9 is active only on draft staging PR #151 and is not part of this deterministic workflow or main delivery. Bounded #137/#175 written-input work is complete; the distinct native internal-input/routed gates remain under #8.
+Validation levels: synthetic source/pattern/ARF/IL checks; separate generated-input manifest/replay checks; current #119 routing source/wheel tests; **pending** original-native effective storm comparisons; **pending** generated-storm routed comparisons. Do not promote any one level to a later one. Advanced #114–#118 capabilities remain deferred. Monte Carlo #9 remains separate from this deterministic workflow. Bounded #137/#175 written-input work is complete; the distinct native internal-input/routed gates remain under #8. The median default and explicit complete-storm software under [#272](https://github.com/Chain-Frost/pyrorb/issues/272)/[#273](https://github.com/Chain-Frost/pyrorb/issues/273) do not close native default-pattern, routed, physical or annual-frequency acceptance.
 
 **Review correction (15 November 2026):** for the explicit ratio-derived legacy preburst mode, the source preburst depth is audit-only. The selected `excess_policy` is enforced **after** ratio × areal rainfall is materialised, not against the unused exported depth. Source-depth mode continues to reject source preburst greater than storm IL. The regression includes both the above-source-IL/below-applied-IL acceptance case and the above-applied-IL rejection case.

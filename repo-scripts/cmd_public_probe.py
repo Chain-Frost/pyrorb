@@ -17,12 +17,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, cast
 
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineOutcome, EngineSelection
-from runoff_routing.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, project_to_json
-from runoff_routing.regression_dataset import compare_fresh_cmd_case
-from runoff_routing.rorb_codec import RorbFormatError, parse_catg, parse_cmd_par, parse_design_stm
-from runoff_routing.rorb_model import RunModel, to_json
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineOutcome, EngineSelection
+from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, project_to_json
+from pyrorb.regression_dataset import compare_fresh_cmd_case
+from pyrorb.rorb_codec import RorbFormatError, parse_catg, parse_cmd_par, parse_design_stm
+from pyrorb.rorb_model import RunModel, to_json
 
 ROOT = Path(__file__).absolute().parents[1] / "tests" / "fixtures" / "regression-v1"
 REGISTER = ROOT / "register.json"

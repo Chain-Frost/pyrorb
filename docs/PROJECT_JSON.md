@@ -53,7 +53,7 @@ The alternative embedded source is a JSON object of the form `{"kind": "embedded
 ```python
 from pathlib import Path
 
-from runoff_routing.project_json import (
+from pyrorb.project_json import (
     EmbeddedRun,
     Project,
     import_rorb_project,
@@ -62,7 +62,7 @@ from runoff_routing.project_json import (
     project_to_json,
     write_project,
 )
-from runoff_routing.rorb_model import RunModel
+from pyrorb.rorb_model import RunModel
 
 target = Path(r"C:\models\case\project.json")
 project = import_rorb_project(
@@ -84,9 +84,9 @@ assert isinstance(loaded.run, RunModel)
 Windows-friendly direct CLI; no argparse dependency:
 
 ```powershell
-py -3.14 -m runoff_routing.project_json validate "C:\models\case\project.json"
-py -3.14 -m runoff_routing.project_json inspect "C:\models\case\project.json"
-py -3.14 -m runoff_routing.project_json import-rorb case-one legacy-rorb "C:\models\case\reference.par" "C:\models\case\catchment.catg" "C:\models\case\storm.stm" "C:\models\case\project.json"
+py -3.14 -m pyrorb.project_json validate "C:\models\case\project.json"
+py -3.14 -m pyrorb.project_json inspect "C:\models\case\project.json"
+py -3.14 -m pyrorb.project_json import-rorb case-one legacy-rorb "C:\models\case\reference.par" "C:\models\case\catchment.catg" "C:\models\case\storm.stm" "C:\models\case\project.json"
 ```
 
 The validation output deliberately reports `structural_only` and `numerical_parity: not_assessed`; it never launches RORB or the Python solver.
@@ -118,8 +118,8 @@ File references use forward-slash project-relative paths even on Windows. The se
 CLI examples:
 
 ```powershell
-py -3.14 -m runoff_routing.project_json compare "C:\models\historic\project.json" "C:\models\converted\project.json"
-py -3.14 -m runoff_routing.project_json export-run "C:\models\historic\project.json" "C:\models\historic\run.json"
+py -3.14 -m pyrorb.project_json compare "C:\models\historic\project.json" "C:\models\converted\project.json"
+py -3.14 -m pyrorb.project_json export-run "C:\models\historic\project.json" "C:\models\historic\run.json"
 ```
 
 Exit codes for compare: **0** when the verified configurations match, **1** when both are valid but different, and **2** for invalid source or usage. No command launches RORB, invokes the S2 solver, adjusts rainfall or alters original legacy source bytes.
@@ -135,8 +135,8 @@ run_project(Path) verifies the project JSON and every referenced source byte bef
 compare_routed_projects(left,right) requires the same declared rainfall profile and separately compares S1 model identity, external asset descriptors, print-location identities and *exact* Python ordinates. There is no tolerance change, time shift or guess about a native HydNNN column.
 
 ```powershell
-py -3.14 -m runoff_routing.project_json run "C:\models\case\project.json" "C:\models\case\python-result.json"
-py -3.14 -m runoff_routing.project_json compare-runs "C:\models\historic\project.json" "C:\models\converted\project.json"
+py -3.14 -m pyrorb.project_json run "C:\models\case\project.json" "C:\models\case\python-result.json"
+py -3.14 -m pyrorb.project_json compare-runs "C:\models\historic\project.json" "C:\models\converted\project.json"
 ```
 
 The run command writes one exclusive-create JSON report and returns 0 only when successful; a missing, unsupported, or existing destination returns 2. compare-runs returns 0 when both verified configurations and outputs match, 1 for valid differences and 2 for invalid/unsupported input. Existing compare is configuration-only and does not invoke the solver. Long-form model-elapsed CSV is available via ExecutedProject.to_csv().

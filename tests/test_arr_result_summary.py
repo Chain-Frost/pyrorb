@@ -11,16 +11,16 @@ from typing import Any
 
 import pytest
 
-from runoff_routing.arr_design_batch import run_design_batch
-from runoff_routing.arr_result_summary import (
+from pyrorb.arr_design_batch import run_design_batch
+from pyrorb.arr_result_summary import (
     ResultSummaryError,
     main,
     read_deterministic_results,
     summarize_deterministic_results,
     write_summary,
 )
-from runoff_routing.project_json import EmbeddedRun, Project, write_project
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb.project_json import EmbeddedRun, Project, write_project
+from pyrorb.rorb_model import RunModel, from_json
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 
@@ -112,7 +112,7 @@ def test_api_file_and_real_cli_agree_and_do_not_modify_hydrographs(
     assert main([str(inputs[0]), str(inputs[1]), str(tmp_path / "direct")]) == 0
     # Fixed interpreter and repository module; arguments are local test paths, not shell commands.
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-m", "runoff_routing.arr_result_summary", *map(str, inputs), str(tmp_path / "cli")],
+        [sys.executable, "-m", "pyrorb.arr_result_summary", *map(str, inputs), str(tmp_path / "cli")],
         cwd=tmp_path,
         text=True,
         capture_output=True,

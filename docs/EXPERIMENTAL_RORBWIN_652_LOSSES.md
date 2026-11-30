@@ -1,6 +1,6 @@
 # Experimental RORBwin 6.52 loss profile
 
-`runoff_routing.rorbwin_losses` provides a separate opt-in, readable **Decimal** candidate for
+`pyrorb.rorbwin_losses` provides a separate opt-in, readable **Decimal** candidate for
 pervious initial/continuing losses. It does not replace or change `arr_losses`' existing experimental
 partial-timestep method. No existing event API selects this candidate automatically.
 
@@ -13,7 +13,7 @@ for the executable identity, tested scope, precision residuals and time-label ob
 ```python
 from decimal import Decimal
 
-from runoff_routing.rorbwin_losses import calculate_rorbwin_652_excess
+from pyrorb.rorbwin_losses import calculate_rorbwin_652_excess
 
 result = calculate_rorbwin_652_excess(
     tuple(Decimal(value) for value in (10, 10, 10, 0, 10, 0)),

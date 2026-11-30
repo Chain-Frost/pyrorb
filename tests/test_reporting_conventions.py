@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from runoff_routing.reporting_conventions import audit_volume_conventions
+from pyrorb.reporting_conventions import audit_volume_conventions
 
 
 def test_native_inclusive_sample_sum_differs_from_physical_horizon() -> None:

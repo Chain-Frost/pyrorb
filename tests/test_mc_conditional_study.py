@@ -239,7 +239,7 @@ def test_paired_adapter_reuses_verified_reader_and_exact_scope(
             for key, (mass, count) in _allocation().items()
         ),
     )
-    effective = ModuleType("runoff_routing.monte_carlo_effective")
+    effective = ModuleType("pyrorb.monte_carlo_effective")
 
     def read_header(path: Path) -> SimpleNamespace:
         assert path == request.path

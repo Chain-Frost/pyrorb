@@ -7,14 +7,14 @@ from decimal import Decimal
 
 import pytest
 
-from runoff_routing.rorb_codec import (
+from pyrorb.rorb_codec import (
     FormatProblem,
     original_bytes,
     parse_design_stm,
     parse_direct_design_stm,
     serialize_direct_design_stm,
 )
-from runoff_routing.rorb_model import DirectDepthStorm
+from pyrorb.rorb_model import DirectDepthStorm
 
 # Independent literal #118-style synthetic fixture. The routing tail is not rainfall.
 DIRECT = (

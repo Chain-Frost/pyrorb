@@ -1,6 +1,6 @@
 # Self-contained public regression dataset
 
-The existing [register](../tests/fixtures/regression-v1/register.json) and `runoff_routing.regression_dataset` CLI now serve **50 CMD cases** (44 archived and all six supplemental), **21 native gaps**, ten unchanged independent analytical controls and four authored gaps. Stable IDs, source/order/physical-site mappings, full horizons, units, original one-based increment/time tokens, scalar selectors and executable hashes are retained. No private checkout or RORB installation is needed. Tracks [#81](https://github.com/Chain-Frost/pyrorb/issues/81).
+The existing [register](../tests/fixtures/regression-v1/register.json) and `pyrorb.regression_dataset` CLI now serve **50 CMD cases** (44 archived and all six supplemental), **21 native gaps**, ten unchanged independent analytical controls and four authored gaps. Stable IDs, source/order/physical-site mappings, full horizons, units, original one-based increment/time tokens, scalar selectors and executable hashes are retained. No private checkout or RORB installation is needed. Tracks [#81](https://github.com/Chain-Frost/pyrorb/issues/81).
 
 ## Current CMD evidence status (15 November 2026)
 
@@ -22,12 +22,12 @@ Use fresh output names: existing destinations are rejected. Install only from th
 py -3.13 -m pip install -r requirements-catg.txt -e ".[dev]"
 New-Item -ItemType Directory -Force .local | Out-Null
 $Register = 'tests/fixtures/regression-v1/register.json'
-py -3.13 -m runoff_routing.regression_dataset preflight $Register --set cmd-eligible --full-index --output .local/preflight.json
-py -3.13 -m runoff_routing.regression_dataset diagnose $Register --case H1-three-source-asymmetric --snapshot --output .local/one.json
-py -3.13 -m runoff_routing.regression_dataset compare $Register --set timestep --snapshot --output .local/timestep.json
-py -3.13 -m runoff_routing.regression_dataset compare $Register --set cmd-eligible --snapshot --output .local/scalars.json
-py -3.13 -m runoff_routing.regression_dataset preflight $Register --set native-all --output .local/native-coverage.json
-py -3.13 -m runoff_routing.regression_dataset preflight $Register --set authored --engine python --output .local/analytic.json
+py -3.13 -m pyrorb.regression_dataset preflight $Register --set cmd-eligible --full-index --output .local/preflight.json
+py -3.13 -m pyrorb.regression_dataset diagnose $Register --case H1-three-source-asymmetric --snapshot --output .local/one.json
+py -3.13 -m pyrorb.regression_dataset compare $Register --set timestep --snapshot --output .local/timestep.json
+py -3.13 -m pyrorb.regression_dataset compare $Register --set cmd-eligible --snapshot --output .local/scalars.json
+py -3.13 -m pyrorb.regression_dataset preflight $Register --set native-all --output .local/native-coverage.json
+py -3.13 -m pyrorb.regression_dataset preflight $Register --set authored --engine python --output .local/analytic.json
 py -3.13 -m pytest tests/test_regression_dataset.py tests/test_regression_scalars.py tests/test_regression_public_native.py -q
 py -3.13 repo-scripts/check_local.py
 ```
@@ -48,7 +48,7 @@ It reads the same authenticated published register, visits **all 50 eligible ori
 
 The same **frozen `cmd644-report-scalars-v1`** comparator now evaluates actual newly computed Q, source-derived verified stored h/dt and authenticated original native report selectors, with *separate* fresh peak magnitude, uniquely defined peak time and **inclusive native reported volume** fields. At [public PR #100 exact code `e93c12b`](https://github.com/Chain-Frost/pyrorb/pull/100) [Python 3.13 source+installed wheel CI #43651931036](https://github.com/Chain-Frost/python-runoff-routing/actions/runs/43651931036), all **36/36** admitted cases pass each fresh metric and the 50 per-case JSON records are identical between source and installed wheel; the other **14 are `not_run` for scalar**, so `fresh_reporting_full_population` remains explicitly **`incomplete`**. This evidence is **not** the earlier `fea9c80` historical cached 50/48/50 snapshot. No printed-native ties/hidden states, physical trapezoidal volume, conservation, full CMD capability or improved default-engine numerical accuracy are claimed.
 
-For an independently installed public wheel, build and install it outside the checkout as in the next section. With an isolated interpreter and the copied public checkout/fixture scaffold, execute that **same** `repo-scripts/cmd_public_probe.py` using the installed wheel. Check `runoff_routing.__file__` resolves **within the verified installed root outside the checkout** (either a venv's `site-packages` or a fresh `pip --target` directory), record the exact source head/CI merge tree and wheel SHA-256, and compare **all 50 full per-case/field results**, including statuses, source/site/time identities, raw provenance, scalar classifications and first discrepancies. Do not demand a second site-packages replay merely because the approved CI used `--target`. No second runner, catalogue, export or reference regeneration is needed.
+For an independently installed public wheel, build and install it outside the checkout as in the next section. With an isolated interpreter and the copied public checkout/fixture scaffold, execute that **same** `repo-scripts/cmd_public_probe.py` using the installed wheel. Check `pyrorb.__file__` resolves **within the verified installed root outside the checkout** (either a venv's `site-packages` or a fresh `pip --target` directory), record the exact source head/CI merge tree and wheel SHA-256, and compare **all 50 full per-case/field results**, including statuses, source/site/time identities, raw provenance, scalar classifications and first discrepancies. Do not demand a second site-packages replay merely because the approved CI used `--target`. No second runner, catalogue, export or reference regeneration is needed.
 
 ### Installed comparator wheel and complete tests
 
@@ -69,10 +69,10 @@ foreach ($Name in @('tests','examples','repo-scripts','src','.github','pyproject
     Copy-Item -LiteralPath (Join-Path $Checkout $Name) -Destination "$Verify/checkout" -Recurse
 }
 Push-Location "$Verify/checkout"
-& $Python -I -c "import runoff_routing; print(runoff_routing.__file__); assert 'site-packages' in runoff_routing.__file__"
+& $Python -I -c "import pyrorb; print(pyrorb.__file__); assert 'site-packages' in pyrorb.__file__"
 & $Python -I -m pytest -m 'not native and not benchmark'
-& $Python -I -m runoff_routing.regression_dataset preflight tests/fixtures/regression-v1/register.json --set cmd-eligible --full-index --output preflight.json
-& $Python -I -m runoff_routing.regression_dataset compare tests/fixtures/regression-v1/register.json --set cmd-eligible --snapshot --output scalars.json
+& $Python -I -m pyrorb.regression_dataset preflight tests/fixtures/regression-v1/register.json --set cmd-eligible --full-index --output preflight.json
+& $Python -I -m pyrorb.regression_dataset compare tests/fixtures/regression-v1/register.json --set cmd-eligible --snapshot --output scalars.json
 & $Python -I repo-scripts/cmd_public_probe.py
 Pop-Location
 ```
@@ -103,8 +103,8 @@ export RUNOFF_IMPORT_ROOT="$REPO/src"
 import os, pathlib, runpy, sys
 root = pathlib.Path(os.environ["RUNOFF_IMPORT_ROOT"]).resolve()
 sys.path.insert(0, str(root))
-import runoff_routing
-origin = pathlib.Path(runoff_routing.__file__).resolve()
+import pyrorb
+origin = pathlib.Path(pyrorb.__file__).resolve()
 assert origin.is_relative_to(root), origin
 print(f"Source import: {origin}", file=sys.stderr)
 runpy.run_path(os.environ["RUNOFF_PROBE"], run_name="__main__")
@@ -115,8 +115,8 @@ export RUNOFF_IMPORT_ROOT="$VERIFY/installed"
 import os, pathlib, runpy, sys
 root = pathlib.Path(os.environ["RUNOFF_IMPORT_ROOT"]).resolve()
 sys.path.insert(0, str(root))
-import runoff_routing
-origin = pathlib.Path(runoff_routing.__file__).resolve()
+import pyrorb
+origin = pathlib.Path(pyrorb.__file__).resolve()
 assert origin.is_relative_to(root), origin
 print(f"Installed wheel import: {origin}", file=sys.stderr)
 runpy.run_path(os.environ["RUNOFF_PROBE"], run_name="__main__")
@@ -140,7 +140,7 @@ export RUNOFF_REGISTER="$REPO/tests/fixtures/regression-v1/register.json"
 import os, runpy, sys
 sys.path.insert(0, os.environ["RUNOFF_IMPORT_ROOT"])
 sys.argv = ["regression_dataset", "preflight", os.environ["RUNOFF_REGISTER"], "--set", "cmd-eligible", "--full-index"]
-runpy.run_module("runoff_routing.regression_dataset", run_name="__main__")
+runpy.run_module("pyrorb.regression_dataset", run_name="__main__")
 ')
 ~~~
 
@@ -170,8 +170,8 @@ Owner approval on 2026-11-15 is prospective. Historical AUTHORIZATION.json and p
 The native cached regression is **cross-platform** and needs no RORB executable or private custody directory. Under the current development policy, a successful Linux/Python 3.13 or 3.14 pure-Python run is equivalent to Windows for this cached suite; do not require an additional Windows run. This does not certify a fresh numerical engine or native RORB execution. From a clean Linux checkout with the public package installed in a Python 3.13 environment (or substitute Python 3.14):
 
 ~~~sh
-python3.13 -m runoff_routing.regression_dataset preflight tests/fixtures/regression-v1/register.json --set cmd-eligible --full-index --output /tmp/cmd-preflight.json
-python3.13 -m runoff_routing.regression_dataset compare tests/fixtures/regression-v1/register.json --set cmd-eligible --snapshot --output /tmp/cmd-snapshot.json
+python3.13 -m pyrorb.regression_dataset preflight tests/fixtures/regression-v1/register.json --set cmd-eligible --full-index --output /tmp/cmd-preflight.json
+python3.13 -m pyrorb.regression_dataset compare tests/fixtures/regression-v1/register.json --set cmd-eligible --snapshot --output /tmp/cmd-snapshot.json
 ~~~
 
 Use fresh output names. The snapshot is a retained historical candidate run, not newly computed hydrology. Full-index preflight should pass 50 cases and verify **254** published native files. The cached scalar comparison intentionally exits **1** (48 case passes plus two incomplete zero-flow peak times), while preserving original 19,550 ordinate matches, 50 peak magnitudes and 50 reported inclusive volumes. An unrelated nonzero exit is not acceptable. See [cross-platform index correction](work/2026-11-15-cmd81-native-index-portability.md).

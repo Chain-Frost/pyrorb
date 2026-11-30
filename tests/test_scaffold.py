@@ -1,5 +1,6 @@
 """Scaffold checks only; these tests establish no hydrological equivalence."""
 
+import importlib.util
 import tomllib
 from pathlib import Path
 
@@ -20,8 +21,11 @@ def test_python_target_and_strict_typing() -> None:
 
 
 def test_namespace_is_present() -> None:
-    assert (ROOT / "src" / "runoff_routing" / "__init__.py").is_file()
-    assert (ROOT / "src" / "runoff_routing" / "py.typed").is_file()
+    assert (ROOT / "src" / "pyrorb" / "__init__.py").is_file()
+    assert (ROOT / "src" / "pyrorb" / "py.typed").is_file()
+    assert not (ROOT / "src" / "runoff_routing").exists()
+    assert importlib.util.find_spec("pyrorb") is not None
+    assert importlib.util.find_spec("runoff_routing") is None
 
 
 def test_canonical_reader_has_no_upstream_distribution_dependency() -> None:
@@ -32,5 +36,5 @@ def test_canonical_reader_has_no_upstream_distribution_dependency() -> None:
         requirements.extend(extra)
     assert all("ryan-rorb-readers" not in item and "ryan-tools" not in item for item in requirements)
     assert all(" @ " not in item for item in requirements)
-    source = ROOT / "src" / "runoff_routing"
+    source = ROOT / "src" / "pyrorb"
     assert all("from ryan_library" not in path.read_text(encoding="utf-8") for path in source.rglob("*.py"))

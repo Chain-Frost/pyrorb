@@ -8,7 +8,7 @@ from typing import cast
 
 import pytest
 
-from runoff_routing import monte_carlo_comparison as mc
+from pyrorb import monte_carlo_comparison as mc
 
 _DIGEST = "a" * 64
 

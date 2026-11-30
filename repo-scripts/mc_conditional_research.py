@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, Never, cast
 
 if TYPE_CHECKING:
-    from runoff_routing.cmd_engine import CmdImplementation
+    from pyrorb.cmd_engine import CmdImplementation
 
 DOMAIN = Fraction(49, 100)
 MAX_DRAWS = 1_000_000
@@ -202,9 +202,9 @@ def read_verified_cohort(
     reader checks the exact recorded code, wheel and compiled runtime identity.
     """
     # Keep standalone mathematical controls usable without the product installed.
-    from runoff_routing.monte_carlo_effective import read_header, sha256_file  # noqa: PLC0415
-    from runoff_routing.monte_carlo_execution import iter_verified_mc_results  # noqa: PLC0415
-    from runoff_routing.project_json import load_project  # noqa: PLC0415
+    from pyrorb.monte_carlo_effective import read_header, sha256_file  # noqa: PLC0415
+    from pyrorb.monte_carlo_execution import iter_verified_mc_results  # noqa: PLC0415
+    from pyrorb.project_json import load_project  # noqa: PLC0415
 
     artifacts = (project, request, ledger) if wheel is None else (project, request, ledger, wheel)
 
@@ -335,7 +335,7 @@ def read_verified_pair(
     A commit string alone is not proof of the imported bytes. No execution is performed.
     """
     # Keep standalone research controls usable without the product installed.
-    from runoff_routing.monte_carlo_effective import read_header, sha256_file  # noqa: PLC0415
+    from pyrorb.monte_carlo_effective import read_header, sha256_file  # noqa: PLC0415
 
     if sha256_file(request.path) != request.sha256:
         _fail("Externally pinned artifact digest mismatch")
@@ -347,8 +347,8 @@ def read_verified_pair(
     revision = None
     runtime: tuple[tuple[str, str], ...] = ()
     if wheel is None:
-        from runoff_routing.engine_provenance import identify_implementation  # noqa: PLC0415
-        from runoff_routing.monte_carlo_execution import mc_cmd_runtime_identity  # noqa: PLC0415
+        from pyrorb.engine_provenance import identify_implementation  # noqa: PLC0415
+        from pyrorb.monte_carlo_execution import mc_cmd_runtime_identity  # noqa: PLC0415
 
         revision = identify_implementation().revision
         runtime = tuple(sorted(mc_cmd_runtime_identity(cmd_implementation).items()))

@@ -17,7 +17,7 @@ from typing import Any, Protocol, cast
 
 import pytest
 
-from runoff_routing.monte_carlo_frequency import (
+from pyrorb.monte_carlo_frequency import (
     CurvePopulation,
     FrequencyScope,
     PeakRecord,
@@ -40,9 +40,9 @@ class _SamplerAPI(Protocol):
 
 
 def _sampler() -> _SamplerAPI:
-    if importlib.util.find_spec("runoff_routing.monte_carlo_plan") is None:
+    if importlib.util.find_spec("pyrorb.monte_carlo_plan") is None:
         pytest.skip("#146 sampler not integrated; independent production comparison not run")
-    return cast("_SamplerAPI", importlib.import_module("runoff_routing.monte_carlo_plan"))
+    return cast("_SamplerAPI", importlib.import_module("pyrorb.monte_carlo_plan"))
 
 
 def _spec() -> dict[str, Any]:

@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.arr_import import parse_arr_txt
-from runoff_routing.arr_losses import calculate_burst_only_excess, select_legacy_preburst_loss
-from runoff_routing.arr_storm import RawHyetograph
-from runoff_routing.rorbwin_losses import RORBWIN_652_LOSS_PROFILE, calculate_rorbwin_652_excess
+from pyrorb.arr_import import parse_arr_txt
+from pyrorb.arr_losses import calculate_burst_only_excess, select_legacy_preburst_loss
+from pyrorb.arr_storm import RawHyetograph
+from pyrorb.rorbwin_losses import RORBWIN_652_LOSS_PROFILE, calculate_rorbwin_652_excess
 
 RAIN = tuple(Decimal(value) for value in (10, 10, 10, 0, 10, 0))
 

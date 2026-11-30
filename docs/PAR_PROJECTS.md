@@ -5,14 +5,14 @@ The [bounded import scope #140](https://github.com/Chain-Frost/pyrorb/issues/140
 ## Inspect an existing PAR without loading its dependencies
 
 ```sh
-python -m runoff_routing.project_json inspect-par "/existing/inputs/model.par"
+python -m pyrorb.project_json inspect-par "/existing/inputs/model.par"
 ```
 
 The JSON inspection includes `kind`, `status`, `supported`, original byte SHA-256, original catchment/storm references and parsed parameter values when supported, plus diagnostics. This command does not follow file references. Equivalently:
 
 ```python
 from pathlib import Path
-from runoff_routing.rorb_par import inspect_par_bytes, read_par_file
+from pyrorb.rorb_par import inspect_par_bytes, read_par_file
 
 inspection = read_par_file(Path("/existing/inputs/model.par"))
 # For in-memory data: inspection = inspect_par_bytes(source_bytes)
@@ -23,13 +23,13 @@ if inspection.parameters is not None:
 ## Import by following the filenames in the CMD PAR
 
 ```sh
-python -m runoff_routing.project_json import-rorb example legacy-rorb "/existing/inputs/model.par" "/workspace/project.json"
+python -m pyrorb.project_json import-rorb example legacy-rorb "/existing/inputs/model.par" "/workspace/project.json"
 ```
 
 The importer selects each embedded CATG/STM filename relative to the **PAR directory**. It never searches the process current directory or arbitrary folders. `--base DIR` explicitly changes the relative reference base, including relative overrides:
 
 ```sh
-python -m runoff_routing.project_json import-rorb example legacy-rorb "/existing/inputs/model.par" "/workspace/project.json" --base "/separate/input-tree"
+python -m pyrorb.project_json import-rorb example legacy-rorb "/existing/inputs/model.par" "/workspace/project.json" --base "/separate/input-tree"
 ```
 
 Existing destination directories must exist. Imports never overwrite the project JSON or an occupied staged asset directory. `sources/<project-stem>/parameters.par`, `catchment.catg` (or supported graphical `.cat`) and `storm.stm` store **original exact bytes** and role-distinct SHA-256 identities. Preserve the entire project directory when relocating it.
@@ -39,7 +39,7 @@ Existing destination directories must exist. Imports never overwrite the project
 A stale embedded filename or intentionally selected replacement is resolved by its role:
 
 ```sh
-python -m runoff_routing.project_json import-rorb example legacy-rorb "/existing/inputs/model.par" "/workspace/project.json" --catchment "/overrides/new catchment.catg" --storm "/overrides/updated storm.stm"
+python -m pyrorb.project_json import-rorb example legacy-rorb "/existing/inputs/model.par" "/workspace/project.json" --catchment "/overrides/new catchment.catg" --storm "/overrides/updated storm.stm"
 ```
 
 An override always replaces its embedded reference. The resulting `source_bindings` records `role`, `declared_reference` (PAR spelling), `selected_reference`, `origin` (`explicit`, `embedded`, or `override`), `resolved_source` (import-time evidence only), and `staged` (hash-pinned project-relative path). Reopening uses only staged paths, **not** `resolved_source` or embedded filename spelling.
@@ -52,7 +52,7 @@ Quote paths at the shell boundary. The reader handles quoted filename tokens, sp
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
-from runoff_routing.project_json import import_rorb_project, load_project, save_project_as, write_project
+from pyrorb.project_json import import_rorb_project, load_project, save_project_as, write_project
 
 target = Path("/workspace/project.json")
 project = import_rorb_project(
@@ -80,16 +80,16 @@ assert load_project(Path("/another-workspace/edited.json")).run == edited_run
 On save, the effective `RunModel` is stored in schema-3 `effective_run`, while original CATG, STM and PAR evidence and source binding choices remain immutable. The selected engine remains unchanged. `load_project(...).run`, run dispatch, and `export-run` consume the effective model. An S1 run document can also be edited and saved without Python scripting:
 
 ```sh
-python -m runoff_routing.project_json export-run "/workspace/project.json" "/workspace/effective-run.json"
+python -m pyrorb.project_json export-run "/workspace/project.json" "/workspace/effective-run.json"
 # Edit the typed S1 run JSON using a text editor.
-python -m runoff_routing.project_json save-run "/workspace/project.json" "/workspace/effective-run.json" "/another-workspace/edited.json"
-python -m runoff_routing.project_json inspect "/another-workspace/edited.json"
+python -m pyrorb.project_json save-run "/workspace/project.json" "/workspace/effective-run.json" "/another-workspace/edited.json"
+python -m pyrorb.project_json inspect "/another-workspace/edited.json"
 ```
 
 **Distinctions:** original-source inspection/re-emission retains original bytes, edited project JSON stores effective semantic values, and standalone native CMD package generation is implemented separately by #141. When the #141 exporter is integrated, the shared dispatcher delegates to it:
 
 ```sh
-python -m runoff_routing.project_json export-native "/workspace/project.json" "/workspace/native-package" --target cmd-6.44
+python -m pyrorb.project_json export-native "/workspace/project.json" "/workspace/native-package" --target cmd-6.44
 # Or add --events /workspace/selected-events.json for a selected explicit-event batch.
 ```
 

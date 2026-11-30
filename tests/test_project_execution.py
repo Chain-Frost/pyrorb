@@ -11,14 +11,14 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.integration import canonical_run_bytes, run_model
-from runoff_routing.project_execution import (
+from pyrorb.engine_types import EngineSelection
+from pyrorb.integration import canonical_run_bytes, run_model
+from pyrorb.project_execution import (
     compare_routed_projects,
     run_project,
     write_execution_json,
 )
-from runoff_routing.project_json import (
+from pyrorb.project_json import (
     EmbeddedRun,
     ExternalAsset,
     LegacyRunFiles,
@@ -29,7 +29,7 @@ from runoff_routing.project_json import (
     main,
     write_project,
 )
-from runoff_routing.rorb_model import RunModel, from_json, to_json
+from pyrorb.rorb_model import RunModel, from_json, to_json
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
 

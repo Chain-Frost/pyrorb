@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from runoff_routing.reach_routing import RoutingDomainError, route_reach, storage_volume
+from pyrorb.reach_routing import RoutingDomainError, route_reach, storage_volume
 
 
 def test_zero_storage_is_identity() -> None:

@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.rorb_readers.associations import associate_batch_csvs, batch_event_key, compare_output_csv
-from runoff_routing.rorb_readers.readers import read_rorb_file
+from pyrorb.rorb_readers.associations import associate_batch_csvs, batch_event_key, compare_output_csv
+from pyrorb.rorb_readers.readers import read_rorb_file
 
 _DATA_ROOT = Path(__file__).parents[1] / ".local" / "reader-test-data" / "RORB" / "6.45-490-event-reader-example"
 _DATA_COMMIT = "af0d24b7640c6a40ed4384b8f04710a91b0e3a26"
