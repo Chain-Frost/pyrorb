@@ -28,3 +28,16 @@ The exact integrated tree inventory was compared before committing. Source paths
 ## Repository hygiene follow-up
 
 On candidate `bda967a30f9427846cf0abf4aa3e27d9fb6640f6`, [quality run 46282079818](https://github.com/Chain-Frost/pyrorb/actions/runs/46282079818) stopped at the repository link check: 11 relative links in four historical work records referred to the removed package directory. Their targets are now linked to the source revisions named in the corresponding records; all 11 target files were verified through GitHub. Only link destinations changed in those four records. No historical observations, receipts or source bytes were changed. Subsequent lint, typing, tests and artifact checks were skipped in that run; the correction requires fresh CI.
+
+## Post-publication disposition — 30 November 2026
+
+The prior preparation/validation gates above are historical. [#270](https://github.com/Chain-Frost/pyrorb/pull/270) integrated #269/#271/#275 and merged at `298a2ac45c27215b30146bf38c4e69fe8719af3d`; [#276](https://github.com/Chain-Frost/pyrorb/pull/276) passed independent exact-head review and [PR quality with explicit compiled source/installed-wheel qualification](https://github.com/Chain-Frost/pyrorb/actions/runs/46422342808) on `d3b942c0db9781ee0722ce962d67b39f603626ba`. Its merge `f8cb603319ac63af88ae1dffb2a77a41cff20f96` passed [main 3.11/3.14 quality](https://github.com/Chain-Frost/pyrorb/actions/runs/46423720505). Verified complete source tree: 86 canonical package blobs including py.typed, no legacy package tree.
+
+[v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1) is a published non-draft release; the tag directly resolves to `f8cb603319ac63af88ae1dffb2a77a41cff20f96`. [protected publisher](https://github.com/Chain-Frost/pyrorb/actions/runs/46424762883) succeeded in all five jobs (eligibility/build/tag/publish/release). Build job 141868841297 verified source and built metadata, strict Twine checks, independent wheel and sdist installation outside the checkout and matching `package-code-v1-sha256:f4a52e3666de61ae5430fa2b96af2c872bc522c04179423c48a188117a35855b`; both imports resolve to site-packages/pyrorb/__init__.py. Publish job 141870536869 verified the exact uploaded distributions and logged their attestations and hashes:
+
+| Artifact | Publisher-side SHA-256 |
+| --- | --- |
+| pyrorb-26.11.30.1-py3-none-any.whl | `3781f16ed90f757d2b4a14dafe0e6f235cd0230fd42eb1e865b389db066c729e` |
+| pyrorb-26.11.30.1.tar.gz | `4b12998b65068d42cbcfb821b64957f4449d31592c6e7f10826eec88734d31ed` |
+
+No independent PyPI download or rehash is claimed: the coordinator's direct index request failed DNS; web retrieval was disabled and download could not materialise the URL. Only this missing index-consumption check is requested under #266/#213; no repeat numerical qualification, publisher retry, manual version or tag action. The owner accepts breaking downstream imports; migrate consumers without shims or fallback, keeping bare ryan-tools dependency. Downstream acceptance is not a release prerequisite. Final scientific MVP #10/#213 remains distinct. [merged #268](https://github.com/Chain-Frost/pyrorb/pull/268) is documentation-only and preserves the frozen pre-migration runtime.
