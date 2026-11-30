@@ -1012,12 +1012,13 @@ def _arr2016_saved_records(record_count: int, anchor: int, mode: str) -> list[st
     ],
 )
 def test_arr2016_saved_candidates_keep_exact_tokens_without_admission(record_count: int, anchor: int, mode: str) -> None:
-    raw = ("\r\n".join(_arr2016_saved_records(record_count, anchor, mode)) + "\r\n").encode("ascii")
+    records = _arr2016_saved_records(record_count, anchor, mode)
+    raw = ("\r\n".join(records) + "\r\n").encode("ascii")
     document = read_rorb_bytes(raw)
     assert document.kind == "saved_settings"
     assert document.status == "partial"
     assert document.original_bytes == raw
-    assert document.metadata["input_mode_token"] == "2"
+    assert document.metadata["input_mode_token"] == records[1]
     assert document.metadata["stored_mode_marker"] == f"ARR2016 {mode}"
     assert document.metadata["arr2016_reference_record"] == anchor
     candidates = document.section("parameter_candidates")
