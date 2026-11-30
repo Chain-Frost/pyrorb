@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import math
-from decimal import Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Context, Decimal, Inexact, localcontext
 from pathlib import Path
 
 import pytest
 
 from pyrorb.arr_arf import (
     ARF_POLICY_VERSION,
+    ARFCoefficients,
+    PreparedARR2019ARF,
     apply_arr2019_arf_to_bom_storm,
     calculate_arr2019_arf,
     legacy_datahub_coefficients,
@@ -252,3 +254,90 @@ def test_independent_published_south_west_wa_transition_controls(
 ) -> None:
     result = _arf(area, duration, aep, region="South-West Western Australia")
     assert abs(result - Decimal(expected)) <= Decimal("0.0000000000005")
+
+
+@pytest.mark.parametrize(
+    ("area", "duration"),
+    [
+        ("0.99", 60),
+        ("1", 1440),
+        ("1.01", 719),
+        ("2", 720),
+        ("9.99", 721),
+        ("10", 1439),
+        ("22", 1440),
+        ("75", 1441),
+        ("1000", 30),
+        ("1001", 1080),
+        ("30000", 10080),
+    ],
+)
+@pytest.mark.parametrize("region", ["South-West Western Australia", "South-East Coast", "Inland Arid"])
+def test_prepared_arf_keeps_exact_scalar_results(area: str, duration: int, region: str) -> None:
+    context = Context(prec=28, rounding=ROUND_HALF_EVEN)
+    coefficients = published_coefficients(region)
+    aeps = tuple(map(Decimal, ("1", "1.234567890123456789012345678901234", "50", "2", "1.00")))
+    with localcontext(context):
+        expected = tuple(
+            calculate_arr2019_arf(
+                catchment_area_km2=Decimal(area), duration_min=duration, aep_percent=aep, coefficients=coefficients
+            )
+            for aep in aeps
+        )
+    prepared = PreparedARR2019ARF(Decimal(area), duration, coefficients, context)
+    context.prec = 7  # The prepared context is a private copy, not a mutable caller alias.
+    with localcontext() as ambient:
+        ambient.prec = 12
+        ambient.rounding = ROUND_DOWN
+        ambient.traps[Inexact] = True
+        actual = tuple(prepared.calculate(aep) for aep in aeps)
+        with pytest.raises(ARRFormatError, match="extrapolation below 1%"):
+            prepared.calculate(Decimal("0.99"))
+        with pytest.raises(ARRFormatError, match="requires an AEP percentage"):
+            prepared.calculate(Decimal("NaN"))
+        assert str(prepared.calculate(aeps[0]).factor) == str(expected[0].factor)
+    assert actual == expected
+    assert tuple(str(result.factor) for result in actual) == tuple(str(result.factor) for result in expected)
+
+
+def test_prepared_arf_preserves_negative_refusal_and_recovers() -> None:
+    # Authored negative-factor control, not a published regional coefficient set.
+    coefficients = ARFCoefficients(
+        "synthetic-negative", (Decimal(0),) * 7 + (Decimal(2), Decimal(0)), "legacy_datahub", "a" * 64
+    )
+    context = Context(prec=28, rounding=ROUND_HALF_EVEN)
+    prepared = PreparedARR2019ARF(Decimal(22), 1440, coefficients, context)
+    first = prepared.calculate(Decimal(50))
+    with pytest.raises(ARRFormatError, match="Unrepresentable ARR ARF equation result") as exc:
+        prepared.calculate(Decimal(1))
+    assert "Negative ARF" in str(exc.value.__cause__)
+    assert prepared.calculate(Decimal(50)) == first
+    with localcontext(context):
+        with pytest.raises(ARRFormatError, match="Unrepresentable ARR ARF equation result"):
+            calculate_arr2019_arf(
+                catchment_area_km2=Decimal(22), duration_min=1440, aep_percent=Decimal(1), coefficients=coefficients
+            )
+        floored = calculate_arr2019_arf(
+            catchment_area_km2=Decimal(22),
+            duration_min=1440,
+            aep_percent=Decimal(1),
+            coefficients=coefficients,
+            negative_policy="floor_zero",
+        )
+    assert floored.factor == 0
+    assert "NEGATIVE_ARF_EXPLICIT_FLOOR_ZERO" in floored.method_steps
+
+
+def test_prepared_arf_contexts_do_not_share_terms() -> None:
+    coefficients = published_coefficients("South-West Western Australia")
+    contexts = (Context(prec=12, rounding=ROUND_DOWN), Context(prec=28, rounding=ROUND_HALF_EVEN))
+    prepared = tuple(PreparedARR2019ARF(Decimal(22), 1080, coefficients, context) for context in contexts)
+    aeps = tuple(map(Decimal, ("1.75", "2.01", "1.75")))
+    for aep in aeps:
+        for calculator, context in zip(prepared, contexts, strict=True):
+            with localcontext(context):
+                expected = calculate_arr2019_arf(
+                    catchment_area_km2=Decimal(22), duration_min=1080, aep_percent=aep, coefficients=coefficients
+                )
+            assert str(calculator.calculate(aep).factor) == str(expected.factor)
+    assert prepared[0].calculate(aeps[0]).factor != prepared[1].calculate(aeps[0]).factor

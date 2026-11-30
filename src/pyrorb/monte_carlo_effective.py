@@ -17,7 +17,7 @@ from decimal import ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, InvalidOp
 from pathlib import Path
 from typing import Literal, Never, cast
 
-from .arr_arf import ARFCoefficients, apply_arr2019_arf_to_bom_storm, calculate_arr2019_arf, published_coefficients
+from .arr_arf import ARFCoefficients, PreparedARR2019ARF, apply_arr2019_arf_to_bom_storm, published_coefficients
 from .arr_design_batch import PreburstProfile
 from .arr_losses import PreburstLossSelection, combined_storm_weights, explicit_preburst_increments
 from .arr_patterns import Pattern, PatternSet
@@ -985,6 +985,7 @@ class _PreparedPattern:
     end_times_min: tuple[int, ...]
     dry_tail_steps: int
     preburst_cell: MCPreburstCell | None
+    arf: PreparedARR2019ARF
 
 
 @dataclass(frozen=True, slots=True)
@@ -1044,7 +1045,9 @@ class PreparedARRMaterialiser:
             _validate_tp_source_aep_band(pattern.aep_band, tp_bin_id)
             return cached
         if self.pattern_set.kind != ("point" if self._area < 75 else "areal"):
-            _fail("MC project restriction requires point TP below 75 km2 and areal TP above; stricter than native advice")
+            _fail(
+                "MC project restriction requires point TP below 75 km2 and areal TP above; stricter than native advice"
+            )
         _validate_tp_area_bin(self.pattern_set.kind, pattern.area_bin, self._area)
         _validate_tp_source_aep_band(pattern.aep_band, tp_bin_id)
         if pattern.duration_min % pattern.timestep_min or self.dry_tail_min % pattern.timestep_min:
@@ -1065,6 +1068,7 @@ class PreparedARRMaterialiser:
                     self.preburst_ratio_basis,
                     self.preburst_profile,
                 ),
+                PreparedARR2019ARF(self._area, pattern.duration_min, self._coefficients, MC_ARR_DECIMAL_CONTEXT),
             )
         if len(self._patterns) < _MAX_PREPARED_PATTERNS:
             self._patterns[source_order] = prepared
@@ -1110,12 +1114,7 @@ class PreparedARRMaterialiser:
                 total_mm=gross_depth_mm,
                 operations=("B_EXPLICIT_GROSS_DEPTH_MM", "SOURCE_TP_PERCENT_ONLY", "NO_ARF_OR_LOSS_YET"),
             )
-            factor = calculate_arr2019_arf(
-                catchment_area_km2=self._area,
-                duration_min=pattern.duration_min,
-                aep_percent=rainfall_aep_percent,
-                coefficients=self._coefficients,
-            )
+            factor = prepared.arf.calculate(rainfall_aep_percent)
             areal = apply_arr2019_arf_to_bom_storm(gross, factor)
             weights = pattern.increments_percent
             total = areal.total_mm

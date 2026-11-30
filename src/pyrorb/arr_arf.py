@@ -6,8 +6,9 @@ are always identified; all inputs and results retain Decimal representation.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from collections.abc import Iterator
+from dataclasses import InitVar, dataclass, field
+from decimal import Context, Decimal, InvalidOperation, localcontext
 from typing import Literal
 
 from pyrorb.arr_data import ARRDocument, ARRFormatError
@@ -151,36 +152,74 @@ def _clamp(value: Decimal, policy: NegativePolicy, steps: list[str]) -> Decimal:
     return min(Decimal(1), value)
 
 
-def _short(area: Decimal, duration: Decimal, aep_frac: Decimal) -> Decimal:
-    probability_term = Decimal("0.3") + aep_frac.log10()
-    return min(
-        Decimal(1),
+@dataclass(slots=True)
+class _ARFTermCache:
+    """Only fixed terms for one area, duration, coefficient set and Decimal context."""
+
+    by_duration: dict[Decimal, tuple[Decimal, ...]] = field(default_factory=dict)
+    small_area_term: Decimal | None = None
+
+
+def _short_terms(area: Decimal, duration: Decimal) -> Iterator[Decimal]:
+    yield (
         Decimal(1)
         - Decimal("0.287")
         * (area ** Decimal("0.265") - Decimal("0.439") * duration.log10())
         * duration ** Decimal("-0.36")
-        + Decimal("0.00226") * area ** Decimal("0.226") * duration ** Decimal("0.125") * probability_term
-        + Decimal("0.0141")
+    )
+    yield Decimal("0.00226") * area ** Decimal("0.226") * duration ** Decimal("0.125")
+    yield (
+        Decimal("0.0141")
         * area ** Decimal("0.213")
         * Decimal(10) ** (Decimal("-0.021") * (duration - 180) ** 2 / 1440)
-        * probability_term,
     )
 
 
-def _long(area: Decimal, duration: Decimal, aep_frac: Decimal, coeffs: ARFCoefficients) -> Decimal:
+def _long_terms(area: Decimal, duration: Decimal, coeffs: ARFCoefficients) -> Iterator[Decimal]:
     a, b, c, d, e, f, g, h, i = coeffs.values
+    yield Decimal(1) - a * (area**b - c * duration.log10()) * duration**-d
+    yield e * area**f * duration**g
+    yield h * Decimal(10) ** (i * area * duration / 1440)
+
+
+def _cached_terms(duration: Decimal, terms: Iterator[Decimal], cache: _ARFTermCache | None) -> Iterator[Decimal]:
+    if cache is None:
+        return terms
+    stored = cache.by_duration.get(duration)
+    if stored is None:
+        stored = tuple(terms)
+        cache.by_duration[duration] = stored
+    return iter(stored)
+
+
+def _short(area: Decimal, duration: Decimal, aep_frac: Decimal, cache: _ARFTermCache | None = None) -> Decimal:
     probability_term = Decimal("0.3") + aep_frac.log10()
-    return min(
-        Decimal(1),
-        Decimal(1)
-        - a * (area**b - c * duration.log10()) * duration**-d
-        + e * area**f * duration**g * probability_term
-        + h * Decimal(10) ** (i * area * duration / 1440) * probability_term,
-    )
+    terms = _cached_terms(duration, _short_terms(area, duration), cache)
+    # Preserve the two separately rounded products and left-associated additions.
+    return min(Decimal(1), next(terms) + next(terms) * probability_term + next(terms) * probability_term)
 
 
-def _interpolate_area(area: Decimal, at_ten: Decimal) -> Decimal:
-    return Decimal(1) - Decimal("0.6614") * (1 - at_ten) * (area ** Decimal("0.4") - 1)
+def _long(
+    area: Decimal,
+    duration: Decimal,
+    aep_frac: Decimal,
+    coeffs: ARFCoefficients,
+    cache: _ARFTermCache | None = None,
+) -> Decimal:
+    probability_term = Decimal("0.3") + aep_frac.log10()
+    terms = _cached_terms(duration, _long_terms(area, duration, coeffs), cache)
+    return min(Decimal(1), next(terms) + next(terms) * probability_term + next(terms) * probability_term)
+
+
+def _interpolate_area(area: Decimal, at_ten: Decimal, cache: _ARFTermCache | None = None) -> Decimal:
+    # Form the first product before the area term, as in the scalar equation.
+    first = Decimal("0.6614") * (1 - at_ten)
+    term = None if cache is None else cache.small_area_term
+    if term is None:
+        term = area ** Decimal("0.4") - 1
+        if cache is not None:
+            cache.small_area_term = term
+    return Decimal(1) - first * term
 
 
 def _validate_arf_inputs(
@@ -226,6 +265,7 @@ def _evaluate_arf(
     coefficients: ARFCoefficients | None,
     negative_policy: NegativePolicy,
     steps: list[str],
+    cache: _ARFTermCache | None = None,
 ) -> Decimal:
     if area <= 1:
         steps.append("SMALL_AREA_UNITY")
@@ -234,26 +274,26 @@ def _evaluate_arf(
     aep_fraction = aep_percent / 100
     evaluation_area = max(area, Decimal(10))
     if duration_min <= 720:
-        result = _clamp(_short(evaluation_area, duration, aep_fraction), negative_policy, steps)
+        result = _clamp(_short(evaluation_area, duration, aep_fraction, cache), negative_policy, steps)
         steps.append("SHORT_DURATION_EQ_2_4_1")
     elif duration_min >= 1440:
         if coefficients is None:
             msg = "Required ARR regional coefficients missing"
             raise ARRFormatError(msg)
-        result = _clamp(_long(evaluation_area, duration, aep_fraction, coefficients), negative_policy, steps)
+        result = _clamp(_long(evaluation_area, duration, aep_fraction, coefficients, cache), negative_policy, steps)
         steps.append("LONG_DURATION_EQ_2_4_2")
     else:
         if coefficients is None:
             msg = "Required ARR regional coefficients missing"
             raise ARRFormatError(msg)
-        short = _clamp(_short(evaluation_area, Decimal(720), aep_fraction), negative_policy, steps)
-        long = _clamp(_long(evaluation_area, Decimal(1440), aep_fraction, coefficients), negative_policy, steps)
+        short = _clamp(_short(evaluation_area, Decimal(720), aep_fraction, cache), negative_policy, steps)
+        long = _clamp(_long(evaluation_area, Decimal(1440), aep_fraction, coefficients, cache), negative_policy, steps)
         result = short + (long - short) * (duration - 720) / 720
         steps.append("DURATION_LINEAR_INTERPOLATION_EQ_2_4_3")
         if area > 1000:
             steps.append("SHORT_ENDPOINT_EXTRAPOLATION_GT_1000_KM2_AS_ARR2019_RECOMMENDS")
     if area < 10:
-        result = _interpolate_area(area, result)
+        result = _interpolate_area(area, result, cache)
         steps.append("SMALL_AREA_INTERPOLATION_EQ_2_4_4")
     return _clamp(result, negative_policy, steps)
 
@@ -273,7 +313,28 @@ def calculate_arr2019_arf(
     Durations below 30 minutes and AEP below 1% are outside the derived
     range and require explicit method flags (ARR recommends up to 0.05%).
     """
-    area = catchment_area_km2
+    return _calculate_arr2019_arf(
+        catchment_area_km2,
+        duration_min,
+        aep_percent,
+        coefficients,
+        allow_short_extrapolation=allow_short_extrapolation,
+        allow_rare_aep_extension=allow_rare_aep_extension,
+        negative_policy=negative_policy,
+    )
+
+
+def _calculate_arr2019_arf(
+    area: Decimal,
+    duration_min: int,
+    aep_percent: Decimal,
+    coefficients: ARFCoefficients | None,
+    *,
+    allow_short_extrapolation: bool,
+    allow_rare_aep_extension: bool,
+    negative_policy: NegativePolicy,
+    cache: _ARFTermCache | None = None,
+) -> ARFResult:
     _validate_arf_inputs(
         area,
         duration_min,
@@ -289,7 +350,7 @@ def calculate_arr2019_arf(
     if aep_percent < 1:
         steps.append("AEP_LT_1_PERCENT_EXTENSION_OPT_IN")
     try:
-        factor = _evaluate_arf(area, duration_min, aep_percent, coefficients, negative_policy, steps)
+        factor = _evaluate_arf(area, duration_min, aep_percent, coefficients, negative_policy, steps, cache)
     except (InvalidOperation, OverflowError, ValueError) as exc:
         msg = "Unrepresentable ARR ARF equation result"
         raise ARRFormatError(msg) from exc
@@ -303,6 +364,40 @@ def calculate_arr2019_arf(
         coefficient_source_sha256=None if coefficients is None else coefficients.source_sha256,
         method_steps=tuple(steps),
     )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class PreparedARR2019ARF:
+    """Internal strict-policy evaluator with request-local fixed-term reuse.
+
+    Every AEP is independently validated and evaluated. The cache never stores
+    a factor, and is confined to this exact area, duration, coefficients and
+    copied Decimal context. Context flags are local to each calculation.
+    """
+
+    area_km2: Decimal
+    duration_min: int
+    coefficients: ARFCoefficients
+    context: InitVar[Context]
+    _context: Context = field(init=False, repr=False, compare=False)
+    _cache: _ARFTermCache = field(default_factory=_ARFTermCache, init=False, repr=False, compare=False)
+
+    def __post_init__(self, context: Context) -> None:
+        object.__setattr__(self, "_context", context.copy())
+
+    def calculate(self, aep_percent: Decimal) -> ARFResult:
+        """Evaluate the existing strict ARR policy without using caller context."""
+        with localcontext(self._context):
+            return _calculate_arr2019_arf(
+                self.area_km2,
+                self.duration_min,
+                aep_percent,
+                self.coefficients,
+                allow_short_extrapolation=False,
+                allow_rare_aep_extension=False,
+                negative_policy="reject",
+                cache=self._cache,
+            )
 
 
 def apply_arr2019_arf_to_bom_storm(gross: RawHyetograph, calculation: ARFResult) -> AreaAdjustedHyetograph:
