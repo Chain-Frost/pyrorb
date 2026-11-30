@@ -45,9 +45,20 @@ class _CSVWriter(Protocol):
     def writerow(self, row: Iterable[object], /) -> object: ...
 
 
+class _PeakGroupView(Protocol):
+    @property
+    def peak_m3_s(self) -> float: ...
+
+    @property
+    def probability_mass(self) -> float: ...
+
+    @property
+    def cumulative_mass(self) -> float: ...
+
+
 class _CurveView(Protocol):
     coverage: object
-    groups: tuple[object, ...]
+    groups: tuple[_PeakGroupView, ...]
 
     def estimate_many(
         self, aeps: Iterable[float], *, confidence_level: float, relative_aep_screen: float
@@ -308,16 +319,15 @@ def _report(
             relevant = _sample_records(rows, site_index=site_index, scope=scope, api=api)
             curve = api.build_frequency_curve(planned, relevant)
             for group in curve.groups:
-                body = asdict(cast("Any", group))
                 csv_writer.writerow(
                     (
                         header.plan_sha256,
                         population.scenario_id,
                         population.duration_min,
                         site_id,
-                        body["peak_m3_s"],
-                        body["probability_mass"],
-                        body["cumulative_mass"],
+                        group.peak_m3_s,
+                        group.probability_mass,
+                        group.cumulative_mass,
                     )
                 )
             estimates = [
