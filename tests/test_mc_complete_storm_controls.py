@@ -282,4 +282,4 @@ def test_prepared_complete_storm_matches_scalar_request_bytes(tmp_path: Path, pr
         if prefix:
             percentages = event.event.storm["percentages"]
             assert isinstance(percentages, list)
-            assert Decimal(str(percentages[1])) == 0
+            assert Decimal(str(cast("list[object]", percentages)[1])) == 0

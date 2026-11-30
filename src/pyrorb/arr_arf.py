@@ -156,7 +156,7 @@ def _clamp(value: Decimal, policy: NegativePolicy, steps: list[str]) -> Decimal:
 class _ARFTermCache:
     """Only fixed terms for one area, duration, coefficient set and Decimal context."""
 
-    by_duration: dict[Decimal, tuple[Decimal, ...]] = field(default_factory=dict)
+    by_duration: dict[Decimal, tuple[Decimal, ...]] = field(default_factory=dict[Decimal, tuple[Decimal, ...]])
     small_area_term: Decimal | None = None
 
 

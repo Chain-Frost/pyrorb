@@ -1010,7 +1010,9 @@ class PreparedARRMaterialiser:
     preburst_profile: PreburstProfile | None = None
     _area: Decimal = field(init=False, repr=False)
     _coefficients: ARFCoefficients = field(init=False, repr=False)
-    _patterns: dict[int, _PreparedPattern] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _patterns: dict[int, _PreparedPattern] = field(
+        default_factory=dict[int, _PreparedPattern], init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         model = self.model
