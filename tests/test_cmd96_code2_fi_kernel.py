@@ -10,11 +10,11 @@ from dataclasses import replace
 
 import pytest
 
-from runoff_routing._cmd644.geometry import compute_geometry
-from runoff_routing._cmd644.models import Control, Event, NumberInput
-from runoff_routing._cmd644.precision import UnsupportedNumericPath, store
-from runoff_routing._cmd644.preparation import prepare
-from runoff_routing._cmd644.reporting import execute
+from pyrorb._cmd644.geometry import compute_geometry
+from pyrorb._cmd644.models import Control, Event, NumberInput
+from pyrorb._cmd644.precision import UnsupportedNumericPath, store
+from pyrorb._cmd644.preparation import prepare
+from pyrorb._cmd644.reporting import execute
 
 
 def _number(value: float) -> NumberInput:

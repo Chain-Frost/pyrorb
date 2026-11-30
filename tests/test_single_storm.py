@@ -4,9 +4,9 @@ import math
 
 import pytest
 
-from runoff_routing.reach_routing import RoutingDomainError
-from runoff_routing.rorb_model import PatternBasis
-from runoff_routing.single_storm import (
+from pyrorb.reach_routing import RoutingDomainError
+from pyrorb.rorb_model import PatternBasis
+from pyrorb.single_storm import (
     Catchment,
     Control,
     Losses,

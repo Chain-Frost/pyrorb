@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from runoff_routing.offline_reference import CorpusError, compare_corpus_case, decode_legacy_source
-from runoff_routing.rorb_codec import RorbFormatError, SourceDocument
+from pyrorb.offline_reference import CorpusError, compare_corpus_case, decode_legacy_source
+from pyrorb.rorb_codec import RorbFormatError, SourceDocument
 
 CAT = """SYNTHETIC CATCHMENT
 C RORB_GE 002

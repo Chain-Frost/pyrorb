@@ -10,7 +10,7 @@ import math
 
 import pytest
 
-from runoff_routing.monte_carlo_frequency import (
+from pyrorb.monte_carlo_frequency import (
     CurvePopulation,
     FrequencyCurve,
     FrequencyInputError,
@@ -20,7 +20,7 @@ from runoff_routing.monte_carlo_frequency import (
     UnmodelledTails,
     build_frequency_curve,
 )
-from runoff_routing.monte_carlo_frequency_bridge import format_selected_aep_table
+from pyrorb.monte_carlo_frequency_bridge import format_selected_aep_table
 
 
 def _curve(

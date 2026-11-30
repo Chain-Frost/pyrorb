@@ -1,22 +1,23 @@
 # Public backlog and ownership
 
-**Current disposition — 29 November 2026, main `25a1d15fcd915d8446bec4ce30072e1ad5f9f55a`.** [STATUS.md](STATUS.md) summarises delivery; [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) is the single live workpack register. Detailed historical acceptance contracts below retain original owners, evidence and revision identities, not fresh assignments. Recheck issue/PR heads and actual ownership before acting.
+**Current disposition — 30 November 2026, [main `298a2ac`](https://github.com/Chain-Frost/pyrorb/commit/298a2ac45c27215b30146bf38c4e69fe8719af3d).** [STATUS.md](STATUS.md) summarises delivery; [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) is the single live workpack register. Detailed historical acceptance contracts below retain original owners, evidence and revision identities, not fresh assignments. Recheck issue/PR heads and actual ownership before acting.
 
 ## Remaining work — existing owners and finite next actions
 
-**Current release/reader update:** v26.11.24.1 preliminary one-shot release and #231 reader transfer remain completed; [v26.11.29.2](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.29.2) is the latest selected software release. #264 merged afterward with `[skip release]`. Retain protected unattended current-main publication under #261/#213 and separate final MVP gates #10/#213. No historical one-shot reactivation, standalone reader or duplicate parser. RT-D retains downstream ryan-tools #346/#348/#349 and upstream #251.
+**Current release/reader update:** v26.11.24.1 preliminary one-shot release and #231 reader transfer remain completed; [v26.11.29.2](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.29.2) is the latest selected software release. #264 and #270 merged afterward with publication suppressed. The [owner release decision](https://github.com/Chain-Frost/pyrorb/issues/213#issuecomment-7278896821) removes downstream compatibility as a release prerequisite. Retain protected unattended current-main publication under #261/#213 and separate final MVP gates #10/#213. No historical one-shot reactivation, standalone reader or duplicate parser. RT-D retains downstream ryan-tools #346/#348/#349 and upstream #251.
 
 | Workstream | Disposition and next finite step |
 | --- | --- |
 | PY-A / programme #1/#5 | Maintain current records and integration; preserve exact receipts. Actual owner acceptance and readiness tracked in #1. |
-| PY-B / #148 | Adopt the accelerated runtime only after pinned source/wheel equivalence and independent review; conditional research-reader compatibility if needed; next separately authorised Python-only stage. Preserve original frozen intake. |
+| PY-B / #148 | Bounded compiled adoption #271 integrated through #270; 30,000-event screening complete on the separately frozen pre-migration runtime. Await PY-C's scientific disposition before further observations. Preserve the original frozen intake and screening identities. |
 | PY-C / #9/#148/#228 | Independently review PY-B, prespecify bounded RORBwin statistical comparison and assess conditional versus annual applicability. #150 exact-method reconstruction parked; no broad native campaign. |
 | PY-D / #90–#92/#96/#5 | Finite original loss, code-11/site, reach/error and distinct 2,818-byte PR16 producer qualification. #240/#242 are merged software; reuse existing original register/comparator and feature matrix. |
 | PY-E / #245 | Finish private PRs #89–#92 and bounded custody closeout; existing recovered documents/rainfall, permission/freeze and intake are complete. Separate physical/annual science #148/#228/#9. |
-| PY-F / namespace | Inventory immediately; create or reuse a single namespace issue. Adopted `pyrorb`, current `runoff_routing`. Agree integration base after overlapping B/D/G edits or explicitly stack them. Preserve CLI/schema/provenance and downstream compatibility. |
+| PY-F / namespace | [#266](https://github.com/Chain-Frost/pyrorb/issues/266), merged #270: sole `pyrorb` package, no legacy shims. Main 3.11/3.14 quality passed. Close focused compiled qualification and ordinary publication; downstream migration does not gate release. Preserve scientific, schema and provenance contracts. |
 | PY-G / #152/#241 | Native deterministic selection population/site/effective-event/tie/duration evidence and one bounded workflow recipe; existing reporting software delivered. |
 | RT-D / ryan-tools #346/#348/#349 | Continue existing downstream #352/#353 and upstream #251; no duplicate owner. |
 | Rainfall #8 | Bounded #137/#175/#192/#193 closed; internal effective-input/routed science remains open. |
+| ARR defaults #272/#273 | Owner-directed median/complete-storm preparation integrated via #275/#270; explicit saved burst-only modes preserved. [Receipt](work/2026-11-30-median-complete-preburst.md). #273 retains separate native/MC treatment qualification; coordinate the workflow with #241. |
 | MC evidence-dependent #189/#190 | No speculative native-law implementation. #191/#232 completed via #223/#247/#248; #224 research-only. Await admissible native evidence. |
 | Deferred | #265 speed/storage, #103, #114–#118, #144, #63. Final MVP #10/#213 separate; no GUI. |
 

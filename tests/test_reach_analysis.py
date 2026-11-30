@@ -5,8 +5,8 @@ from itertools import pairwise
 
 import pytest
 
-from runoff_routing.reach_analysis import audit_reach_balance, linear_continuous_reference
-from runoff_routing.reach_routing import RoutingDomainError, route_reach
+from pyrorb.reach_analysis import audit_reach_balance, linear_continuous_reference
+from pyrorb.reach_routing import RoutingDomainError, route_reach
 
 
 def test_continuous_linear_ramp_exact_solution() -> None:

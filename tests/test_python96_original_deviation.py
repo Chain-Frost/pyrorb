@@ -15,13 +15,13 @@ from typing import Any, cast
 
 import pytest
 
-from runoff_routing import regression_dataset
-from runoff_routing.cmd_deviation import assess_cmd_deviation
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.project_json import LegacyRunFiles, Project, SourceFile, write_project
-from runoff_routing.regression_scalar_adapter import bind_scalars
-from runoff_routing.rorb_documents import RorbSource
+from pyrorb import regression_dataset
+from pyrorb.cmd_deviation import assess_cmd_deviation
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
+from pyrorb.project_json import LegacyRunFiles, Project, SourceFile, write_project
+from pyrorb.regression_scalar_adapter import bind_scalars
+from pyrorb.rorb_documents import RorbSource
 
 ROOT = Path(__file__).parents[1] / "tests" / "fixtures" / "regression-v1"
 REGISTER = ROOT / "register.json"

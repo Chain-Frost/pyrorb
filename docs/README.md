@@ -3,7 +3,7 @@
 ## Start here
 
 - [Project README](../README.md) — purpose, installation, three engine roles and acceptance limits.
-- [Naming and compatibility policy](NAMING.md) — PyRORB identity, retained `runoff_routing` imports and stable stored identifiers.
+- [Naming and compatibility policy](NAMING.md) — PyRORB identity, sole `pyrorb` import namespace and stable stored identifiers.
 - [Quickstart](QUICKSTART.md) — install, engine selection, single event, batches, public regression and wheel.
 - [Current backlog and work owners](BACKLOG.md) — remaining work and links to live issues; [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) is the programme of record.
 - [Current capability status](STATUS.md) — delivered software, staged work and scientific limitations; the [single merged CMD feature matrix](CMD_FEATURE_MATRIX.md) from [PR #84](https://github.com/Chain-Frost/pyrorb/pull/84) is authoritative for feature-level recognition, execution, outputs and qualification.

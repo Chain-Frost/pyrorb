@@ -16,8 +16,8 @@ from dataclasses import asdict
 from statistics import median
 from time import perf_counter
 
-from runoff_routing.engineering_batch import ExplicitEvent, run_explicit_batch
-from runoff_routing.single_storm import (
+from pyrorb.engineering_batch import ExplicitEvent, run_explicit_batch
+from pyrorb.single_storm import (
     Catchment,
     Control,
     Losses,

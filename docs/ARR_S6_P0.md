@@ -37,8 +37,8 @@ This section carries forward the distinct *source-observation cautions* from [hi
 ```python
 from pathlib import Path
 
-from runoff_routing.arr_import import read_arr_file
-from runoff_routing.arr_report import inventory_csv, inventory_json, write_new
+from pyrorb.arr_import import read_arr_file
+from pyrorb.arr_report import inventory_csv, inventory_json, write_new
 
 result = read_arr_file(Path(r"C:\data\arr_export.json"), captured_at="2026-11-11")
 assert result.capability in {"ifd_validated", "location_only", "legacy_layers_validated"}

@@ -14,13 +14,13 @@ from typing import cast
 
 import pytest
 
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.integration import prepare_run_model, run_model
-from runoff_routing.project_batch import ProjectEvent, run_project_events
-from runoff_routing.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, write_project
-from runoff_routing.rorb_codec import parse_catg, serialize_cmd_par, serialize_design_stm, to_s2_payload
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
+from pyrorb.integration import prepare_run_model, run_model
+from pyrorb.project_batch import ProjectEvent, run_project_events
+from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, write_project
+from pyrorb.rorb_codec import parse_catg, serialize_cmd_par, serialize_design_stm, to_s2_payload
+from pyrorb.rorb_model import RunModel, from_json
 
 ROOT = Path(__file__).parents[1]
 ORIGINAL_SHA = "2ad4663ddeaacdfd4bba4b199a29d3eed7bcb6d9f096ff62f6d9d107330bd247"
@@ -109,7 +109,7 @@ def test_imported_independent_dispatch_does_not_use_compatible_backend(
         message = "Explicit python import must not call the CMD-compatible backend"
         raise AssertionError(message)
 
-    monkeypatch.setattr("runoff_routing.engine_execution.run_cmd_model", reject_cmd_dispatch)
+    monkeypatch.setattr("pyrorb.engine_execution.run_cmd_model", reject_cmd_dispatch)
     model = _imported_model(runoff_coefficient=True)
     outcome = run_engine_project(_project(tmp_path / "independent_import.json", model))
     assert outcome.status == "computed_unvalidated", outcome.diagnostics

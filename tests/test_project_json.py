@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.project_json import (
+from pyrorb.project_json import (
     EmbeddedRun,
     ExternalAsset,
     LegacyRunFiles,
@@ -26,8 +26,8 @@ from runoff_routing.project_json import (
     project_to_json,
     write_project,
 )
-from runoff_routing.rorb_codec import serialize_catg, serialize_cmd_par, serialize_design_stm
-from runoff_routing.rorb_model import (
+from pyrorb.rorb_codec import serialize_catg, serialize_cmd_par, serialize_design_stm
+from pyrorb.rorb_model import (
     CatchmentModel,
     ControlStep,
     LossValue,

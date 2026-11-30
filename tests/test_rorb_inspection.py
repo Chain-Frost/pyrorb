@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.reference import Parameters, render_par
-from runoff_routing.rorb_inspect import inspect_file
+from pyrorb.reference import Parameters, render_par
+from pyrorb.rorb_inspect import inspect_file
 
 
 def _write(tmp_path: Path, data: str, name: str = "case.par", *, crlf: bool = False) -> Path:

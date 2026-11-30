@@ -15,11 +15,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from runoff_routing import monte_carlo_bridge
-from runoff_routing.arr_patterns import read_pattern_file
-from runoff_routing.bom_ifd import BoMIFD
-from runoff_routing.monte_carlo_bridge import prepare_saved_sample_plan
-from runoff_routing.monte_carlo_effective import (
+from pyrorb import monte_carlo_bridge
+from pyrorb.arr_patterns import read_pattern_file
+from pyrorb.bom_ifd import BoMIFD
+from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
+from pyrorb.monte_carlo_effective import (
     MCAllocation,
     MCPopulation,
     MCRequestHeader,
@@ -29,9 +29,9 @@ from runoff_routing.monte_carlo_effective import (
     validate_effective_request,
     write_effective_request,
 )
-from runoff_routing.monte_carlo_execution import execute_mc_request
-from runoff_routing.project_json import EmbeddedRun, Project, SourceFile, write_project
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb.monte_carlo_execution import execute_mc_request
+from pyrorb.project_json import EmbeddedRun, Project, SourceFile, write_project
+from pyrorb.rorb_model import RunModel, from_json
 
 ROOT = Path(__file__).parents[1]
 EXAMPLES = ROOT / "examples"

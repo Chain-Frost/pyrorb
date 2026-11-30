@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.integration import (
+from pyrorb.integration import (
     RunInputError,
     assess_recorded_print,
     canonical_run_bytes,
@@ -22,12 +22,12 @@ from runoff_routing.integration import (
     write_result_csv,
     write_result_json,
 )
-from runoff_routing.rorb_codec import (
+from pyrorb.rorb_codec import (
     parse_catg,
     parse_cmd_par,
     parse_design_stm,
 )
-from runoff_routing.rorb_model import (
+from pyrorb.rorb_model import (
     CatchmentModel,
     ControlStep,
     LossValue,
@@ -41,7 +41,7 @@ from runoff_routing.rorb_model import (
     from_json,
     to_json,
 )
-from runoff_routing.single_storm import Catchment, Control, Losses, Storm, calculate_storm
+from pyrorb.single_storm import Catchment, Control, Losses, Storm, calculate_storm
 
 
 def _run() -> RunModel:

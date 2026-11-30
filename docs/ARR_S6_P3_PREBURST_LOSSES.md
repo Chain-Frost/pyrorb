@@ -10,7 +10,7 @@
 
 ## APIs and safeties
 
-`runoff_routing.arr_losses` exposes:
+`pyrorb.arr_losses` exposes:
 
 - `select_legacy_preburst_loss(document, *, duration_min, aep_percent, percentile=50, method, excess_policy)`: requires an explicitly parsed `arr2016_txt` legacy Data Hub document with both storm IL/CL and the chosen preburst percentile, duration and AEP. Retains original **depth and ratio as separate fields**, full source SHA-256, `source_tag`, loss metadata and original profile. No interpolation, sentinel substitution or implicit site-source matching. Negative burst IL is not silently treated as zero: default rejects preburst depths greater than storm IL; `clamp_burst_il_to_zero` is a separate documented opt-in which **does not recover** the runoff lost by a negative burst IL.
 - `derive_preburst_from_areal_rainfall(selection, event)`: separate, **explicit** RORBwin-oriented hypothesis: multiply the original Data Hub ratio by the **already once-ARF-reduced design rainfall depth** (`AreaAdjustedHyetograph`). Keeps the source preburst depth in `source_preburst_depth_mm` and the applied ratio basis in `rainfall_basis_total_mm`. No further ARF is applied to preburst, and repeat ratio processing rejects. This is NOT evidence of exact GUI numerical equivalence.

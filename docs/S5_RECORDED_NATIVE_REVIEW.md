@@ -14,7 +14,7 @@ The adapter uses S0 verify_manifest, S1 RorbSource/inspect_output, and S1/S2 rev
 
 ~~~python
 from pathlib import Path
-from runoff_routing.project_native_review import review_project_native_capture, write_native_review_json
+from pyrorb.project_native_review import review_project_native_capture, write_native_review_json
 
 review = review_project_native_capture(
     Path("project.json"),
@@ -30,7 +30,7 @@ write_native_review_json(Path("recorded-review.json"), review)
 Equivalent command:
 
 ~~~text
-python -m runoff_routing.project_json review-native <project.json> <manifest.json> <manifest-sha256> <engine-sha256> <print-id> <native-column> <review.json>
+python -m pyrorb.project_json review-native <project.json> <manifest.json> <manifest-sha256> <engine-sha256> <print-id> <native-column> <review.json>
 ~~~
 
 Hash placeholders must be replaced with reviewed actual SHA-256 values. The command never downloads inputs, starts RORB or changes native records.

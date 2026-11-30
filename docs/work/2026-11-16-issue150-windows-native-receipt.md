@@ -310,8 +310,8 @@ This is the selected #150 evidence status, not a replacement CMD feature invento
 ### Effective-input comparison and downstream handoff
 
 Compared the recoverable native fields with the actual persisted
-[`SampleRecord`](../../src/runoff_routing/monte_carlo_plan.py) and
-[`EffectiveMCEvent`](../../src/runoff_routing/monte_carlo_effective.py) contracts at the
+[`SampleRecord`](https://github.com/Chain-Frost/pyrorb/blob/bcdec24d176eccaac43d8464fc116b8af9c9bf7f/src/runoff_routing/monte_carlo_plan.py) and
+[`EffectiveMCEvent`](https://github.com/Chain-Frost/pyrorb/blob/bcdec24d176eccaac43d8464fc116b8af9c9bf7f/src/runoff_routing/monte_carlo_effective.py) contracts at the
 staging SHA. **Zero complete exact native effective records can be constructed.** No
 native row was padded into a valid Python record or compared as if it had exact inputs.
 

@@ -14,15 +14,15 @@ from zipfile import ZipFile
 
 import pytest
 
-from runoff_routing import engine_provenance
-from runoff_routing.engine_execution import run_engine_project, write_engine_result
-from runoff_routing.engine_provenance import identify_implementation
-from runoff_routing.engine_types import CAPABILITIES, EngineSelection
-from runoff_routing.integration import canonical_run_bytes
-from runoff_routing.native_cmd import NativeConfiguration, NativeObservation
-from runoff_routing.project_batch import ProjectEvent, run_project_events
-from runoff_routing.project_execution import run_project
-from runoff_routing.project_json import (
+from pyrorb import engine_provenance
+from pyrorb.engine_execution import run_engine_project, write_engine_result
+from pyrorb.engine_provenance import identify_implementation
+from pyrorb.engine_types import CAPABILITIES, EngineSelection
+from pyrorb.integration import canonical_run_bytes
+from pyrorb.native_cmd import NativeConfiguration, NativeObservation
+from pyrorb.project_batch import ProjectEvent, run_project_events
+from pyrorb.project_execution import run_project
+from pyrorb.project_json import (
     EmbeddedRun,
     LegacyRunFiles,
     Project,
@@ -33,7 +33,7 @@ from runoff_routing.project_json import (
     project_to_json,
     write_project,
 )
-from runoff_routing.rorb_model import RoutingValue, RunModel, from_json
+from pyrorb.rorb_model import RoutingValue, RunModel, from_json
 
 
 @pytest.fixture(autouse=True)
@@ -49,8 +49,8 @@ EXAMPLE = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
 def test_native_event_materializes_verified_files_without_changing_originals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from runoff_routing import native_cmd  # noqa: PLC0415 -- patch the execution boundary, never launch RORB
-    from runoff_routing.project_json import LoadedProject, load_project  # noqa: PLC0415 -- test-local boundary
+    from pyrorb import native_cmd  # noqa: PLC0415 -- patch the execution boundary, never launch RORB
+    from pyrorb.project_json import LoadedProject, load_project  # noqa: PLC0415 -- test-local boundary
 
     project_path = _legacy(tmp_path, EngineSelection.for_engine("rorb-cmd"))
     original = load_project(project_path)
@@ -211,7 +211,7 @@ def test_cli_existing_result_rejects_before_native_execution(tmp_path: Path, mon
     def unexpected_execution(*_args: object, **_kwargs: object) -> None:
         pytest.fail("An existing result must reject before computation or native execution")
 
-    monkeypatch.setattr("runoff_routing.engine_execution.run_engine_project", unexpected_execution)
+    monkeypatch.setattr("pyrorb.engine_execution.run_engine_project", unexpected_execution)
     assert main(["run", str(source), str(result)]) == 2
     assert result.read_bytes() == b"preserve prior evidence"
 
@@ -351,7 +351,7 @@ def test_zero_exit_is_not_sufficient_for_native_success(
 
 def _manufactured_wheel(root: Path, *, altered: bool = False) -> Path:
     """Source-matched ZIP fixture; actual CI separately verifies a built wheel."""
-    package_root = Path(__file__).parents[1] / "src" / "runoff_routing"
+    package_root = Path(__file__).parents[1] / "src" / "pyrorb"
     wheel = root / "pyrorb-0.0.0.dev0-py3-none-any.whl"
     with ZipFile(wheel, mode="w") as archive:
         for path in sorted(package_root.rglob("*")):
@@ -360,7 +360,7 @@ def _manufactured_wheel(root: Path, *, altered: bool = False) -> Path:
             contents = path.read_bytes()
             if altered and path.name == "engine_execution.py":
                 contents += b"\n# manufactured mismatch\n"
-            archive.writestr(f"runoff_routing/{path.relative_to(package_root).as_posix()}", contents)
+            archive.writestr(f"pyrorb/{path.relative_to(package_root).as_posix()}", contents)
     return wheel
 
 
@@ -384,6 +384,14 @@ def test_pyrorb_metadata_lookup_preserves_legacy_source_fingerprint(
     assert (
         identity.revision == "package-code-v1-sha256:4966c32e4e9540b4d64958bef19f8e618f3c7f8770229f51ac79581a3b55b260"
     )
+
+
+def test_wheel_refuses_retired_import_package(tmp_path: Path) -> None:
+    wheel = _manufactured_wheel(tmp_path)
+    with ZipFile(wheel, mode="a") as archive:
+        archive.writestr("runoff_routing/__init__.py", b"")
+    with pytest.raises(ValueError, match="retired runoff_routing import package"):
+        engine_provenance.verify_installed_wheel(wheel)
 
 
 def test_implementation_identity_is_exact_code_content_not_package_version(tmp_path: Path) -> None:
@@ -427,7 +435,7 @@ def test_missing_or_mismatched_wheel_fails_before_native_launch(
     def prohibited(*_args: object, **_kwargs: object) -> None:
         pytest.fail("Wrong wheel attribution must fail before starting native CMD")
 
-    monkeypatch.setattr("runoff_routing.engine_execution.run_native_cmd", prohibited)
+    monkeypatch.setattr("pyrorb.engine_execution.run_native_cmd", prohibited)
     result = run_engine_project(source, native_config=config, wheel_artifact=wheel)
     assert result.status == "invalid_input"
     assert result.diagnostics[0].code == "wheel_identity"
@@ -460,7 +468,7 @@ def test_encrypted_wheel_is_structured_failure_before_native_launch(
     def unexpected_execution(*_args: object, **_kwargs: object) -> None:
         pytest.fail("Encrypted wheel must fail verification before native execution")
 
-    monkeypatch.setattr("runoff_routing.engine_execution.run_native_cmd", unexpected_execution)
+    monkeypatch.setattr("pyrorb.engine_execution.run_native_cmd", unexpected_execution)
     result = run_engine_project(source, native_config=config, wheel_artifact=wheel)
     assert result.status == "invalid_input"
     assert result.diagnostics[0].code == "wheel_identity"
@@ -502,7 +510,7 @@ def test_malformed_native_config_returns_cli_exit_two_without_dispatch(
     def unexpected_execution(*_args: object, **_kwargs: object) -> None:
         pytest.fail("Malformed native configuration must not enter product dispatch")
 
-    monkeypatch.setattr("runoff_routing.engine_execution.run_engine_project", unexpected_execution)
+    monkeypatch.setattr("pyrorb.engine_execution.run_engine_project", unexpected_execution)
     assert main(["run", str(source), str(destination), "--native-config", str(local_config)]) == 2
     stderr = capsys.readouterr().err
     assert "Project execution failed:" in stderr

@@ -8,7 +8,7 @@ from typing import cast
 
 import pytest
 
-from runoff_routing.monte_carlo_frequency import (
+from pyrorb.monte_carlo_frequency import (
     CurvePopulation,
     FrequencyInputError,
     FrequencyScope,

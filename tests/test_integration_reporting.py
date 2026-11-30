@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.integration import RunInputError, RunResult, read_run_json, run_model
-from runoff_routing.integration_reporting import RecordedPrintReview, review_recorded_print
+from pyrorb.integration import RunInputError, RunResult, read_run_json, run_model
+from pyrorb.integration_reporting import RecordedPrintReview, review_recorded_print
 
 ROOT = Path(__file__).absolute().parents[1]
 

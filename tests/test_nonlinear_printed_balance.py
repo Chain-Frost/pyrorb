@@ -4,8 +4,8 @@ import math
 
 import pytest
 
-from runoff_routing.parity_metrics import audit_printed_linear_balance, audit_printed_nonlinear_balance
-from runoff_routing.reach_routing import RoutingDomainError, route_reach
+from pyrorb.parity_metrics import audit_printed_linear_balance, audit_printed_nonlinear_balance
+from pyrorb.reach_routing import RoutingDomainError, route_reach
 
 
 @pytest.mark.parametrize("nonlinear", [False, True])

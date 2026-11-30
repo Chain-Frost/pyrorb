@@ -5,7 +5,7 @@ from fractions import Fraction
 
 import pytest
 
-from runoff_routing.regression_metric_controls import (
+from pyrorb.regression_metric_controls import (
     ConservationEvidence,
     SeriesIdentity,
     conservation_gate,
@@ -14,7 +14,7 @@ from runoff_routing.regression_metric_controls import (
     printed_peak_gate,
     series_gate,
 )
-from runoff_routing.regression_metrics import ScalarField, SiteMetrics, compare_peak, compare_reported_volume
+from pyrorb.regression_metrics import ScalarField, SiteMetrics, compare_peak, compare_reported_volume
 
 
 def identity() -> SeriesIdentity:
