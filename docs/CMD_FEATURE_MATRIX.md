@@ -1,5 +1,13 @@
 # CMD 6.44 capability and acceptance matrix — single maintained inventory
 
+**Owner-authorised #197 follow-up candidate (#282):** unchanged-original CATG admission advances from
+**7/47 to 8/47** through bounded GE 6.45 display-record and declared implicit-natural-mode parsing.
+One retained 201-ordinate event executes with explicit reconstructed report settings and matches printed Q;
+saved-PAR support remains 0/174 and historical/native identity remains unqualified. Two other node-record
+files expose existing graphical multi-print exclusions. No numerical kernel or reference changes. The
+[same work record](work/2026-11-30-issue197-current-project-compatibility.md#owner-authorised-reader-follow-up)
+retains both the initial reassessment and candidate qualification; the intake counts below are historical to that source.
+
 **Real-project reassessment, 30 November 2026 (#197):** exact current source `cf4d8964fced221b6cdf277a983debe4928f16c2`
 (package unchanged from release `f8cb603319ac63af88ae1dffb2a77a41cff20f96`) freshly admits **7/47** unchanged original
 CATGs and constructs their typed models; saved PAR support remains **0/174**. All **394** retained sampled events

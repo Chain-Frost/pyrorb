@@ -69,9 +69,7 @@ def test_duplicate_node_continuation_is_rejected() -> None:
         parse_catg(_bytes(lines))
 
 
-@pytest.mark.parametrize(
-    ("field", "value"), [(5, "2"), (6, "2"), (7, "invalid"), (-4, "1.1"), (-3, "71"), (-2, "1")]
-)
+@pytest.mark.parametrize(("field", "value"), [(5, "2"), (6, "2"), (7, "invalid"), (-4, "1.1"), (-3, "71"), (-2, "1")])
 def test_optional_node_name_does_not_relax_numeric_or_print_fields(field: int, value: str) -> None:
     lines = _source().decode().splitlines()
     index = _entity(lines, "#NODES")
@@ -141,9 +139,7 @@ def test_645_header_does_not_imply_explicit_reach_operands() -> None:
     assert original_bytes(parsed) == source
 
 
-@pytest.mark.parametrize(
-    ("mode", "reach"), [("2", "1,1.5,-99"), ("1", "1,1,1.5,-99"), ("0", "1,1.5,-99")]
-)
+@pytest.mark.parametrize(("mode", "reach"), [("2", "1,1.5,-99"), ("1", "1,1,1.5,-99"), ("0", "1,1.5,-99")])
 def test_645_reach_mode_still_controls_exact_operand_grammar(mode: str, reach: str) -> None:
     with pytest.raises(FormatProblem):
         parse_catg(_implicit_source(mode, reach))

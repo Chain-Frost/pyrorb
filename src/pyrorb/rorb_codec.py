@@ -333,10 +333,7 @@ def _graphical(lines: tuple[str, ...]) -> tuple[int, tuple[str, ...]]:
 
 def _is_node_text(tokens: list[str]) -> bool:
     return (
-        len(tokens) >= 2
-        and tokens[0] == "C"
-        and _NUMBER.fullmatch(tokens[1]) is None
-        and not tokens[1].startswith("#")
+        len(tokens) >= 2 and tokens[0] == "C" and _NUMBER.fullmatch(tokens[1]) is None and not tokens[1].startswith("#")
     )
 
 

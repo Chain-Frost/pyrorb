@@ -1,8 +1,50 @@
 # Current original-project compatibility reassessment — 30 November 2026
 
 Owner: PY-D. Owning issue: [#197](https://github.com/Chain-Frost/pyrorb/issues/197).
-Status: fresh source-admission assessment complete; bounded next-slice amendment prepared for PY-A scheduling.
-No product parser or numerical behaviour changed; no scientific gate closed.
+Status: owner-authorised bounded reader follow-up implemented in draft #282; qualification below.
+No numerical kernel, native reference or tolerance changed; no scientific gate closed.
+
+## Owner-authorised reader follow-up
+
+The owner's subsequent **proceed** instruction authorised the bounded implementation. Candidate source
+`aa2dfd41e685d3f05cb39347ea248847f56c3fe8` includes the reader/test batch
+`f1db26c305bc03d6814078a90896a4cc481d8ca9`, reconciled with current main
+`b9c9b57dfe15d756b5411f03d6a698157601136b`. Restricted originals are unchanged.
+
+Fresh candidate admission is **8/47**, up from the intake **7/47**. One unchanged original model is newly typed.
+The other two node-record files advance to the existing graphical multi-print restriction. The remaining
+first gates are 27 GE 6.52, eight background flags, three graphical-print restrictions and one GE 6.49.
+Saved-PAR support remains **0/174**. These are candidate results, not a released support claim.
+
+The reader now preserves optional inline node/reach display labels and one attached text-only node continuation,
+while validating required numeric fields, ordered IDs/counts, coordinate pairs and existing print/excess guards.
+It also reads the explicitly declared implicit-natural reach mode in the characterised GE 6.45 envelope.
+The former implementation incorrectly coupled the graphical version to explicit reach operands. This reuses
+the existing implicit-natural computational interpretation; it does not infer control order from drawing layout,
+enable implicit code 2/code 11 variants or admit new storage/diversion methods.
+
+The newly admitted original has one retained sampled event. Fresh source and installed-wheel execution with its
+unchanged supplied CATG/STM and the **explicit retained report-derived parameter projection** matches all
+**201/201** printed Q values at the existing precision budget, with an exact physical-label match in that
+diagnostic. Full Q, raw clocks, peak/time, native scalar tokens, physical-volume differences, effective projection
+and source identities remain private. This is one explicit-settings diagnostic execution, not saved-project
+import or proof of historical effective inputs, executable identity or CMD/RORBwin equivalence. The other
+393 sampled attempts remain blocked at original CATG admission; no diagnostic catchment was substituted.
+
+The historical 19 November result was already **7/47**. Its reader contains the same node-width and
+graphical-version/reach-mode assumptions. Earlier completed CATG work delivered bounded characterised
+formats and the import/edit/export workflow, not general import of all RORBwin graphical CATGs. This is an
+existing coverage gap, not a newly observed loss of the seven previously admitted original files.
+
+Validation: **135 focused tests passed**, including 26 synthetic display/mode cases and the prior round-trip suite.
+Changed reader/new-test strict Pyright: zero errors. The wider local suite recorded **2,032 passed, 25 skipped,
+three environment failures**: blocked MCP/fake-launcher processes and an already installed legacy namespace.
+Full local Pyright reports 158 pytest-typing errors; local Ruff execution is denied by workstation policy.
+These are explicit local limitations, not passing quality gates. Hosted exact-candidate quality is required.
+Source/installed-wheel complete public CMD comparisons and private ledger equality are recorded in the final
+qualification receipt. No new native executable launch occurred.
+
+The read-only intake receipt below remains attributable to its original source and precedes this follow-up.
 
 ## Exact assessment and custody
 
