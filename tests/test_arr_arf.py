@@ -302,8 +302,9 @@ def test_prepared_arf_keeps_exact_scalar_results(area: str, duration: int, regio
 
 def test_prepared_arf_preserves_negative_refusal_and_recovers() -> None:
     # Authored negative-factor control, not a published regional coefficient set.
+    zero = Decimal(0)
     coefficients = ARFCoefficients(
-        "synthetic-negative", (Decimal(0),) * 7 + (Decimal(2), Decimal(0)), "legacy_datahub", "a" * 64
+        "synthetic-negative", (zero, zero, zero, zero, zero, zero, zero, Decimal(2), zero), "legacy_datahub", "a" * 64
     )
     context = Context(prec=28, rounding=ROUND_HALF_EVEN)
     prepared = PreparedARR2019ARF(Decimal(22), 1440, coefficients, context)

@@ -169,9 +169,7 @@ def _short_terms(area: Decimal, duration: Decimal) -> Iterator[Decimal]:
     )
     yield Decimal("0.00226") * area ** Decimal("0.226") * duration ** Decimal("0.125")
     yield (
-        Decimal("0.0141")
-        * area ** Decimal("0.213")
-        * Decimal(10) ** (Decimal("-0.021") * (duration - 180) ** 2 / 1440)
+        Decimal("0.0141") * area ** Decimal("0.213") * Decimal(10) ** (Decimal("-0.021") * (duration - 180) ** 2 / 1440)
     )
 
 
