@@ -6,8 +6,8 @@ No numerical kernel, native reference or tolerance changed; no scientific gate c
 
 ## Owner-authorised reader follow-up
 
-The owner's subsequent **proceed** instruction authorised the bounded implementation. Candidate source
-`aa2dfd41e685d3f05cb39347ea248847f56c3fe8` includes the reader/test batch
+The owner's subsequent **proceed** instruction authorised the bounded implementation. Software qualification head
+`2bb7aaed255c09729f865ef0da95829ade5697db` includes the reader/test batch
 `f1db26c305bc03d6814078a90896a4cc481d8ca9`, reconciled with current main
 `b9c9b57dfe15d756b5411f03d6a698157601136b`. Restricted originals are unchanged.
 
@@ -15,6 +15,9 @@ Fresh candidate admission is **8/47**, up from the intake **7/47**. One unchange
 The other two node-record files advance to the existing graphical multi-print restriction. The remaining
 first gates are 27 GE 6.52, eight background flags, three graphical-print restrictions and one GE 6.49.
 Saved-PAR support remains **0/174**. These are candidate results, not a released support claim.
+The next bounded original-file priority is the three preserved graphical-print exclusions under #197/#91,
+covering 97 retained attempts, using existing source/output evidence. This does not reopen the exhausted
+independent receiver search or qualify a new native physical-site claim.
 
 The reader now preserves optional inline node/reach display labels and one attached text-only node continuation,
 while validating required numeric fields, ordered IDs/counts, coordinate pairs and existing print/excess guards.
@@ -40,9 +43,24 @@ Validation: **135 focused tests passed**, including 26 synthetic display/mode ca
 Changed reader/new-test strict Pyright: zero errors. The wider local suite recorded **2,032 passed, 25 skipped,
 three environment failures**: blocked MCP/fake-launcher processes and an already installed legacy namespace.
 Full local Pyright reports 158 pytest-typing errors; local Ruff execution is denied by workstation policy.
-These are explicit local limitations, not passing quality gates. Hosted exact-candidate quality is required.
-Source/installed-wheel complete public CMD comparisons and private ledger equality are recorded in the final
-qualification receipt. No new native executable launch occurred.
+These are explicit local limitations, not passing local quality gates. The separate hosted software run below passed.
+The [private implementation receipt](https://github.com/Chain-Frost/runoff-routing-investigations/blob/86161a3016e8eefbf5b15be0a55d18478e8edfef/evidence/issue197-node-20261130/README.md)
+records complete equality of all 47 source/wheel model outcomes and the full new event. Final local wheel
+SHA-256 is `30c07a956362b6142d2d529b00fd333c7931f722a9232503ccb9eb26d04cf34a`;
+all 85 installed package Python files equal the final source bytes. Package-code fingerprint is
+`0749c906b218b70e04122a79339d6fec7f3d64ce47a3a0999bc1ae4b1f4b3d9c` (the receipt defines its hash format).
+
+The separately pinned pre-format `aa2dfd4` local wheel/source reports are completely equal across all
+50 individual cases: 50 Q passes / 19,550 ordinates, 48 scalar passes and two undefined zero-flow peak times.
+Every package AST is unchanged by final formatting. This is attributed to the actual earlier artifact rather
+than relabelled as a later execution. Final exact-code hosted
+[run 46437117816](https://github.com/Chain-Frost/pyrorb/actions/runs/46437117816) **passed** on Windows/Python 3.11:
+Ruff lint/format, strict Pyright, **2,099 source tests passed / six skipped**, packaging and installed-wheel gates.
+An independent inspection of its actual logs recovered both complete 50-case source/wheel JSON reports;
+they are exactly equal, retaining 50 Q passes and 48 scalar passes/two undefined zero-flow times.
+This is an audited hosted receipt, not a personally executed local Python 3.11 calculation.
+Local full-index preflight also verified 254 indexed files (44 selected records verified, complete).
+No new native executable launch occurred.
 
 The read-only intake receipt below remains attributable to its original source and precedes this follow-up.
 
@@ -136,7 +154,7 @@ the existing comparator/register contracts and full Q/peak/time/printed-volume/p
 Report source/wheel individual equality if software changes. Keep missing effective settings, historical identity
 and native physical binding incomplete. No minimum gain is predeclared as an achieved count.
 
-This report progresses the bounded evidence/prioritisation slice. It does not change runtime admission because
+The original intake progressed the bounded evidence/prioritisation slice. It did not change runtime admission because
 the missing field mapping is not established by structural counts or old transformed-model agreement. Scheduling
 that specific grammar qualification belongs with PY-A/owner; no new broad native or forensic campaign is proposed.
 
@@ -155,7 +173,7 @@ exponent-profile evidence. It does not admit these project originals. No exhaust
 native run, golden update or tolerance change was repeated. Full CMD #5, site/physical #90–#92/#96, rainfall science,
 independent-engine accuracy and final MVP acceptance remain separate.
 
-Validation for this report: actual read-only original-byte admissions, all retained payload identity checks,
+Validation for the original intake: actual read-only original-byte admissions, all retained payload identity checks,
 394 explicit custody joins, maintained structural/report inspection, source-revision/code-identity review and
 repository documentation/link checks. No product source changes, numerical calculations, installed-wheel replay,
 Ruff/Pyright suite or simulation tests were needed or claimed for this documentation/evidence batch.
