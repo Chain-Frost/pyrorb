@@ -7,7 +7,7 @@ No random draws, routing, source-file I/O, hydrograph invention or native claim.
 from __future__ import annotations
 
 import math
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -564,7 +564,9 @@ class _ExactStepIndex:
     denominator: int
 
 
-def _exact_cumulative_steps(curve: FrequencyCurve) -> _ExactStepIndex:
+def _exact_cumulative_steps(
+    curve: FrequencyCurve, *, stratum_masses: dict[str, Fraction] | None = None
+) -> _ExactStepIndex:
     """Accumulate exact planned w_h/n_h masses without per-observation Fractions.
 
     Scale all original decimal stratum units to a common integer denominator.
@@ -573,7 +575,10 @@ def _exact_cumulative_steps(curve: FrequencyCurve) -> _ExactStepIndex:
     """
     observed_strata = {item.record.stratum_id for item in curve.positive_weight_observations}
     units = {
-        row.stratum_id: Fraction(str(row.probability_mass)) / row.planned_samples
+        row.stratum_id: (
+            Fraction(str(row.probability_mass)) if stratum_masses is None else stratum_masses[row.stratum_id]
+        )
+        / row.planned_samples
         for row in curve.accounting
         if row.stratum_id in observed_strata and row.planned_samples > 0 and row.probability_mass > 0
     }
@@ -592,6 +597,88 @@ def _exact_cumulative_steps(curve: FrequencyCurve) -> _ExactStepIndex:
         total += masses[group.peak_m3_s]
         cumulative.append(total)
     return _ExactStepIndex(tuple(group.peak_m3_s for group in curve.groups), tuple(cumulative), denominator)
+
+
+@dataclass(frozen=True, slots=True)
+class ConditionalMedianBracket:
+    """Attained weighted median and its upper bracket in the represented domain only."""
+
+    scope: FrequencyScope
+    modelled_mass: str
+    lower: RepresentativeEvent
+    upper: RepresentativeEvent
+    lower_tie_count: int
+    upper_tie_count: int
+    all_zero: bool
+
+    @property
+    def median_peak_m3_s(self) -> float:
+        """Generalised-inverse median; never the midpoint of two simulated peaks."""
+        return self.lower.realised_peak_m3_s
+
+
+def _representative_at_peak(
+    curve: FrequencyCurve, peak: float, target: float
+) -> tuple[RepresentativeEvent, int]:
+    matches = (
+        item.record for item in curve.positive_weight_observations if item.record.peak_m3_s == peak
+    )
+    selected = min(matches, key=lambda record: (record.sample_id, record.event_id or ""))
+    count = sum(item.record.peak_m3_s == peak for item in curve.positive_weight_observations)
+    return (
+        RepresentativeEvent(
+            selected.sample_id,
+            selected.event_id or "",
+            selected.effective_input_id or "",
+            selected.stratum_id,
+            peak,
+            target,
+            peak - target,
+            abs(peak - target),
+        ),
+        count,
+    )
+
+
+def conditional_median_bracket(
+    curve: FrequencyCurve, *, stratum_masses: dict[str, Fraction]
+) -> ConditionalMedianBracket:
+    """Describe a complete represented domain, not an annual flood quantile.
+
+    Exact original decimal allocation masses are required. Unmodelled rainfall
+    tails remain outside this explicitly conditional estimand; missing,
+    unsupported, failed and zero-allocation members inside it refuse selection.
+    The lower inverse is the first cumulative mass >= half the domain mass;
+    the upper inverse is the first cumulative mass strictly > half. An exact
+    tie at an attained peak uses the smallest stable sample ID and retains
+    the tie count. Zero flows are genuine observations, including all-zero
+    populations (which do not establish a positive design flood).
+    """
+    if set(stratum_masses) != {row.stratum_id for row in curve.accounting}:
+        _fail("Conditional selection requires all original stratum masses")
+    for row in curve.accounting:
+        mass = stratum_masses[row.stratum_id]
+        if mass <= 0 or float(mass) != row.probability_mass:
+            _fail("Conditional selection stratum mass differs from the curve")
+        if row.planned_samples == 0 or row.valid_zero_samples + row.valid_positive_samples != row.planned_samples:
+            _fail("Conditional representative selection requires a complete allocated population")
+    steps = _exact_cumulative_steps(curve, stratum_masses=stratum_masses)
+    if not steps.cumulative:
+        _fail("Conditional representative selection requires observed positive-weight samples")
+    half = Fraction(steps.cumulative[-1], 2)
+    lower_peak = steps.peaks[bisect_left(steps.cumulative, half)]
+    upper_peak = steps.peaks[bisect_right(steps.cumulative, half)]
+    lower, lower_count = _representative_at_peak(curve, lower_peak, lower_peak)
+    upper, upper_count = _representative_at_peak(curve, upper_peak, lower_peak)
+    return ConditionalMedianBracket(
+        curve.scope,
+        str(Fraction(steps.cumulative[-1], steps.denominator)),
+        lower,
+        upper,
+        lower_count,
+        upper_count,
+        steps.peaks[-1] == 0,
+    )
 
 
 def _exact_unresolved_mass(accounting: tuple[StratumAccounting, ...], tails: UnmodelledTails) -> Fraction:

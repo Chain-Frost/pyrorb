@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from fractions import Fraction
 from typing import cast
 
 import pytest
@@ -18,6 +19,7 @@ from pyrorb.monte_carlo_frequency import (
     UnmodelledTails,
     build_frequency_curve,
     build_frequency_curves,
+    conditional_median_bracket,
     duration_envelope,
 )
 
@@ -509,3 +511,79 @@ def test_exact_index_excludes_unobserved_stratum_denominators(monkeypatch: pytes
     assert estimate.lower_bound_m3_s == 10.0
     assert estimate.upper_bound_m3_s is None
     assert calls == [(), (5,)]
+
+def test_conditional_median_uses_nonuniform_planned_weights() -> None:
+    population, records = _four()
+    curve = build_frequency_curve(population, reversed(records))
+    bracket = conditional_median_bracket(curve, stratum_masses={"h1": Fraction(1, 4), "h2": Fraction(3, 4)})
+    assert bracket.median_peak_m3_s == 30
+    assert bracket.lower == bracket.upper
+    assert bracket.lower.sample_id == "c"
+    assert bracket.modelled_mass == "1"
+    assert not bracket.all_zero
+
+
+def test_conditional_exact_boundary_and_ties_with_unmodelled_tails() -> None:
+    scope = _scope()
+    population = CurvePopulation(
+        scope,
+        (StratumWeight("dry", 0.1, 2), StratumWeight("wet", 0.1, 2)),
+        UnmodelledTails(other_mass=0.8),
+    )
+    rows = (
+        _record(scope, "dry", "zero-b", 0, weight=0.05),
+        _record(scope, "wet", "wet-b", 10, weight=0.05),
+        _record(scope, "wet", "wet-a", 10, weight=0.05),
+        _record(scope, "dry", "zero-a", 0, weight=0.05),
+    )
+    masses = {"dry": Fraction(1, 10), "wet": Fraction(1, 10)}
+    curve = build_frequency_curve(population, rows)
+    bracket = conditional_median_bracket(curve, stratum_masses=masses)
+    assert bracket.modelled_mass == "1/5"
+    assert bracket.median_peak_m3_s == 0
+    assert bracket.lower.sample_id == "zero-a"
+    assert bracket.upper.sample_id == "wet-a"
+    assert bracket.upper.realised_peak_m3_s == 10
+    assert bracket.lower_tie_count == bracket.upper_tie_count == 2
+    assert conditional_median_bracket(build_frequency_curve(population, reversed(rows)), stratum_masses=masses) == bracket
+    assert curve.estimate(0.5).representative is None
+    # The original decimal masses, not rounded float cumulative steps,
+    # distinguish a half-mass boundary from an arbitrarily close interior.
+    slightly_more_dry = dict(masses, dry=Fraction("0.10000000000000000000000000001"))
+    interior = conditional_median_bracket(curve, stratum_masses=slightly_more_dry)
+    assert interior.lower == interior.upper
+    assert interior.lower.sample_id == "zero-a"
+
+
+def test_conditional_all_zero_retains_actual_sample() -> None:
+    population, records = _four()
+    zeros = tuple(replace(row, peak_m3_s=0) for row in records)
+    bracket = conditional_median_bracket(
+        build_frequency_curve(population, zeros), stratum_masses={"h1": Fraction(1, 4), "h2": Fraction(3, 4)}
+    )
+    assert bracket.all_zero
+    assert bracket.lower == bracket.upper
+    assert bracket.lower.sample_id == "a"
+    assert bracket.lower_tie_count == 4
+
+
+@pytest.mark.parametrize("status", ["missing", "failed", "unsupported"])
+def test_conditional_missing_or_refused_member_does_not_renormalise(status: PeakStatus) -> None:
+    population, records = _four()
+    incomplete = (*records[:-1], _record(population.scope, "h2", "d", None, status=status, weight=0.375))
+    with pytest.raises(FrequencyInputError, match="complete allocated population"):
+        conditional_median_bracket(
+            build_frequency_curve(population, incomplete), stratum_masses={"h1": Fraction(1, 4), "h2": Fraction(3, 4)}
+        )
+
+
+def test_conditional_absent_or_unallocated_mass_refuses() -> None:
+    population, records = _four()
+    masses = {"h1": Fraction(1, 4), "h2": Fraction(3, 4)}
+    with pytest.raises(FrequencyInputError, match="complete allocated population"):
+        conditional_median_bracket(build_frequency_curve(population, records[:-1]), stratum_masses=masses)
+    unallocated = replace(population, strata=(population.strata[0], replace(population.strata[1], planned_samples=0)))
+    with pytest.raises(FrequencyInputError, match="complete allocated population"):
+        conditional_median_bracket(build_frequency_curve(unallocated, records[:2]), stratum_masses=masses)
+    with pytest.raises(FrequencyInputError, match="all original stratum masses"):
+        conditional_median_bracket(build_frequency_curve(population, records), stratum_masses={"h1": Fraction(1, 4)})
