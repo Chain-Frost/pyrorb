@@ -1,6 +1,6 @@
 # #148 PY-C — independent runtime adoption and bounded RORBwin population comparison
 
-29–30 November 2026. **Current disposition (sections 10?11): confirmation withheld pending actual reference review; exact pinned runtime accepted; complete reserved screening accepted at receipt level; reference launch remains gated by local operational verification and frozen-study prerequisites; native comparison not admitted.** Sections 1–9 retain their dated historical review cutoffs, not live pending flags. This is not a revised frozen Python-only protocol, a new production method, or permission to publish restricted data.
+29–30 November 2026. **Current disposition (sections 10 and 11): confirmation withheld pending actual reference review; exact pinned runtime accepted; complete reserved screening accepted at receipt level; reference launch remains gated by local operational verification and frozen-study prerequisites; native comparison not admitted.** Sections 1–9 retain their dated historical review cutoffs, not live pending flags. This is not a revised frozen Python-only protocol, a new production method, or permission to publish restricted data.
 
 ## 1. Evidence baseline and ownership
 
