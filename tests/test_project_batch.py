@@ -127,8 +127,9 @@ def test_prepared_model_digest_preserves_canonical_bytes(loss_mode: LossMode) ->
         catchment=replace(original.catchment, title='Unicode 洪水 "quoted"\ncatchment'),
         parameters=replace(original.parameters, loss_model=loss_mode),
     )
-    prepared = project_batch._prepare_model_digest(base)  # noqa: SLF001 - exercise exact internal hash reuse
-    assert prepared is not project_batch._model_digest  # noqa: SLF001 - ensure fast path is exercised
+    # Deliberately inspect the private helpers: public equality alone cannot prove prefix reuse was exercised.
+    prepared = project_batch._prepare_model_digest(base)  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
+    assert prepared is not project_batch._model_digest  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
     events = (
         ProjectEvent("base"),
         ProjectEvent("wet", storm={"title": 'event "洪水"\nline', "depths_mm": ["20.00"]}),
