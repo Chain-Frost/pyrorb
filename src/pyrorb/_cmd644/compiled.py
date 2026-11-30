@@ -354,7 +354,9 @@ def route_reach_compiled(
         limit,
     )
     _require_convergence(geometry.reach_id, failed, limit)
-    return ReachResult(geometry.reach_id, k, a, dt, m, membership, incoming, peak, budget, tuple(q), tuple(s), (), (), linear)
+    return ReachResult(
+        geometry.reach_id, k, a, dt, m, membership, incoming, peak, budget, tuple(q), tuple(s), (), (), linear
+    )
 
 
 @_compile
