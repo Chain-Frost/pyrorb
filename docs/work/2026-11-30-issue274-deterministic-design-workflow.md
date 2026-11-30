@@ -2,7 +2,7 @@
 
 Scope: #274, #241, #152; coordination #1. Base:
 `cf4d8964fced221b6cdf277a983debe4928f16c2`. Candidate PR #281.
-This is a workpack implementation record, not a passed CI or native qualification receipt.
+This record covers the bounded implementation and its software verification.
 
 ## Design decisions
 
@@ -79,10 +79,61 @@ Defer climate scenario ensembles, alternative spatial rainfall recipes,
 native tie/missing-member/critical-duration qualification without distinguishing
 evidence, and any change to frozen Monte Carlo records. No expanded native campaign.
 
-## Acceptance still required
+## Candidate validation on 1 December 2026
 
-Ruff, strict Pyright, focused source and isolated-wheel tests including the
-public recipe, independent review, and current-head CI. Record exact commit,
-wheel hash, source/wheel output identity and any failures in #281. Do not
-interpret a draft implementation or report-local observation as scientific
-acceptance. No merge or publication authorised here.
+Draft [PR #281](https://github.com/Chain-Frost/pyrorb/pull/281) was reconciled
+with main `b9c9b57dfe15d756b5411f03d6a698157601136b`. The tested software
+commit is `58472491a9fdcbef5e172401e600dfbe7b65de29` (tree
+`b083258bd271137a5f741550f60e46c581063d28`). The local test and review
+commit `d597aeb3634447b7c6a3a63d79c9f26b80a6b238` has the same full tree.
+The earlier
+`56f36e0c3c72ecb1a585b85e020321b897e7f29c` candidate passed
+[Windows quality](https://github.com/Chain-Frost/pyrorb/actions/runs/46434822158).
+See the PR for the current documentation head and hosted result.
+
+- Windows 10 x64, CPython 3.11.16. Ruff 0.16.6 lint/format and strict Pyright
+  passed. The five selected modules passed **127/127** from source and
+  **127/127** from the isolated wheel. Both runs used the pinned public
+  fixture checkout and had zero skips.
+- The full local source suite passed **2,078 tests** with 11 skips for
+  unavailable optional Numba, Windows symlink permissions and POSIX-only
+  controls.
+- `pyrorb-0.0.0.dev0-py3-none-any.whl` SHA-256
+  `1c4bb4f9ac0aa0838391be2c06ba41e94134a2aaba65987169742229d0100ed9`.
+  Both recipes ran outside the checkout with Python `-I -S`, an explicit
+  source or installed target, and assertions on `pyrorb.__file__`.
+  The installed package was under the external target's
+  `final-installed/pyrorb/__init__.py`. The wheel's package bytes were
+  verified against that import. Source and wheel shared package-code SHA-256
+  `724d090099a198deb74a5c89c81b1f8a54df91ac4a3a8d193b7386e4a2a04c55`.
+- Each recipe routed 20 events on a common 300-minute horizon with full
+  project IL 3 mm and CL 2 mm/h. Source and wheel matched exactly across all
+  160 effective rainfall increments, 440 routing ordinates and their clocks,
+  peaks, original and presentation TP identities, loss inputs, selected
+  references, both bracketing hydrographs per recipe and gross rainfall CSVs.
+  All 37 artifacts matched after checking 22 absolute source-locator fields
+  against their corresponding run directories. Only those paths differed.
+- Both recipes selected 60 minutes. Complete storm bracketed the
+  4.588287830352783 m³/s median with TP06/TP07. No-preburst bracketed
+  3.231943964958191 m³/s with TP08/TP09. The explicitly requested upper
+  members were adopted. An independent caller-side optional plot check
+  matched the legends to the CSV headers, filenames and index.
+- The maintained CMD probe's full 50-case source and wheel reports were
+  byte-identical (SHA-256
+  `66540ccb1f4c90f785127a99ab0aa321ca563372d35da8e6d39893ec89c7949d`).
+  All 19,550 printed ordinates passed, with 48 scalar passes and two
+  undefined zero-flow peak-time incompletes. Full index preflight verified
+  all 254 files. Cached originals were read without a native executable.
+- Independent agent review passed the bounded software commit after a fix
+  for duplicate/mismatched persisted source membership. The reviewer reran
+  all five modules and checked actual bracket identities, ties, zero medians,
+  incomplete or incompatible populations, and repeated/reordered MC draws.
+  The adoption text shows both TP and event ID. The review is recorded in
+  the PR as technical evidence.
+
+[PY-H coordination](https://github.com/Chain-Frost/pyrorb/issues/273#issuecomment-7292128836)
+records the shared preparation and work-index integration points. The MC
+plan API supplies source-order aliases for individual draws. End-to-end MC
+representative hydrograph, report and legend integration remains open under
+#274. Native selection remains open under #152 with the evidence gaps above.
+The next action is PY-A review and integration coordination for the draft.
