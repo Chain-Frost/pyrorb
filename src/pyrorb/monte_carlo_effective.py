@@ -11,13 +11,15 @@ import hashlib
 import json
 import re
 from collections import defaultdict
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
 from pathlib import Path
 from typing import Literal, Never, cast
 
 from .arr_arf import apply_arr2019_arf_to_bom_storm, calculate_arr2019_arf, published_coefficients
+from .arr_design_batch import PreburstProfile
+from .arr_losses import PreburstLossSelection, combined_storm_weights, explicit_preburst_increments
 from .arr_patterns import PatternSet
 from .arr_selection import arr2019_area_bin
 from .arr_storm import RawHyetograph
@@ -25,14 +27,16 @@ from .project_batch import ProjectEvent
 from .project_json import SourceFile
 from .rorb_model import RunModel
 from .rorb_model import to_json as model_to_json
+from .tuflow_rainfall import PreparedRainfallBoundary, build_prepared_tuflow_rainfall
 
 EFFECTIVE_FORMAT = "python-runoff-routing-mc-effective-events"
 EFFECTIVE_VERSION = 3
+CONDITIONAL_PREBURST_POLICY = "conditional-fixed-preburst/1"
 MAX_LINE_BYTES = 64 * 1024
 MAX_EVENTS = 2_000_000
 _ID = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,127}\Z")
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
-LossPolicy = Literal["none", "subtract_reject", "subtract_clamp"]
+LossPolicy = Literal["none", "subtract_reject", "subtract_clamp", "complete_storm"]
 
 # Explicit contexts, rather than ambient-context copies with only prec changed:
 # a Python API caller may use directed rounding or enable Inexact traps.
@@ -92,6 +96,13 @@ def event_id_for_sample(sample_id: str) -> str:
         return sample_id
     digest = hashlib.sha256(sample_id.encode("utf-8")).hexdigest()
     return f"mc-{digest}"
+
+
+def _engine_initial_loss(policy: LossPolicy, storm_il: Decimal, depth: Decimal) -> Decimal:
+    if policy == "complete_storm":
+        return storm_il
+    with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
+        return max(Decimal(0), storm_il - depth)
 
 
 def _event_weight(mass: Decimal, size: int) -> Decimal:
@@ -301,6 +312,82 @@ class MCRequestHeader:
 
 
 @dataclass(frozen=True, slots=True)
+class MCPreburstCell:
+    """Fixed source cell for conditional sensitivity across the persisted rainfall draws."""
+
+    source_sha256: str
+    table_aep_percent: Decimal
+    percentile: int
+    exported_mm: Decimal
+    ratio: Decimal
+    ratio_basis: bool
+    profile: PreburstProfile | None
+
+    def prepare(
+        self, duration: int, burst: Decimal, weights: tuple[Decimal, ...]
+    ) -> tuple[Decimal, tuple[Decimal, ...], Decimal]:
+        """Resolve depth and represented STM weights on the original burst grid."""
+        depth = self.ratio * burst if self.ratio_basis else self.exported_mm
+        if self.profile is None:
+            return depth, weights, burst
+        if self.profile.timestep_min * len(weights) != duration:
+            _fail("Preburst timestep differs from burst timestep")
+        prefix = explicit_preburst_increments(depth, self.profile.percentages, self.profile.identifier)
+        if depth == 0:
+            return depth, weights, burst
+        return depth, combined_storm_weights(burst, weights, prefix), burst + sum(prefix, Decimal(0))
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "source_sha256": self.source_sha256,
+            "table_aep_percent": str(self.table_aep_percent),
+            "percentile": self.percentile,
+            "exported_mm": str(self.exported_mm),
+            "ratio": str(self.ratio),
+            "depth_basis": "ratio_x_areal_reduced_design_depth" if self.ratio_basis else "as_exported_depth",
+            "profile": None
+            if self.profile is None
+            else {
+                "id": self.profile.identifier,
+                "timestep_min": self.profile.timestep_min,
+                "percentages": [str(value) for value in self.profile.percentages],
+            },
+        }
+
+    @classmethod
+    def from_dict(cls, raw: object) -> MCPreburstCell:
+        data = _obj(
+            raw,
+            {"source_sha256", "table_aep_percent", "percentile", "exported_mm", "ratio", "depth_basis", "profile"},
+            "preburst cell",
+        )
+        profile = None
+        if data["profile"] is not None:
+            timing = _obj(data["profile"], {"id", "timestep_min", "percentages"}, "preburst timing")
+            values = timing["percentages"]
+            if not isinstance(values, list):
+                _fail("Preburst timing percentages must be a list")
+            profile = PreburstProfile(
+                _name(timing["id"], "profile"),
+                _int(timing["timestep_min"], "step"),
+                tuple(_decimal(v, "profile weight") for v in cast("list[object]", values)),
+            )
+        if data["depth_basis"] not in {"as_exported_depth", "ratio_x_areal_reduced_design_depth"} or data[
+            "percentile"
+        ] not in (10, 25, 50, 75, 90):
+            _fail("Invalid conditional preburst depth basis or percentile")
+        return cls(
+            _sha(data["source_sha256"], "preburst source"),
+            _decimal(data["table_aep_percent"], "cell AEP", positive=True),
+            _int(data["percentile"], "percentile"),
+            _decimal(data["exported_mm"], "exported depth"),
+            _decimal(data["ratio"], "source ratio"),
+            data["depth_basis"] == "ratio_x_areal_reduced_design_depth",
+            profile,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class EffectiveMCEvent:
     """A completed B draw with once-applied ARF and burst IL, ready for the #119 runner."""
 
@@ -325,6 +412,7 @@ class EffectiveMCEvent:
     tp_area_bin: str | None = None
     tp_region: str | None = None
     tp_bin_id: str | None = None
+    preburst_cell: MCPreburstCell | None = None
 
     def __post_init__(self) -> None:
         self._validate_identity()
@@ -384,8 +472,12 @@ class EffectiveMCEvent:
             _fail("Invalid MC probability, rainfall/ARF or storm-loss values")
 
     def _validate_preburst(self) -> None:
-        if self.loss_policy not in {"none", "subtract_reject", "subtract_clamp"}:
+        if self.loss_policy not in {"none", "subtract_reject", "subtract_clamp", "complete_storm"}:
             _fail("Unsupported preburst transformation policy")
+        if (self.loss_policy == "complete_storm") != (
+            self.preburst_cell is not None and self.preburst_cell.profile is not None
+        ):
+            _fail("Complete storm requires a declared profile, reserved for gross preburst rainfall")
         if self.loss_policy == "none" and self.preburst_depth_mm != 0:
             _fail("No-preburst policy cannot consume a positive preburst depth")
         if self.loss_policy == "subtract_reject" and self.preburst_depth_mm > self.storm_initial_loss_mm:
@@ -404,29 +496,56 @@ class EffectiveMCEvent:
             _fail("Effective rainfall increments and subarea depths must be nonempty arrays")
         percentages = cast("list[object]", percentages)
         depths = cast("list[object]", depths)
-        if _sum_precise(_decimal(v, "pattern percentage") for v in percentages) != 100:
-            _fail("Original pattern percentages must total exactly 100, without renormalisation")
-        # Match #136's Decimal-28 increment -> ARF -> sum operation order,
-        # independent of the calling application's Decimal context.
-        with localcontext(MC_ARR_DECIMAL_CONTEXT):
-            gross_increments = (self.gross_depth_mm * _decimal(v, "pattern percentage") / 100 for v in percentages)
-            total = sum((increment * self.arf_factor for increment in gross_increments), Decimal(0))
-        if any(_decimal(v, "areal rainfall") != total for v in depths):
-            _fail("Every pervious subarea needs gross rainfall multiplied by ARF exactly once")
+        burst_count = self._validate_rainfall(storm, percentages, depths)
         timestep = _decimal(storm["timestep_hours"], "timestep_hours", positive=True)
         with localcontext(MC_ARR_DECIMAL_CONTEXT):
             # 2/60 and 20/60 hours cannot be represented exactly by Decimal.
-            minute_error = abs(timestep * len(percentages) * 60 - self.duration_min)
+            minute_error = abs(timestep * burst_count * 60 - self.duration_min)
         if minute_error > Decimal("1e-12"):
             _fail("Temporal-pattern timestep and duration disagree")
         _int(storm["calculation_increments"], "calculation_increments")
         if cast("int", storm["calculation_increments"]) < len(percentages):
             _fail("Routing horizon must include the full storm")
-        with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
-            burst = max(Decimal(0), self.storm_initial_loss_mm - self.preburst_depth_mm)
+        burst = _engine_initial_loss(self.loss_policy, self.storm_initial_loss_mm, self.preburst_depth_mm)
         if _decimal(losses.get("initial_loss_mm"), "effective burst IL") != burst:
-            _fail("Effective loss must be sampled storm IL minus preburst exactly once")
+            _fail("Effective loss must match sampled storm IL and the selected preburst treatment")
         _decimal(losses.get("continuing"), "fixed continuing loss")
+
+    def _validate_rainfall(self, storm: Mapping[str, object], percentages: list[object], depths: list[object]) -> int:
+        bins = storm.get("preburst_bins", 0)
+        if type(bins) is not int or not 0 <= bins < len(percentages):
+            _fail("Invalid preburst prefix length")
+        if bins != (
+            len(self.preburst_cell.profile.percentages)
+            if self.preburst_cell and self.preburst_cell.profile and self.preburst_depth_mm > 0
+            else 0
+        ):
+            _fail("Prepared preburst prefix length differs from the selected profile")
+        if storm.get("pattern_basis", "percent_of_depth") != (
+            "combined_preburst_percent" if bins else "percent_of_depth"
+        ):
+            _fail("Invalid prepared preburst pattern basis")
+        weights = tuple(_decimal(v, "pattern percentage") for v in percentages)
+        burst_weights = weights[bins:]
+        if _sum_precise(burst_weights) != 100:
+            _fail("Original pattern percentages must total exactly 100, without renormalisation")
+        # Match #136's Decimal-28 increment -> ARF -> sum operation order,
+        # independent of the calling application's Decimal context.
+        with localcontext(MC_ARR_DECIMAL_CONTEXT):
+            gross_increments = (self.gross_depth_mm * v / 100 for v in burst_weights)
+            total = sum((increment * self.arf_factor for increment in gross_increments), Decimal(0))
+            if self.preburst_cell is not None:
+                depth, expected_weights, total = self.preburst_cell.prepare(self.duration_min, total, burst_weights)
+                if self.preburst_depth_mm != depth or expected_weights != weights:
+                    _fail("Prepared preburst differs from declared source basis or profile")
+        if any(_decimal(v, "areal rainfall") != total for v in depths):
+            _fail("Every pervious subarea needs gross rainfall multiplied by ARF exactly once")
+        return len(burst_weights)
+
+    def clamp_diagnostics(self) -> dict[str, object]:
+        with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
+            omitted = max(Decimal(0), self.preburst_depth_mm - self.storm_initial_loss_mm)
+        return {"floored": omitted > 0, "omitted_depth_above_storm_il_mm": str(omitted)}
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -450,6 +569,12 @@ class EffectiveMCEvent:
             "storm_initial_loss_mm": str(self.storm_initial_loss_mm),
             "preburst_depth_mm": str(self.preburst_depth_mm),
             "loss_policy": self.loss_policy,
+            **(
+                {"clamp": self.clamp_diagnostics()}
+                if self.preburst_cell and self.loss_policy == "subtract_clamp"
+                else {}
+            ),
+            **({"preburst_cell": self.preburst_cell.to_dict()} if self.preburst_cell else {}),
             "event": {
                 "event_id": self.event.event_id,
                 "storm": dict(self.event.storm or {}),
@@ -592,18 +717,20 @@ def _event_from_dict(raw: object) -> EffectiveMCEvent:
         "loss_policy",
         "event",
     }
-    item = _obj(raw, keys, "effective MC event")
+    if isinstance(raw, dict):
+        keys.update({"preburst_cell", "clamp"} & cast("dict[str, object]", raw).keys())
+    item = _obj(cast("object", raw), keys, "effective MC event")
     event = _obj(item["event"], {"event_id", "storm", "losses"}, "project event")
     storm = event["storm"]
     losses = event["losses"]
     if not isinstance(storm, dict) or not isinstance(losses, dict):
         _fail("MC project storm and losses must be JSON objects")
     policy = item["loss_policy"]
-    if policy not in {"none", "subtract_reject", "subtract_clamp"}:
+    if policy not in {"none", "subtract_reject", "subtract_clamp", "complete_storm"}:
         _fail("Unknown effective event loss policy")
     if not isinstance(item["original_tp_id"], str):
         _fail("Temporal pattern source ID must be text")
-    return EffectiveMCEvent(
+    record = EffectiveMCEvent(
         sample_id=_name(item["sample_id"], "sample_id"),
         scenario_id=_name(item["scenario_id"], "scenario_id"),
         duration_min=_int(item["duration_min"], "duration_min", max_value=10080),
@@ -624,12 +751,18 @@ def _event_from_dict(raw: object) -> EffectiveMCEvent:
         storm_initial_loss_mm=_decimal(item["storm_initial_loss_mm"], "storm IL"),
         preburst_depth_mm=_decimal(item["preburst_depth_mm"], "preburst depth"),
         loss_policy=cast("LossPolicy", policy),
+        preburst_cell=MCPreburstCell.from_dict(item["preburst_cell"]) if "preburst_cell" in item else None,
         event=ProjectEvent(
             event_id=_id(event["event_id"], "event_id"),
             storm=cast("Mapping[str, object]", storm),
             losses=cast("Mapping[str, object]", losses),
         ),
     )
+    if item.get("clamp") != (
+        record.clamp_diagnostics() if record.preburst_cell and policy == "subtract_clamp" else None
+    ):
+        _fail("Clamped event diagnostics differ from the sampled loss and preburst")
+    return record
 
 
 def iter_effective_events(
@@ -637,7 +770,7 @@ def iter_effective_events(
     *,
     update_digest: Callable[[bytes], None] | None = None,
     expected_header: MCRequestHeader | None = None,
-) -> Iterator[EffectiveMCEvent]:
+) -> Generator[EffectiveMCEvent, None, None]:
     """Stream records and optionally bind the exact bytes consumed, including the header."""
     with path.open("rb") as stream:
         first = stream.readline(MAX_LINE_BYTES + 1)
@@ -675,6 +808,10 @@ def is_contained_mc_source(candidate: Path, directory: Path) -> bool:
 
 def _validate_effective_policy(header: MCRequestHeader, record: EffectiveMCEvent) -> None:
     """Prevent an unreviewed clamp from masquerading as the adopted v1 policy."""
+    if (record.preburst_cell is not None) != (header.policy_id == CONDITIONAL_PREBURST_POLICY):
+        _fail("Conditional fixed-preburst events require their distinct preparation policy")
+    if record.preburst_cell and not any(s.sha256 == record.preburst_cell.source_sha256 for s in header.source_files):
+        _fail("Conditional preburst source is absent from the request")
     if header.policy_id == "monte-carlo-statistics/1" and record.loss_policy == "subtract_clamp":
         _fail("Experimental preburst clamp requires a different explicit statistical policy ID")
 
@@ -722,11 +859,17 @@ def iter_validated_effective_events(
     target = {(p.scenario_id, p.duration_min): p.modelled_mass for p in header.populations}
     strata: dict[tuple[str, int, str], tuple[Decimal, int, int]] = {}
     seen: set[str] = set()
+    fixed_preburst: tuple[MCPreburstCell, LossPolicy] | None = None
     count = 0
     for record in iter_effective_events(path, update_digest=update_digest, expected_header=header):
         count += 1
         key = (record.scenario_id, record.duration_min, record.stratum_id)
         _validate_effective_policy(header, record)
+        if record.preburst_cell is not None:
+            specification = (record.preburst_cell, record.loss_policy)
+            if fixed_preburst is not None and fixed_preburst != specification:
+                _fail("Conditional request mixes preburst cells or treatments")
+            fixed_preburst = specification
         if validate_record is not None:
             validate_record(record)
         if record.sample_id in seen or (record.scenario_id, record.duration_min) not in target:
@@ -797,6 +940,39 @@ def _validate_tp_source_aep_band(source_band: str | None, conditional_bin_id: st
         _fail("Selected temporal-pattern source AEP category differs from approved conditional bin")
 
 
+def _selected_preburst_cell(
+    duration: int,
+    preburst_selection: PreburstLossSelection | None,
+    preburst_depth_mm: Decimal,
+    preburst_policy: LossPolicy,
+    preburst_ratio_basis: bool,
+    preburst_profile: PreburstProfile | None,
+) -> MCPreburstCell | None:
+    cell = None
+    if preburst_selection is not None:
+        sel = preburst_selection
+        if (
+            sel.duration_min != duration
+            or sel.depth_basis != "as_exported_depth"
+            or sel.method != "explicit_preburst"
+            or preburst_depth_mm != 0
+            or preburst_policy == "none"
+        ):
+            _fail("Expected one unadjusted source preburst cell for the selected duration")
+        cell = MCPreburstCell(
+            sel.source_sha256,
+            sel.aep_percent,
+            sel.preburst_percentile,
+            sel.source_preburst_depth_mm,
+            sel.preburst_ratio,
+            preburst_ratio_basis,
+            preburst_profile,
+        )
+    elif preburst_profile is not None or preburst_ratio_basis:
+        _fail("Preburst timing or ratio basis requires a source cell")
+    return cell
+
+
 def materialise_arr_sample(
     *,
     model: RunModel,
@@ -815,6 +991,9 @@ def materialise_arr_sample(
     preburst_depth_mm: Decimal,
     preburst_policy: LossPolicy,
     dry_tail_min: int,
+    preburst_selection: PreburstLossSelection | None = None,
+    preburst_ratio_basis: bool = False,
+    preburst_profile: PreburstProfile | None = None,
     expected_original_tp_id: str | None = None,
     tp_bin_id: str | None = None,
 ) -> EffectiveMCEvent:
@@ -879,21 +1058,33 @@ def materialise_arr_sample(
         )
         areal = apply_arr2019_arf_to_bom_storm(gross, factor)
         timestep_hours = str(Decimal(pattern.timestep_min) / 60)
-    if preburst_policy == "none" and preburst_depth_mm != 0:
-        _fail("No-preburst policy cannot subtract a positive preburst")
-    if preburst_policy == "subtract_reject" and preburst_depth_mm > storm_initial_loss_mm:
-        _fail("Preburst exceeds sampled storm IL; explicit clamp policy required")
-    with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
-        burst_initial_loss = max(Decimal(0), storm_initial_loss_mm - preburst_depth_mm)
+        weights = pattern.increments_percent
+        total = areal.total_mm
+        bins = 0
+        cell = _selected_preburst_cell(
+            pattern.duration_min,
+            preburst_selection,
+            preburst_depth_mm,
+            preburst_policy,
+            preburst_ratio_basis,
+            preburst_profile,
+        )
+        if cell is not None:
+            preburst_depth_mm, weights, total = cell.prepare(pattern.duration_min, total, weights)
+            bins = len(weights) - len(pattern.increments_percent)
+    burst_initial_loss = _engine_initial_loss(preburst_policy, storm_initial_loss_mm, preburst_depth_mm)
     override: dict[str, object] = {
         "title": f"MC {pattern.duration_min} min {rainfall_aep_percent}% TP {pattern.event_id}",
         "timestep_hours": timestep_hours,
         "start_increment": 0,
-        "calculation_increments": len(pattern.increments_percent) + dry_tail_min // pattern.timestep_min,
-        "percentages": [str(value) for value in pattern.increments_percent],
-        "depths_mm": [str(areal.total_mm)] * len(model.storm.subarea_ids),
+        "calculation_increments": len(weights) + dry_tail_min // pattern.timestep_min,
+        "percentages": [str(value) for value in weights],
+        "depths_mm": [str(total)] * len(model.storm.subarea_ids),
     }
+    if bins:
+        override.update(pattern_basis="combined_preburst_percent", preburst_bins=bins)
     return EffectiveMCEvent(
+        preburst_cell=cell,
         sample_id=sample_id,
         scenario_id=scenario_id,
         duration_min=pattern.duration_min,
@@ -923,3 +1114,54 @@ def materialise_arr_sample(
             },
         ),
     )
+
+
+def build_mc_tuflow_rainfall(event: EffectiveMCEvent) -> PreparedRainfallBoundary:
+    """Export the represented gross storm on its physical grid before engine losses."""
+    storm = event.event.storm
+    if storm is None:
+        _fail("Missing prepared rainfall")
+    start = storm.get("start_increment")
+    if type(start) is not int or start != 0:
+        _fail("Gross rainfall export requires an explicit zero start increment")
+    weights = tuple(_decimal(v, "weight") for v in cast("list[object]", storm["percentages"]))
+    total = _decimal(cast("list[object]", storm["depths_mm"])[0], "depth")
+    bins = cast("int", storm.get("preburst_bins", 0))
+    seconds, remainder = divmod(event.duration_min * 60, len(weights) - bins)
+    if remainder:
+        _fail("Export requires an exact integer-second grid")
+    with localcontext(MC_ARR_DECIMAL_CONTEXT):
+        denominator = sum(weights, Decimal(0))
+        increments = tuple(total * value / denominator for value in weights)
+    return build_prepared_tuflow_rainfall(
+        kind="gross",
+        columns=(event.event.event_id,),
+        time_edges_seconds=range(0, (len(weights) + 1) * seconds, seconds),
+        depths_mm=(increments,),
+    )
+
+
+def summarise_preburst_clamp(request_path: Path) -> dict[str, object]:
+    """Count the omitted gross depth above sampled IL across the full prepared request."""
+    count = affected = 0
+    maximum = total = Decimal(0)
+    with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
+        header = read_header(request_path)
+        for item in iter_validated_effective_events(request_path, header):
+            if item.loss_policy != "subtract_clamp":
+                _fail("Clamp diagnostics require an explicitly clamped sample population")
+            count += 1
+            omitted = max(Decimal(0), item.preburst_depth_mm - item.storm_initial_loss_mm)
+            affected += int(omitted > 0)
+            maximum = max(maximum, omitted)
+            total += omitted
+        if not count:
+            _fail("Incomplete clamped sample population")
+        return {
+            "trials": count,
+            "affected_count": affected,
+            "affected_fraction": str(Decimal(affected) / count),
+            "maximum_omitted_depth_mm": str(maximum),
+            "total_omitted_depth_mm": str(total),
+            "limitation": "Burst-only zero floor omits preburst rainfall, runoff and storage history. Omitted depth above storm IL is not routed excess.",
+        }

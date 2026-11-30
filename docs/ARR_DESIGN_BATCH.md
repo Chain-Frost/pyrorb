@@ -246,3 +246,18 @@ No universal representative-event rule or critical-duration selection is applied
 Validation levels: synthetic source/pattern/ARF/IL checks; separate generated-input manifest/replay checks; current #119 routing source/wheel tests; **pending** original-native effective storm comparisons; **pending** generated-storm routed comparisons. Do not promote any one level to a later one. Advanced #114–#118 capabilities remain deferred. Monte Carlo #9 remains separate from this deterministic workflow. Bounded #137/#175 written-input work is complete; the distinct native internal-input/routed gates remain under #8. The median default and explicit complete-storm software under [#272](https://github.com/Chain-Frost/pyrorb/issues/272)/[#273](https://github.com/Chain-Frost/pyrorb/issues/273) do not close native default-pattern, routed, physical or annual-frequency acceptance.
 
 **Review correction (15 November 2026):** for the explicit ratio-derived legacy preburst mode, the source preburst depth is audit-only. The selected `excess_policy` is enforced **after** ratio × areal rainfall is materialised, not against the unused exported depth. Source-depth mode continues to reject source preburst greater than storm IL. The regression includes both the above-source-IL/below-applied-IL acceptance case and the above-applied-IL rejection case.
+
+
+### Declared engineering common horizon and TP aliases
+
+For an explicitly comparable engineering duration study use the Python API
+`run_design_batch(config_path, calculation_horizon_min=300)` (choose the
+appropriate common elapsed horizon in minutes). The configured dry tail is a
+minimum. Every actual complete storm, including its preburst, must fit with
+that tail on its original timestep. No default horizon or saved input is
+changed; native representative and critical-duration equivalence are not
+implied. See [engineering result selection](ARR_DETERMINISTIC_RESULTS.md).
+
+New effective records and design CSV rows include the TP01–TP10 presentation
+alias and source-order/context fields. The stable internal event ID already
+contains its duration/AEP-axis/TP ordinal; retain it for exact replay and joins.

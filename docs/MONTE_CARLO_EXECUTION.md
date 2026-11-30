@@ -10,7 +10,7 @@ validate_effective_request and materialise_arr_sample. The last function
 transforms an **already sampled** BoM gross depth, exact TP source ordinal,
 rainfall AEP and storm IL into pervious IL/CL explicit ProjectEvent overrides.
 It uses the existing ARR2019 published ARF calculation exactly once. Its
-preburst policy is explicit (none, subtract_reject, subtract_clamp);
+preburst policy is explicit (none, complete_storm, subtract_reject, subtract_clamp);
 a positive preburst is never silently subtracted twice. It does not draw
 random numbers, interpolate IFDs, assume a source CDF or extend the valid
 ARF domain.
@@ -29,6 +29,53 @@ CLI, with one existing project and a fully materialised request:
     python -m pyrorb.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --resume
     python -m pyrorb.monte_carlo_execution inspect project.json effective.jsonl ledger.jsonl
     python -m pyrorb.monte_carlo_execution replay project.json effective.jsonl ledger.jsonl sample-1 selected-event
+
+### Preparing an ARR preburst for saved draws
+
+Copy the [synthetic preburst configuration](../examples/mc-preburst-config.json)
+and its [ARR2016 TXT](../tests/fixtures/arr/2016-era-synthetic.txt) into
+the effective request directory with the original IFD and TP files. This
+example uses the synthetic 60-minute plan and 30-minute burst increments.
+
+```sh
+python -m pyrorb.monte_carlo_execution prepare project.json study.plan.json study.samples.jsonl complete.jsonl --ifd bom-source.csv --patterns source-increments.csv --arf-region "South-West Western Australia" --dry-tail-min 120 --preburst-config mc-preburst-config.json
+python -m pyrorb.monte_carlo_execution run project.json complete.jsonl complete-ledger.jsonl --engine python-cmd
+```
+
+The equivalent API is `prepare_saved_sample_plan(..., preburst_config_path=path)`.
+`table_aep_percent` explicitly selects one fixed ARR column for the entire
+plan duration. Each trial retains its own sampled rainfall AEP, burst
+depth, TP, weight and full storm IL. The default supplied-source
+configuration uses median (50th-percentile) complete-storm preparation.
+Under empirical scaled storm IL the plan has already multiplied the
+sampled CDF ratio by its specified median IL before saving the draw.
+Choose `as_exported_depth` for the table depth in mm, or
+`ratio_x_areal_reduced_design_depth` for the source ratio multiplied by
+each event's once-reduced burst depth. The supplied temporal profile must
+match the burst timestep; zero-percent bins represent dry gaps. A positive
+prefix advances the burst start. A zero preburst leaves its clock at zero.
+The engine receives the complete sequence and applies sampled storm IL and
+fixed project CL continuously. Config and ARR source hashes are pinned.
+
+For explicit no-preburst use `{"loss":{"mode":"project_il_cl"}}`. Omitting
+the configuration preserves historical PB=0 replay. For reduced burst IL
+select `legacy_source_depth_burst_only` or `legacy_ratio_areal_burst_only`
+with `arr_txt` and an explicit `excess_policy`. With `reject`, an invalid
+reduction refuses the complete request. With `clamp_burst_il_to_zero`, all
+draws remain and omitted prefix excess can change storage and routing.
+Use `summarise_preburst_clamp(request_path)` from `pyrorb.monte_carlo_effective`
+for the affected count and fraction and the maximum and total omitted depth.
+Each clamped request row records its floor flag and omitted depth. The
+execution ledger pins the population totals in its header. Gross PB minus IL alone
+does not determine runoff when CL applies.
+
+For a materialised event from `iter_effective_events(request_path)`,
+`build_mc_tuflow_rainfall(event)` from the same module exposes represented
+gross depths and clock edges to the [existing TUFLOW writer](TUFLOW_RAINFALL_EXPORT.md).
+Each engine applies its own loss timing. The fixed source-cell policy is
+a conditional sensitivity: `frequency` refuses annual flood AEP output.
+Sample-specific ARR preburst interpolation, native default GSAM/Jordan
+ordinates and native MC loss equivalence require separate evidence.
 
 ### Explicit compiled CMD execution
 
@@ -125,9 +172,8 @@ IFD/TP hashes. Source files must lie within the output request's directory
 so the effective manifest can pin safe relative paths. The first
 integrated subset admits original BoM **depth in mm** (not inferred
 EY/ARI/intensity conversion), fixed original kc/m/continuing losses,
-a pervious one-ISA model and **zero preburst**. Other explicitly
-profiled transformations require separate reviewed inputs; no
-unapproved source extrapolation or independent loss draw is supplied.
+a pervious one-ISA model and **zero preburst** for historical requests.
+New ARR preburst preparation for this subset is described below.
 
 The effective header includes the *full* original per-stratum planned
 allocation, including count-zero strata, source-plan revision and the
@@ -184,11 +230,15 @@ Each following newline-terminated JSON record contains sample_id, scenario_id,
 duration_min, stratum_id, stratum_mass, stratum_size,
 probability_weight, original_tp_id, original_tp_order,
 rainfall_aep_percent, gross_depth_mm, arf_factor, storm_initial_loss_mm,
-preburst_depth_mm, loss_policy and event. All noninteger numbers are
+preburst_depth_mm, loss_policy and event. A conditional request also records
+`preburst_cell` with the source hash, table AEP, percentile, exported
+depth, ratio, selected basis and optional profile. An explicitly floored
+conditional row also records its clamp diagnostics. All noninteger numbers are
 exact decimal strings. The event is the existing explicit project event
 with the separate deterministic legal engine-event ID, storm with complete percentages/horizon/
-once-ARF-adjusted subarea depths, and losses with explicit burst IL
-and fixed continuing loss. No second project JSON schema is introduced.
+subarea depths, and explicit effective initial and continuing losses. The
+subarea depth includes represented preburst for complete storms. The
+record carries full sampled storm IL for these events. No second project JSON schema is introduced.
 
 For example, a stratum of mass 0.1 with 100 sampled events has
 probability_weight 0.001 for **each** event. The request must contain all
@@ -213,7 +263,8 @@ under that policy ID it is rejected rather than silently adopted.
 The validator checks original source hashes, all population masses,
 per-stratum allocations and weights, duplicate samples, exact 100% TP
 percentages, original source IDs, duration/timestep consistency, one-time
-ARF application, and exact burst initial-loss reduction. The execution
+ARF application, supported preburst representation, and effective initial
+loss for the chosen policy. The execution
 boundary additionally restricts the project to fully pervious single-ISA,
 single-burst, IL/CL and fixed continuing/routing parameters. It does
 not independently qualify the probability interpolation or sample

@@ -1,5 +1,26 @@
 # CMD 6.44 capability and acceptance matrix — single maintained inventory
 
+**Owner-authorised #197 follow-up candidate (#282):** unchanged-original CATG admission advances from
+**7/47 to 8/47** through bounded GE 6.45 display-record and declared implicit-natural-mode parsing.
+One retained 201-ordinate event executes with explicit reconstructed report settings and matches printed Q;
+saved-PAR support remains 0/174 and historical/native identity remains unqualified. Two other node-record
+files expose existing graphical multi-print exclusions. No numerical kernel or reference changes. The
+[same work record](work/2026-11-30-issue197-current-project-compatibility.md#owner-authorised-reader-follow-up)
+retains both the initial reassessment and candidate qualification; the intake counts below are historical to that source.
+
+**Real-project reassessment, 30 November 2026 (#197):** exact current source `cf4d8964fced221b6cdf277a983debe4928f16c2`
+(package unchanged from release `f8cb603319ac63af88ae1dffb2a77a41cff20f96`) freshly admits **7/47** unchanged original
+CATGs and constructs their typed models; saved PAR support remains **0/174**. All **394** retained sampled events
+reference **21 rejected original CATGs**, so **zero original-project executions are demonstrated** by that sample;
+the seven admitted CATGs have no sampled event and remain execution-not-run. This is separate from the public
+50-case CMD register and historical transformed-model results. First gates: 27 GE 6.52, eight background flags,
+three node records, one graphical-print restriction, one GE 6.49. The smallest proposed #197 slice is verified
+6.45 node/continuation grammar for three models (98 retained attempts across two), pending field mapping and
+coordinator scheduling; no new support or numerical qualification is claimed. See the
+[stage-by-stage receipt and ranked existing-issue amendment](work/2026-11-30-issue197-current-project-compatibility.md).
+#90–#92/#96 retain their completed bounded #269/#270 results and residual physical/scientific gates;
+#114–#118/#144 remain deferred. No original reference, tolerance, engine default or register membership changed.
+
 **Status, 15 November 2026:** Phase-A inventory [PR #84](https://github.com/Chain-Frost/pyrorb/pull/84), bounded compatible port [PR #79](https://github.com/Chain-Frost/pyrorb/pull/79), independent maintained comparator [PR #100](https://github.com/Chain-Frost/pyrorb/pull/100) and bounded default/batch stage [#6](https://github.com/Chain-Frost/pyrorb/issues/6) are **complete**. The [full CMD gate #5](https://github.com/Chain-Frost/pyrorb/issues/5) and [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) stay **open**. This is **not** complete CMD replacement, universal engineering accuracy or physical conservation. The [public regression-v1 register](../tests/fixtures/regression-v1/register.json) is the **only** case register; there is no second runner, population, or set of goldens.
 
 **Bounded independently reviewed original-population result (15 November 2026; retained in #227):** `python-cmd` original RORB CMD 6.44 fresh source/isolated-wheel **50/50 printed Q / 19,550 ordinates passed**, **48 complete reporting-scalar passes and two explicit undefined all-zero peak-time incompletes**; no scalar failures. [Merged comparator #135](https://github.com/Chain-Frost/pyrorb/pull/135) and [integrated #113 CI 43707301624](https://github.com/Chain-Frost/python-runoff-routing/actions/runs/43707301624). `python-cmd/cmd-6.44` is the **temporary default**, explicit `python/engineering-v1` the intended future default, optional `rorb-cmd` explicit. Earlier 36/14 and unmerged #127 45/5 below are **dated evidence**, not current-main accepted feature/site/physical equivalence.

@@ -1,5 +1,11 @@
 # Current work and evidence index
 
+- [Current original-project compatibility (#197)](2026-11-30-issue197-current-project-compatibility.md) — fresh source reassessment and bounded GE 6.45 display/reach-mode reader fix; source and installed-wheel qualification recorded separately.
+
+- [Deterministic engineering workflow and TP labels (#274/#241/#152)](2026-11-30-issue274-deterministic-design-workflow.md) — bounded engineering selection, shared gross forcing and source-order aliases; native selection and MC representative consumers remain separate.
+
+- [Conditional complete-storm Monte Carlo (#273)](2026-11-30-mc-complete-storm.md) records saved-plan preparation, numerical controls, cost and remaining native evidence.
+
 - [Canonical interstation loss-table reader (#277/#251)](2026-11-30-issue277-interstation-loss-reader.md) - bounded source-preserving IL/CL area grammar, synthetic tests and final-wheel custody acceptance.
 
 - [Median preburst and complete-storm ARR preparation (#272/#273)](2026-11-30-median-complete-preburst.md) — #272 closed, released in [v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1); PY-H owns separate complete-storm MC/native treatment under #273.
@@ -16,7 +22,7 @@
 
 - [Prepared gross TUFLOW BC data export (#257)](2026-11-29-issue257-prepared-tuflow-rainfall.md) — neutral-input Python API/shared STEPPED writer, merged #259 and released v26.11.29.2; downstream acceptance RT-D.
 
-- [Independent MC runtime and screening review (#148/#9/#228)](2026-11-29-issue148-independent-rorbwin-comparison.md) — [merged #268](https://github.com/Chain-Frost/pyrorb/pull/268); pinned runtime and completed screen accepted at receipt level, the owner removed elapsed-time limits and retained reference preflight and independent confirmation gates. Native and annual admission remain open.
+- [Independent MC runtime and screening review (#148/#9/#228)](2026-11-29-issue148-independent-rorbwin-comparison.md) — [merged #268](https://github.com/Chain-Frost/pyrorb/pull/268); pinned runtime and completed screen accepted at receipt level, the owner removed elapsed-time limits and retained reference preflight and independent confirmation gates. Native and annual admission remain open. Subsequent #283 accepts the complete 500,000-event reference; confirmation was not admitted under the frozen precision guard, and 1,000-event reliability remains unresolved.
 
 - [Compact MC reporting performance (#148)](2026-11-29-issue148-compact-cmd-performance.md) — historical bounded #256 delivery; omit unused detailed report construction; subsequent acceleration #258 above.
 

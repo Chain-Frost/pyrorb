@@ -7,18 +7,26 @@ staged sampling implementation is installed.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Never, Protocol, cast
 
+from .arr_design_batch import PreburstProfile, read_arr_loss_config
+from .arr_import import read_arr_file
+from .arr_losses import PreburstLossSelection, select_legacy_preburst_loss
 from .arr_patterns import PatternKind, read_pattern_file
 from .bom_ifd import BoMIFD, read_bom_ifd_csv
 from .monte_carlo_effective import (
+    CONDITIONAL_PREBURST_POLICY,
+    MC_ARR_DECIMAL_CONTEXT,
     MC_SAMPLE_DECIMAL_CONTEXT,
     EffectiveMCEvent,
+    LossPolicy,
     MCAllocation,
     MCInputError,
     MCPopulation,
@@ -35,6 +43,15 @@ from .rorb_model import RunModel
 MAX_SPEC_BYTES = 2 * 1024 * 1024
 _ADOPTED_ARF = "catchment-wide-once-after-sampling-by-event-owner"
 _ADOPTED_PREBURST = "storm-IL-before-one-time-preburst-adjustment-by-event-owner"
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedPreburst:
+    policy: LossPolicy = "none"
+    selection: PreburstLossSelection | None = None
+    ratio_basis: bool = False
+    profile: PreburstProfile | None = None
+    sources: tuple[SourceFile, ...] = ()
 
 
 class SamplePlanView(Protocol):
@@ -221,13 +238,62 @@ def _policy_id(spec: dict[str, object]) -> str:
     return name if name.endswith(f"/{version}") else f"{name}/{version}"
 
 
-def _check_depth_source(api: _SampleApi, spec: dict[str, object], ifd_path: Path) -> None:
+def _check_depth_source(api: _SampleApi, spec: dict[str, object], ifd_path: Path) -> BoMIFD:
     duration = cast("int", spec["duration_min"])
     bom = read_bom_ifd_csv(ifd_path)
+    if bom.sha256 != _obj(spec["sources"], "sources")["ifd"]:
+        _fail("BoM IFD bytes differ from the saved sample-plan source")
     candidate = api.ifd_from_bom(bom, duration)
     ifd = _obj(spec["ifd"], "IFD")
     if ifd.get("interpolation") != "z_linear_depth_v1" or candidate["points"] != ifd.get("points"):
         _fail("Plan IFD anchors are not the source-backed #146 z-linear BoM depth table")
+
+    return bom
+
+
+def _preburst_config(path: Path, request_path: Path, duration: int, bom: BoMIFD) -> _PreparedPreburst:
+    parent = request_path.absolute().parent
+    path = path.absolute()
+    if not is_contained_mc_source(path, parent) or path.stat().st_size > MAX_SPEC_BYTES:
+        _fail("Preburst configuration must be a contained file no larger than 2 MiB")
+    data = path.read_bytes()
+    if not data or len(data) > MAX_SPEC_BYTES:
+        _fail("Empty or oversized preburst configuration")
+    raw = _obj(json.loads(data.decode("utf-8-sig"), object_pairs_hook=_pairs, parse_constant=_bad_constant), "preburst")
+    with localcontext(MC_ARR_DECIMAL_CONTEXT):
+        loss = read_arr_loss_config(path, raw.get("loss"))
+    config_source = SourceFile(path.relative_to(parent).as_posix(), hashlib.sha256(data).hexdigest())
+    if loss.mode == "project_il_cl":
+        if set(raw) != {"loss"}:
+            _fail("No-preburst project_il_cl requires only loss.mode")
+        return _PreparedPreburst(sources=(config_source,))
+    if set(raw) != {"table_aep_percent", "loss"} or loss.source is None or loss.percentile is None:
+        _fail("ARR preburst requires a fixed table_aep_percent and a loss configuration")
+    if loss.storm_loss_source == "arr":
+        _fail("MC preburst uses sampled full storm IL and plan-fixed project CL")
+    if not is_contained_mc_source(loss.source, parent):
+        _fail("Preburst ARR source must be within the effective-request directory")
+    document = read_arr_file(loss.source, legacy_profile="arr2016")
+    with localcontext(MC_ARR_DECIMAL_CONTEXT):
+        selected = select_legacy_preburst_loss(
+            document,
+            duration_min=duration,
+            aep_percent=_decimal(raw["table_aep_percent"], "table_aep_percent"),
+            percentile=loss.percentile,
+            method="explicit_preburst",
+        )
+    if (bom.latitude, bom.longitude) != (selected.requested_latitude, selected.requested_longitude):
+        _fail("BoM and ARR preburst requested points differ")
+    policy: LossPolicy = "complete_storm"
+    if loss.mode != "legacy_complete_storm":
+        policy = "subtract_clamp" if loss.excess_policy == "clamp_burst_il_to_zero" else "subtract_reject"
+    return _PreparedPreburst(
+        policy,
+        selected,
+        loss.depth_basis == "ratio_x_areal_reduced_design_depth" or loss.mode == "legacy_ratio_areal_burst_only",
+        loss.profile,
+        (config_source, SourceFile(loss.source.relative_to(parent).as_posix(), selected.source_sha256)),
+    )
 
 
 def _materialised(
@@ -240,6 +306,7 @@ def _materialised(
     bom_sha256: str,
     arf_region: str,
     dry_tail_min: int,
+    preburst: _PreparedPreburst,
 ) -> Iterator[EffectiveMCEvent]:
     if pattern_kind not in {"point", "areal"}:
         _fail("Unexpected pattern source kind")
@@ -274,7 +341,10 @@ def _materialised(
             arf_region=arf_region,
             storm_initial_loss_mm=record.storm_initial_loss_mm,
             preburst_depth_mm=Decimal(0),
-            preburst_policy="none",
+            preburst_policy=preburst.policy,
+            preburst_selection=preburst.selection,
+            preburst_ratio_basis=preburst.ratio_basis,
+            preburst_profile=preburst.profile,
             dry_tail_min=dry_tail_min,
         )
         if event.probability_weight != record.event_probability_weight:
@@ -293,6 +363,7 @@ def prepare_saved_sample_plan(
     arf_region: str,
     dry_tail_min: int,
     loss_source_path: Path | None = None,
+    preburst_config_path: Path | None = None,
 ) -> MCRequestHeader:
     """Validate B's saved plan/draws without RNG, then emit exact effective events."""
     api = _sample_api()
@@ -304,7 +375,7 @@ def prepare_saved_sample_plan(
     # and bind the prepared request to the routed computational model.
     model = load_project(project_path).run
     _check_fixed(spec, model)
-    _check_depth_source(api, spec, ifd_path)
+    bom = _check_depth_source(api, spec, ifd_path)
     original_paths: dict[str, Path] = {"ifd": ifd_path, "temporal_patterns": patterns_path}
     if loss_source_path is not None:
         original_paths["initial_loss"] = loss_source_path
@@ -316,13 +387,18 @@ def prepare_saved_sample_plan(
     upper = _decimal(manifest["upper_unmodelled_mass"], "frequent unmodelled mass")
     scenario = _text(spec["scenario_id"], "scenario")
     duration = cast("int", spec["duration_min"])
+    preburst = (
+        _preburst_config(preburst_config_path, request_path, duration, bom)
+        if preburst_config_path is not None
+        else _PreparedPreburst()
+    )
     event_count = sum(item.planned_samples for item in allocations)
     if not event_count:
         _fail("This execution boundary needs at least one planned sample; zero-allocation mass remains explicit")
     header = MCRequestHeader(
         plan_sha256=plan.plan_id,
-        policy_id=_policy_id(spec),
-        source_files=sources,
+        policy_id=_policy_id(spec) if preburst.selection is None else CONDITIONAL_PREBURST_POLICY,
+        source_files=tuple(dict.fromkeys((*sources, *preburst.sources))),
         populations=(MCPopulation(scenario, duration, modelled, lower, upper),),
         event_count=event_count,
         preparation_model_sha256=preparation_model_sha256(model),
@@ -343,6 +419,7 @@ def prepare_saved_sample_plan(
         bom_sha256=cast("str", _obj(spec["sources"], "sources")["ifd"]),
         arf_region=arf_region,
         dry_tail_min=dry_tail_min,
+        preburst=preburst,
     )
     write_effective_request(request_path, header, events)
     return header

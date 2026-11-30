@@ -35,6 +35,7 @@ from .engine_provenance import identify_implementation, verify_installed_wheel
 from .engine_types import EngineOutcome, EngineSelection
 from .monte_carlo_bridge import create_saved_sample_plan, prepare_saved_sample_plan
 from .monte_carlo_effective import (
+    CONDITIONAL_PREBURST_POLICY,
     MAX_LINE_BYTES,
     EffectiveMCEvent,
     MCRequestHeader,
@@ -45,6 +46,7 @@ from .monte_carlo_effective import (
     preparation_model_sha256,
     read_header,
     sha256_file,
+    summarise_preburst_clamp,
     validate_effective_request,
 )
 from .monte_carlo_frequency_bridge import write_mc_frequency
@@ -183,7 +185,13 @@ def _header(
     if header.preparation_model_sha256 != preparation_model_sha256(project.run):
         message = "MC effective request was prepared for a different source model; reprepare before routing"
         raise MCRunError(message)
+    clamp_report = {}
+    if header.policy_id == CONDITIONAL_PREBURST_POLICY:
+        with closing(iter_effective_events(request_path)) as events:
+            if next(events).loss_policy == "subtract_clamp":
+                clamp_report = summarise_preburst_clamp(request_path)
     return {
+        **({"clamp_summary": clamp_report} if clamp_report else {}),
         "format": LEDGER_FORMAT,
         "schema_version": LEDGER_VERSION,
         "request_sha256": input_sha256,
@@ -1132,6 +1140,7 @@ def _preparation_cli_action(options: argparse.Namespace) -> int | None:
             arf_region=options.arf_region,
             dry_tail_min=options.dry_tail_min,
             loss_source_path=options.loss_source,
+            preburst_config_path=options.preburst_config,
         )
         print(f"Prepared {header.event_count} exact B samples without new randomness: {options.request}")
         return 0
@@ -1202,6 +1211,7 @@ def main(argv: list[str] | None = None) -> int:
     prepare.add_argument("--arf-region", required=True)
     prepare.add_argument("--dry-tail-min", type=int, default=0)
     prepare.add_argument("--loss-source", type=Path)
+    prepare.add_argument("--preburst-config", type=Path, help="fixed ARR preburst table cell and preparation policy")
     validate = commands.add_parser("validate", help="verify all effective events and original source hashes")
     validate.add_argument("request", type=Path)
     run = commands.add_parser("run", help="run or resume an exact effective request")

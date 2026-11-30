@@ -367,6 +367,38 @@ def _event_inputs(
     return increments, gross.timestep_min
 
 
+def explicit_preburst_increments(
+    depth_mm: Decimal, percentages: tuple[Decimal, ...], declared_profile_id: str
+) -> tuple[Decimal, ...]:
+    """Distribute the selected gross depth on a declared profile, including dry bins."""
+    if not depth_mm.is_finite() or depth_mm < 0:
+        msg = "Preburst depth must be finite and nonnegative"
+        raise ARRFormatError(msg)
+    if not declared_profile_id.strip():
+        msg = "An explicit preburst temporal-profile source ID is required"
+        raise ARRFormatError(msg)
+    if not 1 <= len(percentages) <= MAX_EXPLICIT_PREBURST_STEPS:
+        msg = "Explicit preburst increment count is empty or excessive"
+        raise ARRFormatError(msg)
+    if any(not value.is_finite() or not 0 <= value <= 100 for value in percentages):
+        msg = "Invalid explicit preburst increment percentage"
+        raise ARRFormatError(msg)
+    if sum(percentages, Decimal(0)) != 100:
+        msg = "Explicit preburst percentages must total exactly 100; no rescaling"
+        raise ARRFormatError(msg)
+    return tuple(depth_mm * value / 100 for value in percentages)
+
+
+def combined_storm_weights(
+    burst_mm: Decimal, burst_percent: tuple[Decimal, ...], prefix_mm: tuple[Decimal, ...]
+) -> tuple[Decimal, ...]:
+    """Express the combined STM on its original design-burst percentage basis."""
+    if burst_mm <= 0:
+        msg = "A combined preburst storm requires a positive design-burst depth"
+        raise ARRFormatError(msg)
+    return (*(value * 100 / burst_mm for value in prefix_mm), *burst_percent)
+
+
 def prepend_explicit_preburst(
     event: RawHyetograph | AreaAdjustedHyetograph,
     selection: PreburstLossSelection,
@@ -383,19 +415,7 @@ def prepend_explicit_preburst(
         msg = "Prepending preburst requires explicit_preburst policy"
         raise ARRFormatError(msg)
     increments, timestep_min = _event_inputs(event, selection)
-    if not declared_profile_id.strip():
-        msg = "An explicit preburst temporal-profile source ID is required"
-        raise ARRFormatError(msg)
-    if not 1 <= len(percentages) <= MAX_EXPLICIT_PREBURST_STEPS:
-        msg = "Explicit preburst increment count is empty or excessive"
-        raise ARRFormatError(msg)
-    if any(not value.is_finite() or not 0 <= value <= 100 for value in percentages):
-        msg = "Invalid explicit preburst increment percentage"
-        raise ARRFormatError(msg)
-    if sum(percentages, Decimal(0)) != 100:
-        msg = "Explicit preburst percentages must total exactly 100; no rescaling"
-        raise ARRFormatError(msg)
-    preburst = tuple(selection.preburst_depth_mm * value / 100 for value in percentages)
+    preburst = explicit_preburst_increments(selection.preburst_depth_mm, percentages, declared_profile_id)
     preburst_end_times = tuple(range(-timestep_min * (len(percentages) - 1), 1, timestep_min))
     burst_end_times = tuple(range(timestep_min, (len(increments) + 1) * timestep_min, timestep_min))
     return ExplicitPreburstRainfall(
