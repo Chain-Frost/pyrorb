@@ -237,11 +237,19 @@ def test_frequency_report_many_matches_scalar_and_exhausts_reader(
     )
     loaded = SimpleNamespace(
         run=SimpleNamespace(
-            catchment=SimpleNamespace(print_locations=(SimpleNamespace(identifier="up"), SimpleNamespace(identifier="down")))
+            catchment=SimpleNamespace(
+                print_locations=(SimpleNamespace(identifier="up"), SimpleNamespace(identifier="down"))
+            )
         )
     )
-    monkeypatch.setattr(bridge, "read_header", lambda _path: header)
-    monkeypatch.setattr(bridge, "load_project", lambda _path: loaded)
+    def read_header(_path: Path) -> SimpleNamespace:
+        return header
+
+    def load_project(_path: Path) -> SimpleNamespace:
+        return loaded
+
+    monkeypatch.setattr(bridge, "read_header", read_header)
+    monkeypatch.setattr(bridge, "load_project", load_project)
     rows: list[dict[str, object]] = []
     for i, peak in enumerate((0.0, 10.0, 10.0, 30.0)):
         rows.append(
@@ -288,7 +296,9 @@ def test_frequency_report_many_matches_scalar_and_exhausts_reader(
         )
 
     targets = (0.5, 0.9, 0.75, 0.25, 0.01)
-    result = bridge.write_mc_frequency(project, request, ledger, tmp_path / "many", target_aeps=targets, read_rows=reader)
+    result = bridge.write_mc_frequency(
+        project, request, ledger, tmp_path / "many", target_aeps=targets, read_rows=reader
+    )
     with monkeypatch.context() as context:
         context.setattr(FrequencyCurve, "estimate_many", scalar)
         reference = bridge.write_mc_frequency(
@@ -310,7 +320,9 @@ def test_frequency_report_many_matches_scalar_and_exhausts_reader(
         raise MCInputError(message)
 
     with pytest.raises(MCInputError, match="late integrity failure"):
-        bridge.write_mc_frequency(project, request, ledger, tmp_path / "late", target_aeps=targets, read_rows=late_failure)
+        bridge.write_mc_frequency(
+            project, request, ledger, tmp_path / "late", target_aeps=targets, read_rows=late_failure
+        )
     assert not tuple(tmp_path.glob("late.*"))
     before = tuple(path.read_bytes() for path in result.paths)
     with pytest.raises(MCInputError, match="already exists"):
