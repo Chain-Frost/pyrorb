@@ -525,7 +525,10 @@ def test_saved_design_exact_settings_and_separate_cmd_boundary() -> None:
     assert params.routing[0].kc == Decimal("12.34567890123456789")
     assert params.losses[0].initial_loss_mm == Decimal("20.123456789123456789")
     assert params.losses[0].continuing == Decimal("2.456")
-    assert params.lumped_kc and params.num_isa == params.num_bursts == params.loss_model == 1
+    assert params.lumped_kc
+    assert params.num_isa == 1
+    assert params.num_bursts == 1
+    assert params.loss_model == 1
     assert next(field for field in inspection.fields if field.line == 21).raw == "12.34567890123456789 0.800"
     doc = read_rorb_bytes(data)
     assert doc.kind == "saved_settings"
