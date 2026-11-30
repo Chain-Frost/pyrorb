@@ -525,7 +525,7 @@ def test_authored_mc_benchmark_frequency_smoke(
     assert freeze_receipt["patterns_sha256"] == receipt["patterns_sha256"]
 
 
-def test_frozen_saved_plan_preparation_cohort(tmp_path: Path) -> None:
+def test_frozen_saved_plan_preparation_cohort(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     spec = importlib.util.spec_from_file_location(
         "benchmark_mc_execution", ROOT / "repo-scripts" / "benchmark_mc_execution.py"
     )
@@ -554,6 +554,10 @@ def test_frozen_saved_plan_preparation_cohort(tmp_path: Path) -> None:
             assert cast("int", variant["distinct_storm_initial_losses"]) > 1
         reports.append(report)
     assert reports[0]["files"] == reports[1]["files"]
+    with pytest.raises(FileExistsError):
+        module.main(["--output", str(tmp_path / "baseline"), "--saved-plan-cohort"])
+    with capsys.disabled():
+        print(f"MC265 frozen saved-plan input hashes: {json.dumps(reports[0]['files'], sort_keys=True)}", flush=True)
 
 
 

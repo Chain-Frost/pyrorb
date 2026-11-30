@@ -17,7 +17,6 @@ from time import perf_counter
 from typing import cast
 
 import pyrorb
-
 from pyrorb.arr_patterns import read_pattern_file
 from pyrorb.bom_ifd import read_bom_ifd_csv
 from pyrorb.cmd_engine import CmdImplementation, cmd_implementation_identity
@@ -256,7 +255,10 @@ def _write_receipt(directory: Path, report: dict[str, object], started: float) -
 
 def _copy_saved_inputs(directory: Path, manifest: dict[str, object]) -> None:
     root = BASELINE_MANIFEST.parent.parent
-    hashes = {item["path"]: item["sha256"] for item in cast("list[dict[str, object]]", manifest["files"])}
+    hashes = {
+        cast("str", item["path"]): cast("str", item["sha256"])
+        for item in cast("list[dict[str, object]]", manifest["files"])
+    }
     sources = {
         "examples/synthetic-run.json": "synthetic-run.json",
         "examples/arr-design-synthetic-ifd.csv": "ifd.csv",
@@ -288,7 +290,7 @@ def _saved_plan(directory: Path, recipe: dict[str, object]) -> tuple[Path, Path,
     _write_json(loss_source, loss)
     duration = cast("int", recipe["duration_min"])
     lower, upper = cast("str", recipe["aep_lower"]), cast("str", recipe["aep_upper"])
-    spec = {
+    spec: dict[str, object] = {
         "schema_version": 1,
         "policy": {"id": "monte-carlo-statistics", "version": "1", "status": "reviewed"},
         "scenario_id": "synthetic",
