@@ -75,8 +75,7 @@ def test_original_652_80_row_batch_preserves_events_and_eight_native_refs() -> N
     for run_index, reference in enumerate(refs.rows):
         start = run_index * 10
         ranked = sorted(
-            (run_table.source_decimal(i, "Peak0001"), run_table.rows[i]["TPat"])
-            for i in range(start, start + 10)
+            (run_table.source_decimal(i, "Peak0001"), run_table.rows[i]["TPat"]) for i in range(start, start + 10)
         )
         lower, upper = ranked[4], ranked[5]
         assert lower[0] < upper[0]
