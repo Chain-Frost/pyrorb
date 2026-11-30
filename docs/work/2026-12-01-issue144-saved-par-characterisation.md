@@ -105,3 +105,46 @@ establish historical activity or a complete decoder. Do not repeat it.
 production source/fixture/reference changes, native launches, test runs,
 release or scientific acceptance. Owner activation and complete field
 evidence remain outstanding.
+
+## Owner-authorised supplied-storm implementation candidate
+
+The owner subsequently instructed PY-J to proceed. The activation and
+revised selection are recorded in [#144](https://github.com/Chain-Frost/pyrorb/issues/144#issuecomment-7294132928).
+The prior M27-first ensemble-labelled proposal is superseded for this
+slice by directly corroborated existing-storm evidence in the retained
+private native corpus, not by a guessed mapping from an ensemble file.
+
+One genuine RORBwin 6.52 five-subarea existing DESIGN storm capture
+has saved lumped kc/m and IL/CL settings corroborated by the original
+native report, source files and manifest. A separate manufactured
+routing-only capture has the same input-mode/control profile and saved
+routing tokens, corroborated by its recorded selections and report.
+Its zero-subarea and no-rainfall layout is **not** admitted as a
+rainfall project. The rainfall witness uses its STM's 300 increments
+rather than the dormant saved generation horizon of 200.
+
+The first candidate is deliberately the 755-record mode-2 legacy
+single-ARR-marker profile with the exact observed default inactive
+table shapes, five subareas, one lumped routing pair, single ISA/burst,
+IL/CL and full input reporting. Unknown control semantics are guarded
+as a complete observed tuple, not individually assigned by numeric
+resemblance. The parameter table and dormant generation tables must
+retain the recognised default state; there is no generalisation to
+populated or different latent blocks. Decimal tokens and original bytes
+are retained. The profile-specific parser is in the canonical parameter
+reader, independent of CMD field syntax. Project import and reopening
+share the typed binding/closure validation. Native CMD run/export/review
+remain separately refused. No native or GUI writer was added.
+
+The synthetic public tests exercise the structure, exact decimal
+recovery, malformed/unsupported control changes, source identity,
+five-subarea dependency closure, override/relocation and selected-engine
+execution; these are software checks, not a native equality claim.
+The earlier 174-file cohort contains ARR2016 ensemble/MC markers, not
+this exact legacy single-ARR-marker profile; the measured baseline
+0/174 remains the current original-project admission count pending
+fresh candidate replay. No new matched original event result is claimed.
+The next real-project gain requires further evidence for active mode 2
+with retained ARR2016 settings and other saved-table variants, not
+unconditional promotion of all 172 recognised files. No additional
+native launch, private runtime dependency or source/golden change.

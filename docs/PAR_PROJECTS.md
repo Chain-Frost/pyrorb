@@ -1,6 +1,6 @@
-# PAR-led RORB CMD project import — CLI and Python API
+# PAR-led RORB project import — CLI and Python API
 
-The [bounded import scope #140](https://github.com/Chain-Frost/pyrorb/issues/140) supports **RORB CMD** saved parameter files with the characterised `# BEGIN`/`# END` field layout. A recognised RORBwin saved PAR returns an explicit *unsupported/deferred* diagnostic; old computational CAT and combined DAT inputs are excluded. Parsing or importing does **not** establish numerical equivalence.
+The [bounded import scope #140](https://github.com/Chain-Frost/pyrorb/issues/140) supports **RORB CMD** saved parameter files with the characterised `# BEGIN`/`# END` field layout. The separate [#144](https://github.com/Chain-Frost/pyrorb/issues/144) bounded candidate admits one characterised RORBwin saved-settings profile: existing supplied DESIGN STM, lumped routing, one ISA and burst, IL/CL, five subareas and the retained 755-record default-control layout. Other recognised RORBwin saved PARs remain explicitly unsupported; old computational CAT and combined DAT inputs are excluded. Parsing or importing does **not** establish numerical equivalence.
 
 ## Inspect an existing PAR without loading its dependencies
 
@@ -20,19 +20,44 @@ if inspection.parameters is not None:
     print(inspection.parameters.catchment_reference, inspection.parameters.storm_reference)
 ```
 
-## Import by following the filenames in the CMD PAR
+## Import by following the filenames in a supported PAR
 
 ```sh
 python -m pyrorb.project_json import-rorb example legacy-rorb "/existing/inputs/model.par" "/workspace/project.json"
 ```
 
-The importer selects each embedded CATG/STM filename relative to the **PAR directory**. It never searches the process current directory or arbitrary folders. `--base DIR` explicitly changes the relative reference base, including relative overrides:
+The importer selects each active embedded CATG/STM filename relative to the **PAR directory**. It never searches the process current directory or arbitrary folders. `--base DIR` explicitly changes the relative reference base, including relative overrides:
 
 ```sh
 python -m pyrorb.project_json import-rorb example legacy-rorb "/existing/inputs/model.par" "/workspace/project.json" --base "/separate/input-tree"
 ```
 
 Existing destination directories must exist. Imports never overwrite the project JSON or an occupied staged asset directory. `sources/<project-stem>/parameters.par`, `catchment.catg` (or supported graphical `.cat`) and `storm.stm` store **original exact bytes** and role-distinct SHA-256 identities. Preserve the entire project directory when relocating it.
+
+## Bounded RORBwin saved-settings source
+
+The characterised RORBwin 6.52 capture uses input mode 2 (separate existing
+catchment/storm), the observed complete DESIGN control tuple and stored
+legacy single-ARR marker. The decoder is separate from the CMD parser.
+It validates the fixed default dormant tables, extracts the exact Decimal
+routing/loss tokens, and binds the two active references to supported
+original CATG and DESIGN STM bytes. The existing STM supplies timestep,
+calculation horizon, rainfall and any represented combined preburst;
+the saved generation horizon and other dormant rainfall settings are not
+substituted. Inspection support alone does not establish dependency closure.
+
+Use the same import command and explicit overrides below; no format flag,
+native executable or private checkout is needed. The loader records the
+parameter source kind after verifying staged bytes, not by filename. All
+original saved records are retained unchanged, including unused settings.
+This is a read-only saved-file import, not a RORBwin writer. The existing
+typed project run can be executed using an explicitly selected supported
+Python engine; its computation does not establish RORBwin parity. Native
+CMD execution, CMD package export and original-CMD capture review refuse
+unqualified saved-PAR conversion. Do not pass a saved RORBwin PAR to the
+CMD parser. Other controls, generated storm/ensemble/MC modes, other
+layouts, nondefault dormant tables and unsupported input closure remain
+outside this first profile.
 
 ## Explicit file overrides
 
@@ -99,4 +124,4 @@ For direct `rorb-cmd` execution through the existing S0 capture adapter, a chang
 
 ## Limits and safety
 
-Only supported modern graphical CATG, DESIGN STM and characterised single-burst CMD PAR inputs are admitted. A known RORBwin saved-PAR cannot execute as CMD through fallback. No native executable is launched during import. Files are size bounded, hash-checked and contained within the project root on reopen; relocation checks existing directory components for symlinks **before** creating any child directory. Rejected relocation leaves external directories untouched. No generated native goldens or original inputs are modified. On systems without the original Windows drive/UNC mapping, supply a local override rather than assuming equivalent filenames.
+Only supported modern graphical CATG, DESIGN STM, characterised single-burst CMD PAR and the bounded saved RORBwin DESIGN profile above are admitted. A known RORBwin saved PAR cannot execute as CMD through fallback or unqualified conversion. No native executable is launched during import. Files are size bounded, hash-checked and contained within the project root on reopen; relocation checks existing directory components for symlinks **before** creating any child directory. Rejected relocation leaves external directories untouched. No generated native goldens or original inputs are modified. On systems without the original Windows drive/UNC mapping, supply a local override rather than assuming equivalent filenames.

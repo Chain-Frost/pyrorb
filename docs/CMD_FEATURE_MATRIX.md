@@ -19,8 +19,10 @@ GE 6.49. Do not sum or conflate these denominators. PY-D first owns the three mu
 competing shared-reader changes. PY-J's read-only [saved-PAR characterisation](work/2026-12-01-issue144-saved-par-characterisation.md)
 confirms 172 recognised / 32 fixed-position ensemble signatures / 0 admitted out of 174;
 the sole admitted-dependency candidate is MC-labelled with conflicting candidate/event settings.
-#144 production implementation remains gated on one independently evidenced deterministic
-scenario, explicit owner activation and dependency closure; PY-K independently qualifies matched replay.
+#144 owner-authorised candidate selects the separately evidenced 755-record supplied DESIGN
+profile (one ISA/burst, lumped kc, IL/CL, five subareas, default dormant controls).
+RORBwin saved and CMD PAR remain distinct; no native conversion or new 174-file cohort gain
+claimed. PY-K independently qualifies matched replay; broader saved layouts remain deferred.
 The [sole live workpack register](https://github.com/Chain-Frost/pyrorb/issues/1) controls sequencing.
 Preserve source recognition, admission, effective parameters, execution, physical output binding, and
 numerical/scientific acceptance separately; no new reference, tolerance or engine-default change.
