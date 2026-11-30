@@ -110,3 +110,136 @@ independent review; PERF-D controls process counts, benchmark recipe, final
 integrated source/wheel and 800k/600s. Assess first-call/peak memory and early
 refusal trade-offs before adoption. No merge, release, scientific study or
 new acceptance claim.
+
+
+## Owner-authorised follow-up — GIL-free fused physical output (1 December 2026)
+
+The earlier decision not to pursue parallel execution is superseded by the owner
+challenge and explicit direction to proceed; see #265 comment 7294279440.
+Per-event numerical failure remains a recorded refusal (not a zero or a global
+request abort). The preceding homogeneous batch remains experimental; the
+follow-up uses independent event calls, not a compiled exception-aborting batch.
+
+The standalone ordered-network candidate at 3f80c2464033802cdcf1dbbbcc609d73569d0151
+passed Windows quality 46528721062, including opt-in compiled source and installed
+wheel. PERF-E's favourable source review covered that earlier revision, not this
+new fused candidate. This increment exposes a GIL-free physical-output path via
+the existing run_cmd_model(..., implementation="numba", detailed_diagnostics=False)
+and unchanged execute_loaded_engine contract. No public engine choice, batch
+schema, orchestration, checkpoint, request, sampling or thread-count API change.
+The existing full compute_compiled and reference histories remain available.
+Common preparation-header, impervious guard, source, network and reach kernels
+are reused. Full incoming rows, Q/S and reach metadata remain in event-owned
+numeric buffers; only site/outlet and required code-11 source/reach taps are
+boxed for the compiled engine outcome. No truncation, fastmath, SIMD claim or
+internal Numba thread pool. Each caller owns its numeric buffers; immutable
+topology cache remains bounded. The fused path is for validated typed input
+models; malformed internal structures need not have identical multi-error
+precedence before source calculation.
+
+### Measurements
+
+Same four-CPU-quota Linux/CPython 3.13.5/Numba 0.65.1 environment as above.
+One numerical thread per caller, BLAS/OMP/NUMBA thread env 1. Three warm
+trials of 1,200 already-constructed events, 24 events per cohort, fresh
+interpreter per configuration; serial/direct, ThreadPoolExecutor and
+spawn ProcessPoolExecutor (geometry initialised once per process; workers
+warmed before timing). Parent collects ordered compact event ID, outcome
+or refusal message, and print peak/first-peak index. Each trial: exactly
+1174 successes/26 refusals; identical canonical JSON digest
+b14a2f4d10f6d4eeecbabae3737c7778f3319f22309c337b6c02f9970c04930e.
+No project adaptation, stochastic preparation, durable ledger, frequency,
+or target-host timing. Peak RSS is sampled summed process-tree RSS at
+50ms (includes JIT and shared pages; not unique physical memory).
+Warm-up is first call/all worker readiness, not isolated JIT.
+
+| Path | Workers | Warm-up s | Median s | Attempts/s | Sampled RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full ordered network, direct | 1 | 3.012 | 1.169068 | 1026.5 | 235.8 |
+| Full ordered network, threads | 1 | 3.000 | 1.159343 | 1035.1 | 237.0 |
+| Full ordered network, threads | 2 | 3.210 | .644745 | 1861.2 | 237.7 |
+| Full ordered network, threads | 4 | 3.015 | .527407 | 2275.3 | 238.1 |
+| Full ordered network, threads | 8 | 2.864 | .561525 | 2137.0 | 239.8 |
+| Full ordered network, spawn | 1 | 3.588 | 1.165526 | 1029.6 | 467.9 |
+| Full ordered network, spawn | 2 | 3.861 | .647399 | 1853.6 | 692.9 |
+| Full ordered network, spawn | 4 | 4.531 | .355619 | 3374.4 | 1142.7 |
+| Projection only, direct | 1 | 3.162 | .939759 | 1276.9 | 236.0 |
+| Projection only, threads | 2 | 3.230 | .523496 | 2292.3 | 237.3 |
+| Projection only, threads | 4 | 3.105 | .354855 | 3381.7 | 237.9 |
+| Fused source/network, direct | 1 | 4.956 | .777003 | 1544.4 | 259.8 |
+| Fused source/network, threads | 2 | 4.812 | .426413 | 2814.2 | 261.4 |
+| Fused source/network, threads | 4 | 4.864 | .224941 | 5334.7 | 261.9 |
+| Fused source/network, threads | 8 | 5.135 | .210284 | 5706.6 | 262.6 |
+| Fused source/network, spawn | 1 | 6.087 | .857358 | 1399.6 | 492.4 |
+| Fused source/network, spawn | 2 | 6.663 | .444418 | 2700.2 | 741.0 |
+| Fused source/network, spawn | 4 | 6.479 | .235068 | 5104.9 | 1238.3 |
+
+Fused four-thread successful throughput is 1174/.224940848 = 5219/s
+(rounded), not 5335 successful/s. Four-thread trial seconds
+.238317261/.219707398/.224940848; four-process
+.237118195/.228247587/.235068234. Thread-vs-process difference is
+modest and not a statistical superiority claim. Four threads used about
+79% less summed RSS; the larger fused signature increases single-caller
+first-call time and compiler memory. Eight threads oversubscribe the quota;
+no matched eight-core or eight-process measurement. Full-result GIL release
+alone was inferior to four processes; projection and fusion were essential.
+
+Reproduction population: the existing authored_event in
+repo-scripts/benchmark_cmd_compiled.py, plus the eight prepared network
+controls (dry gap IL 3/4/5, late peak, code11, changed kc/timestep,
+short linear and m=0) in tests/test_cmd_compiled.py. Ordered 15 templates:
+base, zero, short linear, complete-storm weights [2,3,0,0,0,0] followed by
+24 weights 1+i%7 with IL 7 and n=260, threshold four unit weights/depth 20/
+IL 5/CL .5, IL/RoC .5, first six prepared controls, long linear, exponent
+-1, FI 2. For ordinal i choose template (i//3)%15 when i%5==0, otherwise
+zero when i%25==1, otherwise base. Base depth scale .7+(i%73)/40; all
+depths converted through the existing stored representation. Prepare geometry
+once per template, then route and collect independent immutable outcomes.
+No benchmark runner added to production. D owns end-to-end measurements.
+
+### Exactness and local software evidence
+
+360 authored events: 352 successful and eight refused. Before projecting,
+all source, confluence and reach flow buffers, S buffers, coefficient/
+peak/budget metadata and topology equal full compiled results. At 1/2/4/8
+threads, exact full physical prints/outlet, code-11 first source/reach and
+refusal messages. Actual full-result threaded tests also matched full
+Preparation/NetworkResult. LLVM wrapper inspection of the actual compiled
+signature showed PyEval_SaveThread and PyEval_RestoreThread; GIL release is
+verified, not inferred from array syntax.
+
+Recovered authenticated publisher artifact 15427797320; ZIP SHA-256
+4a2397ee707c6f6afee6fdc8f5a8553ba90df350f759ff26a99dcd2dc1218790,
+baseline wheel 2400d7fcbb3a5db500709ea0f36d423c416ca67fd52c11a7af02e6628d113d4a,
+sdist 496192976eab626c1399d259f965254c044e1f4de32836f2d5f57e74656ffb26
+verified. Recovered sdist package/tests with candidate B sources overlaid
+and original Git-hash-verified synthetic run, pattern, ARR and compiled
+benchmark files. This is not a full git checkout or a candidate installed
+wheel. Tested candidate package-code fingerprint
+9bcd424f026fc019b907a7393f76704e793c9042c33afa52ea6a52b00afa21ee.
+Local pytest: test_cmd_compiled excluding public corpus 11 passed, one
+deselected; test_cmd_engine and test_cmd91_multisite 69 passed, four
+deselected (PyRomb-dependent); selected test_engine_contract 13 passed,
+16 deselected. Complete-storm and focused MC run: 10 passed, one failed
+because benchmark_mc_execution.py was absent from the sdist. PyRomb writer
+not installed; full source/CI tests and public fixture corpus still required.
+No local Ruff/Pyright. Tests compare numeric buffers before projection and
+threaded interleaved failure/valid outcomes; existing reference full-state
+and source rain/excess comparisons remain.
+
+### Coordination and acceptance
+
+PERF-D owns optional shared-memory scheduling at the existing worker/
+chunk boundary and the actual matched 1/2/4/8-worker product benchmark;
+this change does not introduce an executor or silently change defaults.
+Use a thread-local PreparedProjectEvents and copied caller Decimal Context,
+or shared immutable geometry with independently safe caches. Do not
+share mutable timing accumulators, mutable per-event buffers, or global
+worker state across threads. Warm one actual fused event signature before
+dispatch; test cold concurrency, mixed horizons, ordered failure records,
+identity, resume, shutdown and durability. Bound pending plus ready work,
+use no nested full pool, preserve ordered ledger and exact weights.
+PERF-E independently reviews this new candidate and final combined source/
+installed results. Prior successful CI does not qualify the new commit.
+No target-host or 800k/600s acceptance, merge, publication or scientific
+admission is claimed.

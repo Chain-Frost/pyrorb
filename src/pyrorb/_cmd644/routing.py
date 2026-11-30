@@ -92,6 +92,18 @@ class NetworkResult:
     prints: tuple[PrintResult, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class NetworkSites:
+    """Physical output projection of a completed network, including code-11 taps if requested."""
+
+    source_count: int
+    reach_count: int
+    outlet: tuple[float, ...]
+    prints: tuple[PrintResult, ...]
+    first_source: tuple[float, ...] | None
+    first_reach: ReachResult | None
+
+
 def _residual(q: float, s: float, target: float, dt: float) -> float:
     return safe64(safe64(safe64(s / dt) + safe64(q * 0.5)) - target)
 
