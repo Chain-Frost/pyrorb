@@ -53,3 +53,15 @@ The two fresh zero-flow reporting incompletes remain recorded. [#266](https://gi
 is closed. Downstream teams own adoption of the published package with bare dependencies. Final scientific MVP
 #10/#213 remains open. [Merged #268](https://github.com/Chain-Frost/pyrorb/pull/268) preserves the separately frozen
 study runtime.
+
+## Corroborating PyPI distribution receipt
+
+A second Windows download independently confirmed the index lengths and both publisher digests above.
+Archive metadata agrees on `pyrorb` 26.11.30.1 and Python >=3.11. The wheel tag is `py3-none-any`.
+All 86 canonical files matched the released Git blobs and include `py.typed`. Both archives omit the retired package.
+The package-code digest recomputed directly from the downloaded archive members is
+`f4a52e3666de61ae5430fa2b96af2c872bc522c04179423c48a188117a35855b`.
+The [publisher install job](https://github.com/Chain-Frost/pyrorb/actions/runs/46424762883/job/141868841297)
+reported that digest for both byte-identical distributions, with `site-packages/pyrorb/__init__.py` as the import origin.
+See [the corroborating receipt](https://github.com/Chain-Frost/pyrorb/issues/266#issuecomment-7280354689)
+and [the #213 handoff](https://github.com/Chain-Frost/pyrorb/issues/213#issuecomment-7280358486).
