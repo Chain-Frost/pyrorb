@@ -20,7 +20,11 @@ from .rorb_documents import (
     decimal_number,
     positive_integer,
 )
-from .rorb_readers.parameter_reader import parse_supplied_design_settings, resembles_supplied_design
+from .rorb_readers.parameter_reader import (
+    parse_supplied_design_settings,
+    recognises_rorbwin_saved_par,
+    resembles_supplied_design,
+)
 
 
 @dataclass(slots=True)
@@ -112,36 +116,6 @@ def _parse(cursor: _Cursor) -> ParameterModel:
     )
 
 
-def _recognised_rorbwin_saved_par(lines: tuple[str, ...]) -> bool:  # noqa: C901 -- independent saved-layout signatures
-    """Narrow 6.52-family saved-PAR signature from four retained native GUI captures.
-
-    Original saved files have a directory, run-mode integer, blank separator,
-    CATG/STM paths, four control lines, ARR mode header and long numeric tables.
-    This is deliberately *not* a broad RORBwin grammar or guessed version.
-    """
-    if len(lines) < 700 or len(lines) < 20 or lines[2].strip():
-        return False
-    if not re.fullmatch(r"[123]", lines[1].strip()):
-        return False
-    if not lines[3].strip().lower().endswith((".catg", ".cat")):
-        return False
-    if not lines[4].strip().lower().endswith(".stm"):
-        return False
-    if any(lines[index].strip() for index in (5, 6, 7)):
-        return False
-    if lines[8].strip() not in {"1", "2", "3"} or lines[9].strip() not in {"T", "F"}:
-        return False
-    if not all(re.fullmatch(r"[0-9]+", lines[index].strip()) for index in (10, 11, 12)):
-        return False
-    if len(lines[13].split()) < 8:
-        return False
-    if not lines[14].strip().startswith(("ARR ", "ARR2016 ")):
-        return False
-    if lines[15].split() != ["T", "F"]:
-        return False
-    return sum("-999.00" in line for line in lines[-60:]) >= 5
-
-
 def inspect_par_bytes(data: bytes, *, source_path: Path | None = None) -> Inspection:
     """Classify PAR bytes without touching the filesystem or following references."""
     try:
@@ -228,7 +202,7 @@ def inspect_cmd_parameters(source: RorbSource) -> Inspection:
     """Only the documented CMD V2 signature is accepted; GUI .par is not CMD."""
     lines = source.lines
     if not lines or lines[0] != "# BEGIN":
-        if _recognised_rorbwin_saved_par(lines):
+        if recognises_rorbwin_saved_par(lines):
             return Inspection(
                 "rorbwin_saved_par",
                 "unsupported",

@@ -551,6 +551,7 @@ def test_saved_design_exact_settings_and_separate_cmd_boundary() -> None:
         (15, "ARR2016 EnsARR16", "unsupported"),
         (21, "0.000 0.800", "invalid"),
         (21, "1.000 NaN", "invalid"),
+        (21, "1E-999999999999999999999 0.800", "invalid"),
         (22, "1.000 -0.100", "invalid"),
         (22, "1.000", "invalid"),
         (23, "1.000 0.000", "unsupported"),

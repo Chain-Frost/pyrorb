@@ -148,3 +148,76 @@ The next real-project gain requires further evidence for active mode 2
 with retained ARR2016 settings and other saved-table variants, not
 unconditional promotion of all 172 recognised files. No additional
 native launch, private runtime dependency or source/golden change.
+
+## Mode-2 ARR2016 continuation and canonical candidate inspection
+
+The owner instructed PY-J to continue. At
+`18e29aa4c2c95fe8395e9cc5c77a405c83c3d0ea`,
+[Windows Python 3.11 quality run 46531468029](https://github.com/Chain-Frost/pyrorb/actions/runs/46531468029)
+passed repository checks, Ruff lint/format, strict Pyright, 2,132 source
+tests (seven skips), isolated wheel/sdist build and installed tests, with
+identical complete source/installed CMD regression reports. This is
+software qualification of the supplied DESIGN candidate, not native
+RORBwin or historical-effective-input acceptance. Independent review
+remains necessary.
+
+Read-only follow-up over the same retained 174 locators at private #95
+`8642bef579154a4438feb9e14fa43c5cc7998126` verified exact original PAR sizes
+and SHA-256 against the manifest and reproduced the eleven lexical layout
+groups. Of the 172 recognised files, 50 (42 distinct byte identities) have
+raw input-mode token 2; 27 match the previously witnessed core controls
+at records 9–13, 16 and 20. Record 14 and the saved ARR2016 blocks still
+differ. This is not proof that those blocks are inactive.
+
+| Mode-2 retained layout | Stored marker | Lumped-flag token | Locators |
+| --- | --- | --- | ---: |
+| 755 records | Ensemble | T | 9 |
+| 785 records | Ensemble | T | 16 |
+| 758 records | MC | T | 2 |
+| 784 records | MC | F | 23 |
+| Total | | | 50 |
+
+Under the explicit investigation-only Q: to W: path hypothesis, all 50
+mode-2 CATG path candidates are rejected by the recorded baseline CATG
+reader. Forty-two lack an exact retained STM path candidate; the other
+eight point to rejected STMs (seven multiple-pluviograph/ISA/burst first
+gates, one non-DESIGN layout). Those eight comprise four models. None
+is a supported original dependency closure. In particular the four
+755-record ensemble-labelled joint path candidates require the separate
+GE 6.52 and multiple-pluviograph/ISA/burst qualifications. A new PAR
+decoder alone cannot turn them into currently executable original projects.
+
+The canonical reader now shares the existing broad saved-family recogniser
+with product inspection. It recognises the eleven observed ARR2016
+record-count/header/unique-anchor combinations (instead of only the
+former 32 fixed-position ensemble signatures), exposes the raw input-mode
+token and stored marker, and preserves both numeric candidate pairs with
+exact `source_tokens`. All candidate references and parameter rows remain
+`active=None`; none of these layouts is promoted to an effective
+`ParameterModel` or project import. Candidate-row float views remain for
+existing reader consumers; exact source tokens are authoritative.
+Unexpected record counts, modes and ambiguous anchors are refused.
+Invalid decimal exponents are normalised to diagnostics, not exceptions.
+Synthetic tests exercise all eleven observed shapes and malformed controls.
+
+Independent read-only predicate reproduction over the original archive
+records found 172/174 exact observed anchors and 172/172 well-formed
+candidate pairs. Both 1,024-record unknown files remain outside the
+signature. This is structural re-evaluation of retained bytes, not a
+fresh product invocation over all 174. The initial effective import
+boundary is unchanged: 0/174 original cohort admission and zero new
+matched event executions. No private evidence bytes, source locators or
+native programs are included in public fixtures.
+
+The unresolved question is native saved-state activity when switching
+from a populated ARR2016 ensemble configuration to a supplied existing
+DESIGN STM. Existing genuine mode-2 legacy-marker and mode-3 generated
+captures do not answer that question. A new bounded controlled local
+RORBwin capture may establish it; qualify one 755-record ensemble-marker
+mode-2 scenario first, with separately supported CATG/STM, nonzero flows,
+exact saved parameters and independently observed effective selections.
+Compare a legacy-marker control and reopened ARR2016-mode-2 case under
+identical supplied inputs, preserving all generated/dormant state,
+raw clocks and adverse outcomes. Do not generalise to MC or distributed
+routing. The specific original CATG/STM limitations remain with the
+existing #197/#114/#273 owners. No additional native launch is claimed.

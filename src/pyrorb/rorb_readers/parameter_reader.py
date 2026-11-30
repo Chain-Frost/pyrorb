@@ -4,8 +4,9 @@ The installed RORB_CMD-documentation_V2 describes column-11 data and a specific
 command-line layout. Recognition never certifies executable feature support.
 """
 
+import re
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from .reader_types import RorbDocument, Section, exact_number, integer, number
 
@@ -123,63 +124,114 @@ def read_cmd_parameters(doc: RorbDocument) -> None:  # noqa: C901 - preserve ord
         doc.issue("cmd_record", str(exc), position + 1, error=True)
 
 
+def recognises_rorbwin_saved_par(lines: tuple[str, ...]) -> bool:  # noqa: C901 -- independent saved-layout signatures
+    """Narrow 6.52-family saved-PAR signature from four retained native GUI captures.
+
+    Original saved files have a directory, run-mode integer, blank separator,
+    CATG/STM paths, four control lines, ARR mode header and long numeric tables.
+    This is deliberately *not* a broad RORBwin grammar or guessed version.
+    """
+    if len(lines) < 700 or len(lines) < 20 or lines[2].strip():
+        return False
+    if not re.fullmatch(r"[123]", lines[1].strip()):
+        return False
+    if not lines[3].strip().lower().endswith((".catg", ".cat")):
+        return False
+    if not lines[4].strip().lower().endswith(".stm"):
+        return False
+    if any(lines[index].strip() for index in (5, 6, 7)):
+        return False
+    if lines[8].strip() not in {"1", "2", "3"} or lines[9].strip() not in {"T", "F"}:
+        return False
+    if not all(re.fullmatch(r"[0-9]+", lines[index].strip()) for index in (10, 11, 12)):
+        return False
+    if len(lines[13].split()) < 8:
+        return False
+    if not lines[14].strip().startswith(("ARR ", "ARR2016 ")):
+        return False
+    if lines[15].split() != ["T", "F"]:
+        return False
+    return sum("-999.00" in line for line in lines[-60:]) >= 5
+
+
+# Exact observed record-count/anchor pairs, not executable dialect versions.
+_ARR2016_ANCHORS = {754: 530, 755: 530, 758: 533, 784: 531, 785: 531, 818: 535}
+
+
+def _arr2016_anchor(lines: tuple[str, ...]) -> int | None:
+    """Locate the observed ARR2016 reference block; refuse ambiguous layouts."""
+    if not recognises_rorbwin_saved_par(lines):
+        return None
+    anchor = _ARR2016_ANCHORS.get(len(lines))
+    if anchor is None:
+        return None
+    mode = lines[14].split()
+    if mode not in (["ARR2016", "EnsARR16"], ["ARR2016", "MCARR16"]):
+        return None
+    if len(lines) == 758 and mode[1] != "MCARR16":
+        return None
+    if lines[anchor - 1].strip() != "ARR2016" or lines[anchor + 5].split()[:1] != ["STANDARDAREA"]:
+        return None
+    if sum(line.strip() == "ARR2016" for line in lines) != 1:
+        return None
+    return anchor
+
+
 def resembles_saved_settings(lines: tuple[str, ...]) -> bool:
-    """Require several independent structural observations, not just a .par suffix."""
-    return (
-        len(lines) >= 536
-        and lines[3].rstrip().lower().endswith((".catg", ".cat"))
-        and lines[4].rstrip().lower().endswith(".stm")
-        and lines[9].strip() in {"T", "F"}
-        and lines[14].split() == ["ARR2016", "EnsARR16"]
-        and lines[529].strip() == "ARR2016"
-        and lines[535].split()[:1] == ["STANDARDAREA"]
-    )
+    """Recognise an observed ARR2016 layout without assuming field activity."""
+    return _arr2016_anchor(lines) is not None
 
 
 def read_saved_settings(doc: RorbDocument) -> None:
-    """Expose corroborated records without claiming unknown flags are active settings."""
-    doc.metadata["format_contract"] = "observed ARR2016 ensemble saved-settings layout (6.45/6.52 examples)"
+    """Expose exact candidate tokens without interpreting saved options as active."""
+    anchor = _arr2016_anchor(doc.lines)
+    if anchor is None:
+        doc.issue("saved_layout_unsupported", "Uncharacterised ARR2016 saved-settings layout.")
+        return
+    doc.metadata["format_contract"] = "observed ARR2016 saved-settings layouts (6.45/6.52 examples)"
     doc.metadata["engine_compatibility"] = "not_checked"
+    doc.metadata["saved_record_count"] = len(doc.lines)
+    doc.metadata["input_mode_token"] = doc.lines[1].strip()
+    doc.metadata["stored_mode_marker"] = " ".join(doc.lines[14].split())
+    doc.metadata["arr2016_reference_record"] = anchor
     references = Section("reference_candidates", ["line", "role", "reference", "active"])
     doc.sections.append(references)
-    for index, role in [
-        (0, "working_directory"),
-        (3, "catchment"),
-        (4, "storm"),
-        (16, "ifd_map"),
-        (18, "output_directory"),
-        (530, "design_depths"),
-        (531, "data_hub"),
-        (534, "temporal_patterns"),
+    for line, role in [
+        (1, "working_directory"),
+        (4, "catchment"),
+        (5, "storm"),
+        (17, "ifd_map"),
+        (19, "output_directory"),
+        (anchor + 1, "design_depths"),
+        (anchor + 2, "data_hub"),
+        (anchor + 5, "temporal_patterns"),
     ]:
-        references.rows.append(
-            {"line": index + 1, "role": role, "reference": doc.lines[index].rstrip(), "active": None}
-        )
+        references.rows.append({"line": line, "role": role, "reference": doc.lines[line - 1].rstrip(), "active": None})
     records = Section("parameter_candidates", ["line", "record", "first", "second", "active"])
     doc.sections.append(records)
-    for index, label in [(20, "routing_pair"), (21, "loss_pair")]:
-        tokens = doc.lines[index].split()
+    for line, label in [(21, "routing_pair"), (22, "loss_pair")]:
         try:
-            if len(tokens) != 2:
-                msg = "Pair does not match the observed saved-settings layout."
-                raise ValueError(msg)  # noqa: TRY301 -- caught locally to retain the unverified saved-settings diagnostic
+            # Validate exact source decimals before producing convenience floats.
+            # The token array, not the convenience view, is authoritative.
+            _saved_design_pair(doc.lines, line)
+            first, second = doc.lines[line - 1].split()
             records.rows.append(
                 {
-                    "line": index + 1,
+                    "line": line,
                     "record": label,
-                    "first": number(tokens[0]),
-                    "second": number(tokens[1]),
+                    "first": number(first),
+                    "second": number(second),
                     "active": None,
                 }
             )
+            records.source_tokens.append({"first": first, "second": second})
         except ValueError as exc:
             records.valid = False
-            doc.issue("saved_record", str(exc), index + 1, error=True)
+            doc.issue("saved_record", str(exc), line, error=True)
     doc.issue(
         "saved_settings_partial",
         "Conditional flags, activity, loss-model interpretation and other positional records are unverified; raw records retained. Do not use candidate pairs as active model parameters.",
     )
-
 
 @dataclass(frozen=True, slots=True)
 class SuppliedDesignSettings:
@@ -291,7 +343,11 @@ def _saved_design_pair(lines: tuple[str, ...], line: int) -> tuple[Decimal, Deci
     if len(tokens) != 2:
         message = f"Expected exactly two saved parameter tokens at record {line}"
         raise ValueError(message)
-    return exact_number(tokens[0]), exact_number(tokens[1])
+    try:
+        return exact_number(tokens[0]), exact_number(tokens[1])
+    except InvalidOperation as exc:
+        message = f"Invalid saved decimal token at record {line}"
+        raise ValueError(message) from exc
 
 
 def parse_supplied_design_settings(lines: tuple[str, ...]) -> SuppliedDesignSettings:

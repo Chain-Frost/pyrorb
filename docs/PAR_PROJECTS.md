@@ -59,6 +59,35 @@ CMD parser. Other controls, generated storm/ensemble/MC modes, other
 layouts, nondefault dormant tables and unsupported input closure remain
 outside this first profile.
 
+## Read-only ARR2016 candidate inspection
+
+For the observed 754/755/758/784/785/818-record saved ARR2016 ensemble
+and MC layouts, the canonical reader exposes the reference block at its
+observed record position, the raw input-mode token and stored mode marker.
+It retains the routing/loss candidate pairs at records 21 and 22 with exact
+decimal source tokens. These are **partial inspection only**: neither
+the mode marker nor the first pair establishes active settings.
+
+```python
+from pathlib import Path
+from pyrorb.rorb_readers.readers import read_rorb_file
+
+document = read_rorb_file(Path("model.par"))
+if document.kind == "saved_settings" and document.status == "partial":
+    for section in document.sections:
+        if section.name == "parameter_candidates" and section.valid:
+            candidate = section.source_decimal(0, "first")
+            # A saved token, not a verified effective routing coefficient.
+            print(candidate)
+```
+
+The rows retain `active=None` for unproved references and parameters.
+The exact tokens in `source_tokens` are authoritative; the numeric row
+values are convenience floats. The product inspector/importer continues to
+refuse these unqualified ARR2016 scenarios. Unknown or ambiguous anchors
+are not used to locate parameter/reference fields. Do not use this inspection
+to follow inactive paths, generate rainfall or create a runnable model.
+
 ## Explicit file overrides
 
 A stale embedded filename or intentionally selected replacement is resolved by its role:

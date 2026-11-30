@@ -21,8 +21,11 @@ confirms 172 recognised / 32 fixed-position ensemble signatures / 0 admitted out
 the sole admitted-dependency candidate is MC-labelled with conflicting candidate/event settings.
 #144 owner-authorised candidate selects the separately evidenced 755-record supplied DESIGN
 profile (one ISA/burst, lumped kc, IL/CL, five subareas, default dormant controls).
-RORBwin saved and CMD PAR remain distinct; no native conversion or new 174-file cohort gain
-claimed. PY-K independently qualifies matched replay; broader saved layouts remain deferred.
+The continuation identifies 50 mode-2 ARR2016 saved locators, none with a currently admitted
+original CATG/STM closure; canonical read-only inspection now covers the eleven observed layouts
+with exact candidate tokens, not active settings. RORBwin saved and CMD PAR remain distinct;
+no native conversion or new 174-file cohort gain claimed. PY-K independently qualifies matched
+replay; broader effective saved-PAR admission remains deferred pending specific native evidence.
 The [sole live workpack register](https://github.com/Chain-Frost/pyrorb/issues/1) controls sequencing.
 Preserve source recognition, admission, effective parameters, execution, physical output binding, and
 numerical/scientific acceptance separately; no new reference, tolerance or engine-default change.
