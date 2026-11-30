@@ -2,7 +2,7 @@
 
 - [Median preburst and complete-storm ARR preparation (#272/#273)](2026-11-30-median-complete-preburst.md) — #272 closed, released in [v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1); PY-H owns separate complete-storm MC/native treatment under #273.
 
-- [Canonical import migration and protected release (#266/#213)](2026-11-29-issue266-namespace-migration.md) — #270/#276 merged; [v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1) published, with independent index consumption still pending. Downstream cutover separate.
+- [Canonical import migration and protected release (#266/#213)](2026-11-29-issue266-namespace-migration.md) — #270/#276 merged. [v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1) published and independently verified from PyPI. #266 closed. Downstream cutover remains independently tracked.
 
 - [Combined CMD Monte Carlo acceleration (#258 C)](2026-11-29-issue258-integration.md) — accepted bounded delivery, #264 merged and #258 closed; [post-merge quality](https://github.com/Chain-Frost/pyrorb/actions/runs/46260571118) passed. [Measured 966.069 s](https://github.com/Chain-Frost/pyrorb/issues/258#issuecomment-7255332519) on `846390cd5f9f7dfc59fe28455b1d9454183222fd`, original 600 s target missed and superseded by owner; #265 deferred. No later frequency timing or scientific acceptance.
 

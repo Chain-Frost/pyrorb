@@ -40,4 +40,16 @@ The prior preparation/validation gates above are historical. [#270](https://gith
 | pyrorb-26.11.30.1-py3-none-any.whl | `3781f16ed90f757d2b4a14dafe0e6f235cd0230fd42eb1e865b389db066c729e` |
 | pyrorb-26.11.30.1.tar.gz | `4b12998b65068d42cbcfb821b64957f4449d31592c6e7f10826eec88734d31ed` |
 
-No independent PyPI download or rehash is claimed: the coordinator's direct index request failed DNS; web retrieval was disabled and download could not materialise the URL. Only this missing index-consumption check is requested under #266/#213; no repeat numerical qualification, publisher retry, manual version or tag action. The owner accepts breaking downstream imports; migrate consumers without shims or fallback, keeping bare ryan-tools dependency. Downstream acceptance is not a release prerequisite. Final scientific MVP #10/#213 remains distinct. [merged #268](https://github.com/Chain-Frost/pyrorb/pull/268) is documentation-only and preserves the frozen pre-migration runtime.
+The independent [PyPI index closeout](https://github.com/Chain-Frost/pyrorb/issues/266#issuecomment-7280312939)
+downloaded the 366,127-byte wheel and 560,148-byte sdist listed in the version record. Both digests matched the index
+and publisher. Both distributions identify `pyrorb` 26.11.30.1 and require Python >=3.11. All 86 canonical package
+files matched each other and the tagged Git blobs byte for byte, including `py.typed`. On Windows CPython 3.14.6,
+an external install of the downloaded wheel resolved canonical imports from its installed target under `-I -B`.
+The retired package was absent.
+
+The audited publisher receipts show separate outside-checkout wheel and sdist installs on Linux CPython 3.13.18.
+The publisher source and installed-wheel CMD reports are byte-identical for all 50 cases and 19,550 ordinates.
+The two fresh zero-flow reporting incompletes remain recorded. [#266](https://github.com/Chain-Frost/pyrorb/issues/266)
+is closed. Downstream teams own adoption of the published package with bare dependencies. Final scientific MVP
+#10/#213 remains open. [Merged #268](https://github.com/Chain-Frost/pyrorb/pull/268) preserves the separately frozen
+study runtime.
