@@ -4,7 +4,7 @@ from fractions import Fraction
 
 import pytest
 
-from runoff_routing._cmd644.precision import nearest_binary
+from pyrorb._cmd644.precision import nearest_binary
 
 
 def _fraction_reference(value: Fraction, bits: int) -> Fraction:

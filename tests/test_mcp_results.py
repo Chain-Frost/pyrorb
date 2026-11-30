@@ -9,14 +9,14 @@ from pathlib import Path
 import pytest
 from mcp import Client
 
-from runoff_routing.arr_design_batch import DESIGN_VERSION, EFFECTIVE_FORMAT
-from runoff_routing.arr_result_summary import REPORT_FORMAT as ARR_SUMMARY_FORMAT
-from runoff_routing.engine_execution import run_engine_project, write_engine_result
-from runoff_routing.mcp_results import MAX_RESULT_BYTES, MAX_SUMMARY_BYTES, summarize_result_file
-from runoff_routing.mcp_server import get_result_summary, mcp
-from runoff_routing.project_batch import ProjectEvent, run_project_events, write_batch_results
-from runoff_routing.project_json import EmbeddedRun, Project, write_project
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb.arr_design_batch import DESIGN_VERSION, EFFECTIVE_FORMAT
+from pyrorb.arr_result_summary import REPORT_FORMAT as ARR_SUMMARY_FORMAT
+from pyrorb.engine_execution import run_engine_project, write_engine_result
+from pyrorb.mcp_results import MAX_RESULT_BYTES, MAX_SUMMARY_BYTES, summarize_result_file
+from pyrorb.mcp_server import get_result_summary, mcp
+from pyrorb.project_batch import ProjectEvent, run_project_events, write_batch_results
+from pyrorb.project_json import EmbeddedRun, Project, write_project
+from pyrorb.rorb_model import RunModel, from_json
 
 EXAMPLE = Path(__file__).parents[1] / "examples/synthetic-run.json"
 

@@ -9,7 +9,7 @@ S1 `RunModel` is the sole input-domain authority; its numbers are `Decimal` and 
 ```python
 from pathlib import Path
 
-from runoff_routing.integration import (
+from pyrorb.integration import (
     canonical_run_bytes,
     parse_run_bytes,
     read_run_json,
@@ -17,13 +17,13 @@ from runoff_routing.integration import (
     write_result_csv,
     write_result_json,
 )
-from runoff_routing.rorb_codec import (
+from pyrorb.rorb_codec import (
     parse_catg,
     parse_cmd_par,
     parse_design_stm,
     write_new,
 )
-from runoff_routing.rorb_model import RunModel, to_json
+from pyrorb.rorb_model import RunModel, to_json
 
 source = Path(r"C:\RORB\inputs")
 parsed = parse_run_bytes(
@@ -55,7 +55,7 @@ For a standalone, fully typed JSON input, use [`examples/synthetic-run.json`](..
 
 ```python
 from pathlib import Path
-from runoff_routing.integration import read_run_json, run_model
+from pyrorb.integration import read_run_json, run_model
 
 model = read_run_json(Path("examples/synthetic-run.json").read_text(encoding="utf-8"))
 print(run_model(model).to_csv())

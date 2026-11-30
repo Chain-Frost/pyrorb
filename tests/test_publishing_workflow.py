@@ -113,8 +113,8 @@ def test_release_checks_exact_artifacts_and_installed_apis() -> None:
     assert 'pip install "${files[0]}"' in source
     assert 'pip install "${files[0]}[mcp,dev,research]"' in source
     assert '-m pip install -r "$GITHUB_WORKSPACE/requirements-catg.txt"' in source
-    assert "from runoff_routing.rorb_readers.output_reader import bind_output_site_columns" in source
-    assert "runoff_routing.tuflow_rainfall --help" in source
+    assert "from pyrorb.rorb_readers.output_reader import bind_output_site_columns" in source
+    assert "pyrorb.tuflow_rainfall --help" in source
     assert "from ryan_library" not in source
     assert "verify_installed_wheel" in source
     assert 'pytest --import-mode=importlib "$GITHUB_WORKSPACE/tests/test_rorb_direct_stm.py"' in source

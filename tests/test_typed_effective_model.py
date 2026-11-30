@@ -11,11 +11,11 @@ from typing import Any, cast
 
 import pytest
 
-from runoff_routing.engine_types import EngineKind, EngineSelection, ResultStatus
-from runoff_routing.integration import canonical_run_bytes, parse_run_bytes
-from runoff_routing.project_batch import EventConfigError, ProjectEvent, resolve_effective_model, run_project_events
-from runoff_routing.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, load_project, write_project
-from runoff_routing.rorb_model import (
+from pyrorb.engine_types import EngineKind, EngineSelection, ResultStatus
+from pyrorb.integration import canonical_run_bytes, parse_run_bytes
+from pyrorb.project_batch import EventConfigError, ProjectEvent, resolve_effective_model, run_project_events
+from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, load_project, write_project
+from pyrorb.rorb_model import (
     ControlCode,
     ControlStep,
     InitialContinuingLoss,

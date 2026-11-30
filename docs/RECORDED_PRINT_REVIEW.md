@@ -7,7 +7,7 @@ This additive integration uses the typed S1/S2 RunResult and the independent rep
 ## API
 
 ~~~python
-from runoff_routing.integration_reporting import review_recorded_print
+from pyrorb.integration_reporting import review_recorded_print
 
 review = review_recorded_print(
     result,

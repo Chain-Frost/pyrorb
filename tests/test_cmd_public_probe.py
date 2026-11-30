@@ -14,10 +14,10 @@ from typing import Any, cast
 
 import pytest
 
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineOutcome, EngineSelection
-from runoff_routing.project_json import EmbeddedRun, Project, project_to_json, write_project
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineOutcome, EngineSelection
+from pyrorb.project_json import EmbeddedRun, Project, project_to_json, write_project
+from pyrorb.rorb_model import RunModel, from_json
 
 ROOT = Path(__file__).parents[1]
 Checker = Callable[[dict[str, Any], RunModel, EngineOutcome, str], str | None]

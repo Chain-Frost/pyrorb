@@ -15,10 +15,10 @@ from functools import partial
 from pathlib import Path
 from time import perf_counter
 
-from runoff_routing.arr_patterns import read_pattern_file
-from runoff_routing.cmd_engine import CmdImplementation, cmd_implementation_identity
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.monte_carlo_effective import (
+from pyrorb.arr_patterns import read_pattern_file
+from pyrorb.cmd_engine import CmdImplementation, cmd_implementation_identity
+from pyrorb.engine_types import EngineSelection
+from pyrorb.monte_carlo_effective import (
     EffectiveMCEvent,
     MCAllocation,
     MCPopulation,
@@ -28,10 +28,10 @@ from runoff_routing.monte_carlo_effective import (
     sha256_file,
     write_effective_request,
 )
-from runoff_routing.monte_carlo_execution import MCRunTimings, execute_mc_request, iter_verified_mc_results
-from runoff_routing.monte_carlo_frequency_bridge import write_mc_frequency
-from runoff_routing.project_json import EmbeddedRun, Project, SourceFile, write_project
-from runoff_routing.rorb_model import (
+from pyrorb.monte_carlo_execution import MCRunTimings, execute_mc_request, iter_verified_mc_results
+from pyrorb.monte_carlo_frequency_bridge import write_mc_frequency
+from pyrorb.project_json import EmbeddedRun, Project, SourceFile, write_project
+from pyrorb.rorb_model import (
     CatchmentModel,
     ControlStep,
     LossValue,

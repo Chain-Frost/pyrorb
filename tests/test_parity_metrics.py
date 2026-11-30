@@ -4,8 +4,8 @@ import math
 
 import pytest
 
-from runoff_routing.parity_metrics import assess_printed_parity, audit_printed_linear_balance
-from runoff_routing.reach_routing import route_reach
+from pyrorb.parity_metrics import assess_printed_parity, audit_printed_linear_balance
+from pyrorb.reach_routing import route_reach
 
 
 def _triangle(dt: float) -> tuple[float, ...]:

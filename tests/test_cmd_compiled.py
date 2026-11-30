@@ -15,20 +15,20 @@ from typing import Any, cast
 
 import pytest
 
-from runoff_routing._cmd644.geometry import ReachGeometry, compute_geometry
-from runoff_routing._cmd644.models import Event, NumberInput
-from runoff_routing._cmd644.power import bounded_power
-from runoff_routing._cmd644.precision import UnsupportedNumericPath, store
-from runoff_routing._cmd644.preparation import prepare
-from runoff_routing._cmd644.routing import NetworkResult, route_network, route_reach
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineOutcome, EngineSelection
-from runoff_routing.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, project_to_json
-from runoff_routing.rorb_model import RunModel
+from pyrorb._cmd644.geometry import ReachGeometry, compute_geometry
+from pyrorb._cmd644.models import Event, NumberInput
+from pyrorb._cmd644.power import bounded_power
+from pyrorb._cmd644.precision import UnsupportedNumericPath, store
+from pyrorb._cmd644.preparation import prepare
+from pyrorb._cmd644.routing import NetworkResult, route_network, route_reach
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineOutcome, EngineSelection
+from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, project_to_json
+from pyrorb.rorb_model import RunModel
 
 pytest.importorskip("numba")
 
-from runoff_routing._cmd644.compiled import (
+from pyrorb._cmd644.compiled import (
     # Direct numerical-kernel equivalence requires the internal entry points.
     _normal,  # pyright: ignore[reportPrivateUsage]
     _power,  # pyright: ignore[reportPrivateUsage]

@@ -10,11 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing import project_batch
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.integration import canonical_run_bytes, read_run_files
-from runoff_routing.project_batch import (
+from pyrorb import project_batch
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
+from pyrorb.integration import canonical_run_bytes, read_run_files
+from pyrorb.project_batch import (
     ProjectEvent,
     iter_project_events,
     load_event_request,
@@ -22,7 +22,7 @@ from runoff_routing.project_batch import (
     run_project_events,
     write_batch_results,
 )
-from runoff_routing.project_json import (
+from pyrorb.project_json import (
     EmbeddedRun,
     LoadedProject,
     Project,
@@ -30,7 +30,7 @@ from runoff_routing.project_json import (
     load_project,
     write_project,
 )
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb.rorb_model import RunModel, from_json
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
 
@@ -473,7 +473,7 @@ def test_cached_preparation_once_per_invariant_model_and_fresh_state(
             calls.append(str(model.parameters.routing[0].kc))
             return prepare_once(model)
 
-        monkeypatch.setattr("runoff_routing.project_batch.prepare_run_model", count_python_preparation)
+        monkeypatch.setattr("pyrorb.project_batch.prepare_run_model", count_python_preparation)
     else:
         prepare_once_cmd = project_batch.prepare_cmd_model
 
@@ -481,7 +481,7 @@ def test_cached_preparation_once_per_invariant_model_and_fresh_state(
             calls.append("cmd")
             return prepare_once_cmd(model)
 
-        monkeypatch.setattr("runoff_routing.project_batch.prepare_cmd_model", count_cmd_preparation)
+        monkeypatch.setattr("pyrorb.project_batch.prepare_cmd_model", count_cmd_preparation)
 
     events = (
         ProjectEvent("first"),

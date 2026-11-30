@@ -11,9 +11,9 @@ from typing import Any
 
 import pytest
 
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.integration import canonical_run_bytes, read_run_json, run_model
-from runoff_routing.project_json import (
+from pyrorb.engine_types import EngineSelection
+from pyrorb.integration import canonical_run_bytes, read_run_json, run_model
+from pyrorb.project_json import (
     LegacyRunFiles,
     Project,
     ProjectError,
@@ -23,8 +23,8 @@ from runoff_routing.project_json import (
     save_project_as,
     write_project,
 )
-from runoff_routing.project_native_review import review_project_native_capture, write_native_review_json
-from runoff_routing.rorb_inspect import inspect_file
+from pyrorb.project_native_review import review_project_native_capture, write_native_review_json
+from pyrorb.rorb_inspect import inspect_file
 
 ROOT = Path(__file__).absolute().parents[1]
 ENGINE_SHA = "a" * 64

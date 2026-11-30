@@ -9,12 +9,12 @@ import time
 from dataclasses import replace
 from importlib.metadata import version
 
-from runoff_routing._cmd644.compiled import prepare_compiled
-from runoff_routing._cmd644.geometry import Geometry, compute_geometry
-from runoff_routing._cmd644.models import Control, Event, NumberInput
-from runoff_routing._cmd644.precision import UnsupportedNumericPath, store
-from runoff_routing._cmd644.preparation import prepare
-from runoff_routing._cmd644.routing import NetworkResult, route_network
+from pyrorb._cmd644.compiled import prepare_compiled
+from pyrorb._cmd644.geometry import Geometry, compute_geometry
+from pyrorb._cmd644.models import Control, Event, NumberInput
+from pyrorb._cmd644.precision import UnsupportedNumericPath, store
+from pyrorb._cmd644.preparation import prepare
+from pyrorb._cmd644.routing import NetworkResult, route_network
 
 
 def number(value: float) -> NumberInput:

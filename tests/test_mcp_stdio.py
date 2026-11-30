@@ -10,12 +10,12 @@ from typing import cast
 
 from mcp import Client, StdioServerParameters
 
-from runoff_routing.arr_design_batch import run_design_batch, write_design_outputs
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.project_batch import load_event_request, run_project_events
-from runoff_routing.project_json import MAX_SOURCE_BYTES, EmbeddedRun, Project, write_project
-from runoff_routing.rorb_model import RunModel, from_json
+from pyrorb.arr_design_batch import run_design_batch, write_design_outputs
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
+from pyrorb.project_batch import load_event_request, run_project_events
+from pyrorb.project_json import MAX_SOURCE_BYTES, EmbeddedRun, Project, write_project
+from pyrorb.rorb_model import RunModel, from_json
 
 ROOT = Path(__file__).absolute().parents[1]
 EXAMPLES = ROOT / "examples"
@@ -63,7 +63,7 @@ def test_stdio_discovery_calculation_and_safeguards(tmp_path: Path) -> None:
     original = [path.read_bytes() for path in inputs]
 
     async def probe() -> None:
-        server = StdioServerParameters(command=sys.executable, args=["-m", "runoff_routing.mcp_server"], cwd=workspace)
+        server = StdioServerParameters(command=sys.executable, args=["-m", "pyrorb.mcp_server"], cwd=workspace)
         async with Client(server, read_timeout_seconds=60) as client:
             tools = await client.list_tools()
             assert len(tools.tools) == 12

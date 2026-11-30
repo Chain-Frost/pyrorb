@@ -15,12 +15,12 @@ from typing import Any, cast
 import pytest
 from test_regression_dataset import dataset_fixture
 
-from runoff_routing import regression_dataset as rd
-from runoff_routing import regression_metrics, regression_scalar_adapter, rorb_documents, rorb_out
-from runoff_routing.cmd_deviation import assess_cmd_deviation
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineOutcome, EngineSelection
-from runoff_routing.project_json import (
+from pyrorb import regression_dataset as rd
+from pyrorb import regression_metrics, regression_scalar_adapter, rorb_documents, rorb_out
+from pyrorb.cmd_deviation import assess_cmd_deviation
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineOutcome, EngineSelection
+from pyrorb.project_json import (
     LegacyRunFiles,
     Project,
     SourceFile,
@@ -28,11 +28,11 @@ from runoff_routing.project_json import (
     project_to_json,
     write_project,
 )
-from runoff_routing.regression_metrics import bind_report_metrics
-from runoff_routing.regression_scalar_adapter import stored_cmd_reporting_clock, stored_float
-from runoff_routing.rorb_documents import RorbSource
-from runoff_routing.rorb_model import RunModel, to_json
-from runoff_routing.rorb_out import inspect_output
+from pyrorb.regression_metrics import bind_report_metrics
+from pyrorb.regression_scalar_adapter import stored_cmd_reporting_clock, stored_float
+from pyrorb.rorb_documents import RorbSource
+from pyrorb.rorb_model import RunModel, to_json
+from pyrorb.rorb_out import inspect_output
 
 REVISION = "a" * 40
 REPO = Path(__file__).absolute().parents[1]

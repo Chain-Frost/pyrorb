@@ -12,11 +12,11 @@ from typing import Any
 
 import pytest
 
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineSelection
-from runoff_routing.integration import parse_run_bytes
-from runoff_routing.project_json import import_rorb_project, load_project, write_project
-from runoff_routing.rorb_codec import (
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
+from pyrorb.integration import parse_run_bytes
+from pyrorb.project_json import import_rorb_project, load_project, write_project
+from pyrorb.rorb_codec import (
     FormatProblem,
     original_bytes,
     parse_bytes,
@@ -30,7 +30,7 @@ from runoff_routing.rorb_codec import (
     to_s2_payload,
     write_new,
 )
-from runoff_routing.rorb_model import (
+from pyrorb.rorb_model import (
     CatchmentModel,
     ControlStep,
     LossValue,

@@ -7,9 +7,9 @@ from typing import cast
 
 import pytest
 
-from runoff_routing.rorb_readers.associations import associate_batch_csvs, batch_event_key, compare_output_csv
-from runoff_routing.rorb_readers.output_reader import bind_output_site_columns
-from runoff_routing.rorb_readers.readers import read_rorb_bytes, read_rorb_file, read_rorb_table_bytes
+from pyrorb.rorb_readers.associations import associate_batch_csvs, batch_event_key, compare_output_csv
+from pyrorb.rorb_readers.output_reader import bind_output_site_columns
+from pyrorb.rorb_readers.readers import read_rorb_bytes, read_rorb_file, read_rorb_table_bytes
 
 
 def batch_text(row: str = "1 24 hour 20% 2 100 0.9 12") -> str:
@@ -665,7 +665,7 @@ def test_explicit_override_is_fail_closed_and_can_break_ambiguity(tmp_path: Path
 
 def test_minimal_reader_sources_remain_python_311_syntax() -> None:
     """The canonical reader must retain Python 3.11 syntax."""
-    source_root = Path(__file__).parents[1] / "src" / "runoff_routing" / "rorb_readers"
+    source_root = Path(__file__).parents[1] / "src" / "pyrorb" / "rorb_readers"
     modules = (
         "reader_types.py",
         "readers.py",

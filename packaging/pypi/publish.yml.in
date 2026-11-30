@@ -86,14 +86,17 @@ jobs:
               cd "$RUNNER_TEMP"
               "$installed_python" -I - "${wheel_files[0]}" <<'PY' > "$RUNNER_TEMP/pyrorb-receipts/$kind-install.txt"
           import importlib.metadata
+          import importlib.util
           import os
           import platform
           import sys
           from pathlib import Path
-          import runoff_routing
-          from runoff_routing.engine_provenance import identify_implementation, verify_installed_wheel
+          import pyrorb
+          from pyrorb.engine_provenance import identify_implementation, verify_installed_wheel
 
-          origin = Path(runoff_routing.__file__).resolve()
+          origin = Path(pyrorb.__file__).resolve()
+          if importlib.util.find_spec("runoff_routing") is not None:
+              raise SystemExit("Retired import package is present in isolated installation")
           if not origin.is_relative_to(Path(sys.prefix).resolve()):
               raise SystemExit(f"Package is not isolated in the installed environment: {origin}")
           version = importlib.metadata.version("pyrorb")

@@ -13,8 +13,8 @@ The [old inert template](../packaging/pypi/publish.yml.in) is historical only.
 | Display name | PyRORB |
 | GitHub repository | `Chain-Frost/pyrorb` |
 | Distribution name | `pyrorb` (PyPI normalises `PyRORB` to the same name) |
-| Python import namespace | `runoff_routing` |
-| Existing module CLI entry points | `python -m runoff_routing.<module>` |
+| Python import namespace | `pyrorb` |
+| Existing module CLI entry points | `python -m pyrorb.<module>` |
 | Publishing workflow filename | `publish.yml` |
 | Publishing environment | `pypi` |
 

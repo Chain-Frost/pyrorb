@@ -17,14 +17,14 @@ from typing import Any
 
 import pytest
 
-from runoff_routing import regression_dataset as rd
-from runoff_routing.engine_execution import run_engine_project
-from runoff_routing.engine_types import EngineOutcome, EngineSelection
-from runoff_routing.native_cmd import NativeConfiguration
-from runoff_routing.project_batch import ProjectBatchReport
-from runoff_routing.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, load_project, write_project
-from runoff_routing.rorb_codec import CatgWriterLossError, RorbFormatError, parse_catg, serialize_catg
-from runoff_routing.rorb_model import RunModel, from_json, to_json
+from pyrorb import regression_dataset as rd
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineOutcome, EngineSelection
+from pyrorb.native_cmd import NativeConfiguration
+from pyrorb.project_batch import ProjectBatchReport
+from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, load_project, write_project
+from pyrorb.rorb_codec import CatgWriterLossError, RorbFormatError, parse_catg, serialize_catg
+from pyrorb.rorb_model import RunModel, from_json, to_json
 
 DATA = Path(__file__).absolute().parent / "fixtures" / "regression-v1"
 REGISTER = DATA / "register.json"

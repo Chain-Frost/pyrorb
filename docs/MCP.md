@@ -10,7 +10,7 @@ Use Python 3.13 or 3.14 and an environment in which the package is installed:
 
 ```sh
 python -m pip install -e ".[mcp]"
-codex mcp add runoff-routing -- python -m runoff_routing.mcp_server
+codex mcp add runoff-routing -- python -m pyrorb.mcp_server
 codex mcp list
 ```
 
@@ -20,7 +20,7 @@ project-scoped `.codex/config.toml` in a trusted checkout can contain:
 ```toml
 [mcp_servers.runoff_routing]
 command = "python"
-args = ["-m", "runoff_routing.mcp_server"]
+args = ["-m", "pyrorb.mcp_server"]
 ```
 
 Do not commit machine-specific Python paths. MCP uses stdin/stdout for protocol data;
@@ -39,7 +39,7 @@ The 23 November 2026 **operator-reported** local Codex acceptance used:
 Codex CLI `0.171.0-alpha.13`, Windows CPython `3.14.6`,
 `pyrorb==0.0.0.dev0` from a **dedicated wheel-installed virtual environment**,
 MCP SDK `2.3.0`, and source main `83ae609`. The Codex process used an
-absolute interpreter path and loaded `runoff_routing` from that environment's
+absolute interpreter path and loaded `pyrorb` from that environment's
 `Lib/site-packages`, not the source checkout or another global installation.
 
 The reported fresh Codex session exited successfully; 12 tools and five
@@ -61,7 +61,7 @@ $python = (Resolve-Path ".local/mcp-codex/venv/Scripts/python.exe").Path
 $wheel = (Get-ChildItem .\dist\pyrorb-*.whl |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 & $python -m pip install --force-reinstall $wheel "mcp>=2.3,<3"
-& $python -I -c "import sys, runoff_routing; print(sys.executable); print(runoff_routing.__file__)"
+& $python -I -c "import sys, pyrorb; print(sys.executable); print(pyrorb.__file__)"
 codex mcp get runoff-routing
 ```
 
@@ -71,7 +71,7 @@ settings, with:
 
 ```powershell
 codex mcp remove runoff-routing
-codex mcp add runoff-routing -- $python -m runoff_routing.mcp_server
+codex mcp add runoff-routing -- $python -m pyrorb.mcp_server
 codex mcp get runoff-routing
 codex mcp list
 ```

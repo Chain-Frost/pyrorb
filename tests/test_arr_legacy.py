@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from runoff_routing.arr_data import ARRFormatError
-from runoff_routing.arr_import import parse_arr_json, parse_arr_txt, read_arr_file
-from runoff_routing.arr_report import inventory_json, legacy_preburst_csv
+from pyrorb.arr_data import ARRFormatError
+from pyrorb.arr_import import parse_arr_json, parse_arr_txt, read_arr_file
+from pyrorb.arr_report import inventory_json, legacy_preburst_csv
 
 FIXTURES = Path(__file__).absolute().parent / "fixtures" / "arr"
 
