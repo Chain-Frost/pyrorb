@@ -89,3 +89,48 @@ saved-plan path. Tests assert call counts, byte equality, exact token mismatch,
 context refusal, first invalid gross, late failure cleanup and no-clobber.
 These tests require fresh candidate CI; no timing or complete qualification
 is claimed for this increment.
+
+## Research-only adapter and shared dispatch
+
+The reviewed #306 source/report tranche is reconciled in #301
+`ae39effe3636baad680691d233cef1d75713151b`, combined CI 46590560750
+passed. The exact NP-B leaves remain unchanged. NP-A owns the narrow shared
+dispatch interface on #300 only; #297/#306 branches untouched. The canonical
+short coefficients and exact source-domain/branch checks are now shared.
+Decimal operation order and v3 serialization remain unchanged by intent;
+fresh exact comparisons are still required.
+
+The existing `PreparedARRMaterialiser`, `materialise_arr_sample` and
+`prepare_saved_sample_plan` now accept explicit `float64/1` only with
+`allow_research=True`. This selects version 4 of the existing effective
+request format, not the production MC dispatcher. The header records the
+canonical ARR2019 method, exact coefficient tokens, source/model hashes,
+region/area, representation, runtime, complete grid/dry tail, continuing
+loss and fixed preburst policy/cell identity. The record contains the
+explicit profile and context digest; existing original draw/TP/weight
+tokens remain separate from round-trippable computational values. The
+validator recomputes the candidate ARF and gross/preburst result and
+requires exact computed token reconstruction and original TP membership.
+Bounded invariant terms/TP conversion caches are context-local; no
+varying-AEP whole-factor cache. The request hash must still be pinned
+externally, as for v3; consistent changes to the original draws are a
+different request, not authenticated historical replay.
+
+The initial research domain is strict published ARR2019 with no-preburst
+or an explicitly declared fixed/ratio complete storm; legacy subtraction
+and unqualified source/representation/routing combinations are refused.
+Research validation requires explicit opt-in. Ordinary run, resume,
+replay, extension, frequency and TUFLOW export retain the production
+Decimal-only gate. A research event may be used deliberately with the
+existing explicit-event project APIs for paired routing studies, not
+admitted as an MC production result. No global tolerance relaxation.
+The confirmed zero-class discrepancy reported on #303 remains adverse
+evidence; a separately reviewed engine-specific threshold guard or
+method rejection is required before considering production admission.
+No silent rounding, fallback, new native work or default change.
+
+Tests cover canonical domain, research round trip, default refusal,
+source and runtime mutation, profile/context/arithmetic mismatch,
+original ordinal binding, counts, allocation, final iterator and
+exclusive cleanup. Validation is pending exact candidate CI; no fresh
+scientific or full source/wheel acceptance claimed here.

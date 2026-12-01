@@ -16,6 +16,7 @@ from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
+from fractions import Fraction
 from pathlib import Path
 from typing import Literal, Never, cast
 
@@ -590,7 +591,7 @@ class MCFloat64Context:
         )
         policy = data["loss_policy"]
         tail = data["dry_tail_min"]
-        if policy not in {"none", "complete_storm"} or type(tail) is not int:
+        if not isinstance(policy, str) or policy not in {"none", "complete_storm"} or type(tail) is not int:
             _fail("Unsupported research preparation policy or dry tail")
         context = cls(
             _decimal(data["area_km2"], "research area", positive=True),
@@ -628,6 +629,8 @@ class MCFloat64Context:
         prepared = self._patterns.get(key)
         if prepared is None:
             prepared = Float64Pattern.from_admitted(values)
+            if sum((Fraction(value) for value in values), Fraction(0)) != 100:
+                _fail("Float64 research source percentages do not sum exactly to 100")
             if len(self._patterns) < 128:
                 self._patterns[key] = prepared
         return prepared
@@ -853,8 +856,14 @@ class EffectiveMCEvent:
         burst_weights: tuple[Decimal, ...],
     ) -> None:
         context = self.float64_context
-        assert context is not None
+        if context is None:
+            _fail("Missing float64 research context")
         context.validate_cell(self.loss_policy, self.preburst_cell)
+        expected_keys = {"title", "timestep_hours", "start_increment", "calculation_increments", "percentages", "depths_mm"}
+        if self.preburst_depth_mm > 0:
+            expected_keys.update(("preburst_bins", "pattern_basis"))
+        if set(storm) != expected_keys:
+            _fail("Float64 research storm contains missing or unqualified override fields")
         step, remainder = divmod(self.duration_min, len(burst_weights))
         if not step or remainder or context.dry_tail_min % step:
             _fail("Float64 research storm requires the exact original grid and dry tail")
@@ -1240,7 +1249,8 @@ def _validate_research_pattern(patterns: PatternSet | None, record: EffectiveMCE
     if patterns is None:
         return
     context = record.float64_context
-    assert context is not None
+    if context is None:
+        _fail("Missing float64 research record context")
     if not 1 <= record.original_tp_order <= len(patterns.patterns):
         _fail("Float64 research TP ordinal is absent from the original source")
     pattern = patterns.patterns[record.original_tp_order - 1]
@@ -1263,7 +1273,8 @@ def _validate_research_pattern(patterns: PatternSet | None, record: EffectiveMCE
     _validate_tp_area_bin(patterns.kind, pattern.area_bin, context.area_km2)
     _validate_tp_source_aep_band(pattern.aep_band, record.tp_bin_id)
     storm = record.event.storm
-    assert storm is not None
+    if storm is None:
+        _fail("Missing float64 research storm")
     bins = cast("int", storm.get("preburst_bins", 0))
     if cast("list[object]", storm["percentages"])[bins:] != [str(value) for value in pattern.increments_percent]:
         _fail("Float64 research original TP tokens differ from the source ordinal")
@@ -1412,6 +1423,20 @@ def _selected_preburst_cell(
     return cell
 
 
+def _validate_materialisation_model(model: RunModel) -> None:
+    if (
+        model.parameters.num_isa != 1
+        or model.parameters.loss_model != 1
+        or len(model.parameters.losses) != 1
+        or model.parameters.num_bursts != 1
+        or len(model.storm.subarea_ids) != len(model.catchment.subareas)
+        or any(area.impervious_fraction != 0 for area in model.catchment.subareas)
+        or model.storm.preburst_bins
+        or model.storm.pattern_basis != "percent_of_depth"
+    ):
+        _fail("MC materialisation requires one pervious ISA/burst/pluviograph with IL/CL")
+
+
 def build_mc_float64_context(
     model: RunModel,
     *,
@@ -1426,6 +1451,7 @@ def build_mc_float64_context(
     preburst_depth_mm: Decimal = Decimal(0),
 ) -> MCFloat64Context:
     """Bind one research context before materialising any selected draw."""
+    _validate_materialisation_model(model)
     if preburst_depth_mm != 0:
         _fail("Float64 research requires an explicit preburst source cell, not a direct depth")
     cell = _selected_preburst_cell(
@@ -1525,17 +1551,7 @@ class PreparedARRMaterialiser:
         model = self.model
         dry_tail_min = self.dry_tail_min
         bom_source_sha256 = self.bom_source_sha256
-        if (
-            model.parameters.num_isa != 1
-            or model.parameters.loss_model != 1
-            or len(model.parameters.losses) != 1
-            or model.parameters.num_bursts != 1
-            or len(model.storm.subarea_ids) != len(model.catchment.subareas)
-            or any(area.impervious_fraction != 0 for area in model.catchment.subareas)
-            or model.storm.preburst_bins
-            or model.storm.pattern_basis != "percent_of_depth"
-        ):
-            _fail("MC materialisation requires one pervious ISA/burst/pluviograph with IL/CL")
+        _validate_materialisation_model(model)
         if type(dry_tail_min) is not int or dry_tail_min < 0:
             _fail("dry_tail_min must be a nonnegative whole number")
         _sha(bom_source_sha256, "BoM input SHA-256")

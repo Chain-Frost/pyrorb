@@ -16,6 +16,7 @@ from .arr_arf import (
     arr2019_arf_branch,
     validate_arr2019_arf_inputs,
 )
+from .arr_data import ARRFormatError
 from .arr_float64 import (
     Float64ARFTerms,
     Float64Pattern,
@@ -93,7 +94,9 @@ class PreparedFloat64ARF:
         probability = arf_probability_term(aep_percent)
         short, long = self._short, self._long
         if short is None:
-            assert long is not None
+            if long is None:
+                msg = "Missing canonical float64 ARF equation terms"
+                raise ARRFormatError(msg)
             factor, _ = bounded_arf(long.evaluate(probability), "reject")
         elif long is None:
             factor, _ = bounded_arf(short.evaluate(probability), "reject")
