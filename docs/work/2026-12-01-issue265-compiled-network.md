@@ -243,3 +243,127 @@ PERF-E independently reviews this new candidate and final combined source/
 installed results. Prior successful CI does not qualify the new commit.
 No target-host or 800k/600s acceptance, merge, publication or scientific
 admission is claimed.
+
+
+## Follow-up: adapter conversion reuse and bounded hybrid comparison
+
+Owner asked to proceed after D's measured full-application comparison and
+asked about multiple processes with two or three event threads each. The
+previous full-application trial used B f32b512 and D orchestration without
+A/C changes: four-process median 15.519866 s, four-thread median 22.624459 s
+for 10k authored events, all 10k successful and exact ledger/frequency
+outputs. This adverse whole-run thread result is not superseded by a
+numerical-only benchmark. Process remains the default.
+
+### Exact numeric conversion cache
+
+Profiled the actual B cmd_engine.run_cmd_model on 400 already constructed
+typed authored models (existing benchmark_mc_execution._authored_model,
+11 sources, 17 reaches, two prints, 201 ordinates; synthetic depth varied
+30+i%171 except zero every 25, IL 5+i%10, ten patterns). Profiled elapsed
+0.769 s; adapt_event cumulative 0.571, 33,200 _number calls 0.487,
+reference Fraction store 0.429, compiled physical output 0.103.
+Each event repeatedly converts unchanged numeric operands. No evidence
+that a new solver or different precision is needed.
+
+Cache only successful immutable NumberInput values by exact decimal
+lexeme plus widened binary64 float, with a 4096-entry LRU; bypass cache
+for tokens longer than 128 characters. Always retain the original
+per-operand float conversion, finite and nonzero-underflow checks; misses
+invoke the original exact store and typed exception. Exceptions never
+cached; no Decimal numeric-equality or approximate float key, no signed
+zero conflation, no context-dependent calculation or changed lexeme.
+Same shared typed adapter for reference and compiled; existing reference
+arithmetic unchanged. No new dependencies. Bounded module-local cache is
+safe for independently owned event state and thread-safe LRU operations.
+
+Matched Linux warm serial adapter measurements, CPython 3.13.5 / Numba
+0.65.1 / NumPy 2.3.5, four CPU cgroup quota. Three trials, 1200 typed
+events per trial; prior vs cache only, no sampler, request decode,
+ledger or frequency.
+
+| Workload | Prior median s | Cache median s | Exact comparison |
+| --- | ---: | ---: | --- |
+| Repeated depth, full CmdComputed objects | .847641754 | .510647287 | repr SHA-256 2c3c6796edcb28e944a6fb587ccf4efc66819be90d596f08b79bdc9df0d3747b |
+| Distinct depth per positive event/source, varied windows/exponent, compact physical output | .818255502 | .560343333 | repr SHA-256 a5c8e20cfb9133d47ccdb0401317e2e52269ea27f364417736548ba01207a33e |
+
+Distinct workload all 1200 successful; cache reduces warm adapter wall
+time by about 31.5%, repeated workload by about 39.8%. Actual comparison
+uses previous unmodified B adapter 8195b46 and candidate adapter
+9828b4a33121bd21f850067b212f8533b0ed9387 on the same verified sdist
+and compiled kernel ca1d8e392df16cbff5ddb6b40e7dd001820f7c84.
+Profile with cache: 400-event elapsed .282 s, adapt_event .104,
+_number .033, compiled .090, checked physical output .084.
+Profiled and unprofiled times must not be combined.
+
+Direct previous/candidate numeric comparison 25,557 operands (7,591
+successes, 17,947 unsupported_feature and 19 invalid_input), repeated
+under Decimal precision 3/23/64 and in four concurrent threads. Exact
+NumberInput, error status/code/message on every pair; normal/overflow
+rounding neighbours, binary64 underflow, signed zero, nonfinite,
+long token, deterministic 20k binary64 bit patterns and 5k distinct
+ordinary operands plus repeats. Observed LRU reached but never exceeded
+4096 entries. New tracked boundary tests: 18 selected passed (17 new
+cases and existing single-source test). Additional adapter tests 38
+passed, one failed on unavailable optional PyRomb writer in scratch.
+Not a fresh complete repository/installed-wheel qualification.
+
+### Hybrid experiment (not a production scheduler change)
+
+Use fixed total four computational worker threads on this Linux cgroup,
+persistent spawn process workers each owning its immutable prepared
+geometry, optional ThreadPoolExecutor within each process, caller
+Decimal Context copied into inner threads. Same adapter and cache for
+all modes, no Numba/BLAS inner pool. For one process execute in parent
+without spawn. Each process cohort of 48 events split into at most
+threads-per-process ordered subcohorts; each event calls the existing
+run_cmd_model. Warm initial signature before trials; startup separately
+recorded. Scratch-only preconstructed typed models, no durable ledger,
+request validation, effective model resolution or frequency; not an
+alternative production runner. Report per-event IDs, statuses, ordered
+physical print IDs/peaks/first indices/horizons. Do not infer full
+hydrograph equality solely from compact digest. Existing fused full
+buffer and threaded adapter tests remain independent evidence.
+
+1200-event repeat-depth cohort: depth 0 every 25th event, otherwise
+30+i%171; 10 patterns and IL 5+i%10; m=1 when i%53==7, otherwise
+calculation increments 240 when i%17==1, otherwise 200. All events
+completed; three warm trials, per-configuration fresh interpreter.
+
+| Processes × threads | Ready s | Median warm s | Successful/s | Peak sampled tree MiB |
+| --- | ---: | ---: | ---: | ---: |
+| 4 × 1 | 6.012 | .141559 | 8477 | 1220.875 |
+| 2 × 2 | 5.653 | .283449 | 4234 | 713.355 |
+| 1 × 4 | 5.248 | .443750 | 2704 | 264.031 |
+
+Each ordered compact SHA-256
+114676f3a7b2f3e9bb226aafb8c00beeb93c8f008861fd88ed486f7a09e2b451.
+
+Longer 6000-event distinct-depth cohort uses the same recipe, adds
+(i*11+j)/100000 mm for positive event i/source j; precision 23,
+all 6000 successful. Three warmed trials per config.
+
+| Processes × threads | Ready s | Median warm s | Successful/s | Peak sampled tree MiB |
+| --- | ---: | ---: | ---: | ---: |
+| 4 × 1 | 6.181 | .848934 | 7068 | 1262.230 |
+| 2 × 2 | 5.402 | 1.456726 | 4119 | 750.914 |
+| 1 × 4 | 4.961 | 2.491778 | 2408 | 294.828 |
+
+Each ordered compact SHA-256
+a8a3dcfbc27711f04e879e03f348db3404b55bf00cefd467f7978c25f001c61b.
+Peak sampled summed process-tree RSS at 50ms, includes compiler/shared
+pages, not USS or target Windows physical memory. Small repeated cohort
+has noisy subsecond timings; longer distinct workload confirms direction.
+The hybrid is viable for constrained memory (approximately 40.5% less
+sampled RSS than four processes on the longer test) but slower by
+approximately 42% in successful throughput. No hybrid production
+adoption, no universal speed conclusion, no test of 2×3 on four-CPU
+quota as if it were matched six cores. Three-thread runners merit
+equal-budget comparisons on a six/eight-core target: e.g. 2×3 vs 6×1
+vs 1×6, plus 4×2 vs 8×1 vs 1×8 on eight cores. Keep worker total,
+chunks, contexts, per-event failures and parent-only ordered durable
+checkpoints bounded. Hybrid failure isolation/ledger/restart, memory
+and actual end-to-end timings remain D/E gates. D's orchestration code
+and benchmark ownership unchanged; coordinate only one final combined
+CI, no duplicate performance campaign. Neither #258 reopening nor
+#148 change, merge, release or 800k acceptance authorised.

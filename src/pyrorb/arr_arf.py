@@ -18,6 +18,22 @@ from pyrorb.arr_storm import RawHyetograph, storm_from_arr_2026
 ARF_POLICY_VERSION = "ARR2019_BOOK2_V4_1_2_4_1_TO_2_4_4"
 CoefficientOrigin = Literal["arr2019_book2_table_2_4_2", "legacy_datahub"]
 NegativePolicy = Literal["reject", "floor_zero"]
+ARFBranch = Literal["unity", "short", "long", "interpolate"]
+
+# One authoritative Eq. 2.4.1 tuple in equation order (a,b,c,d,e,f,g,h,j,i).
+# The exponent d is stored positive and negated exactly, independently of context.
+SHORT_ARF_COEFFICIENTS = (
+    Decimal("0.287"),
+    Decimal("0.265"),
+    Decimal("0.439"),
+    Decimal("0.36"),
+    Decimal("0.00226"),
+    Decimal("0.226"),
+    Decimal("0.125"),
+    Decimal("0.0141"),
+    Decimal("0.213"),
+    Decimal("-0.021"),
+)
 
 
 def _valid_integer_duration(value: object) -> bool:
@@ -162,16 +178,10 @@ class _ARFTermCache:
 
 
 def _short_terms(area: Decimal, duration: Decimal) -> Iterator[Decimal]:
-    yield (
-        Decimal(1)
-        - Decimal("0.287")
-        * (area ** Decimal("0.265") - Decimal("0.439") * duration.log10())
-        * duration ** Decimal("-0.36")
-    )
-    yield Decimal("0.00226") * area ** Decimal("0.226") * duration ** Decimal("0.125")
-    yield (
-        Decimal("0.0141") * area ** Decimal("0.213") * Decimal(10) ** (Decimal("-0.021") * (duration - 180) ** 2 / 1440)
-    )
+    a, b, c, d, e, f, g, h, j, i = SHORT_ARF_COEFFICIENTS
+    yield Decimal(1) - a * (area**b - c * duration.log10()) * duration ** d.copy_negate()
+    yield e * area**f * duration**g
+    yield h * area**j * Decimal(10) ** (i * (duration - 180) ** 2 / 1440)
 
 
 def _long_terms(area: Decimal, duration: Decimal, coeffs: ARFCoefficients) -> Iterator[Decimal]:
@@ -221,7 +231,7 @@ def _interpolate_area(area: Decimal, at_ten: Decimal, cache: _ARFTermCache | Non
     return Decimal(1) - first * term
 
 
-def _validate_arf_inputs(
+def validate_arr2019_arf_inputs(
     area: Decimal,
     duration_min: int,
     aep_percent: Decimal,
@@ -231,6 +241,7 @@ def _validate_arf_inputs(
     allow_rare_aep_extension: bool,
     negative_policy: NegativePolicy,
 ) -> None:
+    """Validate the original Decimal domain and scientific policy before conversion."""
     if not area.is_finite() or not 0 < area <= 30000:
         msg = "ARR ARF catchment area must be in (0, 30000] km2"
         raise ARRFormatError(msg)
@@ -257,6 +268,17 @@ def _validate_arf_inputs(
         raise ARRFormatError(msg)
 
 
+def arr2019_arf_branch(area: Decimal, duration_min: int) -> ARFBranch:
+    """Equation choice on original, already admitted Decimal inputs."""
+    if area <= 1:
+        return "unity"
+    if duration_min <= 720:
+        return "short"
+    if duration_min >= 1440:
+        return "long"
+    return "interpolate"
+
+
 def _evaluate_arf(
     area: Decimal,
     duration_min: int,
@@ -266,16 +288,17 @@ def _evaluate_arf(
     steps: list[str],
     cache: _ARFTermCache | None = None,
 ) -> Decimal:
-    if area <= 1:
+    branch = arr2019_arf_branch(area, duration_min)
+    if branch == "unity":
         steps.append("SMALL_AREA_UNITY")
         return Decimal(1)
     duration = Decimal(duration_min)
     aep_fraction = aep_percent / 100
     evaluation_area = max(area, Decimal(10))
-    if duration_min <= 720:
+    if branch == "short":
         result = _clamp(_short(evaluation_area, duration, aep_fraction, cache), negative_policy, steps)
         steps.append("SHORT_DURATION_EQ_2_4_1")
-    elif duration_min >= 1440:
+    elif branch == "long":
         if coefficients is None:
             msg = "Required ARR regional coefficients missing"
             raise ARRFormatError(msg)
@@ -334,7 +357,7 @@ def _calculate_arr2019_arf(
     negative_policy: NegativePolicy,
     cache: _ARFTermCache | None = None,
 ) -> ARFResult:
-    _validate_arf_inputs(
+    validate_arr2019_arf_inputs(
         area,
         duration_min,
         aep_percent,
