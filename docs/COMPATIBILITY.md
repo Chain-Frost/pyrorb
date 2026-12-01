@@ -36,8 +36,17 @@ RORBwin graphical CATG can be imported. The retained 47-original population admi
 19 November audit and at the 30 November intake. [#282](https://github.com/Chain-Frost/pyrorb/pull/282), integrated via [#284](https://github.com/Chain-Frost/pyrorb/pull/284),
 adds one original admission (8/47) by retaining characterised 6.45 display records and honouring its declared
 implicit-natural reach mode. The other two node-record cases still stop at graphical-print restrictions.
-GE 6.52 remains recognition/profile only; assets, unqualified graphical flags, numerical controls and saved PAR
-remain separately unsupported or deferred. See the [current bounded receipt](work/2026-11-30-issue197-current-project-compatibility.md).
+The [GE 6.52 candidate](work/2026-12-01-issue197-ge652-original-admission.md) adds a narrowly bound
+asset-free, implicit-natural mode 1 grammar with ordinary source code 2 and two named ordinary print
+locations including the terminal. [#298 public software qualification](https://github.com/Chain-Frost/pyrorb/actions/runs/46544532682) passes;
+source and isolated-wheel qualification admit four additional original CATGs, for 13/47 in the stacked
+#298 candidate after preserving all nine #287 admissions. Three report-projected GE 6.52 diagnostic
+executions match six all-zero series. Three attempted comparisons remain blocked by clock or physical-label
+conflicts. The admitted source dialect is retained when loading file-backed projects; native CMD 6.44
+execution, native input package export and recorded CMD review refuse this unqualified GE 6.52 dialect.
+Historical native equivalence and broader physical/scientific acceptance remain open.
+Assets, other print/excess semantics, unqualified numerical controls and broader saved PAR remain separately
+unsupported or deferred. See the [preceding bounded receipt](work/2026-11-30-issue197-current-project-compatibility.md).
 
 Use explicit states: unknown dialect, malformed, recognised but unsupported, executable but unvalidated, validated for named profiles. For unchanged originals, separately record recognition, typed admission, effective-parameter binding, execution, physical-output binding and numerical/scientific acceptance. One report-projected diagnostic is not saved-project replay. The [single maintained feature matrix](CMD_FEATURE_MATRIX.md) holds the measured denominators; the [live programme](https://github.com/Chain-Frost/pyrorb/issues/1) controls scheduling. Keep this distinction in inspection reports and the capability matrix. Failed preflight must not produce a plausible discharge file.
 

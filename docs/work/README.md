@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Bounded GE 6.52 original CATG candidate (#197)](2026-12-01-issue197-ge652-original-admission.md) — source-verified grammar and directed ID/print binding; 13/47 original admissions and source/wheel qualification recorded; historical effective-state and wet native acceptance remain open.
+
 - [Original multiple-print CATG qualification (#197/#91)](2026-12-01-issue197-original-multiple-prints.md) — 9/47 original admissions; 97 projected-settings executions and 38,994 printed Q matches; native-effective/scalar limits and independent review retained.
 
 - [Saved RORBwin PAR characterisation (#144)](2026-12-01-issue144-saved-par-characterisation.md) — verified original-byte inventory, inactive dependency candidates and bounded activation disposition; no saved-project admission.

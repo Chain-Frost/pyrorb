@@ -1,5 +1,22 @@
 # CMD 6.44 capability and acceptance matrix — single maintained inventory
 
+**PY-I #298 unchanged-original GE 6.52 candidate (#197):** source and isolated wheel agree
+that **13/47 original CATGs admit**, retaining all nine #287 admissions and adding four asset-free,
+storage-free mode-1 originals with two named physical prints, including the terminal. All 394
+attempts were individually reclassified. Three GE 6.52 report-projected diagnostic executions
+match 1,606/1,606 printed Q across six all-zero series. Three target attempts remain blocked by
+native/STM clock conflicts or unresolved physical labels. The six reported peak magnitudes and
+inclusive-volume diagnostics pass. All six peak times and relative errors are undefined.
+Historical native-equivalence acceptances remain zero. Assets, storage, other print profiles,
+fractional controls and GE 6.49 remain excluded. See the
+[original-file receipt](work/2026-12-01-issue197-ge652-original-admission.md#unchanged-original-source-and-isolated-wheel-qualification).
+
+[Public quality run 46544532682](https://github.com/Chain-Frost/pyrorb/actions/runs/46544532682)
+passes for exact software `f496cf2a42b12bf124114216fb6df8aef9c519cc` (2,163 source tests, 683
+isolated-wheel tests and identical complete fresh public 50-case CMD reports). The separate GE 6.45
+background cohort stays with PY-D. All eight have the asset-free `F F` signature. Four contain code 8
+or fractional controls, and three ordinary-control originals contain all 158 retained attempts.
+
 **Original multiple-print candidate #287, 1 December 2026 (#197/#91):** source
 `06bf2467abe7b68ef01eaa80bd05134a39c0b3a3` and isolated wheel freshly admit **9/47 unchanged CATGs**,
 preserving the preceding eight. All 394 retained attempts are classified: 296 original-CATG exclusions,

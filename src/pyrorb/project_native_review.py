@@ -264,6 +264,9 @@ def review_project_native_capture(
     if loaded.parameter_source_kind == "rorbwin_saved_par":
         message = "Recorded CMD review cannot treat a RORBwin saved PAR as an original CMD parameter source"
         raise ProjectError(message)
+    if loaded.catchment_source_dialect == "rorb_ge_652":
+        message = "Recorded CMD review of GE 6.52 CATG sources has not been qualified"
+        raise ProjectError(message)
     if not loaded.original_inputs_match_effective():
         message = (
             "Recorded native CATG/STM source evidence does not represent the edited effective "
