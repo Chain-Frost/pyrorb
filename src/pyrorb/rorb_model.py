@@ -313,6 +313,7 @@ def _validate_code11_layout(model: CatchmentModel) -> None:
         model.reach_mode != "implicit_natural"
         or codes[0] != 11
         or codes.count(11) != 1
+        or 2 in codes
         or codes.count(7) != 1
         or codes[-1] != 7
     ):
@@ -334,9 +335,8 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
         message = "Unknown reach encoding mode"
         raise ValueError(message)
     _validate_code11_layout(model)
-    if any(step.code == 2 for step in model.controls) and model.reach_mode != "explicit_reach_types":
-        message = "Source control code 2 requires an explicitly characterised reach encoding"
-        raise ValueError(message)
+    # The natural-reach stack semantics do not depend on the source wire encoding.
+    # CATG dialect-specific admission (including implicit code 2) belongs to the reader.
     zero_reaches = {reach.identifier for reach in model.reaches if reach.length_km == 0}
     if zero_reaches and (
         len(zero_reaches) != 1
