@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 from dataclasses import replace
@@ -15,6 +16,7 @@ from typing import Any, cast
 
 import pytest
 
+from pyrorb.arr_arf import calculate_arr2019_arf, published_coefficients
 from pyrorb.arr_design_batch import (
     DesignBatchResult,
     DesignConfigError,
@@ -23,7 +25,12 @@ from pyrorb.arr_design_batch import (
     run_design_batch,
     write_design_outputs,
 )
-from pyrorb.arr_result_summary import read_deterministic_results, summarize_deterministic_results
+from pyrorb.arr_result_summary import (
+    ResultSummaryError,
+    read_deterministic_results,
+    summarize_deterministic_results,
+    write_summary,
+)
 from pyrorb.engine_types import EngineSelection
 from pyrorb.project_batch import load_event_request, run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, write_project
@@ -875,3 +882,254 @@ def test_public_design_recipe_and_relocated_input_identity(tmp_path: Path) -> No
         (row["event_id"], row["tp_label"], row["original_tp_id"], row["tp_source_sha256"])
         for row in effective["members"]
     ]
+
+
+def _recifd_config(directory: Path) -> tuple[Path, dict[str, Any]]:
+    project = _project(directory)
+    ifd = directory / "recifd.json"
+    patterns = directory / "patterns.csv"
+    ifd.write_bytes((LEGACY.parent / "2026v1-minimal.json").read_bytes())
+    patterns.write_bytes(PATTERNS.read_bytes())
+    data: dict[str, Any] = {
+        "format": "python-runoff-routing-arr2026-explicit-design",
+        "schema_version": 1,
+        "project": project.name,
+        "recifd": {
+            "path": ifd.name,
+            "sha256": hashlib.sha256(ifd.read_bytes()).hexdigest(),
+            "dataset_name": "Default Current (2030) Baseline",
+            "baseline": "current_2030",
+            "depth_basis": "point_depth_as_exported_mm",
+            "climate_policy": "AS_EXPORTED_NO_FURTHER_UPLIFT",
+            "arf_policy": "published_book2_once",
+            "applicability_reference": "authored synthetic point rainfall and equation control",
+        },
+        "temporal_patterns": patterns.name,
+        "pattern_kind": "point",
+        "temporal_region": "SyntheticPoint",
+        "tp_cell": {
+            "sha256": hashlib.sha256(patterns.read_bytes()).hexdigest(),
+            "area_bin": None,
+            "aep_band": "rare",
+            "event_ids": [f"{number:04d}" for number in range(1, 11)],
+            "applicability_reference": "authored synthetic explicitly declared cohort",
+        },
+        "arf_region": "South-West Western Australia",
+        "catchment_area_km2": "2",
+        "durations_min": [60],
+        "aep_labels": ["1% AEP"],
+        "dry_tail_min": 120,
+        "engine": "python-cmd",
+        "numerical_profile": "cmd-6.44",
+        "loss": {
+            "mode": "project_il_cl",
+            "basis": "adopted_burst_no_preburst",
+            "applicability_reference": "authored synthetic adopted burst losses",
+        },
+    }
+    config = directory / "design-config.json"
+    _write_config(config, data)
+    return config, data
+
+
+def _recifd_receipt(directory: Path, paths: tuple[Path, ...]) -> None:
+    receipt = os.environ.get("PYRORB_RECIFD_RECEIPT")
+    if receipt is None:
+        return
+    hashes: dict[str, str] = {}
+    for path in paths:
+        contents = path.read_bytes()
+        if path.name in ("design.effective.json", "design.analysis.json"):
+            # Only the known absolute locators differ across isolated runs.
+            obj: dict[str, Any] = json.loads(contents)
+            sources = obj["source_files"]
+            for key, name in (
+                ("design_config", "design-config.json"),
+                ("project", "project.json"),
+                ("recifd", "recifd.json"),
+                ("temporal_patterns", "patterns.csv"),
+            ):
+                assert sources[key]["path"] == str(directory / name)
+                sources[key]["path"] = name
+            member = sources["temporal_patterns"]["members"][0]
+            assert member["locator"] == str(directory / "patterns.csv")
+            member["locator"] = "patterns.csv"
+            contents = json.dumps(obj, indent=2, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        hashes[path.name] = hashlib.sha256(contents).hexdigest()
+    with Path(receipt).open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(hashes, sort_keys=True, indent=2) + "\n")
+
+
+def test_explicit_recifd_single_cell_reports_and_replay(tmp_path: Path) -> None:
+    config, data = _recifd_config(tmp_path)
+    result = run_design_batch(config, calculation_horizon_min=180)
+    assert result.succeeded
+    effective = _audit(result)
+    assert effective["format"] == "python-runoff-routing-arr2026-effective-events"
+    assert effective["expected_population"] == effective["prepared_population"] == 10
+    assert effective["source_files"]["recifd"]["baseline"] == "current_2030"
+    assert effective["source_files"]["recifd"]["sha256"] == data["recifd"]["sha256"]
+    assert "PointTP" in effective["source_files"]["recifd"]["unprocessed_layers"]
+    assert effective["source_files"]["recifd"]["climate_policy"] == "AS_EXPORTED_NO_FURTHER_UPLIFT"
+    assert "bom_ifd" not in effective["source_files"]
+    factor = calculate_arr2019_arf(
+        catchment_area_km2=Decimal(2),
+        duration_min=60,
+        aep_percent=Decimal(1),
+        coefficients=published_coefficients("South-West Western Australia"),
+    ).factor
+    paths = write_design_outputs(tmp_path / "design", result)
+    for number, record in enumerate(effective["members"], start=1):
+        assert record["tp_label"] == f"TP{number:02d}"
+        assert record["original_tp_id"] == f"{number:04d}"
+        assert Decimal(record["raw_gross_total_mm"]) == 70
+        assert Decimal(record["arf_factor"]) == factor
+        assert Decimal(record["source_ifd_depth_mm"]) == 70
+        assert Decimal(record["areal_total_mm"]) == sum(
+            (Decimal(value) * factor for value in record["raw_gross_increments_mm"]), Decimal(0)
+        )
+        assert record["loss"]["loss_basis"] == "adopted_burst"
+        assert record["loss"]["preburst_applied_depth_mm"] == "0"
+        assert record["effective_losses"] is None
+        assert record["calculation_end_seconds"] == 10800
+        rainfall = build_design_tuflow_rainfall(result, record["event_id"], use_tp_label=True)
+        assert rainfall.columns == (record["tp_label"],)
+        assert rainfall.time_edges_seconds == (0, 1800, 3600)
+        assert rainfall.totals_mm == (Decimal(record["prepared_gross_total_mm"]),)
+        export = tmp_path / f"{record['tp_label']}-gross.csv"
+        rainfall.write_csv(export)
+        paths = (*paths, export)
+    replay = run_project_events(
+        tmp_path / "project.json",
+        load_event_request(tmp_path / "design.events.json"),
+        selection=EngineSelection.for_engine("python-cmd"),
+    )
+    assert replay.outcomes == result.routed.outcomes
+    summary = read_deterministic_results(
+        tmp_path / "design.effective.json",
+        tmp_path / "design.json",
+        engineering_representative="upper_middle",
+    )
+    assert summary.data["format"] == "python-runoff-routing-arr2026-result-summary"
+    assert summary.data["software_population_complete"]
+    assert summary.data["native_reference_profile_candidate"] is None
+    assert summary.data["selection_qualification"] == "unverified"
+    assert summary.data["recifd_source_admission"] == effective["selection"]["recifd_source_admission"]
+    paths = (*paths, *write_summary(tmp_path / "design", summary))
+    _recifd_receipt(tmp_path, paths)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("baseline", "historical_1961_1990"),
+        ("sha256", "a" * 64),
+        ("climate_policy", "additional_uplift"),
+        ("depth_basis", "already_areal"),
+        ("arf_policy", "apply_twice"),
+        ("applicability_reference", ""),
+    ],
+)
+def test_recifd_requires_matching_baseline_and_source_admission(tmp_path: Path, field: str, value: str) -> None:
+    path, data = _recifd_config(tmp_path)
+    data["recifd"][field] = value
+    _write_config(path, data)
+    with pytest.raises(DesignConfigError):
+        run_design_batch(path)
+
+
+def test_recifd_uses_explicit_cell_not_legacy_bin_or_subset(tmp_path: Path) -> None:
+    path, data = _recifd_config(tmp_path)
+    # Different source frequency label: accepted only through its explicitly
+    # declared cell, never mapped from the AEP by the ARR2019 selector.
+    patterns = tmp_path / "patterns.csv"
+    patterns.write_bytes(patterns.read_bytes().replace(b",rare,", b",intermediate,"))
+    data["tp_cell"]["sha256"] = hashlib.sha256(patterns.read_bytes()).hexdigest()
+    data["tp_cell"]["aep_band"] = "intermediate"
+    _write_config(path, data)
+    accepted = run_design_batch(path)
+    assert accepted.succeeded
+    assert _audit(accepted)["members"][0]["tp_aep_band"] == "intermediate"
+    data["tp_cell"]["event_ids"].reverse()
+    _write_config(path, data)
+    rejected = run_design_batch(path)
+    assert not rejected.succeeded
+    assert _audit(rejected)["prepared_population"] == 0
+
+
+def test_recifd_missing_areal_members_never_fall_back_to_point(tmp_path: Path) -> None:
+    path, data = _recifd_config(tmp_path)
+    patterns = tmp_path / "patterns.csv"
+    patterns.write_bytes(
+        b"EventID,Duration,TimeStep,Region,Area,AEP,Increments\n0001,60,30,SyntheticPoint,100,rare,10,90\n"
+    )
+    data["pattern_kind"] = "areal"
+    data["tp_cell"]["area_bin"] = "100"
+    data["tp_cell"]["sha256"] = hashlib.sha256(patterns.read_bytes()).hexdigest()
+    _write_config(path, data)
+    rejected = run_design_batch(path)
+    assert not rejected.succeeded
+    assert _audit(rejected)["cells"][0]["expected_count"] == 10
+    assert _audit(rejected)["prepared_population"] == 0
+
+
+def test_recifd_requires_explicit_burst_loss_and_exact_percent_label(tmp_path: Path) -> None:
+    path, data = _recifd_config(tmp_path)
+    data["aep_labels"] = ["1 in 100"]
+    _write_config(path, data)
+    with pytest.raises(DesignConfigError, match="exact percentage label"):
+        run_design_batch(path)
+    data["aep_labels"] = ["1% AEP"]
+    data["loss"] = {"mode": "legacy_complete_storm"}
+    _write_config(path, data)
+    with pytest.raises(DesignConfigError, match="adopted burst"):
+        run_design_batch(path)
+
+
+@pytest.mark.parametrize(
+    ("path", "replacement"),
+    [
+        (("source_files", "recifd"), None),
+        (("selection", "recifd_source_admission"), None),
+        (("selection", "recifd_source_admission", "declared_source_order_event_ids"), [f"other{i}" for i in range(10)]),
+        (("selection", "recifd_source_admission", "ifd_source_sha256"), "a" * 64),
+        (("source_files", "recifd", "baseline"), "native"),
+        (("source_files", "recifd", "point_depth_applicability_reference"), ""),
+        (("selection", "recifd_source_admission", "loss_basis"), "storm_il"),
+        (("cells", 0, "selection_policy"), "ARR2019_BOOK2_5_9_REGIONAL_V1"),
+        (("members", 0, "ifd_source_sha256"), "b" * 64),
+        (("members", 0, "tp_source_sha256"), "c" * 64),
+        (("members", 0, "tp_area_bin"), "100"),
+    ],
+)
+def test_recifd_summary_rejects_unbound_admission(
+    tmp_path: Path, path: tuple[str | int, ...], replacement: object
+) -> None:
+    config, _ = _recifd_config(tmp_path)
+    result = run_design_batch(config)
+    assert result.succeeded
+    effective: dict[str, Any] = json.loads(json.dumps(result.effective))
+    parent: Any = effective
+    for key in path[:-1]:
+        parent = parent[key]
+    if replacement is None:
+        del parent[path[-1]]
+    else:
+        parent[path[-1]] = replacement
+    with pytest.raises(ResultSummaryError, match="RecIFD"):
+        summarize_deterministic_results(
+            effective, json.loads(result.routed.to_json()), engineering_representative="upper_middle"
+        )
+
+
+def test_recifd_failed_cell_remains_reportable_but_not_selectable(tmp_path: Path) -> None:
+    config, data = _recifd_config(tmp_path)
+    data["tp_cell"]["event_ids"].reverse()
+    _write_config(config, data)
+    result = run_design_batch(config)
+    assert not result.succeeded
+    summary = summarize_deterministic_results(
+        _audit(result), json.loads(result.routed.to_json()), engineering_representative="upper_middle"
+    )
+    assert not summary.data["software_population_complete"]
+    assert summary.data["engineering_selection"][0]["status"] == "ineligible_population"

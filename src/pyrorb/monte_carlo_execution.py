@@ -905,8 +905,9 @@ def iter_verified_mc_results(
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
     cmd_implementation: CmdImplementation = "reference",
+    validate_record: Callable[[EffectiveMCEvent], None] | None = None,
 ) -> Iterator[dict[str, object]]:
-    """Yield verified rows in one decode pass; exhaust before publishing any report."""
+    """Yield verified rows; exhaust before reporting, including optional effective-record checks."""
     request_header = read_header(request_path)
     request_sha = sha256_file(request_path)
     loaded = load_project(project_path)
@@ -925,7 +926,12 @@ def iter_verified_mc_results(
     request_digest = hashlib.sha256()
     ledger_digest = hashlib.sha256()
     with closing(
-        iter_validated_effective_events(request_path, request_header, update_digest=request_digest.update)
+        iter_validated_effective_events(
+            request_path,
+            request_header,
+            update_digest=request_digest.update,
+            validate_record=validate_record,
+        )
     ) as effective:
         for row, _ in _checked_rows(
             ledger_path, header, request_path, effective_events=effective, update_digest=ledger_digest.update
@@ -950,13 +956,13 @@ def replay_mc_event(
     request_path: Path,
     ledger_path: Path,
     sample_id: str,
-    output_prefix: Path,
+    output_prefix: Path | None,
     *,
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
     cmd_implementation: CmdImplementation = "reference",
 ) -> ProjectBatchReport:
-    """Replay an actual retained effective event with the original selected engine."""
+    """Replay an actual retained event; None returns the checked report without writing."""
     _, request_hash = validate_effective_request(request_path)
     loaded = load_project(project_path)
     _project_subset(loaded)
@@ -999,7 +1005,8 @@ def replay_mc_event(
         if replayed[key] != recorded[key]:
             message = f"MC representative replay diverged from checkpoint: {key}"
             raise MCRunError(message)
-    write_batch_results(output_prefix, report)
+    if output_prefix is not None:
+        write_batch_results(output_prefix, report)
     return report
 
 

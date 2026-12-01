@@ -1355,7 +1355,7 @@ def materialise_arr_sample(
     )
 
 
-def build_mc_tuflow_rainfall(event: EffectiveMCEvent) -> PreparedRainfallBoundary:
+def build_mc_tuflow_rainfall(event: EffectiveMCEvent, *, column: str | None = None) -> PreparedRainfallBoundary:
     """Export the represented gross storm on its physical grid before engine losses."""
     storm = event.event.storm
     if storm is None:
@@ -1374,7 +1374,7 @@ def build_mc_tuflow_rainfall(event: EffectiveMCEvent) -> PreparedRainfallBoundar
         increments = tuple(total * value / denominator for value in weights)
     return build_prepared_tuflow_rainfall(
         kind="gross",
-        columns=(event.event.event_id,),
+        columns=(event.event.event_id if column is None else column,),
         time_edges_seconds=range(0, (len(weights) + 1) * seconds, seconds),
         depths_mm=(increments,),
     )
