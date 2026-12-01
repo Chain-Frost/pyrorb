@@ -39,7 +39,10 @@ implicit-natural reach mode. The other two node-record cases still stop at graph
 The [GE 6.52 candidate](work/2026-12-01-issue197-ge652-original-admission.md) adds a narrowly bound
 asset-free, implicit-natural mode 1 grammar with ordinary source code 2 and two named ordinary print
 locations including the terminal. [#298 public software qualification](https://github.com/Chain-Frost/pyrorb/actions/runs/46544532682) passes;
-private original-corpus source/wheel qualification is still pending.
+source and isolated-wheel qualification admit four additional original CATGs, for 13/47 in the stacked
+#298 candidate after preserving all nine #287 admissions. Three report-projected GE 6.52 diagnostic
+executions match six all-zero series. Three attempted comparisons remain blocked by clock or physical-label
+conflicts. Historical native equivalence and independent scientific review remain open.
 Assets, other print/excess semantics, unqualified numerical controls and saved PAR remain separately
 unsupported or deferred. See the [preceding bounded receipt](work/2026-11-30-issue197-current-project-compatibility.md).
 
