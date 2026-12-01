@@ -522,7 +522,9 @@ def load_project(path: Path) -> LoadedProject:
         message = "Project JSON must be valid UTF-8"
         raise ProjectError(message) from exc
     directory = path.absolute().parent
-    original_run, references, parameter_source_kind, catchment_source_dialect = _resolve_run(directory, project.model_source)
+    original_run, references, parameter_source_kind, catchment_source_dialect = _resolve_run(
+        directory, project.model_source
+    )
     run = project.effective_run if project.effective_run is not None else original_run
     all_files = (*references, *(asset.source for asset in project.assets))
     for asset in project.assets:

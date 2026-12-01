@@ -17,7 +17,15 @@ from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineSelection
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
-from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, ProjectError, SourceFile, load_project, write_project
+from pyrorb.project_json import (
+    EmbeddedRun,
+    LegacyRunFiles,
+    Project,
+    ProjectError,
+    SourceFile,
+    load_project,
+    write_project,
+)
 from pyrorb.project_native_review import review_project_native_capture
 from pyrorb.rorb_codec import FormatProblem, original_bytes, parse_catg, serialize_cmd_par, serialize_design_stm
 from pyrorb.rorb_ge_profile import profile_graphical_catg
@@ -329,7 +337,7 @@ def test_652_import_does_not_expand_native_cmd_execution_export_or_review(
         (tmp_path / name).write_bytes(raw)
         sources.append(SourceFile(name, hashlib.sha256(raw).hexdigest()))
     project = tmp_path / "original.json"
-    write_project(project, Project("ge652_original", "legacy-rorb", LegacyRunFiles(*sources)))
+    write_project(project, Project("ge652_original", "legacy-rorb", LegacyRunFiles(sources[0], sources[1], sources[2])))
     loaded = load_project(project)
     assert loaded.catchment_source_dialect == "rorb_ge_652"
     assert loaded.run.catchment == catchment
