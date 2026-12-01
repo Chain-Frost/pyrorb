@@ -1,5 +1,17 @@
 # CMD 6.44 capability and acceptance matrix — single maintained inventory
 
+**PY-I #298 software qualification and background-cohort correction:** [run 46544532682](https://github.com/Chain-Frost/pyrorb/actions/runs/46544532682)
+passes for exact software `f496cf2a42b12bf124114216fb6df8aef9c519cc`: 2,163 source tests, 683
+isolated-wheel tests, strict lint/type checks and identical complete fresh public 50-case CMD
+reports (19,550 printed ordinates; 48 scalar passes, two undefined peak-time incompletes).
+No new private original admission or original-event execution has been measured. All 47 original
+CATG identities match the retained archive ledger. The eight GE 6.45 background exclusions are
+asset-free `F F`; four, not seven, contain code 8 or fractional controls (overlapping sets).
+Three ordinary-control originals account for all 158 retained attempts and pass static graph/source/print
+mapping; the remaining ordinary original has a different annotation form. This is a separate
+PY-D/PY-I follow-up, not part of the #298 admission claim. See the
+[qualification and correction](work/2026-12-01-issue197-ge652-original-admission.md#subsequent-software-qualification--1-december-2026).
+
 **PY-I GE 6.52 source-admission candidate (#197), 1 December 2026:** authenticated all 27 original
 GE 6.52 CATGs and independently checked the ordered graph/source/print correspondence for 16
 asset-free, storage-free originals. Candidate reader adds the bounded mode-1 code-2, two-ordinary-print

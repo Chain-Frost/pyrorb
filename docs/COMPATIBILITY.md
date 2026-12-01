@@ -38,7 +38,8 @@ adds one original admission (8/47) by retaining characterised 6.45 display recor
 implicit-natural reach mode. The other two node-record cases still stop at graphical-print restrictions.
 The [GE 6.52 candidate](work/2026-12-01-issue197-ge652-original-admission.md) adds a narrowly bound
 asset-free, implicit-natural mode 1 grammar with ordinary source code 2 and two named ordinary print
-locations including the terminal. Original-corpus source/wheel qualification is still pending.
+locations including the terminal. [#298 public software qualification](https://github.com/Chain-Frost/pyrorb/actions/runs/46544532682) passes;
+private original-corpus source/wheel qualification is still pending.
 Assets, other print/excess semantics, unqualified numerical controls and saved PAR remain separately
 unsupported or deferred. See the [preceding bounded receipt](work/2026-11-30-issue197-current-project-compatibility.md).
 

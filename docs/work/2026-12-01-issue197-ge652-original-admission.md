@@ -88,3 +88,52 @@ input hashes, adverse/undefined outcomes and separate output/site and scientific
 
 No restricted originals, names, paths, coordinates or reference hydrographs are public fixtures.
 No new register, duplicate computational parser, native executable, release or gate closure.
+
+## Subsequent software qualification — 1 December 2026
+
+[Draft #298](https://github.com/Chain-Frost/pyrorb/pull/298) is stacked on #287. The first
+implementation run 46544265430 stopped at a Ruff EM101 violation; this was corrected without
+suppressing lint. Exact qualified software is `f496cf2a42b12bf124114216fb6df8aef9c519cc`.
+[Run 46544532682](https://github.com/Chain-Frost/pyrorb/actions/runs/46544532682)
+completed successfully on Python 3.11.9 / Windows; the tested merge
+`f38b4f40f2cac203cbc3a09982a20635633c4fad` has no file differences from that software commit.
+Actual job 142291641140 logs record:
+
+- Repository checks: 729 files, zero errors; Ruff check and format pass (392 files);
+  strict Pyright zero errors, warnings or information.
+- Full source suite: 2,163 passed, 7 skipped. Separate deviation diagnostics: 2 passed.
+- Wheel/sdist build, namespace checks, isolated installed-wheel import, CLI and reporting checks pass.
+  Isolated test groups: 286, 168 and 229 passes (683 total), 3 skips.
+- Wheel SHA-256: `aa0eec6c45c6da47d4e1621670f40bfbbf5cd053adcb7db2770bf87556787941`.
+- Both fresh original-50 public CMD reports were recovered from the job log and compared
+  as complete JSON strings: exactly equal, 50 printed passes / 19,550 ordinates,
+  48 reporting passes / 2 legitimate all-zero peak-time incompletes, no failures.
+  No native process was launched. No reference or tolerance was changed.
+
+This closes the public software qualification of that exact code, not the private original-file
+admission, original-event execution or scientific acceptance. This documentation update does not
+change the qualified package. A new qualification run is necessary only for changed software or
+a different final integration candidate.
+
+## Full-population identity and separate background cohort
+
+Subsequent read-only interrogation matched all 47 archived original CATG locator objects to
+their retained byte sizes, ZIP CRCs and SHA-256 values. This is not a Python parser admission
+or workstation execution. Private details and source identifiers are retained in
+[private #95](https://github.com/Chain-Frost/runoff-routing-investigations/pull/95#issuecomment-7296334060).
+
+All eight first-gate GE 6.45 background-flag originals have the asset-free `F F` signature.
+Four contain code 8; three contain fractional controls, but those three overlap with the four
+code-8 originals. The union is four, not seven. The other four have ordinary control families.
+Three of those four account for all 158 retained attempts in this cohort. Independent static
+directed-ID, source, stack and physical-print mapping succeeds for those three; the fourth uses
+a different annotation form and has no retained attempts. The promising three also require
+bounded 6.45 implicit-code-2, coordinate and display-record qualification. The separate 6.45
+`T F` named implicit-code-2 exclusion has compatible static bindings and no retained attempts.
+
+This is a higher-value separate follow-up with PY-D, not additional #298 admission.
+Do not broaden the GE 6.52 profile or weaken existing 6.45 gates on this basis.
+The GE 6.49 source remains separate (fractional control, no retained attempts).
+See [#197 correction and coordination](https://github.com/Chain-Frost/pyrorb/issues/197#issuecomment-7296333394).
+The #298 target remains conditional 13/47; actual unchanged-original source/wheel validation,
+classification of all 394 attempts and matched effective-input review remain outstanding.
