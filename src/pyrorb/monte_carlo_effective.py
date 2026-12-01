@@ -23,6 +23,12 @@ from .arr_losses import PreburstLossSelection, combined_storm_weights, explicit_
 from .arr_patterns import Pattern, PatternSet
 from .arr_selection import arr2019_area_bin
 from .arr_storm import RawHyetograph
+from .preparation_profile import (
+    DECIMAL_PREPARATION,
+    PreparationProfile,
+    PreparationProfileError,
+    parse_preparation_profile,
+)
 from .project_batch import ProjectEvent
 from .project_json import SourceFile
 from .rorb_model import RunModel
@@ -55,6 +61,17 @@ class MCInputError(ValueError):
 
 def _fail(message: str) -> Never:
     raise MCInputError(message)
+
+
+def require_mc_preparation(profile: object) -> None:
+    """Fail closed until the selected arithmetic has a validated MC adapter."""
+    if profile == DECIMAL_PREPARATION:
+        return
+    try:
+        parse_preparation_profile(profile)
+    except PreparationProfileError as exc:
+        raise MCInputError(str(exc)) from exc
+    _fail("float64/1 preparation is recognised but not admitted for MC execution")
 
 
 def _decimal(value: object, label: str, *, positive: bool = False) -> Decimal:
@@ -323,8 +340,10 @@ class MCRequestHeader:
     strata: tuple[MCAllocation, ...] = ()
     sample_population_id: str | None = None
     parent_plan_sha256: str | None = None
+    preparation_profile: PreparationProfile = field(default=DECIMAL_PREPARATION, kw_only=True)
 
     def __post_init__(self) -> None:
+        require_mc_preparation(self.preparation_profile)
         _sha(self.plan_sha256, "plan_sha256")
         _sha(self.preparation_model_sha256, "preparation_model_sha256")
         if self.sample_population_id is not None:
@@ -347,6 +366,8 @@ class MCRequestHeader:
             _fail("Duplicate source-file paths")
 
     def to_dict(self) -> dict[str, object]:
+        # Version 3 encodes the established Decimal profile implicitly. Do not
+        # add a selector to historical canonical bytes or hashes.
         return {
             "format": EFFECTIVE_FORMAT,
             "schema_version": EFFECTIVE_VERSION,
@@ -464,8 +485,10 @@ class EffectiveMCEvent:
     tp_region: str | None = None
     tp_bin_id: str | None = None
     preburst_cell: MCPreburstCell | None = None
+    preparation_profile: PreparationProfile = field(default=DECIMAL_PREPARATION, kw_only=True)
 
     def __post_init__(self) -> None:
+        require_mc_preparation(self.preparation_profile)
         self._validate_identity()
         self._validate_probabilities()
         self._validate_preburst()
@@ -598,6 +621,8 @@ class EffectiveMCEvent:
         return {"floored": omitted > 0, "omitted_depth_above_storm_il_mm": str(omitted)}
 
     def to_dict(self) -> dict[str, object]:
+        # Version 3 records are necessarily Decimal; the constructor refuses
+        # any profile that cannot be represented by this wire format.
         return {
             "sample_id": self.sample_id,
             "scenario_id": self.scenario_id,
@@ -857,7 +882,9 @@ def is_contained_mc_source(candidate: Path, directory: Path) -> bool:
 
 
 def _validate_effective_policy(header: MCRequestHeader, record: EffectiveMCEvent) -> None:
-    """Prevent an unreviewed clamp from masquerading as the adopted v1 policy."""
+    """Bind the arithmetic and prevent an unreviewed clamp using the adopted v1 policy."""
+    if record.preparation_profile != header.preparation_profile:
+        _fail("MC effective event preparation profile differs from its request")
     if (record.preburst_cell is not None) != (header.policy_id == CONDITIONAL_PREBURST_POLICY):
         _fail("Conditional fixed-preburst events require their distinct preparation policy")
     if record.preburst_cell and not any(s.sha256 == record.preburst_cell.source_sha256 for s in header.source_files):
@@ -1058,6 +1085,7 @@ class PreparedARRMaterialiser:
     preburst_selection: PreburstLossSelection | None = None
     preburst_ratio_basis: bool = False
     preburst_profile: PreburstProfile | None = None
+    preparation_profile: PreparationProfile = field(default=DECIMAL_PREPARATION, kw_only=True)
     _area: Decimal = field(init=False, repr=False)
     _coefficients: ARFCoefficients = field(init=False, repr=False)
     _patterns: dict[int, _PreparedPattern] = field(
@@ -1065,6 +1093,7 @@ class PreparedARRMaterialiser:
     )
 
     def __post_init__(self) -> None:
+        require_mc_preparation(self.preparation_profile)
         model = self.model
         dry_tail_min = self.dry_tail_min
         bom_source_sha256 = self.bom_source_sha256
@@ -1187,6 +1216,7 @@ class PreparedARRMaterialiser:
         if bins:
             override.update(pattern_basis="combined_preburst_percent", preburst_bins=bins)
         return EffectiveMCEvent(
+            preparation_profile=self.preparation_profile,
             preburst_cell=cell,
             sample_id=sample_id,
             scenario_id=scenario_id,
@@ -1242,6 +1272,7 @@ def materialise_arr_sample(
     preburst_profile: PreburstProfile | None = None,
     expected_original_tp_id: str | None = None,
     tp_bin_id: str | None = None,
+    preparation_profile: PreparationProfile = DECIMAL_PREPARATION,
 ) -> EffectiveMCEvent:
     """Materialise B's sampled depth/TP/IL using established ARR ARF exactly once.
 
@@ -1259,6 +1290,7 @@ def materialise_arr_sample(
         preburst_selection=preburst_selection,
         preburst_ratio_basis=preburst_ratio_basis,
         preburst_profile=preburst_profile,
+        preparation_profile=preparation_profile,
     ).materialise(
         pattern_source_order=pattern_source_order,
         sample_id=sample_id,
