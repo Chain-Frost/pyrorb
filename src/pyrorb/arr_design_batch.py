@@ -387,7 +387,13 @@ def _read_recifd_source(path: Path, source: dict[str, object], aep_label: str) -
     tp = _object(source["tp_cell"], "Explicit TP cell")
     loss = _object(source["loss"], "RecIFD loss policy")
     if set(ifd) != {
-        "path", "sha256", "dataset_name", "baseline", "depth_basis", "climate_policy", "arf_policy",
+        "path",
+        "sha256",
+        "dataset_name",
+        "baseline",
+        "depth_basis",
+        "climate_policy",
+        "arf_policy",
         "applicability_reference",
     } or set(tp) != {"sha256", "area_bin", "aep_band", "event_ids", "applicability_reference"}:
         _fail("Unknown or missing explicit RecIFD source/cell fields")
@@ -955,9 +961,7 @@ def _cell_failure(
     return cell, records
 
 
-def _select_recifd_ensemble(
-    config: DesignConfig, source: PatternSet, duration: int
-) -> TemporalPatternSelection:
+def _select_recifd_ensemble(config: DesignConfig, source: PatternSet, duration: int) -> TemporalPatternSelection:
     cell = config.recifd
     if cell is None:
         _fail("Missing explicit RecIFD temporal-pattern cell")
@@ -1185,6 +1189,13 @@ def _recifd_selection_audit(cell: RecIFDCell | None) -> dict[str, object]:
     }
 
 
+def _read_design_patterns(config: DesignConfig) -> PatternSet:
+    patterns = read_pattern_file(config.temporal_patterns, kind=config.pattern_kind)
+    if config.recifd is not None and patterns.source_sha256 != config.recifd.tp_sha256:
+        _fail("Temporal-pattern source SHA-256 differs from explicit RecIFD source admission")
+    return patterns
+
+
 def _run_design_config(config: DesignConfig, *, native_config: NativeConfiguration | None) -> DesignBatchResult:
     if config.engine.engine == "rorb-cmd" and native_config is None:
         _fail("rorb-cmd requires an explicit native configuration; no Python engine substitution")
@@ -1193,9 +1204,7 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
     loaded = load_project(config.project)
     _validate_project(config, loaded)
     ifd = _read_design_ifd(config)
-    patterns = read_pattern_file(config.temporal_patterns, kind=config.pattern_kind)
-    if config.recifd is not None and patterns.source_sha256 != config.recifd.tp_sha256:
-        _fail("Temporal-pattern source SHA-256 differs from explicit RecIFD source admission")
+    patterns = _read_design_patterns(config)
     legacy = (
         read_arr_file(config.legacy_arr_txt, legacy_profile="arr2016") if config.legacy_arr_txt is not None else None
     )
