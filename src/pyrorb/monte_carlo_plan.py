@@ -11,7 +11,7 @@ import hashlib
 import hmac
 import json
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
 from itertools import pairwise
 from math import isfinite
@@ -40,6 +40,17 @@ _SAMPLER_CONTEXT = Context(prec=60, rounding=ROUND_HALF_EVEN)
 _MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 _MAX_SAMPLE_LINE_BYTES = 16 * 1024
 _DIGEST_LENGTH = 64
+_IFDAnchor = tuple[Decimal, Decimal, Decimal]
+_IFDPoint = tuple[Decimal, Decimal, Decimal | None]
+_IFDBracket = tuple[_IFDPoint, _IFDPoint]
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedIFD:
+    """Validated source anchors and immutable adjacent brackets for one plan."""
+
+    anchors: tuple[_IFDAnchor, ...]
+    brackets: tuple[tuple[_IFDAnchor, _IFDAnchor], ...]
 
 
 class SamplePlanError(ValueError):
@@ -153,7 +164,7 @@ def _normal_z(p: Decimal) -> Decimal:
     return Decimal(str(NormalDist().inv_cdf(q)))
 
 
-def _check_spec(spec: dict[str, object]) -> None:
+def _check_spec(spec: dict[str, object]) -> _PreparedIFD:
     """Validate a pinned numerical policy before deriving a plan or any draw."""
     _keys(
         spec,
@@ -196,10 +207,11 @@ def _check_spec(spec: dict[str, object]) -> None:
         _fail("Only explicit uniform-AEP-mass conditional sampling is implemented")
     sources = _check_sources_and_rng(spec)
     strata = _check_strata(spec)
-    _check_ifd(spec, strata)
+    prepared_ifd = _check_ifd(spec, strata)
     _check_temporal_patterns(spec, strata)
     _check_loss(spec, sources)
     _check_fixed_parameters(spec)
+    return prepared_ifd
 
 
 def _check_sources_and_rng(spec: dict[str, object]) -> dict[str, object]:
@@ -246,7 +258,7 @@ def _check_strata(spec: dict[str, object]) -> list[object]:
     return strata
 
 
-def _check_ifd(spec: dict[str, object], strata: list[object]) -> None:
+def _check_ifd(spec: dict[str, object], strata: list[object]) -> _PreparedIFD:
     ifd = _obj(spec["ifd"], "ifd")
     _keys(ifd, {"source_id", "interpolation", "points"}, "ifd")
     _name(ifd["source_id"], "ifd.source_id")
@@ -257,6 +269,7 @@ def _check_ifd(spec: dict[str, object], strata: list[object]) -> None:
         _fail("IFD interpolation needs 2..128 source cells")
     previous_p: Decimal | None = None
     previous_depth: Decimal | None = None
+    anchors: list[_IFDAnchor] = []
     for value in points:
         point = _obj(value, "ifd point")
         _keys(point, {"aep", "depth_mm"}, "ifd point")
@@ -266,7 +279,7 @@ def _check_ifd(spec: dict[str, object], strata: list[object]) -> None:
             _fail("IFD AEP must increase strictly and stay inside (0,1)")
         if previous_depth is not None and depth > previous_depth:
             _fail("IFD rainfall depth must not increase with AEP")
-        _normal_z(p)
+        anchors.append((p, depth, _normal_z(p)))
         previous_p, previous_depth = p, depth
     if _prob(_obj(strata[0], "stratum")["aep_lower"], "stratum.aep_lower") < _prob(
         _obj(points[0], "IFD")["aep"], "ifd.aep"
@@ -274,6 +287,7 @@ def _check_ifd(spec: dict[str, object], strata: list[object]) -> None:
         _obj(points[-1], "IFD")["aep"], "ifd.aep"
     ):
         _fail("Modelled AEP strata exceed measured IFD support; tail extrapolation is forbidden")
+    return _PreparedIFD(tuple(anchors), tuple(pairwise(anchors)))
 
 
 def _check_tp_choices(choices: list[object]) -> None:
@@ -458,15 +472,23 @@ class SamplePlan:
     population_id: str
     plan_id: str
     parent_plan_id: str | None = None
+    # Exact source values and their fixed z coordinates, bound to this validated
+    # plan only. Never included in persisted plan identity or equality.
+    prepared_ifd: _PreparedIFD | None = field(default=None, init=False, repr=False, compare=False)
 
     @classmethod
     def create(cls, spec: dict[str, object], *, parent_plan_id: str | None = None) -> SamplePlan:
         # Serialize/reparse: detached copies cannot mutate a frozen plan's identity.
         cloned = _obj(_decode(_json(spec)), "spec")
-        _check_spec(cloned)
+        prepared_ifd = _check_spec(cloned)
         if parent_plan_id is not None:
             _digest(parent_plan_id, "parent_plan_id")
-        return cls(_json(cloned), _sha(_population_spec(cloned)), _sha(cloned), parent_plan_id)
+        plan = cls(_json(cloned), _sha(_population_spec(cloned)), _sha(cloned), parent_plan_id)
+        # Direct construction or a subclass with different spec semantics retains
+        # the original scalar path; only the canonical validated instance reuses.
+        if cls is SamplePlan:
+            object.__setattr__(plan, "prepared_ifd", prepared_ifd)
+        return plan
 
     @classmethod
     def from_dict(cls, raw: object) -> SamplePlan:
@@ -565,15 +587,22 @@ def _linear_table(x: Decimal, points: list[tuple[Decimal, Decimal]], *, descendi
     return points[-1][1]
 
 
-def _ifd_depth(p: Decimal, ifd: dict[str, object]) -> Decimal:
+def _ifd_depth(p: Decimal, ifd: dict[str, object], prepared: _PreparedIFD | None = None) -> Decimal:
     """Z-linear *source depth* interpolation; never infer source AEP/EY conversions."""
-    points = [
-        (_prob(pt["aep"], "IFD aep"), _decimal(pt["depth_mm"], "IFD depth"))
+    if prepared is not None:
+        return _interpolate_ifd_anchors(p, prepared.anchors, prepared.brackets)
+    # Preserve the scalar path for plans not admitted via create/from_dict.
+    points = tuple(
+        (_prob(pt["aep"], "IFD aep"), _decimal(pt["depth_mm"], "IFD depth"), None)
         for pt in (_obj(x, "IFD point") for x in _list(ifd["points"], "ifd.points"))
-    ]
+    )
+    return _interpolate_ifd_anchors(p, points, pairwise(points))
+
+
+def _interpolate_ifd_anchors(p: Decimal, points: tuple[_IFDPoint, ...], brackets: Iterable[_IFDBracket]) -> Decimal:
     if p < points[0][0] or p > points[-1][0]:
         _fail("Requested probability is outside explicit IFD support; no extrapolation")
-    for (p0, d0), (p1, d1) in pairwise(points):
+    for (p0, d0, z0), (p1, d1, z1) in brackets:
         if p == p0:
             return d0
         if p == p1:
@@ -582,8 +611,8 @@ def _ifd_depth(p: Decimal, ifd: dict[str, object]) -> Decimal:
             # z = inverse standard-normal CDF at rainfall *nonexceedance* 1-p.
             # The Normal coordinate does not assert normally distributed rainfall depth.
             z = _normal_z(p)
-            z0 = _normal_z(p0)
-            z1 = _normal_z(p1)
+            z0 = _normal_z(p0) if z0 is None else z0
+            z1 = _normal_z(p1) if z1 is None else z1
             with localcontext(_SAMPLER_CONTEXT):
                 result = d0 + (d1 - d0) * (z - z0) / (z1 - z0)
             if result < 0:
@@ -596,6 +625,8 @@ def interpolate_ifd_depth(plan: SamplePlan, aep_fraction: Decimal) -> Decimal:
     """Adopted z-linear source depth interpolation, with exact anchors and no extrapolation."""
     if not aep_fraction.is_finite() or not 0 <= aep_fraction <= 1:
         _fail("AEP must be a finite fraction in [0,1]")
+    if plan.prepared_ifd is not None:
+        return _interpolate_ifd_anchors(aep_fraction, plan.prepared_ifd.anchors, plan.prepared_ifd.brackets)
     return _ifd_depth(aep_fraction, _obj(plan.spec()["ifd"], "IFD"))
 
 
@@ -790,7 +821,7 @@ def iter_stratum_samples(
             duration_min=_int(spec["duration_min"], "duration", 1, 10080),
             aep_fraction=aep,
             event_probability_weight=weight,
-            gross_ifd_depth_mm=_ifd_depth(aep, ifd),
+            gross_ifd_depth_mm=_ifd_depth(aep, ifd, plan.prepared_ifd),
             tp_bin_id=tp_bin_id,
             tp_event_id=event_id,
             tp_source_order=source_order,
@@ -823,7 +854,7 @@ def _validate_sample_identity(
         or not lo < sample.aep_fraction < hi
     ):
         _fail("Sample provenance, identity, AEP or plan-revision weight mismatch")
-    if sample.gross_ifd_depth_mm != _ifd_depth(sample.aep_fraction, _obj(spec["ifd"], "IFD")):
+    if sample.gross_ifd_depth_mm != _ifd_depth(sample.aep_fraction, _obj(spec["ifd"], "IFD"), plan.prepared_ifd):
         _fail("Sample source-interpolated depth changed")
 
 
