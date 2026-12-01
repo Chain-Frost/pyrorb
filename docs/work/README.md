@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Independent material-project discrepancies (#197/#5/#8)](2026-12-01-issue197-independent-project-errors.md) - C064 saved-precision diagnostic matches 402/402 printed Q; retained N01/N02 scalar and timing audit, unchanged-original and scientific limits, independent review pending.
+
 - [Saved RORBwin PAR characterisation (#144)](2026-12-01-issue144-saved-par-characterisation.md) — verified original-byte inventory, inactive dependency candidates and bounded activation disposition; no saved-project admission.
 
 - [Fixed-cell deterministic ARF reuse (#295)](2026-12-01-issue295-design-cell-reuse.md) — scoped candidate preserving existing Decimal and explicit source-cell contracts; no new arithmetic profile admission.
