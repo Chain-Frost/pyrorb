@@ -34,9 +34,11 @@ from .monte_carlo_effective import (
     PreparedARRMaterialiser,
     is_contained_mc_source,
     preparation_model_sha256,
+    require_mc_preparation,
     sha256_file,
     write_effective_request,
 )
+from .preparation_profile import DECIMAL_PREPARATION, PreparationProfile
 from .project_json import SourceFile, load_project
 from .rorb_model import RunModel
 
@@ -308,6 +310,7 @@ def _materialised(
     arf_region: str,
     dry_tail_min: int,
     preburst: _PreparedPreburst,
+    preparation_profile: PreparationProfile = DECIMAL_PREPARATION,
 ) -> Iterator[EffectiveMCEvent]:
     if pattern_kind not in {"point", "areal"}:
         _fail("Unexpected pattern source kind")
@@ -340,6 +343,7 @@ def _materialised(
                 preburst_selection=preburst.selection,
                 preburst_ratio_basis=preburst.ratio_basis,
                 preburst_profile=preburst.profile,
+                preparation_profile=preparation_profile,
             )
         event = materialiser.materialise(
             pattern_source_order=record.tp_source_order,
@@ -371,8 +375,10 @@ def prepare_saved_sample_plan(
     dry_tail_min: int,
     loss_source_path: Path | None = None,
     preburst_config_path: Path | None = None,
+    preparation_profile: PreparationProfile = DECIMAL_PREPARATION,
 ) -> MCRequestHeader:
     """Validate B's saved plan/draws without RNG, then emit exact effective events."""
+    require_mc_preparation(preparation_profile)
     api = _sample_api()
     plan = api.read_sample_plan(plan_path)
     spec = plan.spec()
@@ -412,6 +418,7 @@ def prepare_saved_sample_plan(
         strata=allocations,
         sample_population_id=plan.population_id,
         parent_plan_sha256=plan.parent_plan_id,
+        preparation_profile=preparation_profile,
     )
     with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
         area_km2 = sum((s.area_km2 for s in model.catchment.subareas), Decimal(0))
@@ -428,6 +435,7 @@ def prepare_saved_sample_plan(
         arf_region=arf_region,
         dry_tail_min=dry_tail_min,
         preburst=preburst,
+        preparation_profile=preparation_profile,
     )
     write_effective_request(request_path, header, events)
     return header

@@ -6,7 +6,7 @@ import json
 import math
 import sys
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from fractions import Fraction
 from pathlib import Path
 from typing import cast
@@ -14,11 +14,17 @@ from typing import cast
 import pytest
 
 from pyrorb._cmd644.geometry import ReachGeometry
+from pyrorb._cmd644.models import NumberInput
 from pyrorb._cmd644.power import bounded_power
 from pyrorb._cmd644.precision import direct_binary32, internal_store, store
 from pyrorb._cmd644.preparation import prepare
 from pyrorb._cmd644.routing import route_reach
-from pyrorb.cmd_engine import CMD_PROFILE, CmdBoundaryError, adapt_event
+from pyrorb.cmd_engine import (
+    CMD_PROFILE,
+    CmdBoundaryError,
+    _number,  # pyright: ignore[reportPrivateUsage]
+    adapt_event,
+)
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineSelection, EngineStatus
 from pyrorb.integration import canonical_run_bytes, parse_run_bytes
@@ -61,6 +67,52 @@ def test_single_source_typed_event_preserves_decimal_and_order(tmp_path: Path) -
     assert event.weights[0].stored == 60.0
     assert event.n == 5
     assert event.impervious[0].stored == 0.0
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        Decimal("0"),
+        Decimal("0.000"),
+        Decimal("1"),
+        Decimal("1.00"),
+        Decimal("-1.00"),
+        Decimal.from_float(1 + math.ldexp(1.0, -24)),
+        Decimal.from_float(math.ldexp(1.0, -126)),
+        Decimal.from_float(math.ldexp(1.0, 128) - math.ldexp(1.0, 104)),
+        Decimal("1." + "0" * 170 + "1"),
+    ],
+)
+def test_number_conversion_preserves_exact_token_and_store(value: Decimal) -> None:
+    """Reuse only successful conversions, independently of Decimal precision."""
+    widened = float(str(value))
+    expected = NumberInput(str(value), widened, store(widened))
+    for precision in (3, 23, 64):
+        with localcontext() as context:
+            context.prec = precision
+            assert _number(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("lexeme", "code", "message"),
+    [
+        ("-0", "cmd_input_representation", "negative zero"),
+        ("-0.000", "cmd_input_representation", "negative zero"),
+        ("1E-1000", "cmd_input_representation", "underflows binary64"),
+        ("1E-40", "cmd_input_representation", "outside finite normal binary32 range"),
+        ("1E39", "cmd_input_representation", "outside finite normal binary32 range"),
+        ("Infinity", "cmd_nonfinite_input", "Nonfinite binary64"),
+        ("NaN", "cmd_nonfinite_input", "Nonfinite binary64"),
+        ("sNaN", "cmd_decimal_input", "Cannot convert"),
+    ],
+)
+def test_number_conversion_does_not_cache_or_normalise_refusals(lexeme: str, code: str, message: str) -> None:
+    """A prior positive zero or valid conversion never admits a refused token."""
+    assert _number(Decimal("0")).stored == 0.0
+    for _ in range(2):
+        with pytest.raises(CmdBoundaryError, match=message) as failure:
+            _number(Decimal(lexeme))
+        assert failure.value.code == code
 
 
 def _mode_two_model(*, initial: str = "5", coefficient: str = "0.5") -> RunModel:
