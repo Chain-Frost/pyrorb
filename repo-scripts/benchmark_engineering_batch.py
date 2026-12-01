@@ -7,10 +7,12 @@ acceptance thresholds, use native programs or generate stochastic events.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import platform
 import sys
 import tracemalloc
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict
 from statistics import median
@@ -48,6 +50,9 @@ def _workload(count: int) -> tuple[Catchment, tuple[ExplicitEvent, ...]]:
 
 def _run_one(size: int, repetitions: int) -> dict[str, object]:
     catchment, events = _workload(size)
+    first_start = perf_counter()
+    calculate_storm(catchment, events[0].storm, losses=events[0].losses, kc=0.4, m=0.8)
+    first_single_event_s = perf_counter() - first_start
     prepared = prepare_catchment(catchment, kc=0.4, m=0.8)
     preparation = _sample(lambda: prepare_catchment(catchment, kc=0.4, m=0.8), repetitions)
     cold = _sample(
@@ -63,6 +68,7 @@ def _run_one(size: int, repetitions: int) -> dict[str, object]:
         message = "Benchmark computation was not complete; timings are not acceptable evidence."
         raise ValueError(message)
     reporting = _sample(lambda: json.dumps([asdict(entry) for entry in records], allow_nan=False), repetitions)
+    result_bytes = json.dumps([asdict(entry) for entry in records], allow_nan=False, sort_keys=True).encode("utf-8")
 
     def end_to_end() -> str:
         fresh = prepare_catchment(catchment, kc=0.4, m=0.8)
@@ -78,12 +84,14 @@ def _run_one(size: int, repetitions: int) -> dict[str, object]:
         "calculation_increments": events[0].storm.calculation_increments,
         "exponent_m": prepared.m,
         "preparation": preparation,
+        "first_single_event_s": first_single_event_s,
         "cold_single_event": cold,
         "warm_batch_compute": warm,
         "json_reporting": reporting,
         "preparation_compute_json_total": complete_run,
         "warm_batch_peak_allocated_bytes": peak,
-        "status_counts": {"computed_unvalidated": len(records)},
+        "status_counts": dict(Counter(entry.status for entry in records)),
+        "result_sha256": hashlib.sha256(result_bytes).hexdigest(),
     }
 
 
@@ -102,6 +110,8 @@ def main() -> int:
         "platform": platform.platform(),
         "machine": platform.machine(),
         "repetitions": options.repetitions,
+        "jit": False,
+        "timing_scope": "in-process; first event per workload; excludes Python startup and import",
         "workloads": [_run_one(count, options.repetitions) for count in options.events],
     }
     print(json.dumps(results, indent=2, sort_keys=True))
