@@ -562,14 +562,12 @@ def _compare(
     }
 
 
-def _dry_repeat_problem(
-    root: Path, case: dict[str, Any], repeat_of: dict[str, Any]
-) -> dict[str, str] | None:
+def _dry_repeat_problem(root: Path, case: dict[str, Any], repeat_of: dict[str, Any]) -> dict[str, str] | None:
     """Permit only the authenticated, byte-identical dry repeat-control source pair."""
-    if (
-        (repeat_of.get("case_id"), case.get("case_id")) != ("fig67-zero", "wheel-zero")
-        or "repeat-control" not in case.get("sets", ())
-    ):
+    if (repeat_of.get("case_id"), case.get("case_id")) != (
+        "fig67-zero",
+        "wheel-zero",
+    ) or "repeat-control" not in case.get("sets", ()):
         return {"classification": "invalid", "reason": "Unqualified repeated reference execution"}
     for field in ("inputs", "engine_profile", "effective_inputs"):
         if not case.get(field) or case[field] != repeat_of.get(field):
