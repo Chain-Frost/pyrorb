@@ -488,6 +488,93 @@ def _saved_design_bytes(
     return ("\r\n".join(records) + "\r\n").encode("utf-8")
 
 
+def _saved_ensemble_design_bytes(
+    cat_reference: str = "catchment.catg",
+    storm_reference: str = "storm.stm",
+    *,
+    kc: str = "12.345",
+    initial: str = "20.123",
+    continuing: str = "2.456",
+    changes: dict[int, str] | None = None,
+) -> bytes:
+    """Synthetic populated-layout analogue, not a copy of private native rainfall data."""
+    loss = f"{initial} {continuing}"
+    records = {
+        14: "12 12 21 21 1 200 0 0.00",
+        15: "ARR2016 EnsARR16",
+        21: f"{kc} 0.800",
+        22: loss,
+        531: "missing-depth.csv",
+        532: "missing-data.txt",
+        534: "0.1 0.2 0.3 0.4 0.0 0.5 0.6 0.001 -0.002",
+        535: "missing-patterns.csv",
+        573: "-999.00 0.25 -999.00 0.50 0.25 -999.00 1.00 1.00 3.00 -999.00",
+        574: "3.00 -999.00 2.00 2.00 3.00 3.00 3.00 3.00 3.00 -999.00",
+    }
+    for line in range(23, 516):
+        if (line - 21) % 5 != 0:
+            records[line] = loss
+    for line in (641, 653, 659, 671, 677, 683, 695, 707, 713, 719, 725, 731, 737, 743):
+        records[line] = " ".join(("0.125",) * 10)
+        records[line + 1] = " ".join(("0.25",) * 3 + ("-999.00",) * 7)
+    records.update(changes or {})
+    return _saved_design_bytes(cat_reference, storm_reference, changes=records)
+
+
+def test_populated_saved_design_preserves_only_effective_settings() -> None:
+    raw = _saved_ensemble_design_bytes(kc="12.34567890123456789")
+    inspection = inspect_par_bytes(raw)
+    assert inspection.kind == "rorbwin_saved_par"
+    assert inspection.status == "parsed"
+    assert inspection.parameters is not None
+    assert inspection.parameters.routing[0].kc == Decimal("12.34567890123456789")
+    document = read_rorb_bytes(raw)
+    assert document.status == "partial"
+    assert document.original_bytes == raw
+    assert document.metadata["activity_scope"] == "supplied_storm_projection"
+    assert document.metadata["arr2016_reference_record"] == 530
+    assert document.section("effective_parameters").source_decimal(0, "first") == inspection.parameters.routing[0].kc
+    references = document.section("reference_candidates")
+    assert [row["active"] for row in references.rows] == [True, True, False, False, False, False]
+    with pytest.raises(FormatProblem, match="RORBwin"):
+        parse_cmd_par(raw)
+
+
+@pytest.mark.parametrize(
+    ("line", "value", "status"),
+    [
+        (2, "3", "unsupported"),
+        (10, "F", "unsupported"),
+        (14, "1 0 2 0 1 200 0 0.00", "unsupported"),
+        (15, "ARR2016 MCARR16", "unsupported"),
+        (23, "21.123 2.456", "unsupported"),
+        (26, "5.000 0.800", "unsupported"),
+        (527, "F 5", "unsupported"),
+        (531, "", "unsupported"),
+        (534, "0.1", "unsupported"),
+        (534, "0.1 0.2 0.3 0.4 NaN 0.5 0.6 0.001 -0.002", "invalid"),
+        (540, "1 0 0 0 1 1 0 0 0 -999", "unsupported"),
+        (573, " ".join(("-999.00",) * 10), "unsupported"),
+        (641, " ".join(("-999.00",) * 10), "unsupported"),
+        (642, " ".join(("0.125",) * 10), "unsupported"),
+        (650, " ".join(("0.125",) * 10), "unsupported"),
+    ],
+)
+def test_populated_saved_design_refuses_uncharacterised_settings(line: int, value: str, status: str) -> None:
+    raw = _saved_ensemble_design_bytes(changes={line: value})
+    inspection = inspect_par_bytes(raw)
+    assert inspection.status == status
+    assert inspection.parameters is None
+    document = read_rorb_bytes(raw)
+    assert all(section.name != "effective_parameters" for section in document.sections)
+    assert all(
+        row["active"] is None
+        for section in document.sections
+        if section.name in {"reference_candidates", "parameter_candidates"}
+        for row in section.rows
+    )
+
+
 def _saved_design_inputs(root: Path) -> tuple[Path, Path, Path]:
     par, cat, stm, run = _inputs(root)
     areas = tuple(SubArea(f"area_{i}", Decimal(i + 1), chr(64 + i)) for i in range(1, 6))
@@ -575,10 +662,13 @@ def test_saved_design_truncation_and_additional_records_are_not_admitted() -> No
         assert inspection.parameters is None
 
 
+@pytest.mark.parametrize("populated", [False, True])
 def test_saved_design_import_execution_relocation_and_native_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, populated: bool
 ) -> None:
     par, cat, stm = _saved_design_inputs(tmp_path / "original")
+    if populated:
+        par.write_bytes(_saved_ensemble_design_bytes(r"Q:\obsolete\model.catg", r"Q:\obsolete\event.stm"))
     payloads = (par.read_bytes(), cat.read_bytes(), stm.read_bytes())
     root = tmp_path / "project"
     root.mkdir()
@@ -666,9 +756,11 @@ def test_saved_design_public_combined_preburst_matches_cmd_parameters(
         (LossValue(1, 1, Decimal(initial), Decimal(continuing)),),
     )
     saved_bytes = _saved_design_bytes(changes={21: f"{kc} 0.800", 22: f"{initial} {continuing}"})
+    ensemble_bytes = _saved_ensemble_design_bytes(kc=kc, initial=initial, continuing=continuing)
     outcomes: dict[str, EngineOutcome] = {}
     for label, data, kind in (
         ("saved", saved_bytes, "rorbwin_saved_par"),
+        ("ensemble", ensemble_bytes, "rorbwin_saved_par"),
         ("cmd", serialize_cmd_par(params), "cmd_par"),
     ):
         par = tmp_path / f"{label}.par"
@@ -695,6 +787,10 @@ def test_saved_design_public_combined_preburst_matches_cmd_parameters(
     assert saved.model_sha256 == cmd.model_sha256
     assert saved.hydrographs == cmd.hydrographs
     assert saved.physical_time_hours == cmd.physical_time_hours
+    ensemble = outcomes["ensemble"]
+    assert ensemble.model_sha256 == saved.model_sha256
+    assert ensemble.hydrographs == saved.hydrographs
+    assert ensemble.physical_time_hours == saved.physical_time_hours
     assert tuple(map(Decimal, saved.physical_time_hours)) == tuple(i * Decimal("0.5") for i in range(301))
     assert saved.requested_print_ids == ("print_1",)
     assert len(saved.hydrographs) == 1
@@ -710,6 +806,7 @@ def test_saved_design_public_combined_preburst_matches_cmd_parameters(
         "catg_sha256": catg.stem,
         "stm_sha256": stm.stem,
         "saved_par_sha256": hashlib.sha256(saved_bytes).hexdigest(),
+        "ensemble_par_sha256": hashlib.sha256(ensemble_bytes).hexdigest(),
         "model_sha256": saved.model_sha256,
         "implementation_revision": saved.implementation_revision,
         "engine": saved.effective_selection.engine,

@@ -19,20 +19,20 @@ GE 6.49. Do not sum or conflate these denominators. PY-D first owns the three mu
 competing shared-reader changes. PY-J's read-only [saved-PAR characterisation](work/2026-12-01-issue144-saved-par-characterisation.md)
 confirms 172 recognised / 32 fixed-position ensemble signatures / 0 admitted out of 174;
 the sole admitted-dependency candidate is MC-labelled with conflicting candidate/event settings.
-#144 owner-authorised candidate selects the separately evidenced 755-record supplied DESIGN
-profile (one ISA/burst, lumped kc, IL/CL, five subareas, default dormant controls).
-The continuation identifies 50 mode-2 ARR2016 saved locators, none with a currently admitted
-original CATG/STM closure; canonical read-only inspection now covers the eleven observed layouts
-with exact candidate tokens, not active settings. RORBwin saved and CMD PAR remain distinct;
-no native conversion or new 174-file cohort gain claimed. PY-K independently qualifies matched
-replay. The bounded native save/reopen experiment reproduced all 301 legacy-control printed Q/clock
-records; the populated ARR2016 transition retained its saved marker but was refused before calculation
-because the persisted routing/loss tuple differed. The native raw clocks are 0–300 / 0–150 h, not the
-historical manifest's shifted labels. No change to effective import, original cohort admission or
-native-equivalence acceptance; broader saved-PAR activity remains unqualified. The public CMD `fig67-ilcl-confirmed`
-case uses the same calculation records and legacy tuple as A; the two native printed Q series match at all 301
-positions, with distinct original clocks. Existing fresh source/wheel CMD comparison passes that public case;
-this is not a new private-project execution or general RORBwin acceptance.
+#144 candidate implements two bounded 755-record supplied DESIGN control profiles (one ISA/burst,
+lumped kc, IL/CL, five subareas), legacy and the witnessed populated ARR2016 ensemble marker.
+The prior audit identifies 50 mode-2 ARR2016 saved locators without then-admitted CATG/STM closure;
+canonical read-only inspection retains exact candidate tokens across eleven observed layouts.
+The completed A2/B2 native pair at the persisted tuple matches all 301 printed Q, raw clocks and
+effective rainfall/loss echoes; B2's populated save is unchanged through calculation. The initial
+refused transition remains historical. The native raw clocks are 0–300 / 0–150 h, not the shifted
+manifest labels. An existing public-input `python-cmd` source/wheel prediction matches all 301
+RORBwin printed rounding intervals for the persisted tuple; independent scientific review remains
+open. The extension requires observed controls, consistent repeated losses and characterised numeric
+data/sentinel slots; unproved other layouts remain partial or refused. The public CMD `fig67-ilcl-confirmed`
+case also matches A's native printed Q by sample index with distinct raw clocks. No new original
+174/394 cohort admission or general native-equivalence claim; no native CMD conversion.
+See the linked work record and coordinate with PY-K/PY-C and PY-A's #306 integration.
 The [sole live workpack register](https://github.com/Chain-Frost/pyrorb/issues/1) controls sequencing.
 Preserve source recognition, admission, effective parameters, execution, physical output binding, and
 numerical/scientific acceptance separately; no new reference, tolerance or engine-default change.

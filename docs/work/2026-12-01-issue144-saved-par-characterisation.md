@@ -368,3 +368,93 @@ CATG/STM admission remain separate.
 The coordinated topic update incorporates #285's nonoverlapping
 README/STATUS/BACKLOG advance at `b451c4c2520407cdfb320936ebe4f05a75793ee4`. It does
 not merge any PR to main or change the publication policy.
+
+## Matched populated ensemble state disposition
+
+The persisted-tuple continuation requested by the owner is complete.
+[Native receipt](https://github.com/Chain-Frost/pyrorb/issues/144#issuecomment-7302886069)
+and [private execution evidence](https://github.com/Chain-Frost/runoff-routing-investigations/tree/4cab107314782ec5b032ba148391e6853487363a/evidence/issue144/native-mode2-persisted-20261201/execution)
+retain the two dispatch freezes, exact native saves, original CATG/STM,
+reports, CSVs and SHA-256 manifest. Two native RORBwin 6.52 standard
+calculations completed (one per configuration); no ensemble or MC
+calculations and no repeat of the old control. Both used the same
+persisted kc/m/IL/CL tuple and verified original supplied input bytes.
+The earlier refused transition remains historical evidence.
+
+PY-J independently checked 13 selected SHA-256/size identities,
+including both raw OUT/CSV files, the B2 before/after and seed PARs,
+A2 post-run PAR, both dispatch freezes, both STM copies and the
+public projection ledger. Restored Windows text encoding when
+necessary; no retained bytes altered. Reports differ only in lines
+7, 9 and 10 (date/input paths); CSVs only in line 2 (report path).
+All 301 full-series outlet ordinates, all raw clocks and all printed
+input/loss echoes agree. The B2 755-record PAR is identical before
+and after the calculation, with just path records 1, 4 and 5 changed
+from the seed. The populated ARR2016 ensemble marker and all its
+other records are retained. This qualifies inactivity for the tested
+supplied-storm event and configuration; it does not establish native
+semantics for every variation of a generation table.
+
+The previous [CI 46560666108](https://github.com/Chain-Frost/pyrorb/actions/runs/46560666108)
+at `35ff9b94b640a3d6b5821495228da9949cf91901` passed Ruff, format, strict Pyright,
+2,151 source tests (seven skips), both targeted public import projection
+cases from source and isolated installed wheel, and the existing
+complete CMD regression reports. Wheel SHA-256
+`eb7ad7c8d7962593494c5687172338e41f0e85337fb5bf0a68982a1e8f5185ed`.
+All four emitted projection receipts were re-read from CI; the two
+full source/wheel pairs agree and match the frozen private ledger.
+
+Using the new RORBwin printed reference and the already emitted
+unrounded `python-cmd/cmd-6.44` public-input prediction at the matched
+persisted tuple, all 301 model ordinates are within their original
+native printed rounding intervals. Absolute maximum/RMS errors
+normalised by the native peak are 0.000116558% / 0.0000600792%;
+signed peak error is -0.0000791443% and signed physical trapezoidal
+volume error is -0.0000611168%. First-peak index/time match exactly.
+The complete raw native OUT/CSV and the separate full prediction
+remain in private custody. These are diagnostic comparisons against
+RORBwin 6.52 on the public path-comment-only STM derivative, not
+native CMD observations or an exact private-triplet product run.
+Native reported volume remains separate from the integrated volume;
+no claim of physical conservation or general native equivalence.
+
+## Bounded populated saved-PAR software extension
+
+The existing decoder is extended for the observed 755-record,
+mode-2, `ARR2016 EnsARR16` configuration with one lumped kc/m,
+single ISA/burst, IL/CL and five-subarea supported closure. The
+whole observed control tuple is required, together with uniform
+repeated losses, zero/default unused routing entries, the observed
+spatial and selector records, and fixed data/sentinel record
+positions. Variable finite numeric data in the characterised
+retained coefficient/depth slots are preserved, not interpreted
+or consumed; other populated positions/control changes are refused.
+This is a structural projection of supplied-storm settings, not
+a new general generation-table grammar or a claim of native
+equivalence for untested numeric data. No private rainfall data
+is copied into public tests: fixtures use authored numeric data
+and the existing approved public CATG/STM. The product inspector
+and canonical reader share the effective decoder. Other ARR2016
+layouts continue to expose only candidate values with unknown
+activity; the selected populated layout exposes its two exact
+effective pairs and the inactive-for-projection generation references.
+All original bytes and explicit override/relocation checks remain.
+Native CMD run/export/review still refuse saved RORBwin source
+conversion. No change to routing, rainfall computation, register,
+native executable, tolerances, engine defaults or schema.
+
+Focused tests cover the populated layout and contradictory controls,
+mixed losses, malformed coefficient records, unexpected populated
+slots and sentinel changes, original bytes/metadata, relocation
+and native-CMD refusal. The existing public projection test now
+compares both saved layouts to explicitly constructed CMD parameters
+at both matched tuples, in the same ordinary source/isolated-wheel
+lane. New-candidate tests and independent review remain pending
+until their exact receipts are observed. No new original cohort
+full-project admission has been verified; 0/174 is the previous
+measured admission count, not a fresh candidate replay. Original
+GE6.52 and STM dependency constraints and separate historical
+effective-input evidence remain in #197/#273. Integration is now
+coordinated by PY-A through [#306](https://github.com/Chain-Frost/pyrorb/pull/306)
+on the updated performance main. No separate merge, release or
+further native execution requested.

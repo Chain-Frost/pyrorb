@@ -24,6 +24,7 @@ from .rorb_readers.parameter_reader import (
     parse_supplied_design_settings,
     recognises_rorbwin_saved_par,
     resembles_supplied_design,
+    resembles_supplied_ensemble_design,
 )
 
 
@@ -131,7 +132,7 @@ def inspect_par_bytes(data: bytes, *, source_path: Path | None = None) -> Inspec
         encoding,
         tuple(text.splitlines()),
     )
-    if resembles_supplied_design(source.lines):
+    if resembles_supplied_design(source.lines) or resembles_supplied_ensemble_design(source.lines):
         return _inspect_saved_design(source)
     return inspect_cmd_parameters(source)
 
@@ -162,6 +163,7 @@ def _inspect_saved_design(source: RorbSource) -> Inspection:
             (5, "storm_reference"),
             (9, "output_detail"),
             (10, "lumped_kc"),
+            (15, "stored_mode_marker"),
             (21, "routing_pair"),
             (22, "loss_pair"),
         )

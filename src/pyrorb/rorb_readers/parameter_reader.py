@@ -183,7 +183,9 @@ def resembles_saved_settings(lines: tuple[str, ...]) -> bool:
 
 
 def read_saved_settings(doc: RorbDocument) -> None:
-    """Expose exact candidate tokens without interpreting saved options as active."""
+    """Expose effective settings only for a characterised supplied-storm profile."""
+    if _read_effective_ensemble_settings(doc):
+        return
     anchor = _arr2016_anchor(doc.lines)
     if anchor is None:
         doc.issue("saved_layout_unsupported", "Uncharacterised ARR2016 saved-settings layout.")
@@ -251,13 +253,23 @@ def resembles_supplied_design(lines: tuple[str, ...]) -> bool:
     return len(lines) >= 15 and lines[1].strip() == "2" and lines[14].split() == ["ARR", "SinglARR87"]
 
 
+def resembles_supplied_ensemble_design(lines: tuple[str, ...]) -> bool:
+    """Identify the narrow ensemble-marker supplied-storm candidate, not general activity."""
+    return (
+        len(lines) == 755
+        and lines[1].strip() == "2"
+        and lines[14].split() == ["ARR2016", "EnsARR16"]
+        and _arr2016_anchor(lines) == 530
+    )
+
+
 def _saved_profile_record(records: tuple[str, ...], line: int, expected: str) -> None:
     if records[line - 1] != expected:
         message = f"Unsupported RORBwin supplied DESIGN settings at record {line}"
         raise NotImplementedError(message)
 
 
-def _saved_profile_header(lines: tuple[str, ...], records: tuple[str, ...]) -> None:
+def _saved_profile_header(lines: tuple[str, ...], records: tuple[str, ...], *, ensemble: bool) -> None:
     # Bind the whole control tuple to the observed existing-storm DESIGN
     # configuration, rather than assigning guessed meanings to each switch.
     for line, expected in {
@@ -271,8 +283,8 @@ def _saved_profile_header(lines: tuple[str, ...], records: tuple[str, ...]) -> N
         11: "3",
         12: "3",
         13: "1",
-        14: "1 0 2 0 1 200 0 0.00",
-        15: "ARR SinglARR87",
+        14: "12 12 21 21 1 200 0 0.00" if ensemble else "1 0 2 0 1 200 0 0.00",
+        15: "ARR2016 EnsARR16" if ensemble else "ARR SinglARR87",
         16: "T F",
         18: "",
         20: "1 11 1 1 11 12 12 5 1 4 2 2 1 1 100",
@@ -299,7 +311,71 @@ def _saved_default_parameter_table(records: tuple[str, ...]) -> None:
         _saved_profile_record(records, line, expected)
 
 
-def _saved_default_design_tables(records: tuple[str, ...]) -> None:
+def _saved_ensemble_parameter_table(records: tuple[str, ...], loss_pair: tuple[Decimal, Decimal]) -> None:
+    # The observed populated save repeats the selected loss tuple throughout
+    # the unused table. Refuse inconsistent values rather than choose one.
+    for line in range(23, 516):
+        if (line - 21) % 5 == 0:
+            _saved_profile_record(records, line, "0.000 0.800")
+        elif _saved_design_pair(records, line) != loss_pair:
+            message = f"Inconsistent saved supplied DESIGN loss pair at record {line}"
+            raise NotImplementedError(message)
+
+
+# Populated ten-value rows followed by three-value/sentinel rows in the
+# witnessed generation table. These are stored data slots, not routing or
+# rainfall-preparation inputs. Do not recognise other populated positions.
+_ENSEMBLE_DATA_ROWS = (641, 653, 659, 671, 677, 683, 695, 707, 713, 719, 725, 731, 737, 743)
+
+
+def _saved_numeric_record(records: tuple[str, ...], line: int, count: int) -> tuple[Decimal, ...]:
+    tokens = records[line - 1].split()
+    if len(tokens) != count:
+        message = f"Unsupported saved numeric record width at record {line}"
+        raise NotImplementedError(message)
+    try:
+        return tuple(exact_number(token) for token in tokens)
+    except (ValueError, InvalidOperation) as exc:
+        message = f"Invalid saved numeric data at record {line}"
+        raise ValueError(message) from exc
+
+
+def _saved_ensemble_data_tail(records: tuple[str, ...]) -> None:
+    # The native A2/B2 test qualified the supplied event with these retained
+    # selector records. Keep them fixed; do not decode their generation meaning.
+    selectors = {
+        573: "-999.00 0.25 -999.00 0.50 0.25 -999.00 1.00 1.00 3.00 -999.00",
+        574: "3.00 -999.00 2.00 2.00 3.00 3.00 3.00 3.00 3.00 -999.00",
+    }
+    for line in range(572, 755):
+        if line in selectors:
+            _saved_profile_record(records, line, selectors[line])
+        elif line in _ENSEMBLE_DATA_ROWS:
+            if any(value < 0 for value in _saved_numeric_record(records, line, 10)):
+                message = f"Unsupported populated saved data at record {line}"
+                raise NotImplementedError(message)
+        elif line - 1 in _ENSEMBLE_DATA_ROWS:
+            values = _saved_numeric_record(records, line, 10)
+            if any(value < 0 for value in values[:3]) or values[3:] != (Decimal(-999),) * 7:
+                message = f"Unsupported saved data/sentinel layout at record {line}"
+                raise NotImplementedError(message)
+        else:
+            _saved_profile_record(records, line, " ".join(("-999.00",) * 10))
+
+
+def _saved_ensemble_generation_records(lines: tuple[str, ...], records: tuple[str, ...]) -> None:
+    # Retain the three references without following them during supplied-storm
+    # projection. Native file-existence requirements are not qualified.
+    for line, suffix in ((531, ".csv"), (532, ".txt"), (535, ".csv")):
+        value = lines[line - 1].strip()
+        if not value.lower().endswith(suffix) or any(ord(char) < 32 for char in value):
+            message = f"Unsupported retained ARR2016 reference at record {line}"
+            raise NotImplementedError(message)
+    _saved_numeric_record(records, 534, 9)
+    _saved_ensemble_data_tail(records)
+
+
+def _saved_design_tables(lines: tuple[str, ...], records: tuple[str, ...], *, ensemble: bool) -> None:
     # Guards for the observed dormant settings, NOT a decoder of ARR
     # generation, loss-factor or spatial tables.
     for line, expected in {
@@ -318,11 +394,7 @@ def _saved_default_design_tables(records: tuple[str, ...]) -> None:
         528: " ".join(("100.00",) * 5),
         529: " ".join(("1.00",) * 30),
         530: "ARR2016",
-        531: "",
-        532: "",
         533: "1 1",
-        534: " ".join(("0.0000",) * 9),
-        535: "",
         536: "STANDARDAREA 1",
         537: " ".join(("1",) * 30),
         538: "1",
@@ -335,8 +407,14 @@ def _saved_default_design_tables(records: tuple[str, ...]) -> None:
         _saved_profile_record(records, line, expected)
     for line in range(543, 572):
         _saved_profile_record(records, line, " ".join(("100.00",) * 5))
-    for line in range(572, 755):
-        _saved_profile_record(records, line, " ".join(("-999.00",) * 10))
+    if ensemble:
+        _saved_ensemble_generation_records(lines, records)
+    else:
+        for line in (531, 532, 535):
+            _saved_profile_record(records, line, "")
+        _saved_profile_record(records, 534, " ".join(("0.0000",) * 9))
+        for line in range(572, 755):
+            _saved_profile_record(records, line, " ".join(("-999.00",) * 10))
 
 
 def _saved_design_pair(lines: tuple[str, ...], line: int) -> tuple[Decimal, Decimal]:
@@ -352,24 +430,45 @@ def _saved_design_pair(lines: tuple[str, ...], line: int) -> tuple[Decimal, Deci
 
 
 def parse_supplied_design_settings(lines: tuple[str, ...]) -> SuppliedDesignSettings:
-    """Decode the retained 755-record, five-subarea, one-ISA IL/CL profile.
+    """Decode the two witnessed 755-record supplied DESIGN control profiles.
 
-    The existing DESIGN storm supplies its own timing and rainfall. Do not
-    use stored generation options or reinterpret saved bytes as CMD inputs.
+    The existing DESIGN storm supplies its own timing and rainfall. The
+    ensemble-marker variant has consistent repeated losses and the observed
+    populated generation-table layout; data slots remain unconsumed.
+    This is not a generator or a general native-equivalence claim.
     """
     if len(lines) != 755:
         message = "Only the characterised 755-record supplied DESIGN layout is supported"
         raise NotImplementedError(message)
     records = tuple(" ".join(line.split()) for line in lines)
-    _saved_profile_header(lines, records)
-    _saved_default_parameter_table(records)
-    _saved_default_design_tables(records)
+    ensemble = records[14] == "ARR2016 EnsARR16"
+    _saved_profile_header(lines, records, ensemble=ensemble)
     kc, m = _saved_design_pair(lines, 21)
     initial, continuing = _saved_design_pair(lines, 22)
     if kc <= 0 or m <= 0 or initial < 0 or continuing < 0:
         message = "Saved routing must be positive and IL/CL nonnegative"
         raise ValueError(message)
+    if ensemble:
+        _saved_ensemble_parameter_table(records, (initial, continuing))
+    else:
+        _saved_default_parameter_table(records)
+    _saved_design_tables(lines, records, ensemble=ensemble)
     return SuppliedDesignSettings(lines[3].strip(), lines[4].strip(), kc, m, initial, continuing)
+
+
+def _read_effective_ensemble_settings(doc: RorbDocument) -> bool:
+    if not resembles_supplied_ensemble_design(doc.lines):
+        return False
+    try:
+        settings = parse_supplied_design_settings(doc.lines)
+    except NotImplementedError:
+        # Other recognised saved layouts retain the partial candidate reader.
+        return False
+    except ValueError as exc:
+        doc.issue("saved_design_invalid", str(exc), error=True)
+        return False
+    _record_supplied_design_settings(doc, settings)
+    return True
 
 
 def read_supplied_design_settings(doc: RorbDocument) -> None:
@@ -384,6 +483,17 @@ def read_supplied_design_settings(doc: RorbDocument) -> None:
     except ValueError as exc:
         doc.issue("saved_design_invalid", str(exc), error=True)
         return
+    _record_supplied_design_settings(doc, settings)
+
+
+def _record_supplied_design_settings(doc: RorbDocument, settings: SuppliedDesignSettings) -> None:
+    marker = " ".join(doc.lines[14].split())
+    doc.metadata["format_contract"] = "observed RORBwin supplied DESIGN profile"
+    doc.metadata["engine_compatibility"] = "not_checked"
+    doc.metadata["saved_record_count"] = len(doc.lines)
+    doc.metadata["input_mode_token"] = doc.lines[1].strip()
+    doc.metadata["stored_mode_marker"] = marker
+    doc.metadata["activity_scope"] = "supplied_storm_projection"
     references = Section("reference_candidates", ["line", "role", "reference", "active"])
     references.rows.extend(
         [
@@ -392,6 +502,12 @@ def read_supplied_design_settings(doc: RorbDocument) -> None:
             {"line": 17, "role": "ifd_map", "reference": doc.lines[16].rstrip(), "active": False},
         ]
     )
+    if marker == "ARR2016 EnsARR16":
+        doc.metadata["arr2016_reference_record"] = 530
+        for line, role in ((531, "design_depths"), (532, "data_hub"), (535, "temporal_patterns")):
+            references.rows.append(
+                {"line": line, "role": role, "reference": doc.lines[line - 1].rstrip(), "active": False}
+            )
     parameters = Section("effective_parameters", ["line", "record", "first", "second", "active"])
     for line, label in ((21, "routing_pair"), (22, "loss_pair")):
         first, second = doc.lines[line - 1].split()

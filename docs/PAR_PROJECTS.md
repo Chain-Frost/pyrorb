@@ -1,6 +1,6 @@
 # PAR-led RORB project import — CLI and Python API
 
-The [bounded import scope #140](https://github.com/Chain-Frost/pyrorb/issues/140) supports **RORB CMD** saved parameter files with the characterised `# BEGIN`/`# END` field layout. The separate [#144](https://github.com/Chain-Frost/pyrorb/issues/144) bounded candidate admits one characterised RORBwin saved-settings profile: existing supplied DESIGN STM, lumped routing, one ISA and burst, IL/CL, five subareas and the retained 755-record default-control layout. Other recognised RORBwin saved PARs remain explicitly unsupported; old computational CAT and combined DAT inputs are excluded. Parsing or importing does **not** establish numerical equivalence.
+The [bounded import scope #140](https://github.com/Chain-Frost/pyrorb/issues/140) supports **RORB CMD** saved parameter files with the characterised `# BEGIN`/`# END` field layout. The separate [#144](https://github.com/Chain-Frost/pyrorb/issues/144) bounded candidate admits two characterised 755-record RORBwin saved-settings profiles: existing supplied DESIGN STM, lumped routing, one ISA and burst, IL/CL, five subareas, and the legacy-marker or bounded populated ARR2016 ensemble-marker control layout. Other recognised RORBwin saved PARs remain explicitly unsupported; old computational CAT and combined DAT inputs are excluded. Parsing or importing does **not** establish numerical equivalence.
 
 ## Inspect an existing PAR without loading its dependencies
 
@@ -36,12 +36,12 @@ Existing destination directories must exist. Imports never overwrite the project
 
 ## Bounded RORBwin saved-settings source
 
-The characterised RORBwin 6.52 capture uses input mode 2 (separate existing
-catchment/storm), the observed complete DESIGN control tuple and stored
-legacy single-ARR marker. The decoder is separate from the CMD parser.
-It validates the fixed default dormant tables, extracts the exact Decimal
-routing/loss tokens, and binds the two active references to supported
-original CATG and DESIGN STM bytes. The existing STM supplies timestep,
+The characterised RORBwin 6.52 captures use input mode 2 (separate existing
+catchment/storm) and one of two observed complete DESIGN control profiles.
+The decoder is separate from the CMD parser. It validates the legacy
+default tables or the bounded populated ensemble-marker tables, extracts
+exact Decimal routing/loss tokens, and binds the two active references
+to supported original CATG and DESIGN STM bytes. The existing STM supplies timestep,
 calculation horizon, rainfall and any represented combined preburst;
 the saved generation horizon and other dormant rainfall settings are not
 substituted. Inspection support alone does not establish dependency closure.
@@ -55,22 +55,31 @@ typed project run can be executed using an explicitly selected supported
 Python engine; its computation does not establish RORBwin parity. Native
 CMD execution, CMD package export and original-CMD capture review refuse
 unqualified saved-PAR conversion. Do not pass a saved RORBwin PAR to the
-CMD parser. Other controls, generated storm/ensemble/MC modes, other
-layouts, nondefault dormant tables and unsupported input closure remain
-outside this first profile.
+CMD parser. Generated storm/ensemble/MC modes, other controls, other
+layouts and unsupported input closure remain outside these profiles.
 
 The [bounded native save/reopen receipt](work/2026-12-01-issue144-saved-par-characterisation.md#native-savereopen-experiment-disposition--1-december-2026)
-corroborates this legacy-marker configuration. A separate populated
-ARR2016 save can also retain mode 2 and an ensemble marker after
-reopening. That does not establish equivalent active inputs: the
-controlled transition was refused before calculation because its
-persisted parameters differed from the matched target. Accordingly,
-mode 2 alone never enables effective import of the ARR2016 layouts.
+corroborates the legacy-marker configuration. The subsequent
+[persisted-tuple comparison](work/2026-12-01-issue144-saved-par-characterisation.md#matched-populated-ensemble-state-disposition)
+establishes the same complete supplied event when populated ensemble
+settings remain saved. The first 755-record ensemble variant is now an
+effective importer candidate. It requires the observed generation
+selector/control records, homogeneous repeated loss pairs, default
+unused routing entries, five-subarea/default spatial controls, and the
+observed numeric-record/sentinel layout. The retained coefficients and
+data slots must be finite; non-sentinel depth slots must be nonnegative.
+Their values are not used for calculation. Only the supplied CATG/STM
+references are followed; the retained generation paths remain in the
+original PAR. The reader's activity metadata is scoped to the
+`supplied_storm_projection`, not a claim about native file-existence
+requirements. A mode-2 token or ensemble marker by itself is insufficient.
+The native match covers the tested tuple and event, not every data
+variation accepted by these structural software guards.
 
 ## Read-only ARR2016 candidate inspection
 
-For the observed 754/755/758/784/785/818-record saved ARR2016 ensemble
-and MC layouts, the canonical reader exposes the reference block at its
+For other observed 754/755/758/784/785/818-record saved ARR2016 ensemble
+and MC layouts outside the effective profiles, the canonical reader exposes the reference block at its
 observed record position, the raw input-mode token and stored mode marker.
 It retains the routing/loss candidate pairs at records 21 and 22 with exact
 decimal source tokens. These are **partial inspection only**: neither
