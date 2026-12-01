@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from pyrorb.reach_routing import RoutingDomainError, route_reach, storage_volume
+from pyrorb.reach_routing import RoutingDomainError, RoutingNumericalError, route_reach, storage_volume
 
 
 def test_zero_storage_is_identity() -> None:
@@ -94,3 +94,15 @@ def test_manufactured_nonlinear_endpoint_matches_independent_continuity(dt_hours
 def test_manufactured_nonlinear_equilibrium_is_unchanged(dt_hours: float) -> None:
     actual = route_reach((2.0,) * 21, coefficient_k=1.0, exponent_m=0.8, time_step_hours=dt_hours)
     assert actual == pytest.approx((2.0,) * 21, abs=1e-10)
+
+
+@pytest.mark.parametrize("coefficient", [0.0, 1.5])
+@pytest.mark.parametrize("invalid", [-1.0, math.inf, math.nan])
+def test_late_invalid_ordinate_preserves_index_and_refusal(coefficient: float, invalid: float) -> None:
+    with pytest.raises(RoutingDomainError, match=r"^Inflow ordinate 2 must be finite and nonnegative\.$"):
+        route_reach((0.0, 2.0, invalid), coefficient_k=coefficient, exponent_m=0.8, time_step_hours=0.1)
+
+
+def test_bracket_storage_overflow_remains_numerical_error() -> None:
+    with pytest.raises(RoutingNumericalError, match="storage-discharge relation overflowed"):
+        route_reach((0.0, 1e200), coefficient_k=1.0, exponent_m=2.0, time_step_hours=0.1)

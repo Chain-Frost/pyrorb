@@ -7,11 +7,12 @@ No random draws, routing, source-file I/O, hydrograph invention or native claim.
 from __future__ import annotations
 
 import math
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import pairwise
 from typing import Literal, Never
 
 PeakStatus = Literal["valid", "failed", "missing", "unsupported"]
@@ -316,6 +317,45 @@ class QuantileEstimate:
 
 
 @dataclass(frozen=True, slots=True)
+class _PeakDiagnostics:
+    representative: RepresentativeEvent
+    boundary_probability: float
+    boundary_share: float | None
+    interval_audit: IntervalContributionAudit
+
+
+def _observation_peak(item: WeightedPeak) -> float:
+    return float(item.record.peak_m3_s or 0)
+
+
+def _representative_event(selected: PeakRecord, peak: float) -> RepresentativeEvent:
+    actual = float(selected.peak_m3_s or 0)
+    return RepresentativeEvent(
+        selected.sample_id,
+        selected.event_id or "",
+        selected.effective_input_id or "",
+        selected.stratum_id,
+        actual,
+        peak,
+        actual - peak,
+        abs(actual - peak),
+    )
+
+
+def _target_nonexceedance(aep: float, confidence_level: float, relative_aep_screen: float) -> Fraction:
+    _probability(aep, "AEP")
+    _probability(confidence_level, "sampling confidence level")
+    if not 0 < confidence_level < 1:
+        _fail("sampling confidence level must be strictly between 0 and 1")
+    if not _finite_real(relative_aep_screen) or relative_aep_screen <= 0:
+        _fail("relative AEP screen must be a finite positive number")
+    if not 0 < aep < 1:
+        _fail("AEP must be strictly inside (0, 1)")
+    # Binary subtraction can select the wrong attained peak at an exact boundary.
+    return Fraction(1) - Fraction(str(aep))
+
+
+@dataclass(frozen=True, slots=True)
 class FrequencyCurve:
     scope: FrequencyScope
     accounting: tuple[StratumAccounting, ...]
@@ -359,6 +399,9 @@ class FrequencyCurve:
             for item in self.positive_weight_observations
             if item.record.peak_m3_s is not None and item.record.peak_m3_s > peak
         )
+        return self._interval_audit_from_counts(counts)
+
+    def _interval_audit_from_counts(self, counts: Counter[str]) -> IntervalContributionAudit:
         parts: list[tuple[str, Fraction, int]] = []
         for allocation in self.accounting:
             count = counts[allocation.stratum_id]
@@ -454,9 +497,21 @@ class FrequencyCurve:
         if not targets:
             return ()
         steps = _exact_cumulative_steps(self)
-        return tuple(
-            self._estimate(aep, confidence_level=confidence_level, relative_aep_screen=relative_aep_screen, steps=steps)
+        if not self.coverage.complete or len(targets) == 1:
+            return tuple(
+                self._estimate(
+                    aep, confidence_level=confidence_level, relative_aep_screen=relative_aep_screen, steps=steps
+                )
+                for aep in targets
+            )
+        peaks = tuple(
+            self._complete_peak(steps, _target_nonexceedance(aep, confidence_level, relative_aep_screen))
             for aep in targets
+        )
+        diagnostics = self._peak_diagnostics_many(peaks)
+        return tuple(
+            self._result(aep, peak, confidence_level, relative_aep_screen, diagnostics[peak])
+            for aep, peak in zip(targets, peaks, strict=True)
         )
 
     def _estimate(
@@ -467,18 +522,7 @@ class FrequencyCurve:
         relative_aep_screen: float,
         steps: _ExactStepIndex | None = None,
     ) -> QuantileEstimate:
-        _probability(aep, "AEP")
-        _probability(confidence_level, "sampling confidence level")
-        if not 0 < confidence_level < 1:
-            _fail("sampling confidence level must be strictly between 0 and 1")
-        if not _finite_real(relative_aep_screen) or relative_aep_screen <= 0:
-            _fail("relative AEP screen must be a finite positive number")
-        if not 0 < aep < 1:
-            _fail("AEP must be strictly inside (0, 1)")
-        # Convert the public decimal probability values into exact rationals.
-        # Binary float 1.0 - aep and cumulatively summed w_h/n_h can disagree
-        # at the very same step boundary, selecting an adjacent WRONG peak.
-        nonexceedance = Fraction(1) - Fraction(str(aep))
+        nonexceedance = _target_nonexceedance(aep, confidence_level, relative_aep_screen)
         if steps is None:
             steps = _exact_cumulative_steps(self)
         if not self.coverage.complete:
@@ -498,6 +542,10 @@ class FrequencyCurve:
                     aep, confidence_level, relative_aep_screen
                 ),
             )
+        peak = self._complete_peak(steps, nonexceedance)
+        return self._result(aep, peak, confidence_level, relative_aep_screen)
+
+    def _complete_peak(self, steps: _ExactStepIndex, nonexceedance: Fraction) -> float:
         if not self.groups:
             _fail("Complete populations must contain positive-weight observed peaks")
         peak = _inverse_step(steps, nonexceedance)
@@ -506,20 +554,9 @@ class FrequencyCurve:
             # 1e-12 float-input mass tolerance. Return its last *attained*
             # peak rather than inventing any higher flow or missing tail.
             peak = self.groups[-1].peak_m3_s
-        at_edge = peak in (self.groups[0].peak_m3_s, self.groups[-1].peak_m3_s)
-        return self._result(
-            aep, peak, "zero_atom" if peak == 0 else "estimated", at_edge, confidence_level, relative_aep_screen
-        )
+        return peak
 
-    def _result(
-        self,
-        aep: float,
-        peak: float,
-        status: QuantileStatus,
-        at_edge: bool,
-        confidence_level: float,
-        relative_aep_screen: float,
-    ) -> QuantileEstimate:
+    def _peak_diagnostics(self, peak: float) -> _PeakDiagnostics:
         selected = min(
             self.positive_weight_observations,
             key=lambda item: (
@@ -528,29 +565,70 @@ class FrequencyCurve:
                 item.record.event_id or "",
             ),
         ).record
-        actual = float(selected.peak_m3_s or 0)
-        representative = RepresentativeEvent(
-            selected.sample_id,
-            selected.event_id or "",
-            selected.effective_input_id or "",
-            selected.stratum_id,
-            actual,
-            peak,
-            actual - peak,
-            abs(actual - peak),
-        )
         evidence = self.exceedance(peak)
-        return QuantileEstimate(
-            aep,
-            status,
-            peak,
-            None,
-            None,
-            representative,
+        return _PeakDiagnostics(
+            _representative_event(selected, peak),
             evidence.boundary_strata_known_exceedance_probability,
             evidence.boundary_strata_share_of_known_exceedance,
-            at_edge,
-            interval_probability_audit=self._interval_probability_audit(peak),
+            self._interval_probability_audit(peak),
+        )
+
+    def _peak_diagnostics_many(self, peaks: tuple[float, ...]) -> dict[float, _PeakDiagnostics]:
+        """Walk descending attained thresholds, keeping one strict count per stratum."""
+        unique = sorted(set(peaks), reverse=True)
+        observations = self.positive_weight_observations
+        # The builder orders observations by peak. Preserve the scalar path for
+        # directly constructed curves that do not have that ordering.
+        if any(_observation_peak(left) > _observation_peak(right) for left, right in pairwise(observations)):
+            return {peak: self._peak_diagnostics(peak) for peak in unique}
+        boundary_ids = {self.accounting[0].stratum_id, self.accounting[-1].stratum_id}
+        counts: Counter[str] = Counter()
+        previous = len(observations)
+        result: dict[float, _PeakDiagnostics] = {}
+        for peak in unique:
+            start = bisect_left(observations, peak, key=_observation_peak)
+            stop = bisect_right(observations, peak, lo=start, key=_observation_peak)
+            if start == stop:
+                return {value: self._peak_diagnostics(value) for value in unique}
+            counts.update(item.record.stratum_id for item in observations[stop:previous])
+            previous = stop
+            selected = min(
+                observations[start:stop], key=lambda item: (item.record.sample_id, item.record.event_id or "")
+            ).record
+            # Retain the exact original ordered individual binary64 summands.
+            # Neither rounded group masses nor count-times-weight is equivalent.
+            active = observations[stop:]
+            known = math.fsum(item.weight for item in active)
+            boundary = math.fsum(item.weight for item in active if item.record.stratum_id in boundary_ids)
+            del active
+            result[peak] = _PeakDiagnostics(
+                _representative_event(selected, peak),
+                boundary,
+                boundary / known if known else None,
+                self._interval_audit_from_counts(counts),
+            )
+        return result
+
+    def _result(
+        self,
+        aep: float,
+        peak: float,
+        confidence_level: float,
+        relative_aep_screen: float,
+        diagnostics: _PeakDiagnostics | None = None,
+    ) -> QuantileEstimate:
+        evidence = diagnostics if diagnostics is not None else self._peak_diagnostics(peak)
+        return QuantileEstimate(
+            aep,
+            "zero_atom" if peak == 0 else "estimated",
+            peak,
+            None,
+            None,
+            evidence.representative,
+            evidence.boundary_probability,
+            evidence.boundary_share,
+            peak in (self.groups[0].peak_m3_s, self.groups[-1].peak_m3_s),
+            interval_probability_audit=evidence.interval_audit,
             scientific_sampling_diagnostic=self._scientific_sampling_screen(aep, confidence_level, relative_aep_screen),
         )
 
@@ -564,7 +642,9 @@ class _ExactStepIndex:
     denominator: int
 
 
-def _exact_cumulative_steps(curve: FrequencyCurve) -> _ExactStepIndex:
+def _exact_cumulative_steps(
+    curve: FrequencyCurve, *, stratum_masses: dict[str, Fraction] | None = None
+) -> _ExactStepIndex:
     """Accumulate exact planned w_h/n_h masses without per-observation Fractions.
 
     Scale all original decimal stratum units to a common integer denominator.
@@ -573,7 +653,10 @@ def _exact_cumulative_steps(curve: FrequencyCurve) -> _ExactStepIndex:
     """
     observed_strata = {item.record.stratum_id for item in curve.positive_weight_observations}
     units = {
-        row.stratum_id: Fraction(str(row.probability_mass)) / row.planned_samples
+        row.stratum_id: (
+            Fraction(str(row.probability_mass)) if stratum_masses is None else stratum_masses[row.stratum_id]
+        )
+        / row.planned_samples
         for row in curve.accounting
         if row.stratum_id in observed_strata and row.planned_samples > 0 and row.probability_mass > 0
     }
@@ -592,6 +675,84 @@ def _exact_cumulative_steps(curve: FrequencyCurve) -> _ExactStepIndex:
         total += masses[group.peak_m3_s]
         cumulative.append(total)
     return _ExactStepIndex(tuple(group.peak_m3_s for group in curve.groups), tuple(cumulative), denominator)
+
+
+@dataclass(frozen=True, slots=True)
+class ConditionalMedianBracket:
+    """Attained weighted median and its upper bracket in the represented domain only."""
+
+    scope: FrequencyScope
+    modelled_mass: str
+    lower: RepresentativeEvent
+    upper: RepresentativeEvent
+    lower_tie_count: int
+    upper_tie_count: int
+    all_zero: bool
+
+    @property
+    def median_peak_m3_s(self) -> float:
+        """Generalised-inverse median; never the midpoint of two simulated peaks."""
+        return self.lower.realised_peak_m3_s
+
+
+def _representative_at_peak(curve: FrequencyCurve, peak: float, target: float) -> tuple[RepresentativeEvent, int]:
+    matches = (item.record for item in curve.positive_weight_observations if item.record.peak_m3_s == peak)
+    selected = min(matches, key=lambda record: (record.sample_id, record.event_id or ""))
+    count = sum(item.record.peak_m3_s == peak for item in curve.positive_weight_observations)
+    return (
+        RepresentativeEvent(
+            selected.sample_id,
+            selected.event_id or "",
+            selected.effective_input_id or "",
+            selected.stratum_id,
+            peak,
+            target,
+            peak - target,
+            abs(peak - target),
+        ),
+        count,
+    )
+
+
+def conditional_median_bracket(
+    curve: FrequencyCurve, *, stratum_masses: dict[str, Fraction]
+) -> ConditionalMedianBracket:
+    """Describe a complete represented domain, not an annual flood quantile.
+
+    Exact original decimal allocation masses are required. Unmodelled rainfall
+    tails remain outside this explicitly conditional estimand; missing,
+    unsupported, failed and zero-allocation members inside it refuse selection.
+    The lower inverse is the first cumulative mass >= half the domain mass;
+    the upper inverse is the first cumulative mass strictly > half. An exact
+    tie at an attained peak uses the smallest stable sample ID and retains
+    the tie count. Zero flows are genuine observations, including all-zero
+    populations (which do not establish a positive design flood).
+    """
+    if set(stratum_masses) != {row.stratum_id for row in curve.accounting}:
+        _fail("Conditional selection requires all original stratum masses")
+    for row in curve.accounting:
+        mass = stratum_masses[row.stratum_id]
+        if mass <= 0 or float(mass) != row.probability_mass:
+            _fail("Conditional selection stratum mass differs from the curve")
+        if row.planned_samples == 0 or row.valid_zero_samples + row.valid_positive_samples != row.planned_samples:
+            _fail("Conditional representative selection requires a complete allocated population")
+    steps = _exact_cumulative_steps(curve, stratum_masses=stratum_masses)
+    if not steps.cumulative:
+        _fail("Conditional representative selection requires observed positive-weight samples")
+    half = Fraction(steps.cumulative[-1], 2)
+    lower_peak = steps.peaks[bisect_left(steps.cumulative, half)]
+    upper_peak = steps.peaks[bisect_right(steps.cumulative, half)]
+    lower, lower_count = _representative_at_peak(curve, lower_peak, lower_peak)
+    upper, upper_count = _representative_at_peak(curve, upper_peak, lower_peak)
+    return ConditionalMedianBracket(
+        curve.scope,
+        str(Fraction(steps.cumulative[-1], steps.denominator)),
+        lower,
+        upper,
+        lower_count,
+        upper_count,
+        steps.peaks[-1] == 0,
+    )
 
 
 def _exact_unresolved_mass(accounting: tuple[StratumAccounting, ...], tails: UnmodelledTails) -> Fraction:

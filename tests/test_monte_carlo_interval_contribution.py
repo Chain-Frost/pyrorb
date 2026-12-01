@@ -7,15 +7,22 @@ All peak arrays are NEW authored synthetic examples. The historical RORBwin
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Iterator
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from pyrorb import monte_carlo_frequency_bridge as bridge
+from pyrorb.monte_carlo_effective import CONDITIONAL_PREBURST_POLICY, MCAllocation, MCInputError, MCPopulation
 from pyrorb.monte_carlo_frequency import (
     CurvePopulation,
     FrequencyCurve,
     FrequencyInputError,
     FrequencyScope,
     PeakRecord,
+    QuantileEstimate,
     StratumWeight,
     UnmodelledTails,
     build_frequency_curve,
@@ -212,3 +219,119 @@ def test_incomplete_aep_table_prints_na_without_any_warning_symbol() -> None:
     assert "!" not in lines[2]
     assert "*" not in lines[2]
     assert any("unresolved probability mass" in line for line in lines)
+
+
+def test_frequency_report_many_matches_scalar_and_exhausts_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, request, ledger = (tmp_path / name for name in ("project.json", "request.jsonl", "ledger.jsonl"))
+    header = SimpleNamespace(
+        plan_sha256="a" * 64,
+        policy_id="test-policy/1",
+        populations=(MCPopulation("base", 60, Decimal(1)), MCPopulation("partial", 120, Decimal("0.9"))),
+        strata=(
+            MCAllocation("base", 60, "h", Decimal(1), 4),
+            MCAllocation("partial", 120, "h", Decimal("0.6"), 4),
+            MCAllocation("partial", 120, "unallocated", Decimal("0.3"), 0),
+        ),
+    )
+    loaded = SimpleNamespace(
+        run=SimpleNamespace(
+            catchment=SimpleNamespace(
+                print_locations=(SimpleNamespace(identifier="up"), SimpleNamespace(identifier="down"))
+            )
+        )
+    )
+
+    def read_header(_path: Path) -> SimpleNamespace:
+        return header
+
+    def load_project(_path: Path) -> SimpleNamespace:
+        return loaded
+
+    monkeypatch.setattr(bridge, "read_header", read_header)
+    monkeypatch.setattr(bridge, "load_project", load_project)
+    rows: list[dict[str, object]] = []
+    for i, peak in enumerate((0.0, 10.0, 10.0, 30.0)):
+        rows.append(
+            {
+                "scenario_id": "base",
+                "duration_min": 60,
+                "stratum_id": "h",
+                "sample_id": f"s{i}",
+                "event_id": f"e{i}",
+                "effective_event_sha256": f"i{i}",
+                "probability_weight": "0.25",
+                "status": "computed_unvalidated",
+                "sites": [{"print_id": "up", "peak_m3_s": peak}, {"print_id": "down", "peak_m3_s": peak * 2}],
+            }
+        )
+    for i, status in enumerate(("computed_unvalidated", "unsupported_feature", "failed")):
+        rows.append(
+            {
+                "scenario_id": "partial",
+                "duration_min": 120,
+                "stratum_id": "h",
+                "sample_id": f"p{i}",
+                "event_id": f"pe{i}",
+                "effective_event_sha256": f"pi{i}",
+                "probability_weight": "0.15",
+                "status": status,
+                "sites": [{"print_id": "up", "peak_m3_s": 0.0}] if i == 0 else [],
+            }
+        )
+    exhausted: list[bool] = []
+
+    def reader(*args: object, **kwargs: object) -> Iterator[dict[str, object]]:
+        assert args == (project, request, ledger)
+        assert kwargs == {"selection": None, "wheel_artifact": None}
+        yield from reversed(rows)
+        exhausted.append(True)
+
+    def scalar(
+        self: FrequencyCurve, aeps: Iterable[float], *, confidence_level: float, relative_aep_screen: float
+    ) -> tuple[QuantileEstimate, ...]:
+        return tuple(
+            self.estimate(aep, confidence_level=confidence_level, relative_aep_screen=relative_aep_screen)
+            for aep in aeps
+        )
+
+    targets = (0.5, 0.9, 0.75, 0.25, 0.01)
+    result = bridge.write_mc_frequency(
+        project, request, ledger, tmp_path / "many", target_aeps=targets, read_rows=reader
+    )
+    with monkeypatch.context() as context:
+        context.setattr(FrequencyCurve, "estimate_many", scalar)
+        reference = bridge.write_mc_frequency(
+            project, request, ledger, tmp_path / "scalar", target_aeps=targets, read_rows=reader
+        )
+    assert exhausted == [True, True]
+    assert result.scopes == reference.scopes == 4
+    assert result.point_results_complete is reference.point_results_complete is False
+    assert tuple(path.read_bytes() for path in result.paths) == tuple(path.read_bytes() for path in reference.paths)
+    assert result.paths[1].read_text(encoding="utf-8").splitlines()[1:4] == [
+        f"{'a' * 64},base,60,up,0.0,0.25,0.25",
+        f"{'a' * 64},base,60,up,10.0,0.5,0.75",
+        f"{'a' * 64},base,60,up,30.0,0.25,1.0",
+    ]
+
+    def late_failure(*args: object, **kwargs: object) -> Iterator[dict[str, object]]:
+        yield from reader(*args, **kwargs)
+        message = "late integrity failure"
+        raise MCInputError(message)
+
+    with pytest.raises(MCInputError, match="late integrity failure"):
+        bridge.write_mc_frequency(
+            project, request, ledger, tmp_path / "late", target_aeps=targets, read_rows=late_failure
+        )
+    assert not tuple(tmp_path.glob("late.*"))
+    before = tuple(path.read_bytes() for path in result.paths)
+    with pytest.raises(MCInputError, match="already exists"):
+        bridge.write_mc_frequency(project, request, ledger, tmp_path / "many", target_aeps=targets, read_rows=reader)
+    assert tuple(path.read_bytes() for path in result.paths) == before
+    assert exhausted == [True, True, True]
+    header.policy_id = CONDITIONAL_PREBURST_POLICY
+    with pytest.raises(MCInputError, match="does not support annual flood-frequency output"):
+        bridge.write_mc_frequency(project, request, ledger, tmp_path / "refused", target_aeps=targets, read_rows=reader)
+    assert not tuple(tmp_path.glob("refused.*"))
+    assert exhausted == [True, True, True]

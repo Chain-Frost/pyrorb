@@ -1,9 +1,9 @@
-# Default Python engineering method and qualification boundaries (issue #6)
+# Independent Python engineering method and qualification boundaries
 
 **Current stage status (15 November 2026):** The bounded improved method, explicit-event batches and CMD-referenced deviation audit are delivered through merged #97/#99/#101/#102, and [#6](https://github.com/Chain-Frost/pyrorb/issues/6) is **closed**. The owner accepts approximately 0.3% differences for this stage, not a strict metric-specific limit: maximum peak **0.186%**, maximum ordinate relative to CMD peak **0.334%**, and trapezoidal volume **0.805%** (the last is outside 0.3%). The wider volume/continuity questions remain under [deferred #103](https://github.com/Chain-Frost/pyrorb/issues/103), and source/feature completeness under [#5](https://github.com/Chain-Frost/pyrorb/issues/5). Prospective criteria and numerical discussion below are retained as method context, not grounds to reopen accepted bounded work.
 
 
-Status: **RORB CMD-referenced default-engine calibration**, with independent
+Historical stage status: **RORB CMD-referenced engineering calibration**, with independent
 analytic/conservation safeguards and a bounded 36-case post-correction
 comparison. Closer CMD agreement is the owner's accuracy objective, except
 for separately established CMD defects. This is not bit-exact parity,
@@ -12,16 +12,31 @@ print-site/time attribution. The earlier prospective controls were recorded
 against `main` `c789c58` on 2026-11-15, before examining residuals;
 the historical candidate snapshot is not a fresh current computation.
 
+## 1 December 2026 performance continuation
+
+Issue #4 retains broad scientific acceptance; #5 retains the feature gate. The
+bounded #6 stage is not reopened. The current public register contains 50
+selected original CMD printed references, all still marked
+`physical_evidence_unavailable` for the independent engine, and 10 selected
+independent analytic controls. The historic 36-case audit below is not today's
+engineering applicability denominator. See the [bounded routing pilot](work/2026-12-01-issue4-engineering-routing.md)
+for exact reference identities, measured software-only results and outstanding
+full-event, native-diagnostic and wheel gates.
+
 ## Scope, quantities and computational order
 
-- This is the `python/engineering-v1` selector, the **default**. The existing
-  `python-cmd/cmd-6.44` and `rorb-cmd/cmd-6.44` arithmetic/execution remain
+- This is the explicit `python/engineering-v1` selector and intended long-term
+  default. The temporary product default remains `python-cmd/cmd-6.44`; its
+  arithmetic and `rorb-cmd/cmd-6.44` execution remain
   separate. There is no fallback and no private code, executable, generated event,
   Monte Carlo or RORBwin computation on this path.
-- The implemented S1/S2 boundary accepts a DESIGN event, one uniform pervious ISA,
-  a single initial/continuing loss pair and natural reaches. Controls 1 (subarea
-  and route), 3 (store running branch), 4 (confluence), 5 (route running branch)
-  and 7 (print) execute in their **original source order**. Each source must
+- The pure typed storm boundary accepts one uniform DESIGN temporal pattern,
+  IL/CL or IL/RoC losses, ordinary per-source impervious fractions (loss scaling),
+  natural reaches and supplied combined pre-burst forcing. Controls 1 (subarea
+  and route), 2 (add source and route an existing branch), 3 (store running
+  branch), 4 (confluence), 5 (route running branch) and 7 (print) execute in
+  their **original source order**. Original source adapters may impose narrower
+  admission guards. Each source must
   appear exactly once in the final printed outlet. Print IDs/labels are not
   inferred from native HydNNN identities.
 - Areas `A` are in km², reach lengths in km, rain depths, initial losses and
@@ -64,7 +79,7 @@ the historical candidate snapshot is not a fresh current computation.
   pointwise; a non-finite sum fails. `S(Q)` is applied **per reach**, not
   to the combined catchment outlet as a substitute for internal storages.
 
-## Default engineering loss policy — RORB CMD reference
+## Engineering loss policy — RORB CMD reference
 
 **Owner acceptance direction (15 November 2026): RORB CMD is the primary
 numerical reference for the improved default Python engine.** Match the
