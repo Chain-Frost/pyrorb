@@ -13,12 +13,14 @@ import io
 import json
 import sys
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
+from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, getcontext, localcontext
 from pathlib import Path
 from typing import Literal, Never, cast
 
 from .arr_arf import (
+    ARFResult,
     AreaAdjustedHyetograph,
     apply_arr2019_arf_to_bom_storm,
     calculate_arr2019_arf,
@@ -800,12 +802,49 @@ def _prepared_event_storm(
     return override, audit
 
 
+def _reusable_arf_context(saved: Context, active: Context) -> bool:
+    """Reuse only when arithmetic settings match and no sticky flag needs restoring."""
+    saved_settings = (saved.prec, saved.rounding, saved.Emin, saved.Emax, saved.capitals, saved.clamp)
+    active_settings = (active.prec, active.rounding, active.Emin, active.Emax, active.capitals, active.clamp)
+    return (
+        saved_settings == active_settings
+        and dict(saved.traps) == dict(active.traps)
+        and all(not raised or active.flags[signal] for signal, raised in saved.flags.items())
+    )
+
+
+def _cell_arf_evaluator(config: DesignConfig, selection: TemporalPatternSelection) -> Callable[[], ARFResult]:
+    """Bind one full factor to a single immutable selected cell, evaluated lazily.
+
+    Keep the caller's existing Decimal context semantics. If settings change
+    or previously raised flags are cleared, use the original evaluator again.
+    No cache crosses a cell, request, preparation policy or source admission.
+    """
+    factor: ARFResult | None = None
+    saved_context: Context | None = None
+
+    def evaluate() -> ARFResult:
+        nonlocal factor, saved_context
+        active = getcontext()
+        if factor is None or saved_context is None or not _reusable_arf_context(saved_context, active):
+            factor = calculate_arr2019_arf(
+                catchment_area_km2=config.catchment_area_km2,
+                duration_min=selection.duration_min,
+                aep_percent=selection.aep_percent,
+                coefficients=published_coefficients(config.arf_region),
+            )
+            saved_context = active.copy()
+        return factor
+
+    return evaluate
+
+
 def _source_rainfall(
     config: DesignConfig,
     ifd: BoMIFD | _SelectedRecIFD,
     patterns: PatternSet,
     pattern: Pattern,
-    selection: TemporalPatternSelection,
+    factor_for_cell: Callable[[], ARFResult],
     aep_label: str,
 ) -> AreaAdjustedHyetograph:
     gross = (
@@ -813,12 +852,7 @@ def _source_rainfall(
         if isinstance(ifd, BoMIFD)
         else None
     )
-    factor = calculate_arr2019_arf(
-        catchment_area_km2=config.catchment_area_km2,
-        duration_min=selection.duration_min,
-        aep_percent=selection.aep_percent,
-        coefficients=published_coefficients(config.arf_region),
-    )
+    factor = factor_for_cell()
     if isinstance(ifd, BoMIFD):
         if gross is None:
             _fail("Missing BoM gross rainfall")
@@ -843,13 +877,14 @@ def _event(
     legacy: ARRDocument | None,
     *,
     selection: TemporalPatternSelection,
+    factor_for_cell: Callable[[], ARFResult],
     pattern: Pattern,
     ordinal: int,
     aep_label: str,
     aep_index: int,
     source_ordinal: int,
 ) -> tuple[ProjectEvent, dict[str, object]]:
-    published = _source_rainfall(config, ifd, patterns, pattern, selection, aep_label)
+    published = _source_rainfall(config, ifd, patterns, pattern, factor_for_cell, aep_label)
     gross = published.gross
     factor = published.arf
     areal = _prepared_areal_rainfall(published, pattern, config.rainfall_preparation)
@@ -1030,6 +1065,7 @@ def _prepare_cell(
     ensemble: TemporalPatternSelection | None = None
     try:
         ensemble = _select_design_ensemble(config, ifd, patterns, duration, aep_label)
+        factor_for_cell = _cell_arf_evaluator(config, ensemble)
         local: list[ProjectEvent] = []
         records: list[dict[str, object]] = []
         for i, pattern in enumerate(ensemble.patterns, start=1):
@@ -1040,6 +1076,7 @@ def _prepare_cell(
                 loaded,
                 legacy,
                 selection=ensemble,
+                factor_for_cell=factor_for_cell,
                 pattern=pattern,
                 ordinal=i,
                 aep_label=aep_label,
