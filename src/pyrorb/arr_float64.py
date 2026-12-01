@@ -12,7 +12,7 @@ import sys
 from dataclasses import dataclass
 from decimal import Decimal
 
-from pyrorb.arr_arf import ARFCoefficients, NegativePolicy
+from pyrorb.arr_arf import ARFCoefficients, NegativePolicy, published_coefficients
 from pyrorb.arr_data import ARRFormatError
 
 # Eq. 2.4.1 constants supplied by the canonical equation owner, in equation order.
@@ -83,13 +83,28 @@ def short_arf_terms(area_km2: Decimal, duration_min: int, coefficients: ShortARF
     )
 
 
+def require_published_float64_coefficients(coefficients: ARFCoefficients) -> None:
+    """Restrict the initial candidate to the actual published regional source.
+
+    Legacy or modified coefficient sets need separate qualification, even if
+    their rounded numerical values agree with the published table.
+    """
+    if coefficients.origin != "arr2019_book2_table_2_4_2":
+        msg = "ARR float64 candidate requires published regional coefficients"
+        raise ARRFormatError(msg)
+    if coefficients != published_coefficients(coefficients.region):
+        msg = "ARR float64 coefficients differ from their published regional identity"
+        raise ARRFormatError(msg)
+
+
 def long_arf_terms(area_km2: Decimal, duration_min: int, coefficients: ARFCoefficients) -> Float64ARFTerms:
     """Eq. 2.4.2 fixed terms; consume the existing authoritative coefficient object."""
+    require_published_float64_coefficients(coefficients)
     area = _finite_float(area_km2)
     duration = float(duration_min)
     a, b, c, d, e, f, g, h, i = map(_finite_float, coefficients.values)
     try:
-        return Float64ARFTerms(
+        terms = Float64ARFTerms(
             1.0 - a * (area**b - c * math.log10(duration)) * duration**-d,
             e * area**f * duration**g,
             h * 10.0 ** (i * area * duration / 1440.0),
@@ -97,6 +112,10 @@ def long_arf_terms(area_km2: Decimal, duration_min: int, coefficients: ARFCoeffi
     except (OverflowError, ValueError) as exc:
         msg = "Unrepresentable ARR float64 ARF terms"
         raise ARRFormatError(msg) from exc
+    if h != 0 and terms.duration_coefficient < sys.float_info.min:
+        msg = "ARR float64 long-duration exponential term is subnormal or underflows"
+        raise ARRFormatError(msg)
+    return terms
 
 
 def arf_probability_term(aep_percent: Decimal) -> float:
@@ -130,7 +149,11 @@ def interpolate_arf_duration(short: float, long: float, duration_min: int) -> fl
 
 def small_area_arf_term(area_km2: Decimal) -> float:
     """Eq. 2.4.4 invariant, only for exactly admitted 1 < area < 10."""
-    return _finite_float(area_km2) ** 0.4 - 1.0
+    term = _finite_float(area_km2) ** 0.4 - 1.0
+    if term <= 0:
+        msg = "ARR float64 small-area interpolation term rounds to zero"
+        raise ARRFormatError(msg)
+    return term
 
 
 def interpolate_arf_area(at_ten: float, area_term: float) -> float:
