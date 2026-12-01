@@ -176,8 +176,7 @@ def test_malformed_direct_plan_preserves_scalar_admission_and_failure_order() ->
 def test_full_128_anchor_table_is_bounded_and_matches_scalar() -> None:
     spec = _spec()
     spec["ifd"]["points"] = [
-        {"aep": str(Decimal("0.100") + Decimal("0.004") * index), "depth_mm": str(128 - index)}
-        for index in range(128)
+        {"aep": str(Decimal("0.100") + Decimal("0.004") * index), "depth_mm": str(128 - index)} for index in range(128)
     ]
     plan = SamplePlan.create(spec)
     assert plan.prepared_ifd is not None
