@@ -527,9 +527,9 @@ class MCFloat64Context:
             _sha(value, "research source identity")
         if self.preburst_cell_sha256 is not None:
             _sha(self.preburst_cell_sha256, "research preburst identity")
-        if self.loss_policy not in {"none", "complete_storm"} or (
-            self.loss_policy == "complete_storm"
-        ) != (self.preburst_cell_sha256 is not None):
+        if self.loss_policy not in {"none", "complete_storm"} or (self.loss_policy == "complete_storm") != (
+            self.preburst_cell_sha256 is not None
+        ):
             _fail("Float64 research admits no-preburst or an explicitly bound complete storm only")
         if not self.area_km2.is_finite() or not 0 < self.area_km2 <= 30000:
             _fail("Invalid float64 research catchment area")
@@ -859,7 +859,14 @@ class EffectiveMCEvent:
         if context is None:
             _fail("Missing float64 research context")
         context.validate_cell(self.loss_policy, self.preburst_cell)
-        expected_keys = {"title", "timestep_hours", "start_increment", "calculation_increments", "percentages", "depths_mm"}
+        expected_keys = {
+            "title",
+            "timestep_hours",
+            "start_increment",
+            "calculation_increments",
+            "percentages",
+            "depths_mm",
+        }
         if self.preburst_depth_mm > 0:
             expected_keys.update(("preburst_bins", "pattern_basis"))
         if set(storm) != expected_keys:
@@ -1097,8 +1104,7 @@ def _event_from_dict(raw: object, context: MCFloat64Context | None = None) -> Ef
         keys.update(("preparation_profile", "preparation_context_sha256"))
     item = _obj(cast("object", raw), keys, "effective MC event")
     if context is not None and (
-        item["preparation_profile"] != FLOAT64_PREPARATION
-        or item["preparation_context_sha256"] != context.digest
+        item["preparation_profile"] != FLOAT64_PREPARATION or item["preparation_context_sha256"] != context.digest
     ):
         _fail("Float64 research record preparation identity mismatch")
     event = _obj(item["event"], {"event_id", "storm", "losses"}, "project event")
@@ -1239,7 +1245,9 @@ def _research_patterns(path: Path, header: MCRequestHeader) -> PatternSet | None
     if context is None:
         return None
     source = next(item for item in header.source_files if item.sha256 == context.pattern_source_sha256)
-    patterns = read_pattern_file(path.absolute().parent / source.path, kind="point" if context.area_km2 < 75 else "areal")
+    patterns = read_pattern_file(
+        path.absolute().parent / source.path, kind="point" if context.area_km2 < 75 else "areal"
+    )
     if patterns.source_sha256 != context.pattern_source_sha256:
         _fail("Float64 research TP source changed during parsing")
     return patterns
