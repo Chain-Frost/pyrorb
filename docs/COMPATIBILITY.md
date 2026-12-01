@@ -36,8 +36,11 @@ RORBwin graphical CATG can be imported. The retained 47-original population admi
 19 November audit and at the 30 November intake. Candidate [#282](https://github.com/Chain-Frost/pyrorb/pull/282)
 adds one original admission (8/47) by retaining characterised 6.45 display records and honouring its declared
 implicit-natural reach mode. The other two node-record cases still stop at graphical-print restrictions.
-GE 6.52 remains recognition/profile only; assets, unqualified graphical flags, numerical controls and saved PAR
-remain separately unsupported or deferred. See the [current bounded receipt](work/2026-11-30-issue197-current-project-compatibility.md).
+The [GE 6.52 candidate](work/2026-12-01-issue197-ge652-original-admission.md) adds a narrowly bound
+asset-free, implicit-natural mode 1 grammar with ordinary source code 2 and two named ordinary print
+locations including the terminal. Original-corpus source/wheel qualification is still pending.
+Assets, other print/excess semantics, unqualified numerical controls and saved PAR remain separately
+unsupported or deferred. See the [preceding bounded receipt](work/2026-11-30-issue197-current-project-compatibility.md).
 
 Use explicit states: unknown dialect, malformed, recognised but unsupported, executable but unvalidated, validated for named profiles. Keep this distinction in inspection reports and the capability matrix. Failed preflight must not produce a plausible discharge file.
 

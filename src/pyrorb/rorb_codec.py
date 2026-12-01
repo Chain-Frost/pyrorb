@@ -43,6 +43,7 @@ Dialect = Literal[
     "cmd_v2",
     "rorb_ge_002",
     "rorb_ge_645",
+    "rorb_ge_652",
     "design_explicit",
     "design_relative_weights",
     "design_preburst_combined",
@@ -245,7 +246,7 @@ def parse_cmd_par(data: bytes) -> ParsedDocument[ParameterSet]:
     return ParsedDocument("cmd_v2", source, model, spans)
 
 
-_GRAPHICAL_645_SECTIONS = (
+_GRAPHICAL_SECTIONS = (
     "#FILE COMMENTS",
     "#SUB-AREA AREA COMMENTS",
     "#IMPERVIOUS FRACTION COMMENTS",
@@ -257,13 +258,13 @@ _GRAPHICAL_645_SECTIONS = (
 )
 
 
-def _validate_graphical_645(header: tuple[str, ...]) -> None:
-    """Recognise the original 6.45 *header only*; no numerical source inference."""
+def _validate_graphical_sections(header: tuple[str, ...], version: str) -> None:
+    """Validate the shared counted graphical sections, without numerical inference."""
     markers = tuple(line.strip()[2:] for line in header if line.strip().startswith("C #"))
-    if markers != _GRAPHICAL_645_SECTIONS:
-        message = "Unknown, reordered, missing or repeated RORB_GE 6.45 graphical section"
+    if markers != _GRAPHICAL_SECTIONS:
+        message = f"Unknown, reordered, missing or repeated RORB_GE {version} graphical section"
         raise _problem(message, unsupported=True)
-    for section in _GRAPHICAL_645_SECTIONS[:3]:
+    for section in _GRAPHICAL_SECTIONS[:3]:
         indices = [index for index, line in enumerate(header) if line.strip() == f"C {section}"]
         if len(indices) != 1 or indices[0] + 1 >= len(header):
             message = f"Missing graphical {section} count"
@@ -281,7 +282,7 @@ def _validate_graphical_645(header: tuple[str, ...]) -> None:
     # sources observed so far carry assets; a separator-only form remains
     # unqualified. Do not infer its semantics or discard asset records.
     if index + 1 >= len(header) or re.fullmatch(r"C\s+T\s+F", header[index + 1].strip()) is None:
-        message = "Uncharacterised RORB_GE 6.45 background-image flags"
+        message = f"Uncharacterised RORB_GE {version} background-image flags"
         raise _problem(message, index + 2, unsupported=True)
     next_section = next((i for i in range(index + 2, len(header)) if header[i].strip().startswith("C #")), len(header))
     if any(line.strip() not in ("", "C") for line in header[index + 2 : next_section]):
@@ -297,24 +298,17 @@ def _graphical(lines: tuple[str, ...]) -> tuple[int, tuple[str, ...]]:
         if re.fullmatch(r"C RORB_GE \d+(?:\.\d+)?", line.strip())
     ]
     boundaries = [index for index, line in enumerate(lines) if line.strip() == "C END RORB_GE"]
-    if len(versions) == 1 and versions[0][1] == "C RORB_GE 6.52":
-        # File-format recognition is not graphical grammar qualification.
-        # A separate read-only structural profiler can collect anonymous
-        # evidence; never reinterpret a 6.52 source as a 6.45 computation.
-        message = "RORB_GE 6.52 recognised but unqualified; use --ge-profile to inspect its source structure"
-        status: Status = "unsupported"
-        code = "ge_652_unqualified"
-        raise RorbFormatError(status, code, message, versions[0][0] + 1)
-    if len(versions) != 1 or versions[0][1] not in ("C RORB_GE 002", "C RORB_GE 6.45"):
-        message = "Only one RORB_GE 002 or original 6.45 graphical header is characterised"
+    if len(versions) != 1 or versions[0][1] not in ("C RORB_GE 002", "C RORB_GE 6.45", "C RORB_GE 6.52"):
+        message = "Only bounded RORB_GE 002, 6.45 and 6.52 graphical headers are characterised"
         raise _problem(message, unsupported=True)
     if len(boundaries) != 1 or versions[0][0] >= boundaries[0]:
         message = "Missing or repeated RORB_GE completion marker"
         raise _problem(message)
     end = boundaries[0]
     header = lines[: end + 1]
-    if versions[0][1] == "C RORB_GE 6.45":
-        _validate_graphical_645(header)
+    version = versions[0][1].split()[-1]
+    if version in ("6.45", "6.52"):
+        _validate_graphical_sections(header, version)
     for section in ("#NODES", "#REACHES", "#STORAGES", "#INFLOW/OUTFLOW"):
         markers = [index for index, line in enumerate(header) if line.strip() == f"C {section}"]
         if len(markers) != 1 or markers[0] + 1 >= len(header):
@@ -328,7 +322,25 @@ def _graphical(lines: tuple[str, ...]) -> tuple[int, tuple[str, ...]]:
         if count > 0 and section in ("#STORAGES", "#INFLOW/OUTFLOW"):
             message = f"Graphical {section} feature is not characterised"
             raise _problem(message, markers[0] + 2, unsupported=True)
+    if version == "6.52":
+        _validate_652_empty_sections(header)
     return end, header
+
+
+def _validate_652_empty_sections(header: tuple[str, ...]) -> None:
+    """A zero declared count cannot hide an additional graphical payload."""
+    if any(line.strip() and not _is_comment(line) for line in header[1:]):
+        message = "GE 6.52 graphical envelope must contain only comment records"
+        raise _problem(message, unsupported=True)
+    markers = [(index, line.strip()[2:]) for index, line in enumerate(header) if line.strip().startswith("C #")]
+    empty = {*_GRAPHICAL_SECTIONS[:3], "#STORAGES", "#INFLOW/OUTFLOW"}
+    for index, (start, section) in enumerate(markers):
+        if section not in empty:
+            continue
+        stop = markers[index + 1][0] if index + 1 < len(markers) else len(header) - 1
+        if any(line.strip() not in ("", "C") for line in header[start + 2 : stop]):
+            message = f"Uncharacterised GE 6.52 payload in empty {section} section"
+            raise _problem(message, start + 3, unsupported=True)
 
 
 def _is_node_text(tokens: list[str]) -> bool:
@@ -465,7 +477,7 @@ def _validate_645_print_flags(header: tuple[str, ...]) -> tuple[tuple[SourceSpan
 
 
 @dataclass(frozen=True, slots=True)
-class _GraphicalReach645:
+class _GraphicalReach:
     identifier: str
     line: int
     start: int
@@ -499,9 +511,9 @@ def _645_multiple_print_nodes(
 
 def _645_multiple_print_reaches(
     header: tuple[str, ...], nodes: dict[int, tuple[int, tuple[str, ...]]], outlet: int
-) -> dict[Decimal, _GraphicalReach645]:
+) -> dict[Decimal, _GraphicalReach]:
     """Use exact, unique reach lengths plus endpoints, not graphical record order."""
-    reaches: dict[Decimal, _GraphicalReach645] = {}
+    reaches: dict[Decimal, _GraphicalReach] = {}
     starts: set[int] = set()
     for line, tokens in _graphic_entity_rows(header, "#REACHES", columns=11):
         start = _integer(tokens[-9], line, minimum=1, maximum=len(nodes))
@@ -515,7 +527,7 @@ def _645_multiple_print_reaches(
             message = "Multiple graphical prints require unique reach lengths and downstream edges"
             raise _problem(message, line, unsupported=True)
         starts.add(start)
-        reaches[length] = _GraphicalReach645(tokens[1], line, start, finish)
+        reaches[length] = _GraphicalReach(tokens[1], line, start, finish)
     if starts != set(nodes) - {outlet}:
         message = "Multiple graphical prints require one downstream reach per non-outlet node"
         raise _problem(message, unsupported=True)
@@ -556,21 +568,31 @@ def _bind_645_multiple_prints(header: tuple[str, ...], model: CatchmentModel) ->
     if len(points) != len(model.print_locations):
         message = "Graphical print count differs from the ordinary code-7 vector"
         raise _problem(message, unsupported=True)
-    edges = _645_multiple_print_reaches(header, nodes, outlet)
-    return _walk_645_multiple_prints(model, nodes, points, edges, outlet)
+    by_length = _645_multiple_print_reaches(header, nodes, outlet)
+    edges: dict[str, _GraphicalReach] = {}
+    for reach in model.reaches:
+        edge = by_length.pop(reach.length_km, None)
+        if edge is None:
+            message = "Computational reach has no unique exact graphical length match"
+            raise _problem(message, unsupported=True)
+        edges[reach.identifier] = edge
+    if by_length:
+        message = "Multiple graphical prints do not exhaust the drawing at the terminal outlet"
+        raise _problem(message, unsupported=True)
+    return _walk_graphical_prints(model, nodes, points, edges, outlet)
 
 
-def _645_take_reach(
-    edges: dict[Decimal, _GraphicalReach645],
-    length: Decimal,
+def _take_graphical_reach(
+    edges: dict[str, _GraphicalReach],
+    reach_id: str,
     running: int | None,
     source_nodes: set[int],
     *,
     consumes_source: bool,
-) -> _GraphicalReach645:
-    edge = edges.pop(length, None)
+) -> _GraphicalReach:
+    edge = edges.pop(reach_id, None)
     if edge is None:
-        message = "Computational reach has no unique exact graphical length match"
+        message = "Computational reach has no remaining graphical binding"
         raise _problem(message, unsupported=True)
     if (running is not None and running != edge.start) or (consumes_source != (edge.start in source_nodes)):
         message = "Computational reach does not follow the graphical running node and source role"
@@ -578,23 +600,27 @@ def _645_take_reach(
     return edge
 
 
-def _walk_645_multiple_prints(
+def _walk_graphical_prints(
     model: CatchmentModel,
     nodes: dict[int, tuple[int, tuple[str, ...]]],
     points: dict[int, tuple[int, str]],
-    edges: dict[Decimal, _GraphicalReach645],
+    edges: dict[str, _GraphicalReach],
     outlet: int,
+    *,
+    code_one_starts_branch: bool = False,
 ) -> tuple[SourceSpan, ...]:
     source_nodes = {node for node, (line, tokens) in nodes.items() if _integer(tokens[5], line) == 1}
-    lengths = {reach.identifier: reach.length_km for reach in model.reaches}
     prints = {point.identifier: point for point in model.print_locations}
     spans: list[SourceSpan] = []
     running: int | None = None
     stack: list[int] = []
     for step in model.controls:
         if step.reach_id is not None:
-            edge = _645_take_reach(
-                edges, lengths[step.reach_id], running, source_nodes, consumes_source=step.subarea_id is not None
+            if code_one_starts_branch and step.code == 1 and running is not None:
+                message = "GE 6.52 code 1 must begin a new running branch"
+                raise _problem(message, unsupported=True)
+            edge = _take_graphical_reach(
+                edges, step.reach_id, running, source_nodes, consumes_source=step.subarea_id is not None
             )
             running = edge.finish
             spans.append(SourceSpan(f"{step.reach_id}_graphical_reach_id", edge.line, edge.identifier))
@@ -616,8 +642,160 @@ def _walk_645_multiple_prints(
     return tuple(spans)
 
 
+_GE_652_REACH_LABEL = re.compile(r"Reach\s+([0-9]+)(?:\s+node\s+([0-9]+)\s+Sub-area\s+([^,\s]+),)?\s+Reach\s+")
+
+
+def _validate_652_node(line: int, tokens: tuple[str, ...], count: int) -> None:
+    """Validate the observed asset-free node record, including raw excess metadata."""
+    if len(tokens) != 14:
+        message = "GE 6.52 node requires the characterised named record"
+        raise _problem(message, line, unsupported=True)
+    for token in tokens[2:5]:
+        _number(token, line)
+    source = _integer(tokens[5], line, maximum=1)
+    end = _integer(tokens[6], line, maximum=1)
+    downstream = _integer(tokens[7], line, maximum=count)
+    area = _number(tokens[-5], line)
+    fi = _number(tokens[-4], line)
+    native_print = _integer(tokens[-3], line, maximum=999)
+    excess = _integer(tokens[-2], line, maximum=999)
+    if (area > 0) != bool(source) or area < 0 or fi != 0 or _integer(tokens[-1], line) != 0:
+        message = "GE 6.52 source area, impervious fraction or comment field is uncharacterised"
+        raise _problem(message, line, unsupported=True)
+    if (end == 1) != (downstream == 0) or (end == 1 and (source != 0 or native_print != 70)):
+        message = "GE 6.52 requires a terminal non-source node with ordinary print 70"
+        raise _problem(message, line, unsupported=True)
+    if native_print not in (0, 70) or excess != 7 * end:
+        message = "GE 6.52 requires ordinary print 0/70 and the observed terminal excess flag 7"
+        raise _problem(message, line, unsupported=True)
+
+
+def _652_graphical_nodes(
+    header: tuple[str, ...],
+) -> tuple[dict[int, tuple[int, tuple[str, ...]]], dict[int, tuple[int, str]], int, tuple[SourceSpan, ...]]:
+    rows = _graphic_entity_rows(header, "#NODES", columns=14)
+    nodes: dict[int, tuple[int, tuple[str, ...]]] = {}
+    points: dict[int, tuple[int, str]] = {}
+    outlets: list[int] = []
+    spans: list[SourceSpan] = []
+    for line, tokens in rows:
+        _validate_652_node(line, tokens, len(rows))
+        node = _integer(tokens[1], line, minimum=1)
+        nodes[node] = (line, tokens)
+        spans.append(SourceSpan("graphical_node_id", line, tokens[1]))
+        if _integer(tokens[6], line) == 1:
+            outlets.append(node)
+            # No extra ordinary print is inferred from this graphical flag.
+            spans.append(SourceSpan("graphical_excess_flag", line, tokens[-2]))
+        if _integer(tokens[-3], line) == 70:
+            following = header[line].strip() if line < len(header) else ""
+            if _integer(tokens[5], line) != 0 or not _is_node_text(following.split()):
+                message = "GE 6.52 ordinary prints require an attached physical location on a non-source node"
+                raise _problem(message, line, unsupported=True)
+            points[node] = (line, following[1:].strip())
+            spans.append(SourceSpan("graphical_print_label", line + 1, following[1:].strip()))
+    if len(outlets) != 1 or len(points) != 2 or len({label for _, label in points.values()}) != 2:
+        message = "GE 6.52 bounded profile requires one outlet and two distinct named ordinary prints"
+        raise _problem(message, unsupported=True)
+    return nodes, points, outlets[0], tuple(spans)
+
+
+def _652_graphical_reaches(
+    header: tuple[str, ...], nodes: dict[int, tuple[int, tuple[str, ...]]], outlet: int
+) -> dict[int, tuple[_GraphicalReach, Decimal]]:
+    rows = _graphic_entity_rows(header, "#REACHES", columns=12)
+    end = next(index for index, line in enumerate(header) if line.strip() == "C #STORAGES")
+    reaches: dict[int, tuple[_GraphicalReach, Decimal]] = {}
+    starts: set[int] = set()
+    for index, (line, tokens) in enumerate(rows):
+        if len(tokens) != 12:
+            message = "GE 6.52 reach requires the characterised named record"
+            raise _problem(message, line, unsupported=True)
+        for token in tokens[-9:]:
+            _number(token, line)
+        start = _integer(tokens[-9], line, minimum=1, maximum=len(nodes))
+        finish = _integer(tokens[-8], line, minimum=1, maximum=len(nodes))
+        node_line, node_tokens = nodes[start]
+        length = _number(tokens[-4], line)
+        flags = tuple(_integer(tokens[offset], line) for offset in (-7, -6, -5, -2, -1))
+        if flags != (0, 1, 0, 1, 0) or length <= 0:
+            message = "GE 6.52 requires positive natural reaches, one coordinate pair and no translation or reach print"
+            raise _problem(message, line, unsupported=True)
+        if start == finish or start in starts or _integer(node_tokens[7], node_line) != finish:
+            message = "GE 6.52 directed reach endpoints are inconsistent"
+            raise _problem(message, line, unsupported=True)
+        stop = rows[index + 1][0] - 1 if index + 1 < len(rows) else end
+        coordinates = [raw for raw in header[line:stop] if raw.strip() not in ("", "C")]
+        if len(coordinates) != 2:
+            message = "GE 6.52 reach coordinate count does not match its declared point count"
+            raise _problem(message, line, unsupported=True)
+        starts.add(start)
+        reaches[_integer(tokens[1], line)] = (_GraphicalReach(tokens[1], line, start, finish), length)
+    if starts != set(nodes) - {outlet}:
+        message = "GE 6.52 requires one downstream reach per non-outlet node"
+        raise _problem(message, unsupported=True)
+    return reaches
+
+
+def _652_source_span(
+    area: SubArea, edge: _GraphicalReach, node: tuple[int, tuple[str, ...]], annotation: re.Match[str]
+) -> SourceSpan:
+    line, tokens = node
+    if annotation[2] != tokens[1] or annotation[3] != tokens[8] or area.label != tokens[8]:
+        message = "GE 6.52 source annotation does not identify the graphical reach start and area label"
+        raise _problem(message, edge.line, unsupported=True)
+    graphical_area = _number(tokens[-5], line)
+    # The native drawing writes six decimal places, the calculation table five.
+    # Their independent half-unit intervals must intersect; the ordered
+    # computational value is retained exactly, never replaced by the drawing.
+    if (
+        graphical_area.as_tuple().exponent != -6
+        or area.area_km2.as_tuple().exponent != -5
+        or abs(graphical_area - area.area_km2) > Decimal("0.0000055")
+    ):
+        message = "GE 6.52 graphical and computational source areas disagree at their written precision"
+        raise _problem(message, line, unsupported=True)
+    return SourceSpan(f"{area.identifier}_graphical_node_id", line, tokens[1])
+
+
+def _bind_652_graphics(header: tuple[str, ...], model: CatchmentModel) -> tuple[SourceSpan, ...]:
+    """Bind the unchanged computation vector by explicit IDs, not drawing order or unique lengths."""
+    nodes, points, outlet, node_spans = _652_graphical_nodes(header)
+    if len(model.print_locations) != len(points):
+        message = "GE 6.52 ordinary print count differs from the graphical selection"
+        raise _problem(message, unsupported=True)
+    graphics = _652_graphical_reaches(header, nodes, outlet)
+    lengths = {reach.identifier: reach.length_km for reach in model.reaches}
+    areas = {area.identifier: area for area in model.subareas}
+    edges: dict[str, _GraphicalReach] = {}
+    spans = list(node_spans)
+    for step in model.controls:
+        if step.reach_id is None:
+            continue
+        annotation = _GE_652_REACH_LABEL.match(step.label)
+        if annotation is None:
+            message = "GE 6.52 requires the observed explicit graphical reach annotation"
+            raise _problem(message, unsupported=True)
+        candidate = graphics.pop(int(annotation[1]), None)
+        if candidate is None or candidate[1] != lengths[step.reach_id]:
+            message = "GE 6.52 reach annotation has no remaining exact graphical length match"
+            raise _problem(message, unsupported=True)
+        edge = candidate[0]
+        if step.subarea_id is not None:
+            spans.append(_652_source_span(areas[step.subarea_id], edge, nodes[edge.start], annotation))
+        elif annotation[2] is not None:
+            message = "GE 6.52 route-only control must not declare a source node"
+            raise _problem(message, edge.line, unsupported=True)
+        edges[step.reach_id] = edge
+    if graphics:
+        message = "GE 6.52 computation leaves an unused graphical reach"
+        raise _problem(message, unsupported=True)
+    spans.extend(_walk_graphical_prints(model, nodes, points, edges, outlet, code_one_starts_branch=True))
+    return tuple(spans)
+
+
 def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- ordered control vector states
-    """Read RORB_GE 002's embedded explicit natural-reach stack vector."""
+    """Read characterised graphical CATG and its ordered natural-reach computation vector."""
     source = SourceDocument.from_bytes(data)
     lines = source.lines
     if not lines:
@@ -625,15 +803,21 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message)
     end, graphics = _graphical(lines)
     graphical_645 = any(line.strip() == "C RORB_GE 6.45" for line in graphics)
+    graphical_652 = any(line.strip() == "C RORB_GE 6.52" for line in graphics)
     graphical_spans, multiple_graphical_prints = _validate_645_print_flags(graphics) if graphical_645 else ((), False)
     records = _raw_records(lines, end + 1)
     if not records:
         message = "Missing RORB_GE computation records"
         raise _problem(message)
+    if graphical_652 and records[0][1] != "1":
+        message = "RORB_GE 6.52 recognised but unqualified outside the implicit natural reach mode"
+        raise RorbFormatError("unsupported", "ge_652_unqualified", message, records[0][0])
     if records[0][1] not in (("0", "1") if graphical_645 else ("1",)):
         message = "Unsupported reach mode for the declared graphical dialect"
         raise _problem(message, records[0][0], unsupported=True)
     explicit_types = records[0][1] == "0"
+    ordinary_codes = (1, 2, 3, 4, 5, 7)
+    allowed_codes = ordinary_codes if explicit_types or graphical_652 else (1, 3, 4, 5, 7, 11)
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
     names: list[str] = []
@@ -654,7 +838,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         if code == 11 and (graphical_645 or cursor != 1):
             message = "Code 11 is characterised only as the first implicit natural source control"
             raise _problem(message, line_no, unsupported=True)
-        if code not in ((1, 2, 3, 4, 5, 7) if explicit_types else (1, 3, 4, 5, 7, 11)):
+        if code not in allowed_codes:
             message = f"Uncharacterised numerical control code {code}"
             raise _problem(message, line_no, unsupported=True)
         parts = [part.strip() for part in raw.split(",", maxsplit=4 if explicit_types else 3)]
@@ -700,7 +884,8 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             if code in (1, 2, 11):
                 area_id = f"area_{len(names) + 1}"
                 match = _AREA_NAME.search(label)
-                names.append(match[1] if match is not None else "")
+                name = match[1] if match is not None else ""
+                names.append(name.removesuffix(",") if graphical_652 else name)
                 controls.append(ControlStep(cast("ControlCode", code), area_id, reach_id, None, label))
             else:
                 controls.append(ControlStep(5, None, reach_id, None, label))
@@ -753,6 +938,9 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message)
     impervious_line, impervious = records[next_index]
     flag = _csv(impervious, impervious_line)
+    if graphical_652 and (len(flag) not in (2, 3) or (len(flag) == 3 and flag[2] != "No impervious areas in system")):
+        message = "GE 6.52 impervious sentinel annotation is uncharacterised"
+        raise _problem(message, impervious_line, unsupported=True)
     if explicit_types and len(flag) == 1 and _number(flag[0], impervious_line) == 1:
         fractions, after_fractions, fraction_spans = _terminated(records, next_index + 1, "impervious_fraction")
         if len(fractions) != len(areas) or any(value > 1 for value in fractions):
@@ -790,7 +978,9 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(str(exc)) from exc
     if graphical_645 and (multiple_graphical_prints or len(model.print_locations) > 1):
         graphical_spans = (*graphical_spans, *_bind_645_multiple_prints(graphics, model))
-    dialect: Dialect = "rorb_ge_645" if graphical_645 else "rorb_ge_002"
+    if graphical_652:
+        graphical_spans = _bind_652_graphics(graphics, model)
+    dialect: Dialect = "rorb_ge_652" if graphical_652 else "rorb_ge_645" if graphical_645 else "rorb_ge_002"
     return ParsedDocument(dialect, source, model, (*graphical_spans, *spans), graphics)
 
 

@@ -98,6 +98,7 @@ jobs:
           $publicMCPlanTests = (Resolve-Path 'tests/test_monte_carlo_plan.py').Path
           $publicMCCompleteStormTests = (Resolve-Path 'tests/test_mc_complete_storm_controls.py').Path
           $publicGE645Tests = (Resolve-Path 'tests/test_ge_645_display_records.py').Path
+          $publicGE652Tests = (Resolve-Path 'tests/test_ge_652_profile.py').Path
           $publicMCScientificTests = (Resolve-Path 'tests/test_monte_carlo_interval_contribution.py').Path
           $env:RUNOFF_ENGINE_EXAMPLE = (Resolve-Path 'examples/synthetic-run.json').Path
           $env:RUNOFF_ENGINE_WHEEL = $wheel
@@ -131,7 +132,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             # Source fixtures remain read-only; the package under test is this
             # exact wheel installed in $target outside the source checkout.
-            python -m pytest "$publicMCExecutionTests" "$publicMCBridgeTests" "$publicMCIntegrationTests" "$publicMCScientificTests" "$publicMCPlanTests" "$publicMCCompleteStormTests" "$publicGE645Tests" -q
+            python -m pytest "$publicMCExecutionTests" "$publicMCBridgeTests" "$publicMCIntegrationTests" "$publicMCScientificTests" "$publicMCPlanTests" "$publicMCCompleteStormTests" "$publicGE645Tests" "$publicGE652Tests" -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest "$readerContractTests" "$canonicalReaderTests" "$reader645Tests" "$reader652Tests" "$rainfallExportTests" -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

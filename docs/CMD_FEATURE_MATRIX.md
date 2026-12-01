@@ -1,5 +1,15 @@
 # CMD 6.44 capability and acceptance matrix — single maintained inventory
 
+**PY-I GE 6.52 source-admission candidate (#197), 1 December 2026:** authenticated all 27 original
+GE 6.52 CATGs and independently checked the ordered graph/source/print correspondence for 16
+asset-free, storage-free originals. Candidate reader adds the bounded mode-1 code-2, two-ordinary-print
+layout (four originals / six retained attempts), preserving raw terminal excess metadata and refusing
+assets, storage, non-terminal-only/no-print profiles and fractional controls. No new original admission,
+execution, numerical or scientific acceptance has been measured at preparation; target combined with
+#287 is 13/47, conditional on original and source/wheel qualification. This is GE 6.52 source grammar,
+not an extension of CMD 6.44 native evidence. See the
+[bounded candidate and remaining checks](work/2026-12-01-issue197-ge652-original-admission.md).
+
 **Original multiple-print candidate #287, 1 December 2026 (#197/#91):** source
 `06bf2467abe7b68ef01eaa80bd05134a39c0b3a3` and isolated wheel freshly admit **9/47 unchanged CATGs**,
 preserving the preceding eight. All 394 retained attempts are classified: 296 original-CATG exclusions,
