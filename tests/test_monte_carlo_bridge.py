@@ -36,6 +36,7 @@ from pyrorb.monte_carlo_effective import (
     write_effective_request,
 )
 from pyrorb.monte_carlo_execution import execute_mc_request
+from pyrorb.preparation_profile import DECIMAL_PREPARATION, FLOAT64_PREPARATION
 from pyrorb.project_json import EmbeddedRun, Project, SourceFile, write_project
 from pyrorb.rorb_model import RunModel, from_json
 
@@ -139,12 +140,13 @@ def _saved_bridge_samples(failure: str) -> tuple[SimpleNamespace, ...]:
     return samples
 
 
+@pytest.mark.parametrize("research", [False, True])
 @pytest.mark.parametrize(
     "failure",
     ["none", "ordinal", "duplicate", "allocation", "malformed", "missing", "exhaustion", "source", "transient_source"],
 )
 def test_stored_b_record_materialises_without_a_new_draw(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, research: bool
 ) -> None:
     project = tmp_path / "project.json"
     write_project(project, Project("mc_bridge_control", "explicit", EmbeddedRun(_model())))
@@ -212,6 +214,7 @@ def test_stored_b_record_materialises_without_a_new_draw(
 
         monkeypatch.setattr(monte_carlo_bridge, "read_pattern_file", changed_read)
     request = tmp_path / "prepared.jsonl"
+    profile = FLOAT64_PREPARATION if research else DECIMAL_PREPARATION
     prepare = partial(
         prepare_saved_sample_plan,
         project,
@@ -221,6 +224,8 @@ def test_stored_b_record_materialises_without_a_new_draw(
         patterns_path=pattern,
         arf_region="South-West Western Australia",
         dry_tail_min=120,
+        preparation_profile=profile,
+        allow_research=research,
     )
     if failure != "none":
         messages = {
@@ -252,6 +257,8 @@ def test_stored_b_record_materialises_without_a_new_draw(
         preburst_depth_mm=Decimal(0),
         preburst_policy="none",
         dry_tail_min=120,
+        preparation_profile=profile,
+        allow_research=research,
     )
     with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
         expected = tuple(
@@ -267,19 +274,24 @@ def test_stored_b_record_materialises_without_a_new_draw(
             for row in samples
         )
     scalar_request = tmp_path / "scalar.jsonl"
-    write_effective_request(scalar_request, header, expected)
+    write_effective_request(scalar_request, header, expected, allow_research=research)
     assert request.read_bytes() == scalar_request.read_bytes()
-    assert validate_effective_request(request) == validate_effective_request(scalar_request)
+    assert validate_effective_request(request, allow_research=research) == validate_effective_request(
+        scalar_request, allow_research=research
+    )
     assert header.plan_sha256 == sample.plan_id
     assert header.populations[0].rare_unmodelled_mass == Decimal("0.01")
     assert header.populations[0].frequent_unmodelled_mass == Decimal("0.5")
-    prepared = next(iter_effective_events(request))
+    prepared = next(iter_effective_events(request, allow_research=research))
     assert prepared.sample_id == sample.sample_id
     assert prepared.event.event_id.startswith("mc-")
     assert prepared.tp_bin_id == sample.tp_bin_id
     assert prepared.original_tp_id == sample.tp_event_id
     assert prepared.tp_aep_band == "rare"
     assert prepared.preburst_depth_mm == 0
+    if research:
+        assert prepared.prepared_float64 is not None
+        return
     ledger = tmp_path / "results.jsonl"
     result = execute_mc_request(project, request, ledger)
     assert result.complete
