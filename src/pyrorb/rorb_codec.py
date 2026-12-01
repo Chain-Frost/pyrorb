@@ -811,7 +811,9 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message)
     if graphical_652 and records[0][1] != "1":
         message = "RORB_GE 6.52 recognised but unqualified outside the implicit natural reach mode"
-        raise RorbFormatError("unsupported", "ge_652_unqualified", message, records[0][0])
+        status: Status = "unsupported"
+        code = "ge_652_unqualified"
+        raise RorbFormatError(status, code, message, records[0][0])
     if records[0][1] not in (("0", "1") if graphical_645 else ("1",)):
         message = "Unsupported reach mode for the declared graphical dialect"
         raise _problem(message, records[0][0], unsupported=True)
