@@ -1210,16 +1210,16 @@ def test_fixed_design_cell_reuses_factor_with_exact_reports(
     assert len(calls) == cells * 10
     assert len(set(calls)) == cells
     reference_paths = write_design_outputs(tmp_path / "scalar", reference)
-    assert tuple(path.read_bytes() for path in candidate_paths) == tuple(
-        path.read_bytes() for path in reference_paths
-    )
+    candidate_bytes = tuple(path.read_bytes() for path in candidate_paths)
+    reference_bytes = tuple(path.read_bytes() for path in reference_paths)
+    assert candidate_bytes == reference_bytes
     assert candidate.effective == reference.effective
     assert candidate.event_request == reference.event_request
     for record in _audit(candidate)["members"]:
         event_id = record["event_id"]
-        assert build_design_tuflow_rainfall(candidate, event_id).to_csv() == build_design_tuflow_rainfall(
-            reference, event_id
-        ).to_csv()
+        candidate_rainfall = build_design_tuflow_rainfall(candidate, event_id)
+        reference_rainfall = build_design_tuflow_rainfall(reference, event_id)
+        assert candidate_rainfall.to_csv() == reference_rainfall.to_csv()
 
 
 @pytest.mark.parametrize("bad_member", [1, 6])
