@@ -10,8 +10,9 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
-from pyrorb.arr_data import ARRDocument, ARRFormatError
-from pyrorb.arr_storm import RawHyetograph
+from pyrorb.arr_data import ARRDocument, ARRFormatError, IFDDataset
+from pyrorb.arr_patterns import Pattern, PatternSet
+from pyrorb.arr_storm import RawHyetograph, storm_from_arr_2026
 
 ARF_POLICY_VERSION = "ARR2019_BOOK2_V4_1_2_4_1_TO_2_4_4"
 CoefficientOrigin = Literal["arr2019_book2_table_2_4_2", "legacy_datahub"]
@@ -328,11 +329,54 @@ def apply_arr2019_arf_to_bom_storm(gross: RawHyetograph, calculation: ARFResult)
     if supplied_aep != calculation.aep_percent:
         msg = "ARF and BoM storm AEP percentages differ"
         raise ARRFormatError(msg)
+    return _apply_gross_factor(gross, calculation, "ARF_APPLIED_ONCE_TO_GROSS_BOM_RAINFALL")
+
+
+def _apply_gross_factor(
+    gross: RawHyetograph, calculation: ARFResult, operation: str
+) -> AreaAdjustedHyetograph:
     depths = tuple(x * calculation.factor for x in gross.increments_mm)
     return AreaAdjustedHyetograph(
         gross=gross,
         arf=calculation,
         increments_mm=depths,
         total_mm=sum(depths, Decimal(0)),
-        operations=(*gross.operations, *calculation.method_steps, "ARF_APPLIED_ONCE_TO_GROSS_BOM_RAINFALL"),
+        operations=(*gross.operations, *calculation.method_steps, operation),
     )
+
+
+def prepare_explicit_recifd_point_storm(
+    document: ARRDocument,
+    dataset: IFDDataset,
+    patterns: PatternSet,
+    pattern: Pattern,
+    calculation: ARFResult,
+    *,
+    applicability_reference: str,
+) -> AreaAdjustedHyetograph:
+    """Apply published Book 2 ARF once to explicitly admitted RecIFD point depth.
+
+    The caller must establish that the exact as-exported baseline represents
+    unreduced point rainfall and that the published equation/region applies.
+    A nonempty evidence reference records that decision, not verification of
+    it by this function. Never interpret a source layer as an areal factor,
+    a climate uplift, or a new automatic ARR2026 policy.
+    """
+    if not applicability_reference.strip():
+        msg = "Explicit RecIFD point-depth and ARF applicability reference is required"
+        raise ARRFormatError(msg)
+    if (
+        document.source.datahub_version != "2026v1"
+        or dataset.source_layer != "RecIFD"
+        or dataset.depth_unit != "mm"
+        or dataset.duration_unit != "min"
+        or dataset.probability_unit != "AEP_PERCENT"
+        or dataset.climate_policy != "AS_EXPORTED_NO_FURTHER_UPLIFT"
+    ):
+        msg = "Explicit RecIFD preparation requires versioned as-exported default baseline depth in mm"
+        raise ARRFormatError(msg)
+    if pattern.duration_min != calculation.duration_min:
+        msg = "ARF and RecIFD storm duration differ"
+        raise ARRFormatError(msg)
+    gross = storm_from_arr_2026(document, dataset, calculation.aep_percent, patterns, pattern)
+    return _apply_gross_factor(gross, calculation, "ARF_APPLIED_ONCE_TO_EXPLICIT_RECIFD_POINT_DEPTH")

@@ -57,6 +57,7 @@ jobs:
       - name: Strict local quality checks (no native engines)
         env:
           PYRORB_MC_REPRESENTATIVE_RECEIPT: ${{ runner.temp }}/pyrorb-source-mc-representative.json
+          PYRORB_RECIFD_RECEIPT: ${{ runner.temp }}/pyrorb-source-recifd.json
         run: python repo-scripts/check_local.py
       - name: Verify fresh source CMD 36-case regression (fail-closed)
         run: |
@@ -77,6 +78,7 @@ jobs:
       - name: Verify installed wheel outside checkout
         env:
           PYRORB_MC_REPRESENTATIVE_RECEIPT: ${{ runner.temp }}/pyrorb-wheel-mc-representative.json
+          PYRORB_RECIFD_RECEIPT: ${{ runner.temp }}/pyrorb-wheel-recifd.json
         shell: pwsh
         run: |
           $target = Join-Path $env:RUNNER_TEMP 'runoff-wheel-smoke'
@@ -133,6 +135,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -m pytest "$publicNativeTests" "$publicDatasetTests" "$publicScalarTests" "$publicBatchTests" "$publicDesignTests" "$publicSummaryTests" "$s5AcceptanceTests" "$publicFrequencyTests" -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $sourceRecIFD = Join-Path $env:RUNNER_TEMP 'pyrorb-source-recifd.json'
+            $wheelRecIFD = $env:PYRORB_RECIFD_RECEIPT
+            if (!(Test-Path -LiteralPath $sourceRecIFD -PathType Leaf) -or !(Test-Path -LiteralPath $wheelRecIFD -PathType Leaf)) {
+              throw 'Missing source or isolated-wheel RecIFD report receipt'
+            }
+            if ((Get-FileHash $sourceRecIFD).Hash -ne (Get-FileHash $wheelRecIFD).Hash) { throw 'Source and wheel RecIFD report artifacts differ' }
+            Write-Host 'RecIFD source and isolated-wheel artifact inventories agree (verified path locators normalised)'
+            Get-Content -LiteralPath $wheelRecIFD
             # Source fixtures remain read-only; the package under test is this
             # exact wheel installed in $target outside the source checkout.
             python -m pytest "$publicMCExecutionTests" "$publicMCBridgeTests" "$publicMCIntegrationTests" "$publicMCScientificTests" "$publicMCPlanTests" "$publicMCCompleteStormTests" "$publicGE645Tests" -q

@@ -21,9 +21,11 @@ from pathlib import Path
 from statistics import fmean, median
 from typing import Any, Literal, Never, cast
 
+from .arr_design_batch import RECIFD_EFFECTIVE_FORMAT, RECIFD_METHOD_PROFILE
 from .arr_selection import temporal_pattern_label
 
 REPORT_FORMAT = "python-runoff-routing-arr2019-result-summary"
+RECIFD_REPORT_FORMAT = "python-runoff-routing-arr2026-result-summary"
 EFFECTIVE_FORMAT = "python-runoff-routing-arr2019-effective-events"
 ROUTED_FORMAT = "python-runoff-routing-event-results"
 REPORT_VERSION = 1
@@ -97,19 +99,27 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def _format_check(effective: Mapping[str, Any], routed: Mapping[str, Any]) -> None:
+    effective_format = effective.get("format")
+    if effective_format not in (EFFECTIVE_FORMAT, RECIFD_EFFECTIVE_FORMAT):
+        _fail("Unrecognised effective results contract")
     for payload, name, expected in (
-        (effective, "effective", EFFECTIVE_FORMAT),
+        (effective, "effective", effective_format),
         (routed, "routed", ROUTED_FORMAT),
     ):
         if payload.get("format") != expected or type(payload.get("schema_version")) is not int:
             _fail(f"Unrecognised {name} results contract")
         if payload["schema_version"] != REPORT_VERSION:
             _fail(f"Unsupported {name} results version")
-    if effective.get("method_profile") not in (
-        "arr2019-bom-published-arf-burst-only-v1",
-        "arr2019-bom-published-arf-stm-2dp-burst-only-v1",
-        "arr2019-bom-published-arf-complete-storm-v1",
-    ):
+    methods = (
+        (RECIFD_METHOD_PROFILE,)
+        if effective_format == RECIFD_EFFECTIVE_FORMAT
+        else (
+            "arr2019-bom-published-arf-burst-only-v1",
+            "arr2019-bom-published-arf-stm-2dp-burst-only-v1",
+            "arr2019-bom-published-arf-complete-storm-v1",
+        )
+    )
+    if effective.get("method_profile") not in methods:
         _fail("Unrecognised generated-rainfall method profile")
 
 
@@ -464,7 +474,11 @@ class DeterministicSummary:
 
     def to_text(self) -> str:
         lines = [
-            "ARR2019 deterministic outcome summaries (observed software metrics)",
+            (
+                "ARR2026 explicit RecIFD outcome summaries (observed software metrics)"
+                if self.data["format"] == RECIFD_REPORT_FORMAT
+                else "ARR2019 deterministic outcome summaries (observed software metrics)"
+            ),
             f"Engine: {self.data['engine']}/{self.data['numerical_profile']}",
             f"Prepared events: {self.data['prepared_population']}/{self.data['expected_population']}",
             f"Software population complete: {self.data['software_population_complete']}",
@@ -718,6 +732,10 @@ def summarize_deterministic_results(
         for site in sites or (None,):
             rows = [_member_row(member, site, _bound_outcome(member, outcomes), volumes) for member in members[key]]
             summaries.append(_site_summary(cell, site, rows, _int(cell["expected_count"], "expected count")))
+    is_recifd = effective.get("format") == RECIFD_EFFECTIVE_FORMAT
+    if is_recifd:
+        for site_summary in summaries:
+            site_summary["representative_selection"]["candidate_native_profile"] = None
     critical = _critical_duration_records(aeps, sites, summaries)
     complete = bool(sites) and all(row["complete_comparable_population"] for row in summaries)
     software_execution_success = bool(outcomes) and all(
@@ -725,9 +743,9 @@ def summarize_deterministic_results(
     )
     summary = DeterministicSummary(
         {
-            "format": REPORT_FORMAT,
+            "format": RECIFD_REPORT_FORMAT if is_recifd else REPORT_FORMAT,
             "schema_version": REPORT_VERSION,
-            "source_effective_format": EFFECTIVE_FORMAT,
+            "source_effective_format": effective["format"],
             "source_routed_format": ROUTED_FORMAT,
             "method_profile": effective.get("method_profile"),
             "engine": selection.get("engine"),
@@ -744,7 +762,7 @@ def summarize_deterministic_results(
             "generated_input_reference_status": effective.get("generated_input_reference_status"),
             "routed_native_reference_status": effective.get("routed_native_reference_status"),
             "selection_qualification": "unverified",
-            "native_reference_profile_candidate": NATIVE_PROFILE_UNVERIFIED,
+            "native_reference_profile_candidate": None if is_recifd else NATIVE_PROFILE_UNVERIFIED,
             "site_population_count": len(summaries),
             "cell_sites": summaries,
             "critical_durations": critical,
