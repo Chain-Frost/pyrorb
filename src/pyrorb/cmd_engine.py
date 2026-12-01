@@ -19,6 +19,7 @@ from ._cmd644.models import Control, Event, NumberInput
 from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, target_diagnostic
 from ._cmd644.precision import UnsupportedNumericPath, store
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
+from ._cmd644.routing import NetworkSites
 from .engine_types import EngineDiagnosticFlow, EngineHydrograph, EngineStatus
 from .project_json import LoadedProject
 from .rorb_model import CatchmentModel, RoutingValue, to_json
@@ -212,26 +213,39 @@ def adapt_event(loaded: LoadedProject) -> Event:
     )
 
 
-def _code11_flows(loaded: LoadedProject, result: CandidateResult) -> tuple[EngineDiagnosticFlow, ...]:
+def _network_sites(result: CandidateResult) -> NetworkSites:
+    """Project the full reference result onto the same physical output contract."""
+    sources, network = result.preparation.hydrographs, result.network
+    return NetworkSites(
+        len(sources),
+        len(network.reaches),
+        network.outlet,
+        network.prints,
+        sources[0] if sources else None,
+        network.reaches[0] if network.reaches else None,
+    )
+
+
+def _code11_flows(loaded: LoadedProject, event: Event, sites: NetworkSites) -> tuple[EngineDiagnosticFlow, ...]:
     """Bind the four observed first-control taps to actual computed source/reach state."""
     first = loaded.run.catchment.controls[0]
     if first.code != 11:
         return ()
+    source, reach = sites.first_source, sites.first_reach
     if (
         first.subarea_id is None
         or first.reach_id is None
-        or len(result.preparation.hydrographs) != result.event.source_count
-        or not result.network.reaches
+        or sites.source_count != event.source_count
+        or source is None
+        or reach is None
     ):
         raise CmdBoundaryError(
             _INCOMPLETE_OUTPUT, "cmd_code11_identity", "Missing first-control diagnostic source/reach"
         )
-    source = result.preparation.hydrographs[0]
-    reach = result.network.reaches[0]
     if reach.reach_id != 1 or reach.membership != (1,) or reach.incoming != source:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_code11_identity", "First reach does not carry the first source")
     if any(
-        len(values) != result.event.n + 1 or any(not math.isfinite(value) or value < 0 for value in values)
+        len(values) != event.n + 1 or any(not math.isfinite(value) or value < 0 for value in values)
         for values in (source, reach.incoming, reach.q)
     ):
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_code11_values", "Incomplete or invalid diagnostic flow series")
@@ -265,13 +279,16 @@ def _validate_cmd_implementation(implementation: CmdImplementation, detailed_dia
 
 def _execute_cmd(
     event: Event, revision: str, geometry: Geometry | None, implementation: CmdImplementation
-) -> CandidateResult:
-    """Preserve the reference call contract; only the explicit compiled path uses its extra flag."""
+) -> CandidateResult | NetworkSites:
+    """Retain full reference histories and explicit compiled physical output."""
     try:
         if implementation == "reference":
             return execute(event, revision, geometry=geometry)
         try:
-            return execute(event, revision, geometry=geometry, compiled=True)
+            resolved_geometry = compute_geometry(event) if geometry is None else geometry
+            from ._cmd644.compiled import compute_compiled_sites  # noqa: PLC0415 -- optional dependency
+
+            return compute_compiled_sites(event, resolved_geometry)
         except ImportError as exc:
             raise CmdBoundaryError(_UNAVAILABLE_ENGINE, "cmd_compiled_dependency", str(exc)) from exc
     except UnsupportedNumericPath as exc:
@@ -300,39 +317,55 @@ def run_cmd_model(
     result = _execute_cmd(
         event, implementation_revision, prepared.geometry if prepared is not None else None, implementation
     )
-    if len(result.network.outlet) != event.n + 1:
+    sites = _network_sites(result) if isinstance(result, CandidateResult) else result
+    return _checked_cmd_output(
+        loaded, event, sites, result if isinstance(result, CandidateResult) else None, detailed_diagnostics
+    )
+
+
+def _checked_cmd_output(
+    loaded: LoadedProject,
+    event: Event,
+    sites: NetworkSites,
+    full_result: CandidateResult | None,
+    detailed_diagnostics: bool,
+) -> CmdComputed:
+    """Apply the existing physical result checks to either materialisation path."""
+    if len(sites.outlet) != event.n + 1:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_horizon", "CMD backend returned a truncated horizon")
-    if len(result.network.reaches) != event.reach_count:
+    if sites.reach_count != event.reach_count:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_reach_count", "CMD backend omitted a physical reach")
     print_locations = loaded.run.catchment.print_locations
-    if len(result.network.prints) != len(print_locations) or any(
-        len(record.q) != event.n + 1 for record in result.network.prints
-    ):
+    if len(sites.prints) != len(print_locations) or any(len(record.q) != event.n + 1 for record in sites.prints):
         raise CmdBoundaryError(
             _INCOMPLETE_OUTPUT, "cmd_print_sites", "One or more requested prints are absent or truncated"
         )
-    if any(not math.isfinite(value) or value < 0 for record in result.network.prints for value in record.q):
+    if any(not math.isfinite(value) or value < 0 for record in sites.prints for value in record.q):
         raise CmdBoundaryError(
             _INCOMPLETE_OUTPUT, "cmd_print_values", "Computed physical print contains non-finite or negative discharge"
         )
     expected_print_positions = tuple(
         index for index, step in enumerate(loaded.run.catchment.controls, start=1) if step.code == 7
     )
-    if tuple(record.control_index_one_based for record in result.network.prints) != expected_print_positions:
+    if tuple(record.control_index_one_based for record in sites.prints) != expected_print_positions:
         raise CmdBoundaryError(
             _INCOMPLETE_OUTPUT, "cmd_print_order", "Computed prints no longer follow original code-7 control order"
         )
-    if result.network.prints[-1].q != result.network.outlet:
+    if sites.prints[-1].q != sites.outlet:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_final_print", "Final print does not match connected outlet")
-    diagnostics = _detailed_cmd_diagnostics(loaded, event, result) if detailed_diagnostics else {}
+    diagnostics = (
+        _detailed_cmd_diagnostics(loaded, event, full_result)
+        if detailed_diagnostics and full_result is not None
+        else {}
+    )
     return CmdComputed(
         tuple(
             EngineHydrograph(location.identifier, location.label, record.q)
-            for location, record in zip(print_locations, result.network.prints, strict=True)
+            for location, record in zip(print_locations, sites.prints, strict=True)
         ),
         tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1)),
         diagnostics,
-        _code11_flows(loaded, result),
+        _code11_flows(loaded, event, sites),
     )
 
 
