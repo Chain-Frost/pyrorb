@@ -1076,11 +1076,9 @@ class FixedARRCell:
 
 def _same_arr_context(left: Context, right: Context) -> bool:
     """Compare arithmetic settings; sticky flags do not alter the calculation."""
-    return (
-        (left.prec, left.rounding, left.Emin, left.Emax, left.capitals, left.clamp)
-        == (right.prec, right.rounding, right.Emin, right.Emax, right.capitals, right.clamp)
-        and left.traps == right.traps
-    )
+    left_settings = (left.prec, left.rounding, left.Emin, left.Emax, left.capitals, left.clamp)
+    right_settings = (right.prec, right.rounding, right.Emin, right.Emax, right.capitals, right.clamp)
+    return left_settings == right_settings and dict(left.traps) == dict(right.traps)
 
 
 @dataclass(frozen=True, slots=True)
