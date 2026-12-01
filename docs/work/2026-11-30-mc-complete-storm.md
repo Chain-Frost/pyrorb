@@ -177,7 +177,7 @@ uniform depth, regenerate filtering or reapply ARF.
 All 36 declared CATG paths differ from retained absolute paths, but match a
 retained path after stripping its drive letter. This is a diagnostic alias, not
 an authenticated path mapping. All 12 combined candidates have rejected CATG
-basename candidates in the final source reassessment (eight distinct
+basename candidates in the final source reassessment (nine distinct
 drive-stripped CATG candidates across those 12 locators). None of the 63 rejected
 STM locators is among the 394 sampled-attempt STM references. Thus they cannot
 explain the historical sampled routing differences and no new original event
