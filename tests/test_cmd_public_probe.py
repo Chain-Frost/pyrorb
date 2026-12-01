@@ -372,7 +372,7 @@ def test_dry_repeat_control_reuses_only_the_exact_current_execution(monkeypatch:
     # source/effective settings or an unregistered repeat association.
     assert compare_fresh_cmd_case(data, repeated, outcome)["classification"] == "invalid"
     for field in ("inputs", "engine_profile", "effective_inputs"):
-        altered = {**original, field: {}}
+        altered: dict[str, Any] = {**original, field: None}
         invalid = compare_fresh_cmd_case(data, repeated, outcome, repeat_of=altered)
         assert invalid["classification"] == "invalid"
     invalid = compare_fresh_cmd_case(data, original, outcome, repeat_of=original)

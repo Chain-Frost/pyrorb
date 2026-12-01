@@ -863,7 +863,7 @@ def _compare_fresh_code11_case(
     try:
         model = _code11_source_model(root, case, outcome)
         point = {"model_print_id": model.catchment.print_locations[0].identifier}
-        problem = _fresh_cmd_identity_problem(case, outcome, point) or _fresh_cmd_elapsed_problem(
+        problem = _fresh_cmd_identity_problem(root, case, outcome, point, None) or _fresh_cmd_elapsed_problem(
             case, outcome, len(rows)
         )
         if problem is not None:
