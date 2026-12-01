@@ -332,9 +332,7 @@ def apply_arr2019_arf_to_bom_storm(gross: RawHyetograph, calculation: ARFResult)
     return _apply_gross_factor(gross, calculation, "ARF_APPLIED_ONCE_TO_GROSS_BOM_RAINFALL")
 
 
-def _apply_gross_factor(
-    gross: RawHyetograph, calculation: ARFResult, operation: str
-) -> AreaAdjustedHyetograph:
+def _apply_gross_factor(gross: RawHyetograph, calculation: ARFResult, operation: str) -> AreaAdjustedHyetograph:
     depths = tuple(x * calculation.factor for x in gross.increments_mm)
     return AreaAdjustedHyetograph(
         gross=gross,

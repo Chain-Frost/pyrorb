@@ -1055,8 +1055,7 @@ def test_recifd_missing_areal_members_never_fall_back_to_point(tmp_path: Path) -
     path, data = _recifd_config(tmp_path)
     patterns = tmp_path / "patterns.csv"
     patterns.write_bytes(
-        b"EventID,Duration,TimeStep,Region,Area,AEP,Increments\n"
-        b"0001,60,30,SyntheticPoint,100,rare,10,90\n"
+        b"EventID,Duration,TimeStep,Region,Area,AEP,Increments\n0001,60,30,SyntheticPoint,100,rare,10,90\n"
     )
     data["pattern_kind"] = "areal"
     data["tp_cell"]["area_bin"] = "100"
