@@ -165,7 +165,7 @@ def test_malformed_direct_plan_preserves_scalar_admission_and_failure_order() ->
     plan = SamplePlan.create(_spec())
     spec = _spec()
     spec["ifd"]["points"][-1]["depth_mm"] = "not a decimal"
-    with pytest.raises(SamplePlanError, match="ifd.depth_mm must be a valid decimal"):
+    with pytest.raises(SamplePlanError, match=r"ifd\.depth_mm must be a valid decimal"):
         SamplePlan.create(spec)
     direct = SamplePlan(json.dumps(spec), plan.population_id, plan.plan_id)
     with pytest.raises(SamplePlanError, match="IFD depth must be a valid decimal"):

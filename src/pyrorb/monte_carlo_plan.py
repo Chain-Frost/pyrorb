@@ -602,7 +602,7 @@ def _ifd_depth(p: Decimal, ifd: dict[str, object], prepared: _PreparedIFD | None
 def _interpolate_ifd_anchors(p: Decimal, points: tuple[_IFDPoint, ...], brackets: Iterable[_IFDBracket]) -> Decimal:
     if p < points[0][0] or p > points[-1][0]:
         _fail("Requested probability is outside explicit IFD support; no extrapolation")
-    for (p0, d0, z0), (p1, d1, z1) in brackets:
+    for (p0, d0, fixed_z0), (p1, d1, fixed_z1) in brackets:
         if p == p0:
             return d0
         if p == p1:
@@ -611,8 +611,8 @@ def _interpolate_ifd_anchors(p: Decimal, points: tuple[_IFDPoint, ...], brackets
             # z = inverse standard-normal CDF at rainfall *nonexceedance* 1-p.
             # The Normal coordinate does not assert normally distributed rainfall depth.
             z = _normal_z(p)
-            z0 = _normal_z(p0) if z0 is None else z0
-            z1 = _normal_z(p1) if z1 is None else z1
+            z0 = _normal_z(p0) if fixed_z0 is None else fixed_z0
+            z1 = _normal_z(p1) if fixed_z1 is None else fixed_z1
             with localcontext(_SAMPLER_CONTEXT):
                 result = d0 + (d1 - d0) * (z - z0) / (z1 - z0)
             if result < 0:
