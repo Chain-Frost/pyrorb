@@ -1,6 +1,10 @@
 # Current work and evidence index
 
-- [Independent material-project discrepancies (#197/#5/#8)](2026-12-01-issue197-independent-project-errors.md) - C064 saved-precision diagnostic matches 402/402 printed Q; retained N01/N02 scalar and timing audit, unchanged-original and scientific limits, independent review pending.
+- [Bounded GE 6.52 original CATG candidate (#197)](2026-12-01-issue197-ge652-original-admission.md) — source-verified grammar and directed ID/print binding; 13/47 original admissions and source/wheel qualification recorded; historical effective-state and wet native acceptance remain open.
+
+- [Original multiple-print CATG qualification (#197/#91)](2026-12-01-issue197-original-multiple-prints.md) — 9/47 original admissions; 97 projected-settings executions and 38,994 printed Q matches; native-effective/scalar limits and independent review retained.
+
+- [Independent material-project discrepancies (#197/#5/#8)](2026-12-01-issue197-independent-project-errors.md) - C064 saved-precision diagnostic matches 402/402 printed Q; retained N01/N02 scalar and timing audit, unchanged-original and scientific limits, bounded independent review complete; historical and physical limits remain.
 
 - [Saved RORBwin PAR characterisation (#144)](2026-12-01-issue144-saved-par-characterisation.md) — verified original-byte inventory, inactive dependency candidates and bounded activation disposition; no saved-project admission.
 

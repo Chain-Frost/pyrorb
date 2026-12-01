@@ -11,7 +11,7 @@ import os
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Literal
 
-from .rorb_codec import FormatProblem, parse_catg, parse_cmd_par, parse_design_stm
+from .rorb_codec import Dialect, FormatProblem, parse_catg, parse_cmd_par, parse_design_stm
 from .rorb_model import LossValue, ParameterSet, RoutingValue, RunModel
 from .rorb_par import inspect_par_bytes
 
@@ -181,16 +181,23 @@ def read_project_parameters(
     raise ProjectError(message)
 
 
+def bind_project_inputs_with_dialect(
+    parameters: ParameterSet, source_kind: ParameterSourceKind, catchment_data: bytes, storm_data: bytes
+) -> tuple[RunModel, Dialect]:
+    """Bind immutable inputs and retain their catchment wire dialect for engine admission."""
+    catchment = parse_catg(catchment_data)
+    storm = parse_design_stm(storm_data).model
+    if source_kind == "rorbwin_saved_par" and len(catchment.model.subareas) != 5:
+        message = "Saved RORBwin supplied DESIGN profile requires the characterised five-subarea catchment"
+        raise ValueError(message)
+    return RunModel(parameters, catchment.model, storm), catchment.dialect
+
+
 def bind_project_inputs(
     parameters: ParameterSet, source_kind: ParameterSourceKind, catchment_data: bytes, storm_data: bytes
 ) -> RunModel:
     """Validate the selected original input closure at import and reopen."""
-    catchment = parse_catg(catchment_data).model
-    storm = parse_design_stm(storm_data).model
-    if source_kind == "rorbwin_saved_par" and len(catchment.subareas) != 5:
-        message = "Saved RORBwin supplied DESIGN profile requires the characterised five-subarea catchment"
-        raise ValueError(message)
-    return RunModel(parameters, catchment, storm)
+    return bind_project_inputs_with_dialect(parameters, source_kind, catchment_data, storm_data)[0]
 
 
 def import_from_par(
