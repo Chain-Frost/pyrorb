@@ -1,4 +1,4 @@
-"""Deterministic explicit-event batches for the default engineering-v1 Python engine.
+"""Deterministic explicit-event batches for the independent engineering-v1 Python engine.
 
 Only validated event-independent catchment preparation is shared. This module
 does not prepare generated rainfall, launch native RORB or claim CMD equivalence.

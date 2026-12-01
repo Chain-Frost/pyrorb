@@ -138,6 +138,9 @@ def _original_inputs(loaded: LoadedProject, project_path: Path) -> _OriginalInpu
     if any(asset.role != "reference" for asset in loaded.project.assets):
         message = "Native export cannot package unresolved rainfall, temporal-pattern or curve assets"
         raise NativeExportError(message)
+    if loaded.catchment_source_dialect == "rorb_ge_652":
+        message = "Native CMD 6.44 export of GE 6.52 CATG sources has not been qualified"
+        raise NativeExportError(message)
     directory = project_path.absolute().parent
     parameters = _read_pinned(directory, files.parameters)
     catchment = _read_pinned(directory, files.catchment)

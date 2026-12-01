@@ -11,13 +11,14 @@ import os
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Literal
 
-from .rorb_codec import FormatProblem, parse_catg, parse_cmd_par, parse_design_stm
-from .rorb_model import RunModel
+from .rorb_codec import Dialect, FormatProblem, parse_catg, parse_cmd_par, parse_design_stm
+from .rorb_model import LossValue, ParameterSet, RoutingValue, RunModel
 from .rorb_par import inspect_par_bytes
 
 if TYPE_CHECKING:
     from .project_json import Project, RainfallProfile
 
+ParameterSourceKind = Literal["cmd_par", "rorbwin_saved_par"]
 InputRole = Literal["parameters", "catchment", "storm"]
 InputOrigin = Literal["explicit", "embedded", "override"]
 SelectedSource = tuple[InputRole, str, str, InputOrigin, Path, bytes]
@@ -140,6 +141,65 @@ def _stage_selected(
     return project
 
 
+def read_project_parameters(
+    data: bytes, *, source_path: Path | None = None
+) -> tuple[ParameterSet, ParameterSourceKind]:
+    """Resolve the supported PAR dialect to the common typed parameter model."""
+    from .project_json import ProjectError  # noqa: PLC0415 -- filesystem adapter boundary
+
+    inspection = inspect_par_bytes(data, source_path=source_path)
+    original = inspection.parameters
+    if inspection.status != "parsed" or original is None:
+        diagnostic = inspection.diagnostics[0]
+        message = f"Cannot import parameters: {inspection.kind} ({diagnostic.code}): {diagnostic.message}"
+        raise ProjectError(message)
+    try:
+        if inspection.kind == "cmd_par":
+            return parse_cmd_par(data).model, "cmd_par"
+        if inspection.kind == "rorbwin_saved_par":
+            return (
+                ParameterSet(
+                    original.catchment_reference,
+                    original.storm_reference,
+                    original.lumped_kc,
+                    original.verbosity,
+                    original.loss_model,
+                    original.num_isa,
+                    original.num_bursts,
+                    tuple(RoutingValue(item.isa, item.kc, item.m) for item in original.routing),
+                    tuple(
+                        LossValue(item.isa, item.burst, item.initial_loss_mm, item.continuing)
+                        for item in original.losses
+                    ),
+                ),
+                "rorbwin_saved_par",
+            )
+    except (FormatProblem, TypeError, ValueError) as exc:
+        message = f"Cannot import supported {inspection.kind}: {exc}"
+        raise ProjectError(message) from exc
+    message = f"Unsupported project parameter dialect: {inspection.kind}"
+    raise ProjectError(message)
+
+
+def bind_project_inputs_with_dialect(
+    parameters: ParameterSet, source_kind: ParameterSourceKind, catchment_data: bytes, storm_data: bytes
+) -> tuple[RunModel, Dialect]:
+    """Bind immutable inputs and retain their catchment wire dialect for engine admission."""
+    catchment = parse_catg(catchment_data)
+    storm = parse_design_stm(storm_data).model
+    if source_kind == "rorbwin_saved_par" and len(catchment.model.subareas) != 5:
+        message = "Saved RORBwin supplied DESIGN profile requires the characterised five-subarea catchment"
+        raise ValueError(message)
+    return RunModel(parameters, catchment.model, storm), catchment.dialect
+
+
+def bind_project_inputs(
+    parameters: ParameterSet, source_kind: ParameterSourceKind, catchment_data: bytes, storm_data: bytes
+) -> RunModel:
+    """Validate the selected original input closure at import and reopen."""
+    return bind_project_inputs_with_dialect(parameters, source_kind, catchment_data, storm_data)[0]
+
+
 def import_from_par(
     target: Path,
     *,
@@ -165,16 +225,7 @@ def import_from_par(
         raise FileExistsError(destination)
     par_path = parameters.absolute()
     par_data = read_bounded_source_bytes(par_path)
-    inspection = inspect_par_bytes(par_data, source_path=par_path)
-    if inspection.status != "parsed" or inspection.parameters is None:
-        diagnostic = inspection.diagnostics[0]
-        message = f"Cannot import parameters: {inspection.kind} ({diagnostic.code}): {diagnostic.message}"
-        raise ProjectError(message)
-    try:
-        params = parse_cmd_par(par_data).model
-    except FormatProblem as exc:
-        message = f"Cannot import supported CMD PAR: {exc}"
-        raise ProjectError(message) from exc
+    params, source_kind = read_project_parameters(par_data, source_path=par_path)
 
     base = par_path.parent if base_directory is None else base_directory.absolute()
     if not base.is_dir():
@@ -186,7 +237,7 @@ def import_from_par(
         _selected_input("storm", params.storm_reference, storm, base),
     ]
     try:
-        RunModel(params, parse_catg(selected[1][-1]).model, parse_design_stm(selected[2][-1]).model)
+        bind_project_inputs(params, source_kind, selected[1][-1], selected[2][-1])
     except (FormatProblem, TypeError, ValueError) as exc:
         message = f"Selected PAR/CATG/STM inputs cannot form a supported run: {exc}"
         raise ProjectError(message) from exc

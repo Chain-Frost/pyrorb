@@ -562,11 +562,35 @@ def _compare(
     }
 
 
+def _dry_repeat_problem(root: Path, case: dict[str, Any], repeat_of: dict[str, Any]) -> dict[str, str] | None:
+    """Permit only the authenticated, byte-identical dry repeat-control source pair."""
+    if (repeat_of.get("case_id"), case.get("case_id")) != (
+        "fig67-zero",
+        "wheel-zero",
+    ) or "repeat-control" not in case.get("sets", ()):
+        return {"classification": "invalid", "reason": "Unqualified repeated reference execution"}
+    for field in ("inputs", "engine_profile", "effective_inputs"):
+        if not case.get(field) or case[field] != repeat_of.get(field):
+            return {"classification": "invalid", "reason": f"Repeated reference {field} differs from executed source"}
+    for source in repeat_of["inputs"]:
+        _verify(root, source)
+    return None
+
+
 def _fresh_cmd_identity_problem(
-    case: dict[str, Any], outcome: EngineOutcome, point: dict[str, Any]
+    root: Path,
+    case: dict[str, Any],
+    outcome: EngineOutcome,
+    point: dict[str, Any],
+    repeat_of: dict[str, Any] | None,
 ) -> dict[str, str] | None:
-    """Check output selection independently before assigning original clock or Q labels."""
-    if outcome.project_id != case["case_id"] or outcome.event_id != case["case_id"]:
+    """Check actual execution identity independently before assigning original reference labels."""
+    if repeat_of is not None:
+        repeat_problem = _dry_repeat_problem(root, case, repeat_of)
+        if repeat_problem is not None:
+            return repeat_problem
+    executed_case_id = case["case_id"] if repeat_of is None else repeat_of["case_id"]
+    if outcome.project_id != executed_case_id or outcome.event_id != executed_case_id:
         return {"classification": "invalid", "reason": "Computed project/event does not match original case"}
     if outcome.effective_selection.numerical_profile != "cmd-6.44":
         return {"classification": "invalid", "reason": "Unexpected CMD numerical profile"}
@@ -839,7 +863,7 @@ def _compare_fresh_code11_case(
     try:
         model = _code11_source_model(root, case, outcome)
         point = {"model_print_id": model.catchment.print_locations[0].identifier}
-        problem = _fresh_cmd_identity_problem(case, outcome, point) or _fresh_cmd_elapsed_problem(
+        problem = _fresh_cmd_identity_problem(root, case, outcome, point, None) or _fresh_cmd_elapsed_problem(
             case, outcome, len(rows)
         )
         if problem is not None:
@@ -893,8 +917,13 @@ def _compare_fresh_code11_case(
     return result
 
 
-def compare_fresh_cmd_case(root: Path, case: dict[str, Any], outcome: EngineOutcome) -> dict[str, Any]:
+def compare_fresh_cmd_case(
+    root: Path, case: dict[str, Any], outcome: EngineOutcome, *, repeat_of: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Compare a freshly executed public CMD event with immutable printed evidence.
+
+    The optional repeat binding is restricted to the exact registered dry pair,
+    with independent source checks and the actual outcome's project/event identity.
 
     A result of "pass" means only that ordinates satisfy the case's frozen printed
     interval policy. It neither changes the engine's computed_unvalidated status
@@ -907,6 +936,8 @@ def compare_fresh_cmd_case(root: Path, case: dict[str, Any], outcome: EngineOutc
         _verify(root, source)
     columns, rows = _reference(root, case)
     if case["case_id"] == "fig67-code11":
+        if repeat_of is not None:
+            return {"classification": "invalid", "reason": "Code-11 requires its own execution"}
         return _compare_fresh_code11_case(root, case, outcome, columns, rows)
     if len(case["sites"]) != 1 or len(outcome.hydrographs) != 1 or len(columns) != 3:
         return {"classification": "incomplete", "reason": "One physical outlet print is required"}
@@ -917,7 +948,7 @@ def compare_fresh_cmd_case(root: Path, case: dict[str, Any], outcome: EngineOutc
         return {"classification": "invalid", "reason": "Source-to-native print-site mapping differs"}
     if len(rows) != len(printed.discharge_m3_s):
         return {"classification": "incomplete", "reason": "Full native horizon not computed"}
-    identity_problem = _fresh_cmd_identity_problem(case, outcome, point)
+    identity_problem = _fresh_cmd_identity_problem(root, case, outcome, point, repeat_of)
     if identity_problem is not None:
         return identity_problem
     elapsed_problem = _fresh_cmd_elapsed_problem(case, outcome, len(rows))
@@ -941,6 +972,8 @@ def compare_fresh_cmd_case(root: Path, case: dict[str, Any], outcome: EngineOutc
     result["fresh_reporting"] = _fresh_cmd_reporting_metrics(root, case, outcome)
     result["generated_time_axis"] = "verified_model_elapsed_i_times_original_timestep"
     result["native_physical_site_identity"] = case.get("observations", {}).get("physical_site_identity", "unverified")
+    result["execution_case_id"] = outcome.project_id
+    result["execution_reused"] = repeat_of is not None
     return result
 
 

@@ -1,4 +1,4 @@
-"""Bounded ARR2019/BoM deterministic design ensembles through the #119 event contract.
+"""Bounded deterministic design ensembles through the #119 event contract.
 
 Source selection and numerical execution are separate. No generated-input
 native acceptance, representative event, critical-duration inference or GUI.
@@ -13,18 +13,21 @@ import io
 import json
 import sys
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
+from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, getcontext, localcontext
 from pathlib import Path
 from typing import Literal, Never, cast
 
 from .arr_arf import (
     AreaAdjustedHyetograph,
+    ARFResult,
     apply_arr2019_arf_to_bom_storm,
     calculate_arr2019_arf,
+    prepare_explicit_recifd_point_storm,
     published_coefficients,
 )
-from .arr_data import ARRDocument, ARRFormatError
+from .arr_data import ARRDocument, ARRFormatError, Baseline, IFDDataset
 from .arr_import import read_arr_file
 from .arr_losses import (
     MAX_EXPLICIT_PREBURST_STEPS,
@@ -52,6 +55,9 @@ DESIGN_VERSION = 1
 METHOD_PROFILE = "arr2019-bom-published-arf-burst-only-v1"
 WRITTEN_METHOD_PROFILE = "arr2019-bom-published-arf-stm-2dp-burst-only-v1"
 COMPLETE_METHOD_PROFILE = "arr2019-bom-published-arf-complete-storm-v1"
+RECIFD_DESIGN_FORMAT = "python-runoff-routing-arr2026-explicit-design"
+RECIFD_EFFECTIVE_FORMAT = "python-runoff-routing-arr2026-effective-events"
+RECIFD_METHOD_PROFILE = "arr2026-recifd-explicit-cell-published-arf-burst-only-v1"
 RainfallPreparation = Literal["published_decimal", "published_arf_stm_2dp"]
 LossProfile = Literal[
     "project_il_cl", "legacy_source_depth_burst_only", "legacy_ratio_areal_burst_only", "legacy_complete_storm"
@@ -91,11 +97,35 @@ class ARRLossConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class RecIFDCell:
+    """Explicit caller-admitted single source cell; never an inferred ARR2019 bin."""
+
+    path: Path
+    sha256: str
+    dataset_name: str
+    baseline: Baseline
+    aep_percent: Decimal
+    point_depth_reference: str
+    tp_sha256: str
+    tp_cell_reference: str
+    area_bin: str | None
+    aep_band: str | None
+    expected_tp_ids: tuple[str, ...]
+    loss_reference: str
+
+
+@dataclass(frozen=True, slots=True)
+class _SelectedRecIFD:
+    document: ARRDocument
+    dataset: IFDDataset
+
+
+@dataclass(frozen=True, slots=True)
 class DesignConfig:
     path: Path
     source_sha256: str
     project: Path
-    bom_ifd: Path
+    bom_ifd: Path | None
     temporal_patterns: Path
     pattern_kind: PatternKind
     temporal_region: str
@@ -116,9 +146,12 @@ class DesignConfig:
     preburst_profile: PreburstProfile | None = None
     storm_loss_source: StormLossSource | None = None
     calculation_horizon_min: int | None = None
+    recifd: RecIFDCell | None = None
 
     @property
     def method_profile(self) -> str:
+        if self.recifd is not None:
+            return RECIFD_METHOD_PROFILE
         if self.loss_profile == "legacy_complete_storm":
             return COMPLETE_METHOD_PROFILE
         return METHOD_PROFILE if self.rainfall_preparation == "published_decimal" else WRITTEN_METHOD_PROFILE
@@ -288,8 +321,8 @@ def _read_preparation(raw: object, loss: LossProfile, engine: EngineSelection) -
     return raw
 
 
-def read_design_config(path: Path) -> DesignConfig:
-    """Read a strict bounded text configuration; paths belong to its directory."""
+def _read_design_document(path: Path) -> tuple[dict[str, object], str]:
+    """Read one bounded configuration snapshot."""
     if path.stat().st_size > MAX_CONFIG_BYTES:
         _fail("Design configuration exceeds 128 KiB")
     raw = path.read_bytes()
@@ -299,7 +332,10 @@ def read_design_config(path: Path) -> DesignConfig:
         data: object = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_pairs, parse_constant=_nonfinite)
     except (UnicodeError, ValueError, TypeError) as exc:
         raise DesignConfigError(str(exc)) from exc
-    source = _object(data, "Design configuration")
+    return _object(data, "Design configuration"), hashlib.sha256(raw).hexdigest()
+
+
+def _validate_design_fields(source: dict[str, object]) -> bool:
     expected = {
         "format",
         "schema_version",
@@ -317,14 +353,88 @@ def read_design_config(path: Path) -> DesignConfig:
         "numerical_profile",
         "loss",
     }
-    if (
-        set(source) - {"rainfall_preparation"} != expected
-        or source["format"] != DESIGN_FORMAT
-        or type(source["schema_version"]) is not int
-    ):
+    recifd = source.get("format") == RECIFD_DESIGN_FORMAT
+    fields = (expected - {"bom_ifd"}) | {"recifd", "tp_cell"} if recifd else expected
+    actual = set(source) if recifd else set(source) - {"rainfall_preparation"}
+    if actual != fields or source.get("format") not in (DESIGN_FORMAT, RECIFD_DESIGN_FORMAT):
+        _fail("Unknown design configuration format, version or fields")
+    if type(source["schema_version"]) is not int:
         _fail("Unknown design configuration format, version or fields")
     if source["schema_version"] != DESIGN_VERSION:
         _fail("Unsupported design configuration version")
+    return recifd
+
+
+def _sha256(value: object, label: str) -> str:
+    text = _string(value, label)
+    if len(text) != 64 or any(char not in "0123456789abcdef" for char in text):
+        _fail(f"{label} must be an exact lowercase SHA-256")
+    return text
+
+
+def _recifd_aep(label: str) -> Decimal:
+    if not label.endswith("% AEP"):
+        _fail("RecIFD requires an exact percentage label such as 1% AEP; no EY/ARI conversion")
+    try:
+        aep = Decimal(label.removesuffix("% AEP"))
+    except InvalidOperation:
+        _fail("Invalid RecIFD AEP percentage")
+    if not aep.is_finite() or not 0 < aep <= 100 or label != f"{aep}% AEP":
+        _fail("Invalid or noncanonical RecIFD AEP percentage")
+    return aep
+
+
+def _read_recifd_source(path: Path, source: dict[str, object], aep_label: str) -> RecIFDCell:
+    ifd = _object(source["recifd"], "RecIFD source")
+    tp = _object(source["tp_cell"], "Explicit TP cell")
+    loss = _object(source["loss"], "RecIFD loss policy")
+    if set(ifd) != {
+        "path",
+        "sha256",
+        "dataset_name",
+        "baseline",
+        "depth_basis",
+        "climate_policy",
+        "arf_policy",
+        "applicability_reference",
+    } or set(tp) != {"sha256", "area_bin", "aep_band", "event_ids", "applicability_reference"}:
+        _fail("Unknown or missing explicit RecIFD source/cell fields")
+    if (
+        ifd["depth_basis"] != "point_depth_as_exported_mm"
+        or ifd["climate_policy"] != "AS_EXPORTED_NO_FURTHER_UPLIFT"
+        or ifd["arf_policy"] != "published_book2_once"
+        or ifd["baseline"] not in ("current_2030", "historical_1961_1990", "native")
+    ):
+        _fail("RecIFD requires an explicit point-depth baseline, no further climate uplift and published ARF once")
+    if (
+        set(loss) != {"mode", "basis", "applicability_reference"}
+        or loss["mode"] != "project_il_cl"
+        or loss["basis"] != "adopted_burst_no_preburst"
+    ):
+        _fail("RecIFD first increment requires explicitly adopted burst IL/CL without preburst")
+    ids = tuple(_string(value, "TP EventID") for value in _axis(tp["event_ids"], "TP EventIDs", 10))
+    if len(ids) != 10 or len(set(ids)) != 10:
+        _fail("This explicit RecIFD cohort requires ten distinct declared source EventIDs")
+    return RecIFDCell(
+        path=_file(path, ifd["path"], "RecIFD source"),
+        sha256=_sha256(ifd["sha256"], "RecIFD source hash"),
+        dataset_name=_string(ifd["dataset_name"], "RecIFD dataset name"),
+        baseline=ifd["baseline"],
+        aep_percent=_recifd_aep(aep_label),
+        point_depth_reference=_string(ifd["applicability_reference"], "Point depth / ARF applicability reference"),
+        tp_sha256=_sha256(tp["sha256"], "TP source hash"),
+        tp_cell_reference=_string(tp["applicability_reference"], "TP cell applicability reference"),
+        area_bin=None if tp["area_bin"] is None else _string(tp["area_bin"], "TP area bin"),
+        aep_band=None if tp["aep_band"] is None else _string(tp["aep_band"], "TP frequency band"),
+        expected_tp_ids=ids,
+        loss_reference=_string(loss["applicability_reference"], "Adopted burst loss applicability reference"),
+    )
+
+
+def read_design_config(path: Path) -> DesignConfig:
+    """Read a strict bounded text configuration; paths belong to its directory."""
+    source, source_sha256 = _read_design_document(path)
+    is_recifd = _validate_design_fields(source)
     durations = tuple(
         _positive_int(item, "Duration", 10080)
         for item in _axis(source["durations_min"], "durations_min", MAX_DURATION_AXIS)
@@ -338,16 +448,19 @@ def read_design_config(path: Path) -> DesignConfig:
     kind = _string(source["pattern_kind"], "pattern_kind")
     if kind not in ("point", "areal"):
         _fail("pattern_kind must explicitly be point or areal")
-    loss = read_arr_loss_config(path, source["loss"])
+    if is_recifd and (len(durations) != 1 or len(labels) != 1):
+        _fail("Explicit RecIFD preparation currently requires exactly one duration/AEP cell")
+    recifd = _read_recifd_source(path, source, labels[0]) if is_recifd else None
+    loss = ARRLossConfig(mode="project_il_cl") if is_recifd else read_arr_loss_config(path, source["loss"])
     selected = EngineSelection.for_engine(
         _string(source["engine"], "engine"), _string(source["numerical_profile"], "numerical_profile")
     )
     preparation = _read_preparation(source.get("rainfall_preparation", "published_decimal"), loss.mode, selected)
     return DesignConfig(
         path=path.absolute(),
-        source_sha256=hashlib.sha256(raw).hexdigest(),
+        source_sha256=source_sha256,
         project=_file(path, source["project"], "project"),
-        bom_ifd=_file(path, source["bom_ifd"], "bom_ifd"),
+        bom_ifd=None if is_recifd else _file(path, source["bom_ifd"], "bom_ifd"),
         temporal_patterns=_file(path, source["temporal_patterns"], "temporal_patterns"),
         pattern_kind=kind,
         temporal_region=_string(source["temporal_region"], "temporal_region"),
@@ -367,6 +480,7 @@ def read_design_config(path: Path) -> DesignConfig:
         preburst_depth_basis=loss.depth_basis,
         preburst_profile=loss.profile,
         storm_loss_source=loss.storm_loss_source,
+        recifd=recifd,
     )
 
 
@@ -383,13 +497,15 @@ def _validate_project(config: DesignConfig, loaded: LoadedProject) -> None:
         _fail("Design batch cannot silently mix relative-weight or combined preburst storm bases")
     if any(asset.role != "reference" for asset in loaded.project.assets):
         _fail("Unprepared project rainfall/TP/curve assets cannot be silently reused")
+    if config.recifd is not None and loaded.project.rainfall_profile != "explicit":
+        _fail("Explicit RecIFD preparation requires an explicit project; no stored rainfall-profile migration")
     if loaded.project.rainfall_profile not in ("explicit", "legacy-rorb"):
         _fail("Generated legacy ARR2019 storms need an explicit/legacy-rorb project, not ARR2026 mode")
 
 
 def _loss_for_event(
     config: DesignConfig,
-    bom: BoMIFD,
+    bom: BoMIFD | None,
     legacy: ARRDocument | None,
     duration: int,
     aep: Decimal,
@@ -419,7 +535,7 @@ def _loss_for_event(
             },
             None,
         )
-    if legacy is None or config.preburst_percentile is None:
+    if bom is None or legacy is None or config.preburst_percentile is None:
         _fail("Legacy loss selection requires an explicit parsed ARR source and preburst policy")
     if config.loss_profile == "legacy_complete_storm":
         return _complete_loss_for_event(config, bom, legacy, duration, aep, adjusted, loaded)
@@ -686,44 +802,113 @@ def _prepared_event_storm(
     return override, audit
 
 
+def _reusable_arf_context(saved: Context, active: Context) -> bool:
+    """Reuse only when arithmetic settings match and no sticky flag needs restoring."""
+    saved_settings = (saved.prec, saved.rounding, saved.Emin, saved.Emax, saved.capitals, saved.clamp)
+    active_settings = (active.prec, active.rounding, active.Emin, active.Emax, active.capitals, active.clamp)
+    return (
+        saved_settings == active_settings
+        and dict(saved.traps) == dict(active.traps)
+        and all(not raised or active.flags[signal] for signal, raised in saved.flags.items())
+    )
+
+
+def _cell_arf_evaluator(config: DesignConfig, selection: TemporalPatternSelection) -> Callable[[], ARFResult]:
+    """Bind one full factor to a single immutable selected cell, evaluated lazily.
+
+    Keep the caller's existing Decimal context semantics. If settings change
+    or previously raised flags are cleared, use the original evaluator again.
+    No cache crosses a cell, request, preparation policy or source admission.
+    """
+    factor: ARFResult | None = None
+    saved_context: Context | None = None
+
+    def evaluate() -> ARFResult:
+        nonlocal factor, saved_context
+        active = getcontext()
+        if factor is None or saved_context is None or not _reusable_arf_context(saved_context, active):
+            factor = calculate_arr2019_arf(
+                catchment_area_km2=config.catchment_area_km2,
+                duration_min=selection.duration_min,
+                aep_percent=selection.aep_percent,
+                coefficients=published_coefficients(config.arf_region),
+            )
+            saved_context = active.copy()
+        return factor
+
+    return evaluate
+
+
+def _source_rainfall(
+    config: DesignConfig,
+    ifd: BoMIFD | _SelectedRecIFD,
+    patterns: PatternSet,
+    pattern: Pattern,
+    factor_for_cell: Callable[[], ARFResult],
+    aep_label: str,
+) -> AreaAdjustedHyetograph:
+    gross = (
+        storm_from_bom(ifd, ifd.probability(aep_label), patterns, pattern, convert_intensity=False)
+        if isinstance(ifd, BoMIFD)
+        else None
+    )
+    factor = factor_for_cell()
+    if isinstance(ifd, BoMIFD):
+        if gross is None:
+            _fail("Missing BoM gross rainfall")
+        return apply_arr2019_arf_to_bom_storm(gross, factor)
+    if config.recifd is None:
+        _fail("Missing explicit RecIFD source admission")
+    return prepare_explicit_recifd_point_storm(
+        ifd.document,
+        ifd.dataset,
+        patterns,
+        pattern,
+        factor,
+        applicability_reference=config.recifd.point_depth_reference,
+    )
+
+
 def _event(
     config: DesignConfig,
-    bom: BoMIFD,
+    ifd: BoMIFD | _SelectedRecIFD,
     patterns: PatternSet,
     loaded: LoadedProject,
     legacy: ARRDocument | None,
     *,
     selection: TemporalPatternSelection,
+    factor_for_cell: Callable[[], ARFResult],
     pattern: Pattern,
     ordinal: int,
     aep_label: str,
     aep_index: int,
     source_ordinal: int,
 ) -> tuple[ProjectEvent, dict[str, object]]:
-    probability = bom.probability(aep_label)
-    gross = storm_from_bom(bom, probability, patterns, pattern, convert_intensity=False)
-    factor = calculate_arr2019_arf(
-        catchment_area_km2=config.catchment_area_km2,
-        duration_min=selection.duration_min,
-        aep_percent=selection.aep_percent,
-        coefficients=published_coefficients(config.arf_region),
-    )
-    published = apply_arr2019_arf_to_bom_storm(gross, factor)
+    published = _source_rainfall(config, ifd, patterns, pattern, factor_for_cell, aep_label)
+    gross = published.gross
+    factor = published.arf
     areal = _prepared_areal_rainfall(published, pattern, config.rainfall_preparation)
     if config.dry_tail_min % pattern.timestep_min:
         message = "Requested dry tail is not an integer number of selected temporal-pattern timesteps"
         raise ARRFormatError(message)
     losses, loss_audit, preburst = _loss_for_event(
-        config, bom, legacy, selection.duration_min, selection.aep_percent, areal, loaded
+        config,
+        ifd if isinstance(ifd, BoMIFD) else None,
+        legacy,
+        selection.duration_min,
+        selection.aep_percent,
+        areal,
+        loaded,
     )
     event_id = f"arr-d{selection.duration_min}-a{aep_index:02d}-tp{ordinal:02d}"
+    family = "ARR2019" if isinstance(ifd, BoMIFD) else "ARR2026 explicit RecIFD"
     override, rainfall_audit = _prepared_event_storm(
         config,
         areal,
         pattern,
         preburst,
         subarea_count=len(loaded.run.storm.subarea_ids),
-        title=f"ARR2019 {selection.duration_min} min {aep_label} source TP {pattern.event_id}",
+        title=f"{family} {selection.duration_min} min {aep_label} source TP {pattern.event_id}",
     )
     record: dict[str, object] = {
         "event_id": event_id,
@@ -756,7 +941,7 @@ def _event(
         "arf_coefficient_region": factor.region,
         "arf_coefficient_source": factor.coefficient_origin,
         "source_ifd_depth_mm": str(gross.source_rainfall_depth_mm),
-        "source_units": bom.rainfall_unit,
+        "source_units": ifd.rainfall_unit if isinstance(ifd, BoMIFD) else ifd.dataset.depth_unit,
         "effective_rainfall_units": "mm",
         **rainfall_audit,
         "loss": loss_audit,
@@ -767,6 +952,12 @@ def _event(
         "generated_input_reference_status": "not_assessed",
         "routed_native_reference_status": "not_assessed",
     }
+    if isinstance(ifd, _SelectedRecIFD):
+        record.update(
+            ifd_source_sha256=gross.source_sha256,
+            ifd_dataset_name=ifd.dataset.name,
+            ifd_baseline=ifd.dataset.baseline,
+        )
     return ProjectEvent(event_id, storm=override, losses=losses), record
 
 
@@ -811,9 +1002,57 @@ def _cell_failure(
     return cell, records
 
 
+def _select_recifd_ensemble(config: DesignConfig, source: PatternSet, duration: int) -> TemporalPatternSelection:
+    cell = config.recifd
+    if cell is None:
+        _fail("Missing explicit RecIFD temporal-pattern cell")
+    matched = tuple(
+        pattern
+        for pattern in source.patterns
+        if pattern.duration_min == duration
+        and pattern.region == config.temporal_region
+        and pattern.area_bin == cell.area_bin
+        and pattern.aep_band == cell.aep_band
+    )
+    if tuple(pattern.event_id for pattern in matched) != cell.expected_tp_ids:
+        _fail("Explicit RecIFD TP membership differs from the declared full source-order cell; no substitution")
+    if len({pattern.timestep_min for pattern in matched}) != 1:
+        _fail("Explicit RecIFD TP cell requires a common physical timestep")
+    return TemporalPatternSelection(
+        policy_version="ARR2026_EXPLICIT_SOURCE_CELL_V1",
+        catchment_area_km2=config.catchment_area_km2,
+        duration_min=duration,
+        aep_percent=cell.aep_percent,
+        source_kind=source.kind,
+        region=config.temporal_region,
+        source_sha256=source.source_sha256,
+        area_bin=cell.area_bin,
+        aep_band=cell.aep_band,
+        patterns=matched,
+        expected_count=len(cell.expected_tp_ids),
+    )
+
+
+def _select_design_ensemble(
+    config: DesignConfig, ifd: BoMIFD | _SelectedRecIFD, patterns: PatternSet, duration: int, aep_label: str
+) -> TemporalPatternSelection:
+    if isinstance(ifd, _SelectedRecIFD):
+        return _select_recifd_ensemble(config, patterns, duration)
+    probability = ifd.probability(aep_label)
+    if probability.kind != "AEP_PERCENT":
+        _fail("Only original BoM percentage AEP labels are supported; EY/ARI are not converted")
+    return select_arr2019_ensemble(
+        patterns,
+        catchment_area_km2=config.catchment_area_km2,
+        duration_min=duration,
+        aep_percent=probability.value,
+        region=config.temporal_region,
+    )
+
+
 def _prepare_cell(
     config: DesignConfig,
-    bom: BoMIFD,
+    ifd: BoMIFD | _SelectedRecIFD,
     patterns: PatternSet,
     loaded: LoadedProject,
     legacy: ARRDocument | None,
@@ -825,26 +1064,19 @@ def _prepare_cell(
 ) -> tuple[dict[str, object], list[ProjectEvent], list[dict[str, object]]]:
     ensemble: TemporalPatternSelection | None = None
     try:
-        probability = bom.probability(aep_label)
-        if probability.kind != "AEP_PERCENT":
-            _fail("Only original BoM percentage AEP labels are supported; EY/ARI are not converted")
-        ensemble = select_arr2019_ensemble(
-            patterns,
-            catchment_area_km2=config.catchment_area_km2,
-            duration_min=duration,
-            aep_percent=probability.value,
-            region=config.temporal_region,
-        )
+        ensemble = _select_design_ensemble(config, ifd, patterns, duration, aep_label)
+        factor_for_cell = _cell_arf_evaluator(config, ensemble)
         local: list[ProjectEvent] = []
         records: list[dict[str, object]] = []
         for i, pattern in enumerate(ensemble.patterns, start=1):
             event, audit = _event(
                 config,
-                bom,
+                ifd,
                 patterns,
                 loaded,
                 legacy,
                 selection=ensemble,
+                factor_for_cell=factor_for_cell,
                 pattern=pattern,
                 ordinal=i,
                 aep_label=aep_label,
@@ -911,6 +1143,104 @@ def run_design_batch(
     return _run_design_config(config, native_config=native_config)
 
 
+def _read_design_ifd(config: DesignConfig) -> BoMIFD | _SelectedRecIFD:
+    cell = config.recifd
+    if cell is None:
+        if config.bom_ifd is None:
+            _fail("Missing BoM IFD source")
+        return read_bom_ifd_csv(config.bom_ifd)
+    document = read_arr_file(cell.path)
+    if document.source.sha256 != cell.sha256 or document.source.datahub_version != "2026v1":
+        _fail("RecIFD source SHA-256 or version differs from explicit source admission")
+    matches = [
+        table for table in document.ifd_datasets if (table.name, table.baseline) == (cell.dataset_name, cell.baseline)
+    ]
+    if len(matches) != 1:
+        _fail("Explicit RecIFD dataset name/baseline absent or ambiguous")
+    return _SelectedRecIFD(document, matches[0])
+
+
+def _ifd_audit(config: DesignConfig, ifd: BoMIFD | _SelectedRecIFD) -> dict[str, object]:
+    if isinstance(ifd, BoMIFD):
+        return {
+            "bom_ifd": {
+                "path": str(config.bom_ifd),
+                "sha256": ifd.sha256,
+                "units": ifd.rainfall_unit,
+                "source_system": ifd.source_system,
+                "issued": ifd.issued,
+            }
+        }
+    cell = config.recifd
+    if cell is None:
+        _fail("Missing explicit RecIFD source admission")
+    dataset = ifd.dataset
+    location = ifd.document.location
+    return {
+        "recifd": {
+            "path": str(cell.path),
+            "sha256": ifd.document.source.sha256,
+            "source_system": ifd.document.source.system,
+            "datahub_version": ifd.document.source.datahub_version,
+            "export_format": ifd.document.source.export_format,
+            "byte_length": ifd.document.source.byte_length,
+            "source_layer": dataset.source_layer,
+            "dataset_name": dataset.name,
+            "baseline": dataset.baseline,
+            "provider_datasets": dataset.provider_datasets,
+            "release_year": dataset.release_year,
+            "raw_metadata": list(dataset.raw_metadata),
+            "duration_axis_min": list(dataset.durations_min),
+            "aep_axis_percent": [str(value) for value in dataset.aep_percent],
+            "duration_unit": dataset.duration_unit,
+            "probability_unit": dataset.probability_unit,
+            "units": dataset.depth_unit,
+            "climate_policy": dataset.climate_policy,
+            "depth_basis": "point_depth_as_exported_mm",
+            "arf_policy": "published_book2_once",
+            "point_depth_applicability_reference": cell.point_depth_reference,
+            "source_location": {
+                "crs": location.crs,
+                "latitude": str(location.latitude),
+                "longitude": str(location.longitude),
+                "centroid_used": location.centroid_used,
+                "outlet_latitude": str(location.outlet_latitude) if location.outlet_latitude is not None else None,
+                "outlet_longitude": str(location.outlet_longitude) if location.outlet_longitude is not None else None,
+            },
+            "absent_layers": list(ifd.document.absent_layers),
+            "unprocessed_layers": list(ifd.document.unprocessed_layers),
+        }
+    }
+
+
+def _recifd_selection_audit(cell: RecIFDCell | None) -> dict[str, object]:
+    if cell is None:
+        return {}
+    return {
+        "recifd_source_admission": {
+            "baseline": cell.baseline,
+            "dataset_name": cell.dataset_name,
+            "ifd_source_sha256": cell.sha256,
+            "tp_source_sha256": cell.tp_sha256,
+            "aep_percent": str(cell.aep_percent),
+            "tp_cell_reference": cell.tp_cell_reference,
+            "tp_area_bin": cell.area_bin,
+            "tp_aep_band": cell.aep_band,
+            "declared_source_order_event_ids": list(cell.expected_tp_ids),
+            "loss_basis": "adopted_burst_no_preburst",
+            "loss_applicability_reference": cell.loss_reference,
+            "hydrological_qualification": "caller_declared_not_assessed",
+        }
+    }
+
+
+def _read_design_patterns(config: DesignConfig) -> PatternSet:
+    patterns = read_pattern_file(config.temporal_patterns, kind=config.pattern_kind)
+    if config.recifd is not None and patterns.source_sha256 != config.recifd.tp_sha256:
+        _fail("Temporal-pattern source SHA-256 differs from explicit RecIFD source admission")
+    return patterns
+
+
 def _run_design_config(config: DesignConfig, *, native_config: NativeConfiguration | None) -> DesignBatchResult:
     if config.engine.engine == "rorb-cmd" and native_config is None:
         _fail("rorb-cmd requires an explicit native configuration; no Python engine substitution")
@@ -918,8 +1248,8 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
         _fail("Native configuration is only used with rorb-cmd")
     loaded = load_project(config.project)
     _validate_project(config, loaded)
-    bom = read_bom_ifd_csv(config.bom_ifd)
-    patterns = read_pattern_file(config.temporal_patterns, kind=config.pattern_kind)
+    ifd = _read_design_ifd(config)
+    patterns = _read_design_patterns(config)
     legacy = (
         read_arr_file(config.legacy_arr_txt, legacy_profile="arr2016") if config.legacy_arr_txt is not None else None
     )
@@ -933,7 +1263,7 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
         for index, label in enumerate(config.aep_labels, start=1):
             cell, selected, member_records = _prepare_cell(
                 config,
-                bom,
+                ifd,
                 patterns,
                 loaded,
                 legacy,
@@ -946,7 +1276,13 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
             events.extend(selected)
             records.extend(member_records)
     routed = (
-        run_project_events(config.project, events, selection=config.engine, native_config=native_config)
+        run_project_events(
+            config.project,
+            events,
+            selection=config.engine,
+            native_config=native_config,
+            _loaded_project=loaded if config.recifd is not None else None,
+        )
         if events
         else ProjectBatchReport(())
     )
@@ -966,7 +1302,7 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
     input_complete = len(events) == expected_count and all(cell["status"] == "ready" for cell in cells)
     succeeded = input_complete and routed.succeeded
     effective: dict[str, object] = {
-        "format": EFFECTIVE_FORMAT,
+        "format": RECIFD_EFFECTIVE_FORMAT if config.recifd is not None else EFFECTIVE_FORMAT,
         "schema_version": DESIGN_VERSION,
         "method_profile": config.method_profile,
         "status": "computed_unvalidated" if succeeded else "incomplete",
@@ -981,13 +1317,7 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
                 "sha256": hashlib.sha256(loaded.original_json_bytes).hexdigest(),
                 "original_files": list(loaded.file_hashes),
             },
-            "bom_ifd": {
-                "path": str(config.bom_ifd),
-                "sha256": bom.sha256,
-                "units": bom.rainfall_unit,
-                "source_system": bom.source_system,
-                "issued": bom.issued,
-            },
+            **_ifd_audit(config, ifd),
             "temporal_patterns": {
                 "path": str(config.temporal_patterns),
                 "sha256": patterns.source_sha256,
@@ -1008,6 +1338,7 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
         "selection": {
             "duration_axis_min": list(config.durations_min),
             "aep_label_axis": list(config.aep_labels),
+            **_recifd_selection_audit(config.recifd),
             "catchment_area_km2": str(config.catchment_area_km2),
             "tp_region": config.temporal_region,
             "arf_region": config.arf_region,
@@ -1108,7 +1439,11 @@ def design_summary(result: DesignBatchResult) -> str:
     """Short overall status; full generated-input and routed evidence live in separate files."""
     effective = result.effective
     lines = [
-        "ARR2019 deterministic design rainfall (BoM / published ARF)",
+        (
+            "ARR2026 explicit RecIFD design rainfall (caller-declared point depth / published ARF)"
+            if effective["format"] == RECIFD_EFFECTIVE_FORMAT
+            else "ARR2019 deterministic design rainfall (BoM / published ARF)"
+        ),
         f"Method: {effective['method_profile']}",
         f"Input: {effective['prepared_population']}/{effective['expected_population']} events prepared",
         f"Input population complete: {effective['input_population_complete']}",
