@@ -87,7 +87,10 @@ def test_prepared_coordinates_are_only_calculated_at_admission_and_for_actual_dr
 
 
 @pytest.mark.parametrize("initial_inexact", [False, True])
-def test_prepared_and_scalar_exact_bytes_and_context(tmp_path: Path, initial_inexact: bool) -> None:
+@pytest.mark.parametrize("initial_invalid", [False, True])
+def test_prepared_and_scalar_exact_bytes_and_context(
+    tmp_path: Path, initial_inexact: bool, initial_invalid: bool
+) -> None:
     plan = SamplePlan.create(_spec())
     # Dataclass replacement and direct construction do not inherit derived state.
     scalar = replace(plan)
@@ -97,12 +100,15 @@ def test_prepared_and_scalar_exact_bytes_and_context(tmp_path: Path, initial_ine
         ctx.prec = 5
         ctx.rounding = ROUND_DOWN
         ctx.traps[Inexact] = True
+        ctx.clear_flags()
         ctx.flags[Inexact] = initial_inexact
-        flags = ctx.flags.copy()
+        ctx.flags[InvalidOperation] = initial_invalid
+        # Compare signal values, not the platform-dependent SignalDict equality.
+        flags = dict(ctx.flags)
         for p in ("0.10", "0.11", "0.11", "0.199999999999", "0.20", "0.42", "0.50"):
             expected = interpolate_ifd_depth(scalar, Decimal(p))
             assert interpolate_ifd_depth(plan, Decimal(p)).as_tuple() == expected.as_tuple()
-        assert ctx.flags == flags
+        assert dict(ctx.flags) == flags
         candidate_paths = write_sample_plan(tmp_path / "prepared", plan)
         scalar_paths = write_sample_plan(tmp_path / "scalar", scalar)
         assert [path.read_bytes() for path in candidate_paths] == [path.read_bytes() for path in scalar_paths]
