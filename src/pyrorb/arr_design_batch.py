@@ -417,7 +417,7 @@ def _read_recifd_source(path: Path, source: dict[str, object], aep_label: str) -
         path=_file(path, ifd["path"], "RecIFD source"),
         sha256=_sha256(ifd["sha256"], "RecIFD source hash"),
         dataset_name=_string(ifd["dataset_name"], "RecIFD dataset name"),
-        baseline=cast("Baseline", ifd["baseline"]),
+        baseline=ifd["baseline"],
         aep_percent=_recifd_aep(aep_label),
         point_depth_reference=_string(ifd["applicability_reference"], "Point depth / ARF applicability reference"),
         tp_sha256=_sha256(tp["sha256"], "TP source hash"),
@@ -917,6 +917,12 @@ def _event(
         "generated_input_reference_status": "not_assessed",
         "routed_native_reference_status": "not_assessed",
     }
+    if isinstance(ifd, _SelectedRecIFD):
+        record.update(
+            ifd_source_sha256=gross.source_sha256,
+            ifd_dataset_name=ifd.dataset.name,
+            ifd_baseline=ifd.dataset.baseline,
+        )
     return ProjectEvent(event_id, storm=override, losses=losses), record
 
 
@@ -1177,6 +1183,8 @@ def _recifd_selection_audit(cell: RecIFDCell | None) -> dict[str, object]:
         "recifd_source_admission": {
             "baseline": cell.baseline,
             "dataset_name": cell.dataset_name,
+            "ifd_source_sha256": cell.sha256,
+            "tp_source_sha256": cell.tp_sha256,
             "aep_percent": str(cell.aep_percent),
             "tp_cell_reference": cell.tp_cell_reference,
             "tp_area_bin": cell.area_bin,

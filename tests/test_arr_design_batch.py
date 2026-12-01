@@ -25,7 +25,12 @@ from pyrorb.arr_design_batch import (
     run_design_batch,
     write_design_outputs,
 )
-from pyrorb.arr_result_summary import read_deterministic_results, summarize_deterministic_results, write_summary
+from pyrorb.arr_result_summary import (
+    ResultSummaryError,
+    read_deterministic_results,
+    summarize_deterministic_results,
+    write_summary,
+)
 from pyrorb.engine_types import EngineSelection
 from pyrorb.project_batch import load_event_request, run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, write_project
@@ -1009,6 +1014,7 @@ def test_explicit_recifd_single_cell_reports_and_replay(tmp_path: Path) -> None:
     assert summary.data["software_population_complete"]
     assert summary.data["native_reference_profile_candidate"] is None
     assert summary.data["selection_qualification"] == "unverified"
+    assert summary.data["recifd_source_admission"] == effective["selection"]["recifd_source_admission"]
     paths = (*paths, *write_summary(tmp_path / "design", summary))
     _recifd_receipt(tmp_path, paths)
 
@@ -1078,3 +1084,52 @@ def test_recifd_requires_explicit_burst_loss_and_exact_percent_label(tmp_path: P
     _write_config(path, data)
     with pytest.raises(DesignConfigError, match="adopted burst"):
         run_design_batch(path)
+
+
+@pytest.mark.parametrize(
+    ("path", "replacement"),
+    [
+        (("source_files", "recifd"), None),
+        (("selection", "recifd_source_admission"), None),
+        (("selection", "recifd_source_admission", "declared_source_order_event_ids"), [f"other{i}" for i in range(10)]),
+        (("selection", "recifd_source_admission", "ifd_source_sha256"), "a" * 64),
+        (("source_files", "recifd", "baseline"), "native"),
+        (("source_files", "recifd", "point_depth_applicability_reference"), ""),
+        (("selection", "recifd_source_admission", "loss_basis"), "storm_il"),
+        (("cells", 0, "selection_policy"), "ARR2019_BOOK2_5_9_REGIONAL_V1"),
+        (("members", 0, "ifd_source_sha256"), "b" * 64),
+        (("members", 0, "tp_source_sha256"), "c" * 64),
+        (("members", 0, "tp_area_bin"), "100"),
+    ],
+)
+def test_recifd_summary_rejects_unbound_admission(
+    tmp_path: Path, path: tuple[str | int, ...], replacement: object
+) -> None:
+    config, _ = _recifd_config(tmp_path)
+    result = run_design_batch(config)
+    assert result.succeeded
+    effective: dict[str, Any] = json.loads(json.dumps(result.effective))
+    parent: Any = effective
+    for key in path[:-1]:
+        parent = parent[key]
+    if replacement is None:
+        del parent[path[-1]]
+    else:
+        parent[path[-1]] = replacement
+    with pytest.raises(ResultSummaryError, match="RecIFD"):
+        summarize_deterministic_results(
+            effective, json.loads(result.routed.to_json()), engineering_representative="upper_middle"
+        )
+
+
+def test_recifd_failed_cell_remains_reportable_but_not_selectable(tmp_path: Path) -> None:
+    config, data = _recifd_config(tmp_path)
+    data["tp_cell"]["event_ids"].reverse()
+    _write_config(config, data)
+    result = run_design_batch(config)
+    assert not result.succeeded
+    summary = summarize_deterministic_results(
+        _audit(result), json.loads(result.routed.to_json()), engineering_representative="upper_middle"
+    )
+    assert not summary.data["software_population_complete"]
+    assert summary.data["engineering_selection"][0]["status"] == "ineligible_population"

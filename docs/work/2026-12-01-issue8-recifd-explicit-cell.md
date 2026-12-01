@@ -98,7 +98,12 @@ metadata, unapplied layers, source-order IDs, explicit applicability
 references, actual increments, IL/CL basis and physical time grid.
 Engineering selection is limited to the admitted population, not a
 qualified native or cross-duration selection. The native reference
-candidate is unset for RecIFD.
+candidate is unset for RecIFD. The read-only summary requires both source
+records and the explicit admission and binds their hashes, source metadata,
+ordered cohort, cell and prepared-member provenance. It refuses altered or
+missing admission fields rather than promoting inconsistent reports into
+complete populations. Genuine failed cells remain visible. This is persisted
+record consistency, not a rehash of unavailable original sources.
 
 ## Validation
 
