@@ -132,9 +132,7 @@ def _recifd_digest(value: object) -> str:
     return token
 
 
-def _recifd_source_admission(
-    effective: Mapping[str, Any], selection: Mapping[str, Any]
-) -> dict[str, Any]:
+def _recifd_source_admission(effective: Mapping[str, Any], selection: Mapping[str, Any]) -> dict[str, Any]:
     """Require the producer's explicit admission, not just a recognised format."""
     sources = _object(effective.get("source_files"), "RecIFD source files")
     ifd = _object(sources.get("recifd"), "RecIFD source")
@@ -159,10 +157,9 @@ def _recifd_source_admission(
         _fail("RecIFD baseline admission is inconsistent")
     if any(ifd.get(key) != value for key, value in expected_source.items()):
         _fail("RecIFD source metadata differs from the declared admission")
-    if (
-        _recifd_digest(ifd.get("sha256")) != admission.get("ifd_source_sha256")
-        or _recifd_digest(patterns.get("sha256")) != admission.get("tp_source_sha256")
-    ):
+    if _recifd_digest(ifd.get("sha256")) != admission.get("ifd_source_sha256") or _recifd_digest(
+        patterns.get("sha256")
+    ) != admission.get("tp_source_sha256"):
         _fail("RecIFD admitted source hashes differ from the source records")
     references = (
         ifd.get("point_depth_applicability_reference"),
