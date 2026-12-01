@@ -80,7 +80,7 @@ def test_single_source_typed_event_preserves_decimal_and_order(tmp_path: Path) -
         # Exact binary32 boundary values; avoid altering ambient FloatOperation flags.
         Decimal("1.000000059604644775390625"),
         Decimal("1.1754943508222875079687365372222456778186655567720875215087517062784172594547271728515625E-38"),
-        Decimal("340282346638528859811704183484516925440"),
+        Decimal(340282346638528859811704183484516925440),
         Decimal("1." + "0" * 170 + "1"),
     ],
 )

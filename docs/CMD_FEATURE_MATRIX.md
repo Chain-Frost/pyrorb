@@ -1,12 +1,26 @@
 # CMD 6.44 capability and acceptance matrix — single maintained inventory
 
-**Owner-authorised #197 follow-up candidate (#282):** unchanged-original CATG admission advances from
+**Integrated #197 baseline (#282 via #284; v26.12.1.1):** unchanged-original CATG admission advances from
 **7/47 to 8/47** through bounded GE 6.45 display-record and declared implicit-natural-mode parsing.
 One retained 201-ordinate event executes with explicit reconstructed report settings and matches printed Q;
 saved-PAR support remains 0/174 and historical/native identity remains unqualified. Two other node-record
 files expose existing graphical multi-print exclusions. No numerical kernel or reference changes. The
 [same work record](work/2026-11-30-issue197-current-project-compatibility.md#owner-authorised-reader-follow-up)
-retains both the initial reassessment and candidate qualification; the intake counts below are historical to that source.
+retains both the initial reassessment and candidate qualification. #284 merged at `8afedb6dabc3a87675e9570ea1261e08780cb7d0`;
+combined and main quality passed. The intake counts below are historical to that source.
+
+**Current engineering compatibility priority:** 8/47 original CATGs, 531/594 original STMs (394/394
+sampled storm lookups), 172/174 saved-PAR recognition but 0/174 saved-PAR admission; one of 394 sampled
+attempts executed with unchanged CATG/STM and explicit report-projected settings. 201/201 printed Q
+matched; original saved-project replay and physical/native/scientific qualification remain unestablished.
+Remaining first CATG gates: 27 GE 6.52, eight background flags, three graphical multiple-print and one
+GE 6.49. Do not sum or conflate these denominators. PY-D first owns the three multiple-print exclusions
+(97 retained attempts); proposed PY-I characterises one bounded asset-free GE 6.52 profile without
+competing shared-reader changes. Proposed PY-J saved-PAR implementation remains deferred under #144
+pending explicit narrow scheduling; PY-K is proposed independent matched-replay qualification.
+The [sole live workpack register](https://github.com/Chain-Frost/pyrorb/issues/1) controls sequencing.
+Preserve source recognition, admission, effective parameters, execution, physical output binding, and
+numerical/scientific acceptance separately; no new reference, tolerance or engine-default change.
 
 **Real-project reassessment, 30 November 2026 (#197):** exact current source `cf4d8964fced221b6cdf277a983debe4928f16c2`
 (package unchanged from release `f8cb603319ac63af88ae1dffb2a77a41cff20f96`) freshly admits **7/47** unchanged original
