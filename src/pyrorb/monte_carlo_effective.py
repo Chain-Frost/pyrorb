@@ -36,6 +36,7 @@ MAX_LINE_BYTES = 64 * 1024
 MAX_EVENTS = 2_000_000
 _ID = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,127}\Z")
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
+_CONTROL = re.compile(r"[\x00-\x1f]")
 LossPolicy = Literal["none", "subtract_reject", "subtract_clamp", "complete_storm"]
 
 # Explicit contexts, rather than ambient-context copies with only prec changed:
@@ -75,11 +76,17 @@ def _id(value: object, label: str) -> str:
     return value
 
 
+def _has_control(value: str) -> bool:
+    if type(value) is str:
+        return _CONTROL.search(value) is not None
+    return any(ord(char) < 32 for char in value)
+
+
 def _name(value: object, label: str) -> str:
     """#146 plan/sample/policy identifiers need not be legal #119 event IDs."""
     if not isinstance(value, str) or not 1 <= len(value) <= 128 or value != value.strip():
         _fail(f"{label} must be nonempty, bounded, trimmed text")
-    if any(ord(char) < 32 for char in value):
+    if _has_control(value):
         _fail(f"{label} cannot contain control characters")
     return value
 
@@ -115,6 +122,50 @@ def _sum_precise(values: Iterable[Decimal]) -> Decimal:
     """Account for #146's 60-digit probability masses regardless of caller context."""
     with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
         return sum(values, Decimal(0))
+
+
+def _pattern_weights(values: list[object]) -> tuple[tuple[Decimal, ...], tuple[str, ...] | None]:
+    # Exact token spelling, not Decimal equality, determines safe reuse.
+    # Short patterns and arbitrary public API list/string subclasses keep the
+    # scalar path. Never retain a reference to the caller's mutable list.
+    if type(values) is list and len(values) >= 8 and all(type(value) is str for value in values):
+        tokens = tuple(cast("list[str]", values))
+        unique = dict.fromkeys(tokens)
+        if len(unique) < len(tokens):
+            parsed = {token: _decimal(token, "pattern percentage") for token in unique}
+            return tuple(parsed[token] for token in tokens), tokens
+    return tuple(_decimal(value, "pattern percentage") for value in values), None
+
+
+def _burst_total(
+    gross: Decimal, arf: Decimal, weights: tuple[Decimal, ...], tokens: tuple[str, ...] | None, bins: int
+) -> Decimal:
+    # The caller uses the existing fixed ARR Decimal context. Compute a
+    # repeated increment on its first occurrence and sum every term in its
+    # original order; neither regrouping nor count-times-weight is equivalent.
+    if tokens is not None and type(gross) is Decimal and type(arf) is Decimal:
+        terms: dict[str, Decimal] = {}
+
+        def increments() -> Generator[Decimal, None, None]:
+            for token, weight in zip(tokens[bins:], weights, strict=True):
+                if token not in terms:
+                    terms[token] = (gross * weight / 100) * arf
+                yield terms[token]
+
+        return sum(increments(), Decimal(0))
+    gross_increments = (gross * value / 100 for value in weights)
+    return sum((increment * arf for increment in gross_increments), Decimal(0))
+
+
+def _depths_match(depths: list[object], total: Decimal) -> bool:
+    if (
+        type(depths) is list
+        and len(depths) > 1
+        and type(total) is Decimal
+        and all(type(value) is str for value in depths)
+    ):
+        return not any(_decimal(value, "areal rainfall") != total for value in dict.fromkeys(cast("list[str]", depths)))
+    return not any(_decimal(value, "areal rainfall") != total for value in depths)
 
 
 def _int(value: object, label: str, *, max_value: int = MAX_EVENTS) -> int:
@@ -430,7 +481,7 @@ class EffectiveMCEvent:
         _int(self.duration_min, "duration_min", max_value=10080)
         _int(self.stratum_size, "stratum_size")
         _int(self.original_tp_order, "original_tp_order")
-        if not self.original_tp_id or any(ord(char) < 32 for char in self.original_tp_id):
+        if not self.original_tp_id or _has_control(self.original_tp_id):
             _fail("An original TP source identifier is mandatory")
         for value, name in (
             (self.tp_source_kind, "tp_source_kind"),
@@ -525,20 +576,19 @@ class EffectiveMCEvent:
             "combined_preburst_percent" if bins else "percent_of_depth"
         ):
             _fail("Invalid prepared preburst pattern basis")
-        weights = tuple(_decimal(v, "pattern percentage") for v in percentages)
+        weights, tokens = _pattern_weights(percentages)
         burst_weights = weights[bins:]
         if _sum_precise(burst_weights) != 100:
             _fail("Original pattern percentages must total exactly 100, without renormalisation")
         # Match #136's Decimal-28 increment -> ARF -> sum operation order,
         # independent of the calling application's Decimal context.
         with localcontext(MC_ARR_DECIMAL_CONTEXT):
-            gross_increments = (self.gross_depth_mm * v / 100 for v in burst_weights)
-            total = sum((increment * self.arf_factor for increment in gross_increments), Decimal(0))
+            total = _burst_total(self.gross_depth_mm, self.arf_factor, burst_weights, tokens, bins)
             if self.preburst_cell is not None:
                 depth, expected_weights, total = self.preburst_cell.prepare(self.duration_min, total, burst_weights)
                 if self.preburst_depth_mm != depth or expected_weights != weights:
                     _fail("Prepared preburst differs from declared source basis or profile")
-        if any(_decimal(v, "areal rainfall") != total for v in depths):
+        if not _depths_match(depths, total):
             _fail("Every pervious subarea needs gross rainfall multiplied by ARF exactly once")
         return len(burst_weights)
 
