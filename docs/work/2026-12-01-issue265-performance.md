@@ -81,3 +81,50 @@ D ordinary CI [46536063656](https://github.com/Chain-Frost/pyrorb/actions/runs/4
 The existing benchmark uses the prepared ARR materialiser once for the unchanged authored event recipe; `--scalar-preparation` preserves the scalar comparison. Compare complete request bytes before routing against recorded authored 10k/100k/800k identities and project/pattern hashes, and saved-plan variants against the frozen plan/draw/effective-request hashes. Unknown event counts remain useful for small controls but are not acceptance cohorts. Add fail-closed benchmark test and scalar/prepared byte comparison. The existing compiled-check selector is requested on integration #290, with the complete public 50+1 and new recovery tests; retain only the already-built public wheel/sdist and exact benchmark inputs as short-lived CI artifacts so the independently isolated installed runtime can be profiled without direct Git transport. No extra job, hosted benchmark, publishing or trigger change. Target-host and final independent qualification still pending; #258 remains closed and #148 unchanged.
 
 Combined CI 46538498521 passed repository checks, Ruff lint and formatting; strict Pyright stopped at three A-origin unknown-type findings (typed cache default factories in arr_arf.py/monte_carlo_effective.py and list-item inspection in complete-storm test). D corrects on integration (typed generic dict factories, explicit list cast after runtime type check). Independent local minimal factory control confirmed each instance retains a separate dict; arithmetic, validation, sampling and refusal order untouched. No tests/build/compiled qualification ran in that failed job. Exact new combined head requires fresh qualification; coordinated via #265.
+
+## Designated Windows workstation acceptance — 1 December 2026
+
+**PASS.** One fresh 800,000-event run of `8019e06a541767ec0050f9501e03c57ddb9ef810` (tree `b301fede18f02c611a2e27042276fb5ae5fdbfc5`) exited 0 in **504.871343 s**, **95.128657 s inside the 600 s limit**. External monotonic time ran from process launch through exit, including request preparation and validation, routing, checkpointing, frequency processing and receipt output. The run started at 08:09:41 AWST and exited at 08:18:06 AWST. All 800,000 authored events completed with `computed_unvalidated` status, including 768,000 positive and 32,000 zero-flow events, with zero failures or refusals and complete frequency results at both sites. This is acceptance of the authored performance workload. Independent receipt review remains with PERF-E. [Exact software qualification](https://github.com/Chain-Frost/pyrorb/issues/265#issuecomment-7295652723) · [PERF-E clearance before launch](https://github.com/Chain-Frost/pyrorb/pull/290#issuecomment-7295913000)
+
+The host matched the #258 hardware receipt: Ryzen 7 7700X with 8 physical cores and 16 logical CPUs, Windows 10 Pro 10.0.19045, 63.209 GiB visible RAM and a Samsung SSD 990 EVO 2 TB NVMe formatted NTFS. At full-run preflight, 13.020 GiB RAM and 529,027,334,144 B of space were available. The minimum sampled free RAM during the full run was 9.147 GiB. The existing Windows session had background activity. The #148 execution controller was stopped, and the process check found no competing study or benchmark. [Historical host receipt](https://github.com/Chain-Frost/pyrorb/issues/258#issuecomment-7255332519) · [Study controller disposition](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7295464476)
+
+Installed the retained `0.0.0.dev0` wheel in a clean environment outside the checkout. Verified that isolated CPython 3.14.6 imported `pyrorb` beneath that environment’s `Lib/site-packages` and passed the installed-wheel identity check. Dependencies were NumPy 2.4.6, Numba 0.65.1 and llvmlite 0.47.0. The external observer used psutil 7.2.2. Numba, OpenMP, MKL, OpenBLAS, BLIS and NumExpr thread limits were set to one. [Retained build and harness](https://github.com/Chain-Frost/pyrorb/actions/runs/46538894667/artifacts/15436665822)
+
+| Verified identity | SHA-256 |
+| --- | --- |
+| Artifact ZIP | `3cbdd8c1789c96f7da53d11dd5de9fa10dc0329d56711171d1de6e07c31d7b19` |
+| Installed wheel | `feeab3276aa6176a5b331e9a9ada66d793f8ee55e540463e6c2d6831af40ec6e` |
+| Package-code-v1 fingerprint | `9ff0b70e98f79a93f98178203317cf3ac334e30b909205e1299fb505987cc44b` |
+| Retained benchmark harness | `b343cb1e3e2f318ba5aba6b4c532602e9fcd940aec700332e37cdfc58374a4bf` |
+| Frozen manifest | `04e7a663926a52ada6b0c9de743b2951c2fd3be88f2957c9aa497fd22099a7a6` |
+
+Each trial used the same CMD-6.44 profile, explicit Numba process mode, chunk 256, checkpoint batch 1,024 and a fresh output directory. The 100,000-event trials selected eight workers on total elapsed time. The first four-worker harness completed, but the observer failed while writing its external timing receipt because the disk-space API required a string path. Its outputs and samples were preserved. The table uses the fresh four-worker retry after correcting the observer.
+
+```text
+python -I <retained-harness> --output <fresh-dir> --events <N> --workers <W> --chunk-size 256 --checkpoint-batch-size 1024 --cmd-implementation numba --worker-mode process --wheel-artifact <retained-wheel>
+```
+
+| Events | Workers | External s | Prepare s | Validate s | Route and checkpoint s | Summary s | Frequency s | First 1,024 visible s | Warm events/s | Peak tree MiB | Retained B |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | 4 | 81.036 | 22.172 | 7.766 | 34.283 | 0.179 | 16.154 | 36.312 | 3,647.37 | 755.92 | 225,005,921 |
+| 100,000 | 8 | 67.584 | 19.301 | 7.912 | 25.272 | 0.168 | 14.456 | 34.861 | 5,635.56 | 1,466.01 | 225,005,909 |
+| 800,000 | 8 | 504.871 | 145.319 | 60.626 | 160.442 | 1.397 | 136.041 | 214.478 | 5,555.14 | 1,467.95 | 1,801,401,923 |
+
+The full worker group was first observed 207.260 s after launch. The first checkpoint includes preparation, validation, startup and initial work. The warm rate uses 400,384 complete ledger lines observed between 259.051 and 331.125 s. All lines were visible at 367.170 s. End-to-end throughput was 1,584.56 events/s. Parent-side checkpoint work took 36.237 s within the routing phase. Summed worker preparation, routing and compaction took 191.942, 808.276 and 65.129 s across concurrent workers. The full run had 1,707 process-tree working-set samples with a median interval of 0.285 s. Shared pages may be counted in more than one process. Retained bytes include the harness receipt and describe the output directory.
+
+Both medium trials completed 96,000 positive and 4,000 zero-flow events with two complete frequency scopes. Their request and ledger bytes matched each other. The request was 117,007,432 B with SHA-256 `53716a00f9db70e3cdd7617121dcc98829ef0dbe1298ad8339f402c876a41074`. Both complete ordered ledgers matched the development semantic digest `a52a92e02e4cc07f5a48036fff8e53d0a6ce8ee925d841f16d28fc0f830725e7` using compact sorted JSON lines with both checksum-chain fields removed. Their common ledger SHA-256 is `1957983d01c0ec67fe54d2c34f27e47eae60a81bd8c3a80513a437ba362b3aa8`. The CSV and TXT match the published development hashes `cb7702037ae7114e3d6c08e93f4d80d0ba23d9fecb0a4a10a4dddfa85e934ae2` and `292a252b9f46a7d24ce7d8e237294bbeee7c3e77e290c08cb0d39bac82670ff8`. Complete JSON matched the retained Windows reference after excluding the two actual source paths, consistent with the development comparison. The raw medium JSON hashes for four and eight workers were respectively `c7f6dca5d8e59ecd7734b93fd3cc5abb326fe0bd4f2282479f2c085600df0f28` and `2b7ac4c9daf581664ea56a78b64124a342800a66b96d5eca59f49741830912ab`. [Verified development results](https://github.com/Chain-Frost/pyrorb/issues/265#issuecomment-7295560959)
+
+The full run’s frequency reader verified the request and ledger chain. The post-run audit rehashed the files and compared every ordered semantic row against the authenticated historical Windows ledger, excluding only the two checksum-chain fields. Header differences were limited to the measured package-code and wheel identities. All rows matched the frozen request’s ordered unique event and sample IDs, exact probability weights, requested sites and 200-increment horizon. The zero-flow cadence and both sites’ peak classifications matched all 800,000 rows. Full frequency CSV and TXT were byte-identical to the historical reference. Full JSON matched after excluding the two actual source paths. [Historical output identities](https://github.com/Chain-Frost/pyrorb/issues/258#issuecomment-7255332519)
+
+| Full run file | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Project | 10,350 | `4b42d58b175771068d9792d8138647f70311614581b95fb606b10d36ad1dbc69` |
+| Patterns | 858 | `cbb5e964dca280a80d07ae0840f1dbbe61b16353e0d303958020b54ef65db7b6` |
+| Effective request | 938,454,323 | `9b329d805f72664f115d93ccb6138636332d699783954d70cd21964c8dfc6342` |
+| Ledger | 862,443,700 | `b8faf740d284048a157a70f0a2157a2a829651774292a9854350df3ba8bad996` |
+| Frequency CSV | 475,140 | `814dc622579b24bc2cf12dd2d7f375de289e10e330cd39ff6f5e894cf3397193` |
+| Frequency JSON | 12,861 | `30ea18009cc16ef25f857672b4ca8312fc77de5eaf71eeee03b66bbbd0c79cf6` |
+| Frequency TXT | 1,112 | `f2ac79a5e5dfbec6a2b11e842351b9b0b3c7f02ac669926ee68aa7c2b3d6f0ca` |
+| Harness receipt | 3,579 | `0e10a5d2b1bbc996f076b01f5c8c4094f08a36a444cfe8ddb69564816840a547` |
+
+The original inputs, ledgers, frequency files, receipts, benchmark logs and process samples are retained together on the target workstation. The full external timing receipt, process samples, stdout/stderr log and verification receipt have SHA-256 hashes `e5a63201c289779a38742a3479e07309cc40b6c1b7cd61f0e92635faf56f3deb`, `c9e90547130d1de8bfff3f08e6f73ff1245e254a38fafaf4b0f9546b0ee94867`, `de330a3455c4e90d20d2b00c2afae5c05a34fe217edc65061fcd640186d975bf` and `1441483cf896aa6ef9f6ac8d8d45979ca6d99cc82f909192ecb502de250e685e`, respectively.

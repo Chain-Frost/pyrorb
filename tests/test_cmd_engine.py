@@ -72,14 +72,15 @@ def test_single_source_typed_event_preserves_decimal_and_order(tmp_path: Path) -
 @pytest.mark.parametrize(
     "value",
     [
-        Decimal("0"),
+        Decimal(0),
         Decimal("0.000"),
-        Decimal("1"),
+        Decimal(1),
         Decimal("1.00"),
         Decimal("-1.00"),
-        Decimal.from_float(1 + math.ldexp(1.0, -24)),
-        Decimal.from_float(math.ldexp(1.0, -126)),
-        Decimal.from_float(math.ldexp(1.0, 128) - math.ldexp(1.0, 104)),
+        # Exact binary32 boundary values; avoid altering ambient FloatOperation flags.
+        Decimal("1.000000059604644775390625"),
+        Decimal("1.1754943508222875079687365372222456778186655567720875215087517062784172594547271728515625E-38"),
+        Decimal(340282346638528859811704183484516925440),
         Decimal("1." + "0" * 170 + "1"),
     ],
 )
@@ -108,7 +109,7 @@ def test_number_conversion_preserves_exact_token_and_store(value: Decimal) -> No
 )
 def test_number_conversion_does_not_cache_or_normalise_refusals(lexeme: str, code: str, message: str) -> None:
     """A prior positive zero or valid conversion never admits a refused token."""
-    assert _number(Decimal("0")).stored == 0.0
+    assert _number(Decimal(0)).stored == 0.0
     for _ in range(2):
         with pytest.raises(CmdBoundaryError, match=message) as failure:
             _number(Decimal(lexeme))
