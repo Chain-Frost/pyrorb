@@ -25,7 +25,11 @@ The continuation identifies 50 mode-2 ARR2016 saved locators, none with a curren
 original CATG/STM closure; canonical read-only inspection now covers the eleven observed layouts
 with exact candidate tokens, not active settings. RORBwin saved and CMD PAR remain distinct;
 no native conversion or new 174-file cohort gain claimed. PY-K independently qualifies matched
-replay; broader effective saved-PAR admission remains deferred pending specific native evidence.
+replay. The bounded native save/reopen experiment reproduced all 301 legacy-control printed Q/clock
+records; the populated ARR2016 transition retained its saved marker but was refused before calculation
+because the persisted routing/loss tuple differed. The native raw clocks are 0–300 / 0–150 h, not the
+historical manifest's shifted labels. No change to effective import, original cohort admission or
+native-equivalence acceptance; broader saved-PAR activity remains unqualified.
 The [sole live workpack register](https://github.com/Chain-Frost/pyrorb/issues/1) controls sequencing.
 Preserve source recognition, admission, effective parameters, execution, physical output binding, and
 numerical/scientific acceptance separately; no new reference, tolerance or engine-default change.

@@ -59,6 +59,14 @@ CMD parser. Other controls, generated storm/ensemble/MC modes, other
 layouts, nondefault dormant tables and unsupported input closure remain
 outside this first profile.
 
+The [bounded native save/reopen receipt](work/2026-12-01-issue144-saved-par-characterisation.md#native-savereopen-experiment-disposition--1-december-2026)
+corroborates this legacy-marker configuration. A separate populated
+ARR2016 save can also retain mode 2 and an ensemble marker after
+reopening. That does not establish equivalent active inputs: the
+controlled transition was refused before calculation because its
+persisted parameters differed from the matched target. Accordingly,
+mode 2 alone never enables effective import of the ARR2016 layouts.
+
 ## Read-only ARR2016 candidate inspection
 
 For the observed 754/755/758/784/785/818-record saved ARR2016 ensemble

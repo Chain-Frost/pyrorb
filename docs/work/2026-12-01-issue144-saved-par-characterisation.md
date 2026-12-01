@@ -221,3 +221,96 @@ identical supplied inputs, preserving all generated/dormant state,
 raw clocks and adverse outcomes. Do not generalise to MC or distributed
 routing. The specific original CATG/STM limitations remain with the
 existing #197/#114/#273 owners. No additional native launch is claimed.
+
+## Native save/reopen experiment disposition — 1 December 2026
+
+The bounded native evidence task requested in
+[#144](https://github.com/Chain-Frost/pyrorb/issues/144#issuecomment-7295473727)
+completed one RORBwin 6.52 standard calculation and refused the second
+before calculation. The [operator receipt](https://github.com/Chain-Frost/pyrorb/issues/144#issuecomment-7296101702)
+and [private evidence commit](https://github.com/Chain-Frost/runoff-routing-investigations/commit/075a7e0b10a4d36bd8310fb4cc973fef4f192b6f)
+retain the predeclared freeze, original source bindings, saved files,
+complete outputs, exact identities and adverse result. Restricted source
+files and screenshots remain private.
+
+PY-J independently re-evaluated 17 byte identities (the freeze and
+result ledger, nine selected new files, five historical A files and the
+ensemble seed PAR). All matched the recorded SHA-256 and size. Text
+retrieval of Windows-encoded reports was restored to original encoding
+before hashing. This is an audit of retained observations and operator
+receipts, not personal re-execution of the Windows program or independent
+rehashing of the installed executable or local staging directories.
+
+- **Legacy control A:** the native saved PAR differs from the already
+  characterised historical PAR only in records 1, 4, 5 and 19 (paths).
+  The fresh and historical OUT differ only in the run date and input
+  paths; the CSV differs only in the report path. Direct parsing of both
+  new native tables matches the retained transcription at all 301
+  positions. The historical native output is reproduced in full.
+  Independently recomputed the first peak, its index/time and the
+  trapezoidal integral using the original printed discharge tokens.
+  Preserve the separately printed native summary peak/time and reported
+  volume, not as an exact integral or a conservation assertion.
+- **Clock correction:** both authenticated raw native captures use
+  indices 0–300, times 0–150 h at 0.5 h spacing. The historical manifest
+  and prediction-first freeze had the wrong shifted range. Preserve
+  both originals and the explicit correction; no output was shifted,
+  no tolerance was changed and no existing native golden was replaced.
+- **Transition B:** the native saves before and after fresh-process
+  reopen are byte-identical. Relative to the generated ensemble seed
+  only records 1, 2, 4, 5 and 19 changed; mode 2 and the populated
+  `ARR2016 EnsARR16` marker coexist in the real saved file. The operator
+  edited the displayed routing/loss values but left the dialog using
+  Cancel before native Save As. The saved/reopened values remained the
+  original seed values, not the planned matched tuple. This is a
+  confirmed persistence observation for the tested edit/cancel/save
+  sequence, not a defect or an observation of the numerical influence
+  of the retained generation tables. The matched-setting gate refused
+  B; no B report or hydrograph exists. Zero ensemble calculations.
+
+The fresh A observation corroborates the existing narrow supplied
+DESIGN decoder without broadening it. B remains a structural candidate
+with unverified parameter/reference activity. Existing synthetic tests
+already distinguish the legacy effective profile from the ARR2016
+marker and preserve populated/unknown settings as refused. No new
+production code or fixture change is warranted by this receipt.
+The original 174/394 cohort denominators and 0/174 effective saved
+project admissions remain unchanged.
+
+## Bounded software delivery and residual qualification
+
+The expanded reader candidate
+`351e8b87b8b63f172a0f41ae19e41086dc2101cb`
+passed [Windows Python 3.11 quality run 46539122600](https://github.com/Chain-Frost/pyrorb/actions/runs/46539122600):
+727 files with zero repository errors; Ruff lint and format passed;
+strict Pyright zero errors/warnings; 2,149 source tests passed and
+seven skipped; wheel and sdist built; installed-wheel checks passed;
+complete source and installed CMD regression reports identical.
+The prior continuation lint false positive and formatting failures
+remain recorded; corrected before this pass. The receipt-only change
+does not alter the qualified package. Final combined integration
+qualification and independent implementation/evidence review remain
+separate from this pass.
+
+The bounded legacy-profile software implementation and read-only
+ARR2016 candidate inspection are complete for review. Native A is
+native-versus-native repeatability only; this receipt does not execute
+the product on the exact private triplet or establish PyRORB/native
+numerical parity. Broader #144 effective admission remains open.
+The two-run experiment has a final bounded disposition: one completed,
+one refused. Do not repeat A at its previously matched settings.
+
+If a further active-state qualification is selected, use the genuinely
+persisted B routing/loss tuple as the new matched target rather than
+repeating the cancelled dialog edit. Prespecify a legacy-marker control
+and B reopened at the same saved tuple, hash-pinned supplied CATG/STM,
+nonzero flows and the corrected raw clocks. Compare all effective
+rainfall/loss echoes and all full-horizon Q, first-peak, reported and
+integrated volumes; retain any refusal. No new native run is authorised
+by this receipt itself beyond the existing standing local-execution
+policy and the specifically scheduled experiment. Do not claim all
+generation state is dormant from a marker or numerical coincidence.
+A new supported profile still requires independent source/activity
+review and supported dependency closure. PY-J retains parser ownership;
+PY-K/PY-C retain independent matched-event/scientific review. No separate
+merge or release requested.
