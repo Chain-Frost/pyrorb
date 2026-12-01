@@ -922,7 +922,7 @@ def _recifd_config(directory: Path) -> tuple[Path, dict[str, Any]]:
             "applicability_reference": "authored synthetic adopted burst losses",
         },
     }
-    config = directory / "design.json"
+    config = directory / "design-config.json"
     _write_config(config, data)
     return config, data
 
@@ -934,12 +934,12 @@ def _recifd_receipt(directory: Path, paths: tuple[Path, ...]) -> None:
     hashes: dict[str, str] = {}
     for path in paths:
         contents = path.read_bytes()
-        if path.name in ("design.effective.json", "analysis.json"):
+        if path.name in ("design.effective.json", "design.analysis.json"):
             # Only the known absolute locators differ across isolated runs.
             obj: dict[str, Any] = json.loads(contents)
             sources = obj["source_files"]
             for key, name in (
-                ("design_config", "design.json"),
+                ("design_config", "design-config.json"),
                 ("project", "project.json"),
                 ("recifd", "recifd.json"),
                 ("temporal_patterns", "patterns.csv"),
@@ -1009,7 +1009,7 @@ def test_explicit_recifd_single_cell_reports_and_replay(tmp_path: Path) -> None:
     assert summary.data["software_population_complete"]
     assert summary.data["native_reference_profile_candidate"] is None
     assert summary.data["selection_qualification"] == "unverified"
-    paths = (*paths, *write_summary(tmp_path / "analysis", summary))
+    paths = (*paths, *write_summary(tmp_path / "design", summary))
     _recifd_receipt(tmp_path, paths)
 
 

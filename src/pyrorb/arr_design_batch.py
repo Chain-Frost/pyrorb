@@ -356,7 +356,9 @@ def _validate_design_fields(source: dict[str, object]) -> bool:
     actual = set(source) if recifd else set(source) - {"rainfall_preparation"}
     if actual != fields or source.get("format") not in (DESIGN_FORMAT, RECIFD_DESIGN_FORMAT):
         _fail("Unknown design configuration format, version or fields")
-    if type(source["schema_version"]) is not int or source["schema_version"] != DESIGN_VERSION:
+    if type(source["schema_version"]) is not int:
+        _fail("Unknown design configuration format, version or fields")
+    if source["schema_version"] != DESIGN_VERSION:
         _fail("Unsupported design configuration version")
     return recifd
 
@@ -1220,7 +1222,13 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
             events.extend(selected)
             records.extend(member_records)
     routed = (
-        run_project_events(config.project, events, selection=config.engine, native_config=native_config)
+        run_project_events(
+            config.project,
+            events,
+            selection=config.engine,
+            native_config=native_config,
+            _loaded_project=loaded if config.recifd is not None else None,
+        )
         if events
         else ProjectBatchReport(())
     )
