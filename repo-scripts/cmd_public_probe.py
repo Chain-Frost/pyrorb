@@ -27,6 +27,9 @@ from pyrorb.rorb_model import RunModel, to_json
 ROOT = Path(__file__).absolute().parents[1] / "tests" / "fixtures" / "regression-v1"
 REGISTER = ROOT / "register.json"
 
+# Only the registered dry repeat-control pair shares a current execution.
+_RepeatExecution = tuple[dict[str, Any], EngineOutcome, str]
+
 
 def _original_source(case: dict[str, Any], suffix: str) -> bytes:
     matching = [item for item in case["inputs"] if item["path"].endswith(suffix)]
@@ -117,13 +120,13 @@ def _binding_error(case: dict[str, Any], model: RunModel, outcome: EngineOutcome
     return _identity_error(case, model, outcome, project_text) or _clock_error(case, model, outcome)
 
 
-def _one(case: dict[str, Any]) -> dict[str, Any]:
-    """A full fresh S1->public-CMD project execution, with explicit unsupported states."""
+def _execute(
+    case: dict[str, Any], model: RunModel, repeats: dict[str, _RepeatExecution] | None
+) -> _RepeatExecution:
+    """Reuse only a successful current computation of the explicitly registered dry repeat."""
     case_id = str(case["case_id"])
-    try:
-        model = _typed_model(case)
-    except (RorbFormatError, ValueError, TypeError) as exc:
-        return {"case_id": case_id, "status": "source_unsupported", "reason": str(exc)}
+    if repeats is not None and case_id == "wheel-zero" and "fig67-zero" in repeats:
+        return repeats["fig67-zero"]
     project = Project(case_id, "legacy-rorb", EmbeddedRun(model), engine=EngineSelection.for_engine("python-cmd"))
     with TemporaryDirectory(prefix="cmd-public-probe-") as directory:
         path = Path(directory) / "source.json"
@@ -131,16 +134,31 @@ def _one(case: dict[str, Any]) -> dict[str, Any]:
         # Stable LF source bytes on Windows/Linux; fingerprint the exact written project.
         path.write_bytes(project_text.encode("utf-8"))
         outcome = run_engine_project(path)
+    execution = (case, outcome, project_text)
+    if repeats is not None and case_id == "fig67-zero" and outcome.status == "computed_unvalidated":
+        repeats[case_id] = execution
+    return execution
+
+
+def _one(case: dict[str, Any], repeats: dict[str, _RepeatExecution] | None = None) -> dict[str, Any]:
+    """Compare a fresh current execution with one original reference, preserving execution identity."""
+    case_id = str(case["case_id"])
+    try:
+        model = _typed_model(case)
+    except (RorbFormatError, ValueError, TypeError) as exc:
+        return {"case_id": case_id, "status": "source_unsupported", "reason": str(exc)}
+    execution_case, outcome, project_text = _execute(case, model, repeats)
+    repeat_of = execution_case if execution_case is not case else None
     if outcome.status != "computed_unvalidated":
         return {
             "case_id": case_id,
             "status": outcome.status,
             "reason": outcome.diagnostics[0].message if outcome.diagnostics else "Typed calculation unavailable",
         }
-    binding_failure = _binding_error(case, model, outcome, project_text)
+    binding_failure = _binding_error(execution_case, model, outcome, project_text)
     if binding_failure is not None:
         return {"case_id": case_id, "status": "unverified_attribution", "reason": binding_failure}
-    comparison = compare_fresh_cmd_case(ROOT, case, outcome)
+    comparison = compare_fresh_cmd_case(ROOT, case, outcome, repeat_of=repeat_of)
     mismatches = comparison.get("mismatches", [])
     return {
         "case_id": case_id,
@@ -164,6 +182,8 @@ def _one(case: dict[str, Any]) -> dict[str, Any]:
         "project_sha256": outcome.project_sha256,
         "model_sha256": outcome.model_sha256,
         "implementation_revision": outcome.implementation_revision,
+        "execution_case_id": outcome.project_id,
+        "execution_reused": repeat_of is not None,
     }
 
 
@@ -313,7 +333,8 @@ def main(required_cases: tuple[str, ...] = (), *, include_code11: bool = False) 
     if len(required_cases) != len(set(required_cases)) or invalid_required:
         print("CMD probe: --require-case must name distinct registered CMD-eligible case IDs", file=sys.stderr)
         return 2
-    outcomes = [_one(case) for case in cases]
+    repeats: dict[str, _RepeatExecution] = {}
+    outcomes = [_one(case, repeats) for case in cases]
     diagnostic = _code11_probe(register) if include_code11 else None
     diagnostic_ok = diagnostic is None or diagnostic["gate"] == "pass"
     counts = dict(sorted(Counter(str(item["status"]) for item in outcomes).items()))
@@ -354,6 +375,7 @@ def main(required_cases: tuple[str, ...] = (), *, include_code11: bool = False) 
                 "required_case_gate": "pass" if not required_failures else "fail",
                 "fresh_reporting_acceptance": "unassessed_pending_independent_review",
                 "cases_checked": len(outcomes),
+                "reused_reference_comparisons": sum(item.get("execution_reused") is True for item in outcomes),
                 "status_counts": counts,
                 "retained_36_case_printed_baseline": "pass" if gate_ok else "fail",
                 "retained_baseline_case_count": len(expected),

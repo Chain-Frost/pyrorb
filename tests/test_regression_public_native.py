@@ -581,3 +581,50 @@ def test_code11_unsupported_variants_and_other_engines_do_not_fallback(
     with pytest.raises(RorbFormatError, match="first implicit natural") as caught:
         parse_catg(changed)
     assert caught.value.status == "unsupported"
+
+
+def test_dry_repeat_control_reuses_only_the_exact_current_execution(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Retain both independent native references without re-running identical dry inputs."""
+    register = json.loads(REGISTER.read_bytes())
+    cases = {case["case_id"]: case for case in register["cases"]}
+    original, repeated = cases["fig67-zero"], cases["wheel-zero"]
+    assert original["inputs"] == repeated["inputs"]
+    assert original["reference"]["sha256"] != repeated["reference"]["sha256"]
+    namespace = runpy.run_path(str(DATA.parents[2] / "repo-scripts" / "cmd_public_probe.py"))
+    one = namespace["_one"]
+    executions: list[str] = []
+    original_runner = one.__globals__["run_engine_project"]
+
+    def count_run(path: Path) -> EngineOutcome:
+        outcome = original_runner(path)
+        executions.append(outcome.project_id)
+        return outcome
+
+    monkeypatch.setitem(one.__globals__, "run_engine_project", count_run)
+    repeats: dict[str, tuple[dict[str, Any], EngineOutcome, str]] = {}
+    first = one(original, repeats)
+    second = one(repeated, repeats)
+    assert executions == ["fig67-zero"]
+    assert first["case_id"] == "fig67-zero"
+    assert second["case_id"] == "wheel-zero"
+    assert first["execution_reused"] is False
+    assert second["execution_reused"] is True
+    assert second["execution_case_id"] == "fig67-zero"
+    assert first["project_sha256"] == second["project_sha256"]
+    for result in (first, second):
+        assert result["status"] == "printed_pass"
+        assert result["rows"] == 301
+        assert result["fresh_reporting"]["classification"] == "incomplete"
+        assert result["fresh_reporting"]["metrics"]["peak_time"]["reason"] == "zero_flow_time_undefined"
+
+    _, outcome, _ = repeats["fig67-zero"]
+    # Preserve the ordinary fail-closed event-identity guard, and refuse changed
+    # source/effective settings or an unregistered repeat association.
+    assert rd.compare_fresh_cmd_case(DATA, repeated, outcome)["classification"] == "invalid"
+    for field in ("inputs", "engine_profile", "effective_inputs"):
+        altered = {**original, field: {}}
+        invalid = rd.compare_fresh_cmd_case(DATA, repeated, outcome, repeat_of=altered)
+        assert invalid["classification"] == "invalid"
+    invalid = rd.compare_fresh_cmd_case(DATA, original, outcome, repeat_of=original)
+    assert invalid["classification"] == "invalid"
+
