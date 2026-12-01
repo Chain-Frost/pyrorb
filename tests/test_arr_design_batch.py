@@ -29,13 +29,13 @@ from pyrorb.arr_design_batch import (
     run_design_batch,
     write_design_outputs,
 )
+from pyrorb.arr_patterns import Pattern, PatternSet
 from pyrorb.arr_result_summary import (
     ResultSummaryError,
     read_deterministic_results,
     summarize_deterministic_results,
     write_summary,
 )
-from pyrorb.arr_patterns import Pattern, PatternSet
 from pyrorb.arr_selection import TemporalPatternSelection
 from pyrorb.arr_storm import RawHyetograph
 from pyrorb.bom_ifd import BoMIFD, BoMProbability
