@@ -974,9 +974,8 @@ def compare_fresh_cmd_case(
     result["fresh_reporting"] = _fresh_cmd_reporting_metrics(root, case, outcome)
     result["generated_time_axis"] = "verified_model_elapsed_i_times_original_timestep"
     result["native_physical_site_identity"] = case.get("observations", {}).get("physical_site_identity", "unverified")
-    if repeat_of is not None:
-        result["execution_case_id"] = outcome.project_id
-        result["execution_reused"] = True
+    result["execution_case_id"] = outcome.project_id
+    result["execution_reused"] = repeat_of is not None
     return result
 
 

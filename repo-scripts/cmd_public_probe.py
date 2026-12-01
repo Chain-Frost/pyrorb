@@ -120,9 +120,7 @@ def _binding_error(case: dict[str, Any], model: RunModel, outcome: EngineOutcome
     return _identity_error(case, model, outcome, project_text) or _clock_error(case, model, outcome)
 
 
-def _execute(
-    case: dict[str, Any], model: RunModel, repeats: dict[str, _RepeatExecution] | None
-) -> _RepeatExecution:
+def _execute(case: dict[str, Any], model: RunModel, repeats: dict[str, _RepeatExecution] | None) -> _RepeatExecution:
     """Reuse only a successful current computation of the explicitly registered dry repeat."""
     case_id = str(case["case_id"])
     if repeats is not None and case_id == "wheel-zero" and "fig67-zero" in repeats:
