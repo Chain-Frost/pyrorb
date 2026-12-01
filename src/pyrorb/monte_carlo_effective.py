@@ -35,6 +35,7 @@ from .arr_patterns import Pattern, PatternSet, read_pattern_file
 from .arr_preparation import PreparedFloat64ARF, computed_decimal, prepare_float64_result
 from .arr_selection import arr2019_area_bin
 from .arr_storm import RawHyetograph
+from .engine_provenance import identify_implementation
 from .preparation_profile import (
     DECIMAL_PREPARATION,
     FLOAT64_PREPARATION,
@@ -514,6 +515,7 @@ class MCFloat64Context:
     loss_policy: LossPolicy
     preburst_cell_sha256: str | None
     _runtime: tuple[str, ...] = field(init=False, repr=False)
+    _implementation_revision: str = field(init=False, repr=False)
     _digest: str = field(init=False, repr=False)
     _arf: dict[int, PreparedFloat64ARF] = field(
         default_factory=dict[int, PreparedFloat64ARF], init=False, repr=False, compare=False
@@ -538,6 +540,7 @@ class MCFloat64Context:
         if type(self.dry_tail_min) is not int or not 0 <= self.dry_tail_min <= MAX_EVENTS:
             _fail("Invalid float64 research dry tail")
         object.__setattr__(self, "_runtime", _research_runtime())
+        object.__setattr__(self, "_implementation_revision", identify_implementation().revision)
         object.__setattr__(self, "_digest", hashlib.sha256(encode_jsonl_line(self.to_dict())).hexdigest())
 
     @property
@@ -553,6 +556,7 @@ class MCFloat64Context:
             "representation_policy": "original-burst-percent/1",
             "evidence_status": "research_only_not_admitted",
             "runtime": list(self._runtime),
+            "implementation_revision": self._implementation_revision,
             "area_km2": str(self.area_km2),
             "arf_region": self.arf_region,
             "model_sha256": self.model_sha256,
@@ -576,6 +580,7 @@ class MCFloat64Context:
                 "representation_policy",
                 "evidence_status",
                 "runtime",
+                "implementation_revision",
                 "area_km2",
                 "arf_region",
                 "model_sha256",
@@ -608,7 +613,7 @@ class MCFloat64Context:
             else _sha(data["preburst_cell_sha256"], "research preburst cell"),
         )
         if context.to_dict() != data:
-            _fail("Float64 research method, coefficient, token or runtime identity mismatch")
+            _fail("Float64 research method, coefficient, token, code or runtime identity mismatch")
         return context
 
     def validate_header(self, header: MCRequestHeader) -> None:

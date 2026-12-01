@@ -15,6 +15,7 @@ from pyrorb.arr_design_batch import PreburstProfile
 from pyrorb.arr_import import read_arr_file
 from pyrorb.arr_losses import select_legacy_preburst_loss
 from pyrorb.arr_patterns import read_pattern_file
+from pyrorb.engine_provenance import identify_implementation
 from pyrorb.monte_carlo_effective import (
     CONDITIONAL_PREBURST_POLICY,
     EffectiveMCEvent,
@@ -122,6 +123,8 @@ def test_research_roundtrip_and_default_refusal(tmp_path: Path, complete: bool, 
     assert not request.exists()
     write_effective_request(request, header, events, allow_research=True)
     assert header.to_dict()["schema_version"] == 4
+    context = cast("dict[str, object]", header.to_dict()["preparation_context"])
+    assert context["implementation_revision"] == identify_implementation().revision
     decoded, digest = validate_effective_request(request, allow_research=True)
     assert decoded == header
     assert digest == hashlib.sha256(request.read_bytes()).hexdigest()
@@ -176,13 +179,16 @@ def test_research_record_identity_or_arithmetic_tampering(tmp_path: Path, field:
         validate_effective_request(path, allow_research=True)
 
 
-def test_research_header_runtime_and_source_changes_refuse(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("field", "value"), [("runtime", ["different runtime"]), ("implementation_revision", "different code")]
+)
+def test_research_header_runtime_and_source_changes_refuse(tmp_path: Path, field: str, value: object) -> None:
     materialiser, header, _ = _setup(tmp_path)
     rows = tuple(_draw(materialiser, ordinal) for ordinal in (1, 2))
     path = tmp_path / "request.jsonl"
     data = header.to_dict()
     context = cast("dict[str, object]", data["preparation_context"])
-    context["runtime"] = ["different runtime"]
+    context[field] = value
     path.write_bytes(encode_jsonl_line(data) + b"".join(encode_jsonl_line(row.to_dict()) for row in rows))
     with pytest.raises(MCInputError, match="runtime identity mismatch"):
         validate_effective_request(path, allow_research=True)
