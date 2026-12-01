@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, Inexact
 from pathlib import Path
 
 import pytest
@@ -116,6 +116,27 @@ def test_fixed_cell_context_change_refuses_before_cache_mutation() -> None:
     finally:
         MC_ARR_DECIMAL_CONTEXT.prec = original_precision
     assert _draw(candidate, 2).digest() == _draw(_materialiser(), 2).digest()
+
+
+@pytest.mark.parametrize("sticky", [False, True])
+def test_fixed_cell_context_traps_are_bound_but_sticky_flags_are_not(sticky: bool) -> None:
+    candidate = _materialiser(FixedARRCell(60, Decimal(2)))
+    context = MC_ARR_DECIMAL_CONTEXT
+    original_trap = context.traps[Inexact]
+    original_flag = context.flags[Inexact]
+    try:
+        context.flags[Inexact] = sticky
+        first = _draw(candidate, 1)
+        context.traps[Inexact] = not original_trap
+        with pytest.raises(MCInputError, match="arithmetic context changed"):
+            _draw(candidate, 2)
+        context.traps[Inexact] = original_trap
+        context.flags[Inexact] = not sticky
+        assert _draw(candidate, 1).digest() == first.digest()
+        assert context.flags[Inexact] is not sticky
+    finally:
+        context.traps[Inexact] = original_trap
+        context.flags[Inexact] = original_flag
 
 
 def test_fixed_cell_preserves_source_and_depth_validation(monkeypatch: pytest.MonkeyPatch) -> None:
