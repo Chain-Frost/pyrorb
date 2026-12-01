@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from dataclasses import replace
 from decimal import Context, Decimal, localcontext
 
 import pytest
@@ -19,6 +20,7 @@ from pyrorb.arr_float64 import (
     interpolate_arf_duration,
     long_arf_terms,
     prepare_float64_rainfall,
+    require_published_float64_coefficients,
     short_arf_terms,
     small_area_arf_term,
 )
@@ -98,6 +100,12 @@ def prepared_factor(
 def test_binary64_equation_against_high_precision(region: str, area: str, duration: int) -> None:
     exact_area = Decimal(area)
     coefficients = published_coefficients(region)
+    if area == "30000" and duration == 10080 and region in {"Southern Temperate", "Northern Coastal"}:
+        # Previously numerically close, but an unqualified nonzero exponential
+        # term was silently rounded into the subnormal range or to zero.
+        with pytest.raises(ARRFormatError, match="subnormal or underflows"):
+            prepared_factor(exact_area, duration, coefficients, "floor_zero")
+        return
     candidate = prepared_factor(exact_area, duration, coefficients, "floor_zero")
     for aep in (Decimal(1), Decimal(2), Decimal(50)):
         with localcontext(Context(prec=80)):
@@ -211,3 +219,64 @@ def test_exact_canonical_admission_must_precede_float_conversion(
             aep_percent=Decimal(aep),
             coefficients=published_coefficients(REGIONS[0]),
         )
+
+
+@pytest.mark.parametrize("region", ["Southern Temperate", "Northern Coastal"])
+def test_large_long_duration_nonzero_exponential_underflow_refuses(region: str) -> None:
+    coefficients = published_coefficients(region)
+    area, duration = Decimal(30000), Decimal(10080)
+    with localcontext(Context(prec=80)):
+        h, i = coefficients.values[-2:]
+        exponential = h * Decimal(10) ** (i * area * duration / 1440)
+        assert 0 < exponential < Decimal("2.2250738585072014e-308")
+        reference = calculate_arr2019_arf(
+            catchment_area_km2=area,
+            duration_min=int(duration),
+            aep_percent=Decimal(1),
+            coefficients=coefficients,
+            negative_policy="floor_zero",
+        )
+        assert 0 <= reference.factor <= 1
+    with pytest.raises(ARRFormatError, match="subnormal or underflows"):
+        long_arf_terms(area, int(duration), coefficients)
+
+
+def test_canonical_zero_exponential_remains_structural_zero() -> None:
+    coefficients = published_coefficients("Inland Arid")
+    assert coefficients.values[-2] == 0
+    assert long_arf_terms(Decimal(30000), 10080, coefficients).duration_coefficient == 0
+
+
+def test_only_verified_published_coefficients_admitted() -> None:
+    published = published_coefficients("East Coast North")
+    require_published_float64_coefficients(published)
+    legacy = replace(published, origin="legacy_datahub", source_sha256="0" * 64)
+    values = published.values
+    # Distinct source coefficients that round to identical binary64 values.
+    changed = replace(
+        published,
+        values=(Decimal("0.32700000000000000001"), *values[1:]),
+    )
+    assert float(changed.values[0]) == float(published.values[0])
+    with pytest.raises(ARRFormatError, match="requires published"):
+        long_arf_terms(Decimal(10), 1440, legacy)
+    with pytest.raises(ARRFormatError, match="published regional identity"):
+        long_arf_terms(Decimal(10), 1440, changed)
+
+
+def test_adjacent_small_area_does_not_silently_become_unity() -> None:
+    area = Decimal("1.00000000000000000001")
+    assert float(area) == 1.0
+    coefficients = published_coefficients("East Coast North")
+    with localcontext(Context(prec=80)):
+        reference = calculate_arr2019_arf(
+            catchment_area_km2=area,
+            duration_min=30,
+            aep_percent=Decimal(1),
+            coefficients=coefficients,
+        )
+    assert "SMALL_AREA_INTERPOLATION_EQ_2_4_4" in reference.method_steps
+    assert reference.factor < 1
+    assert prepared_factor(Decimal(1), 30, coefficients)(Decimal(1)) == 1.0
+    with pytest.raises(ARRFormatError, match="interpolation term rounds to zero"):
+        small_area_arf_term(area)
