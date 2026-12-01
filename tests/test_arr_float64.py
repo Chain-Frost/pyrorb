@@ -108,7 +108,7 @@ def test_binary64_equation_against_high_precision(region: str, area: str, durati
                 coefficients=coefficients,
                 negative_policy="floor_zero",
             )
-        assert abs(Decimal.from_float(candidate(aep)) - reference.factor) <= Decimal("1e-11")
+        assert abs(Decimal(candidate(aep)) - reference.factor) <= Decimal("1e-11")
         if exact_area <= 1:
             assert candidate(aep) == 1.0
 
@@ -133,11 +133,11 @@ def test_rainfall_increments_and_balance(depth: str, factor: float) -> None:
     pattern = Float64Pattern.from_admitted(weights)
     result = prepare_float64_rainfall(pattern, Decimal(depth), factor)
     with localcontext(Context(prec=80)):
-        expected = tuple(Decimal(depth) * value / 100 * Decimal.from_float(factor) for value in weights)
+        expected = tuple(Decimal(depth) * value / 100 * Decimal(factor) for value in weights)
         for value, oracle in zip(result.areal_burst_mm, expected, strict=True):
-            assert abs(Decimal.from_float(value) - oracle) <= abs(oracle) * Decimal("4e-15")
+            assert abs(Decimal(value) - oracle) <= abs(oracle) * Decimal("4e-15")
         expected_total = sum(expected)
-        assert abs(Decimal.from_float(result.combined_total_mm) - expected_total) <= abs(expected_total) * Decimal("4e-15")
+        assert abs(Decimal(result.combined_total_mm) - expected_total) <= abs(expected_total) * Decimal("4e-15")
     assert result.gross_burst_mm[0] == result.gross_burst_mm[-1] == 0
     assert result.areal_burst_mm[0] == result.areal_burst_mm[-1] == 0
     assert result.preburst_mm == ()
@@ -187,7 +187,7 @@ def test_raw_long_equation_independent_oracle(region: str) -> None:
         probability = Decimal("0.3") + (aep / 100).log10()
         expected = 1 - a * (area**b - c * duration.log10()) / duration**d
         expected += (e * area**f * duration**g + h * Decimal(10) ** (i * area * duration / 1440)) * probability
-        assert abs(Decimal.from_float(actual) - expected) <= Decimal("1e-11")
+        assert abs(Decimal(actual) - expected) <= Decimal("1e-11")
 
 
 @pytest.mark.parametrize(
