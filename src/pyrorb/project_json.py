@@ -17,8 +17,8 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Literal, cast
 
 from .engine_types import EngineSelection
-from .par_project_import import ParameterSourceKind, bind_project_inputs, read_project_parameters
-from .rorb_codec import FormatProblem
+from .par_project_import import ParameterSourceKind, bind_project_inputs_with_dialect, read_project_parameters
+from .rorb_codec import Dialect, FormatProblem
 from .rorb_model import RunModel, from_dict, to_dict, to_json
 
 PROJECT_VERSION = 2
@@ -212,6 +212,7 @@ class LoadedProject:
     validation_status: Literal["structural_only"] = "structural_only"
     original_run: RunModel | None = None
     parameter_source_kind: ParameterSourceKind | None = None
+    catchment_source_dialect: Dialect | None = None
 
     def original_inputs_match_effective(self) -> bool:
         """Whether the current typed CATG/STM match hash-verified immutable source models."""
@@ -498,18 +499,18 @@ def _source_bytes(directory: Path, reference: SourceFile) -> bytes:
 
 def _resolve_run(
     directory: Path, source: EmbeddedRun | LegacyRunFiles
-) -> tuple[RunModel, tuple[SourceFile, ...], ParameterSourceKind | None]:
+) -> tuple[RunModel, tuple[SourceFile, ...], ParameterSourceKind | None, Dialect | None]:
     if isinstance(source, EmbeddedRun):
-        return source.run, (), None
+        return source.run, (), None, None
     references = (source.parameters, source.catchment, source.storm)
     raw = tuple(_source_bytes(directory, item) for item in references)
     try:
         parameters, source_kind = read_project_parameters(raw[0])
-        run = bind_project_inputs(parameters, source_kind, raw[1], raw[2])
+        run, dialect = bind_project_inputs_with_dialect(parameters, source_kind, raw[1], raw[2])
     except (FormatProblem, TypeError, ValueError) as exc:
         message = f"RORB source cannot form supported S1 RunModel: {exc}"
         raise ProjectError(message) from exc
-    return run, references, source_kind
+    return run, references, source_kind, dialect
 
 
 def load_project(path: Path) -> LoadedProject:
@@ -521,7 +522,7 @@ def load_project(path: Path) -> LoadedProject:
         message = "Project JSON must be valid UTF-8"
         raise ProjectError(message) from exc
     directory = path.absolute().parent
-    original_run, references, parameter_source_kind = _resolve_run(directory, project.model_source)
+    original_run, references, parameter_source_kind, catchment_source_dialect = _resolve_run(directory, project.model_source)
     run = project.effective_run if project.effective_run is not None else original_run
     all_files = (*references, *(asset.source for asset in project.assets))
     for asset in project.assets:
@@ -533,6 +534,7 @@ def load_project(path: Path) -> LoadedProject:
         tuple((item.path, item.sha256) for item in all_files),
         original_run=original_run,
         parameter_source_kind=parameter_source_kind,
+        catchment_source_dialect=catchment_source_dialect,
     )
 
 

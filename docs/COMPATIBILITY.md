@@ -42,7 +42,9 @@ locations including the terminal. [#298 public software qualification](https://g
 source and isolated-wheel qualification admit four additional original CATGs, for 13/47 in the stacked
 #298 candidate after preserving all nine #287 admissions. Three report-projected GE 6.52 diagnostic
 executions match six all-zero series. Three attempted comparisons remain blocked by clock or physical-label
-conflicts. Historical native equivalence and independent scientific review remain open.
+conflicts. The admitted source dialect is retained when loading file-backed projects; native CMD 6.44
+execution, native input package export and recorded CMD review refuse this unqualified GE 6.52 dialect.
+Historical native equivalence and broader physical/scientific acceptance remain open.
 Assets, other print/excess semantics, unqualified numerical controls and broader saved PAR remain separately
 unsupported or deferred. See the [preceding bounded receipt](work/2026-11-30-issue197-current-project-compatibility.md).
 

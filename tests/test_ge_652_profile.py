@@ -15,8 +15,11 @@ import pytest
 
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineSelection
-from pyrorb.project_json import EmbeddedRun, Project, write_project
-from pyrorb.rorb_codec import FormatProblem, original_bytes, parse_catg
+from pyrorb.native_cmd import NativeConfiguration
+from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
+from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, ProjectError, SourceFile, load_project, write_project
+from pyrorb.project_native_review import review_project_native_capture
+from pyrorb.rorb_codec import FormatProblem, original_bytes, parse_catg, serialize_cmd_par, serialize_design_stm
 from pyrorb.rorb_ge_profile import profile_graphical_catg
 from pyrorb.rorb_model import RunModel, from_json, to_json
 
@@ -301,3 +304,63 @@ def test_652_ordinary_output_bridge_uses_exact_computational_order(tmp_path: Pat
     assert tuple(item.print_id for item in result.hydrographs) == result.requested_print_ids
     assert all(len(item.discharge_m3_s) == 41 for item in result.hydrographs)
     assert all(max(item.discharge_m3_s) > 0 for item in result.hydrographs)
+
+
+def test_652_import_does_not_expand_native_cmd_execution_export_or_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retain the original CATG dialect without persisting a new project schema or launching native CMD."""
+    catg = _bounded_652().encode()
+    catchment = parse_catg(catg).model
+    template = from_json((_ROOT / "examples" / "synthetic-run.json").read_text(encoding="utf-8"))
+    assert isinstance(template, RunModel)
+    storm = replace(
+        template.storm,
+        calculation_increments=40,
+        subarea_ids=tuple(area.identifier for area in catchment.subareas),
+        depths_mm=(Decimal(20),) * len(catchment.subareas),
+    )
+    sources: list[SourceFile] = []
+    for name, raw in (
+        ("model.par", serialize_cmd_par(template.parameters)),
+        ("catchment.catg", catg),
+        ("design.stm", serialize_design_stm(storm)),
+    ):
+        (tmp_path / name).write_bytes(raw)
+        sources.append(SourceFile(name, hashlib.sha256(raw).hexdigest()))
+    project = tmp_path / "original.json"
+    write_project(project, Project("ge652_original", "legacy-rorb", LegacyRunFiles(*sources)))
+    loaded = load_project(project)
+    assert loaded.catchment_source_dialect == "rorb_ge_652"
+    assert loaded.run.catchment == catchment
+    assert loaded.run.storm == storm
+
+    def must_not_launch(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Unqualified GE 6.52 source must not launch native CMD")
+
+    monkeypatch.setattr("pyrorb.native_cmd.capture_cmd", must_not_launch)
+    config = NativeConfiguration(
+        tmp_path / "unused.exe",
+        "0" * 64,
+        "6.44",
+        "synthetic test banner",
+        "cmd-6.44",
+        tmp_path / "native-output",
+        (("print_1", "Hyd001"), ("print_2", "Hyd002")),
+    )
+    refused = run_engine_project(project, selection=EngineSelection.for_engine("rorb-cmd"), native_config=config)
+    assert refused.status == "unsupported_feature"
+    assert refused.diagnostics[0].code == "native_ge652_source"
+    destination = tmp_path / "native-package"
+    with pytest.raises(NativeExportError, match=r"GE 6\.52"):
+        export_cmd_package(project, destination, target=NativeCmdExportTarget("cmd-6.44"))
+    assert not destination.exists()
+    with pytest.raises(ProjectError, match=r"GE 6\.52"):
+        review_project_native_capture(
+            project,
+            tmp_path / "unavailable-manifest.json",
+            manifest_sha256="0" * 64,
+            engine_executable_sha256="0" * 64,
+            model_print_id="print_1",
+            native_column_id="Hyd001",
+        )

@@ -189,6 +189,9 @@ def _preflight(loaded: LoadedProject, config: NativeConfiguration) -> LegacyRunF
     if loaded.parameter_source_kind == "rorbwin_saved_par":
         message = "Native CMD conversion from a RORBwin saved PAR has not been qualified"
         raise NativeBoundaryError(message, status="unsupported_feature", code="native_saved_par_source")
+    if loaded.catchment_source_dialect == "rorb_ge_652":
+        message = "Native CMD 6.44 execution of GE 6.52 CATG sources has not been qualified"
+        raise NativeBoundaryError(message, status="unsupported_feature", code="native_ge652_source")
     _guard_native_effective_sources(loaded)
     params = model.parameters
     storm = model.storm
