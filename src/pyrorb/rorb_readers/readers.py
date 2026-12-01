@@ -5,7 +5,13 @@ from pathlib import Path
 
 from .mc_output_reader import read_mc_output
 from .output_reader import read_output
-from .parameter_reader import read_cmd_parameters, read_saved_settings, resembles_saved_settings
+from .parameter_reader import (
+    read_cmd_parameters,
+    read_saved_settings,
+    read_supplied_design_settings,
+    resembles_saved_settings,
+    resembles_supplied_design,
+)
 from .reader_types import RorbDocument
 from .result_readers import read_batch, read_csv
 
@@ -88,6 +94,9 @@ def read_rorb_bytes(  # noqa: C901 - one bounded dispatch retains source evidenc
     elif first == "# BEGIN":
         doc.kind = "cmd_parameters"
         read_cmd_parameters(doc)
+    elif resembles_supplied_design(lines):
+        doc.kind = "saved_settings"
+        read_supplied_design_settings(doc)
     elif resembles_saved_settings(lines):
         doc.kind = "saved_settings"
         read_saved_settings(doc)

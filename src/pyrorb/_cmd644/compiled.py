@@ -10,16 +10,19 @@ from __future__ import annotations
 import math
 from array import array
 from collections.abc import Callable
+from dataclasses import dataclass
 from fractions import Fraction
+from functools import lru_cache
 from importlib import import_module
+from itertools import chain
 from typing import ParamSpec, TypeVar, cast
 
 from .geometry import Geometry, ReachGeometry
 from .models import Event
 from .power import EXP_C, LOG_C, LOG_FACTOR, MAGIC, TABLE
-from .precision import UnsupportedNumericPath, safe64, store
+from .precision import UnsupportedNumericPath, store
 from .preparation import LossCrossing, Preparation
-from .routing import NetworkResult, ReachResult, route_network
+from .routing import NetworkResult, NetworkSites, PrintResult, ReachResult
 
 _numpy = import_module("numpy")
 _numba = import_module("numba")
@@ -33,10 +36,15 @@ _P = ParamSpec("_P")
 _T = TypeVar("_T")
 
 
-def _compile(function: Callable[_P, _T]) -> Callable[_P, _T]:
+def _compile(function: Callable[_P, _T], *, nogil: bool = False) -> Callable[_P, _T]:
     decorator = cast("Callable[..., Callable[[Callable[_P, _T]], Callable[_P, _T]]]", _numba.njit)
     # Do not reuse a disk cache across revisions of the imported reference constants.
-    return decorator(cache=False, fastmath=False)(function)
+    return decorator(cache=False, fastmath=False, nogil=nogil)(function)
+
+
+def _compile_network(function: Callable[_P, _T]) -> Callable[_P, _T]:
+    """Release the GIL only at the full event-network boundary."""
+    return _compile(function, nogil=True)
 
 
 _LOG = tuple(float(value) for value in LOG_C)
@@ -217,12 +225,10 @@ def _step(
 
 @_compile
 def _nonlinear(
-    incoming: array[float], a: float, dt: float, m: float, budget: float, limit: int
-) -> tuple[list[float], list[float], int]:
-    q = [0.0] * len(incoming)
-    s = [0.0] * len(incoming)
-    if m == 0.0:
-        s[0] = a
+    incoming: array[float], q: array[float], s: array[float], a: float, dt: float, m: float, budget: float, limit: int
+) -> int:
+    q[0] = 0.0
+    s[0] = a if m == 0.0 else 0.0
     for i in range(1, len(incoming)):
         before, current = incoming[i - 1], incoming[i]
         pq, ps = q[i - 1], s[i - 1]
@@ -231,12 +237,12 @@ def _nonlinear(
         else:
             q[i], s[i], accepted = _step(pq, ps, before, current, a, dt, budget, m, limit)
             if not accepted:
-                return q, s, i
-    return q, s, 0
+                return i
+    return 0
 
 
 @_compile
-def _linear(incoming: array[float], k: float, hours: float) -> tuple[list[float], list[float]]:
+def _linear(incoming: array[float], q: array[float], s: array[float], k: float, hours: float) -> None:
     twice = _safe(k + k)
     denominator = _safe(twice + hours)
     if denominator <= 0.0:
@@ -244,8 +250,8 @@ def _linear(incoming: array[float], k: float, hours: float) -> tuple[list[float]
         raise UnsupportedNumericPath(message)
     inflow_factor = _safe(hours / denominator)
     retention = _safe(_safe(twice - hours) / denominator)
-    q = [0.0] * len(incoming)
-    s = [0.0] * len(incoming)
+    q[0] = 0.0
+    s[0] = 0.0
     carried = 0.0
     for i in range(1, len(incoming)):
         carried = max(
@@ -253,15 +259,73 @@ def _linear(incoming: array[float], k: float, hours: float) -> tuple[list[float]
         )
         q[i] = _store(carried)
         s[i] = _store(_safe(_safe(3600.0 * k) * carried))
-    return q, s
 
 
 @_compile
 def _validate(incoming: array[float]) -> None:
+    if len(incoming) < 2 or incoming[0] != 0.0:
+        message = "reach requires initial zero and nonempty horizon"
+        raise UnsupportedNumericPath(message)
     for value in incoming:
         if not math.isfinite(value) or value < 0.0 or _internal(value) != value:
             message = "inflow must be finite nonnegative stored binary32"
             raise UnsupportedNumericPath(message)
+
+
+@_compile
+def _reach_into(
+    incoming: array[float],
+    q: array[float],
+    s: array[float],
+    coefficient: float,
+    coefficient_seconds: float,
+    length: float,
+    seconds: float,
+    exponent: float,
+    hours: float,
+    has_hours: bool,
+    limit: int,
+) -> tuple[float, float, float, float, float, float, bool, int]:
+    _validate(incoming)
+    m = _store(exponent)
+    if m < 0.0:
+        message = "negative exponents unsupported"
+        raise UnsupportedNumericPath(message)
+    k = _store(coefficient)
+    h = _store(hours) if has_hours else 0.0
+    # The residual budget depends on the complete incoming series, not a running maximum.
+    peak = 0.0
+    for i in range(1, len(incoming)):
+        peak = max(peak, incoming[i])
+    budget = max(_MIN_BUDGET, _safe(peak * _PEAK_FACTOR))
+    a, dt = coefficient_seconds, seconds
+    linear = m == 1.0 and length != 0.0
+    failed = 0
+    if length == 0.0:
+        if k != 0.0 or a != 0.0:
+            message = "zero-length copy reach has nonzero routing coefficient"
+            raise UnsupportedNumericPath(message)
+        for i in range(len(incoming)):
+            q[i] = incoming[i]
+            s[i] = 0.0
+    elif linear:
+        if not has_hours:
+            message = "linear routing requires the actual stored input timestep hours"
+            raise UnsupportedNumericPath(message)
+        _linear(incoming, q, s, k, h)
+    else:
+        a, dt = _store(_safe(k * 3600.0)), _store(seconds)
+        if a <= 0.0 or dt <= 0.0:
+            message = "stored coefficient or duration not positive"
+            raise UnsupportedNumericPath(message)
+        failed = _nonlinear(incoming, q, s, a, dt, m, budget, limit)
+    return k, a, dt, m, peak, budget, linear, failed
+
+
+def _require_convergence(reach_id: int, failed: int, limit: int) -> None:
+    if failed:
+        message = f"reach {reach_id}, sample {failed}: sample {failed}: no candidate accepted within {limit} updates"
+        raise UnsupportedNumericPath(message)
 
 
 def route_reach_compiled(
@@ -278,43 +342,26 @@ def route_reach_compiled(
     if type(limit) is not int or not 1 <= limit <= 50:
         message = "iteration limit must be integer 1..50"
         raise UnsupportedNumericPath(message)
-    if len(incoming) < 2 or incoming[0] != 0.0:
-        message = "reach requires initial zero and nonempty horizon"
-        raise UnsupportedNumericPath(message)
     values = array("d", incoming)
-    _validate(values)
-    m = _store(exponent)
-    if m < 0.0:
-        message = "negative exponents unsupported"
-        raise UnsupportedNumericPath(message)
-    k = _store(geometry.coefficient)
-    h = _store(hours) if hours is not None else 0.0
-    peak = max(incoming[1:], default=0.0)
-    budget = max(_MIN_BUDGET, safe64(peak * _PEAK_FACTOR))
-    a, dt = geometry.coefficient_seconds, seconds
-    linear = m == 1.0 and geometry.length_km != 0.0
-    if geometry.length_km == 0.0:
-        if k != 0.0 or a != 0.0:
-            message = "zero-length copy reach has nonzero routing coefficient"
-            raise UnsupportedNumericPath(message)
-        q, s = incoming, (0.0,) * len(incoming)
-    elif linear:
-        if hours is None:
-            message = "linear routing requires the actual stored input timestep hours"
-            raise UnsupportedNumericPath(message)
-        q_values, s_values = _linear(values, k, h)
-        q, s = tuple(q_values), tuple(s_values)
-    else:
-        a, dt = _store(safe64(k * 3600.0)), _store(seconds)
-        if a <= 0.0 or dt <= 0.0:
-            message = "stored coefficient or duration not positive"
-            raise UnsupportedNumericPath(message)
-        q_values, s_values, failed = _nonlinear(values, a, dt, m, budget, limit)
-        if failed:
-            message = f"reach {geometry.reach_id}, sample {failed}: sample {failed}: no candidate accepted within {limit} updates"
-            raise UnsupportedNumericPath(message)
-        q, s = tuple(q_values), tuple(s_values)
-    return ReachResult(geometry.reach_id, k, a, dt, m, membership, incoming, peak, budget, q, s, (), (), linear)
+    q = array("d", [0.0]) * len(incoming)
+    s = array("d", [0.0]) * len(incoming)
+    k, a, dt, m, peak, budget, linear, failed = _reach_into(
+        values,
+        q,
+        s,
+        geometry.coefficient,
+        geometry.coefficient_seconds,
+        geometry.length_km,
+        seconds,
+        exponent,
+        hours if hours is not None else 0.0,
+        hours is not None,
+        limit,
+    )
+    _require_convergence(geometry.reach_id, failed, limit)
+    return ReachResult(
+        geometry.reach_id, k, a, dt, m, membership, incoming, peak, budget, tuple(q), tuple(s), (), (), linear
+    )
 
 
 @_compile
@@ -381,33 +428,46 @@ def _source(
     return rain, post, excess, flow, crossing, remaining, equality
 
 
-def prepare_compiled(event: Event) -> Preparation:
-    """Apply the existing loss equations using ordinary p53 operations and stores."""
-    if len(event.weights) > event.n:
+@_compile
+def _prepare_header(weights: array[float], n: int, hours: float, cl: float, mode: int) -> tuple[float, float, float]:
+    if len(weights) > n:
         message = "rainfall weights exceed calculation horizon"
         raise UnsupportedNumericPath(message)
-    weights = array("d", (weight.stored for weight in event.weights))
     denominator = _weight_total(weights)
     if denominator <= 0.0:
         message = "stored rainfall weight denominator nonpositive"
         raise UnsupportedNumericPath(message)
-    duration = _normal(event.h.stored * 3600.0)
+    duration = _normal(hours * 3600.0)
     if duration <= 0.0:
         message = "stored timestep duration nonpositive"
         raise UnsupportedNumericPath(message)
-    if event.loss_model == 2 and not 0.0 <= event.cl.stored <= 1.0:
+    if mode == 2 and not 0.0 <= cl <= 1.0:
         message = "runoff coefficient must be a fraction in [0, 1]"
         raise UnsupportedNumericPath(message)
-    allowance = event.cl.stored * event.h.stored if event.loss_model == 1 else 0.0
+    allowance = cl * hours if mode == 1 else 0.0
+    return denominator, duration, allowance
+
+
+@_compile
+def _validate_impervious(value: float, source_id: int) -> None:
+    if not 0.0 <= value <= 1.0:
+        message = f"source {source_id}: impervious fraction outside [0, 1]"
+        raise UnsupportedNumericPath(message)
+
+
+def prepare_compiled(event: Event) -> Preparation:
+    """Apply the existing loss equations using ordinary p53 operations and stores."""
+    weights = array("d", (weight.stored for weight in event.weights))
+    denominator, duration, allowance = _prepare_header(
+        weights, event.n, event.h.stored, event.cl.stored, event.loss_model
+    )
     all_rain: list[tuple[float, ...]] = []
     all_post: list[tuple[float, ...]] = []
     all_excess: list[tuple[float, ...]] = []
     all_flows: list[tuple[float, ...]] = []
     crossings: list[LossCrossing] = []
     for i, (area, depth, impervious) in enumerate(zip(event.areas, event.depths, event.impervious, strict=True), 1):
-        if not 0.0 <= impervious.stored <= 1.0:
-            message = f"source {i}: impervious fraction outside [0, 1]"
-            raise UnsupportedNumericPath(message)
+        _validate_impervious(impervious.stored, i)
         rain, post, excess, flow, crossing, remaining, equality = _source(
             weights,
             event.n,
@@ -438,12 +498,351 @@ def prepare_compiled(event: Event) -> Preparation:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _NetworkPlan:
+    """Immutable original-order operations and bindings, without event hydraulic state."""
+
+    operations: tuple[int, ...]
+    reaches: tuple[tuple[int, int, tuple[int, ...]], ...]
+    prints: tuple[tuple[int, int, tuple[int, ...]], ...]
+    outlet: int
+
+
+@lru_cache(maxsize=32)
+def _network_plan(  # noqa: C901 -- mirror the ordered reference controls and branch guards
+    codes: tuple[int, ...], source_count: int
+) -> _NetworkPlan:
+    operations: list[int] = []
+    reaches: list[tuple[int, int, tuple[int, ...]]] = []
+    prints: list[tuple[int, int, tuple[int, ...]]] = []
+    stack: list[tuple[int, tuple[int, ...]]] = []
+    active = -1
+    members: tuple[int, ...] = ()
+    next_source = 0
+    next_row = source_count
+    for control_index, code in enumerate(codes, 1):
+        if code == 2 and active < 0:
+            message = "code-2 source needs an existing running hydrograph"
+            raise UnsupportedNumericPath(message)
+        if code in (1, 2, 11):
+            if next_source >= source_count:
+                message = "event not complete"
+                raise UnsupportedNumericPath(message)
+            if active < 0:
+                active = next_source
+            else:
+                operations.extend((0, active, next_source))
+                active = next_row
+                next_row += 1
+            next_source += 1
+            members = (*members, next_source)
+        elif code == 3:
+            if active < 0:
+                message = "invalid active branch"
+                raise UnsupportedNumericPath(message)
+            stack.append((active, members))
+            active, members = -1, ()
+        elif code == 4:
+            if active < 0 or not stack:
+                message = "invalid confluence"
+                raise UnsupportedNumericPath(message)
+            saved, saved_members = stack.pop()
+            operations.extend((0, active, saved))
+            active = next_row
+            next_row += 1
+            members = (*members, *saved_members)
+        elif code == 7:
+            if active < 0:
+                message = "code-7 print has no active hydrograph"
+                raise UnsupportedNumericPath(message)
+            prints.append((control_index, active, members))
+        if code in (1, 2, 5, 11):
+            if active < 0:
+                message = "reach has no active source"
+                raise UnsupportedNumericPath(message)
+            operations.extend((1, active, len(reaches)))
+            reaches.append((active, next_row, members))
+            active = next_row
+            next_row += 1
+    if active < 0 or stack or next_source != source_count:
+        message = "event not complete"
+        raise UnsupportedNumericPath(message)
+    return _NetworkPlan(tuple(operations), tuple(reaches), tuple(prints), active)
+
+
+@_compile_network
+def _network_into(
+    operations: array[int],
+    coefficients: array[float],
+    flows: array[float],
+    storage: array[float],
+    metadata: array[float],
+    source_count: int,
+    horizon: int,
+    seconds: float,
+    exponent: float,
+    hours: float,
+) -> tuple[int, int]:
+    values = _numpy.frombuffer(flows, dtype=_numpy.float64).reshape((-1, horizon))
+    stores = _numpy.frombuffer(storage, dtype=_numpy.float64).reshape((-1, horizon))
+    details = _numpy.frombuffer(metadata, dtype=_numpy.float64).reshape((-1, 6))
+    for operation in range(len(operations) // 3):
+        kind, left, right = operations[operation * 3], operations[operation * 3 + 1], operations[operation * 3 + 2]
+        out = values[source_count + operation]
+        if kind == 0:
+            for i in range(horizon):
+                out[i] = _internal(_safe(values[left, i] + values[right, i]))
+        else:
+            k, a, dt, m, peak, budget, _, failed = _reach_into(
+                values[left],
+                out,
+                stores[right],
+                coefficients[right * 3],
+                coefficients[right * 3 + 1],
+                coefficients[right * 3 + 2],
+                seconds,
+                exponent,
+                hours,
+                True,
+                50,
+            )
+            if failed:
+                return right, failed
+            details[right, 0] = k
+            details[right, 1] = a
+            details[right, 2] = dt
+            details[right, 3] = m
+            details[right, 4] = peak
+            details[right, 5] = budget
+    return 0, 0
+
+
+@dataclass(frozen=True, slots=True)
+class _NetworkBuffers:
+    """Private event-owned buffers; no live storage is exposed across calls."""
+
+    plan: _NetworkPlan
+    operations: array[int]
+    coefficients: array[float]
+    flows: array[float]
+    storage: array[float]
+    metadata: array[float]
+
+
+def _resolve_plan(event: Event) -> _NetworkPlan:
+    event.validate_code11_layout()
+    return _network_plan(tuple(control.code for control in event.controls), event.source_count)
+
+
+def _allocate_network(
+    event: Event, geometry: Geometry, plan: _NetworkPlan, source_flows: array[float] | None = None
+) -> _NetworkBuffers:
+    horizon = event.n + 1
+    operation_count = len(plan.operations) // 3
+    reach_count = len(plan.reaches)
+    if reach_count > len(geometry.reaches):
+        message = "event not complete"
+        raise UnsupportedNumericPath(message)
+    # Coefficients are bound from the actual geometry on every call, not cached by float equality.
+    coefficients = array(
+        "d",
+        (
+            value
+            for reach in geometry.reaches[:reach_count]
+            for value in (reach.coefficient, reach.coefficient_seconds, reach.length_km)
+        ),
+    )
+    flows = source_flows if source_flows is not None else array("d", [0.0]) * (event.source_count * horizon)
+    flows.extend(array("d", [0.0]) * (operation_count * horizon))
+    return _NetworkBuffers(
+        plan,
+        array("q", plan.operations),
+        coefficients,
+        flows,
+        array("d", [0.0]) * (reach_count * horizon),
+        array("d", [0.0]) * (reach_count * 6),
+    )
+
+
+def _route_buffers(event: Event, geometry: Geometry, preparation: Preparation) -> _NetworkBuffers:
+    """Execute the full original network into event-owned numeric buffers."""
+    plan = _resolve_plan(event)
+    horizon = event.n + 1
+    if len(preparation.hydrographs) != event.source_count or any(
+        len(flow) != horizon for flow in preparation.hydrographs
+    ):
+        message = "branch horizons differ"
+        raise UnsupportedNumericPath(message)
+    buffers = _allocate_network(event, geometry, plan, array("d", chain.from_iterable(preparation.hydrographs)))
+    failed_reach, failed_sample = _network_into(
+        buffers.operations,
+        buffers.coefficients,
+        buffers.flows,
+        buffers.storage,
+        buffers.metadata,
+        event.source_count,
+        horizon,
+        preparation.seconds,
+        event.m.stored,
+        event.h.stored,
+    )
+    if failed_sample:
+        _require_convergence(geometry.reaches[failed_reach].reach_id, failed_sample, 50)
+    return buffers
+
+
+def route_network_compiled(event: Event, geometry: Geometry, preparation: Preparation) -> NetworkResult:
+    """Execute immutable control bindings with complete immutable reach results."""
+    buffers = _route_buffers(event, geometry, preparation)
+    plan, flows, storage, metadata = buffers.plan, buffers.flows, buffers.storage, buffers.metadata
+    horizon = event.n + 1
+    operation_count = len(plan.operations) // 3
+    # Box each distinct flow row only once, preserving immutable result ownership.
+    series = [*preparation.hydrographs]
+    series.extend(
+        tuple(flows[row * horizon : (row + 1) * horizon].tolist())
+        for row in range(event.source_count, event.source_count + operation_count)
+    )
+    reaches: list[ReachResult] = []
+    for index, (incoming, out, members) in enumerate(plan.reaches):
+        geom = geometry.reaches[index]
+        k, a, dt, m, peak, budget = metadata[index * 6 : (index + 1) * 6]
+        reaches.append(
+            ReachResult(
+                geom.reach_id,
+                k,
+                a,
+                dt,
+                m,
+                members,
+                series[incoming],
+                peak,
+                budget,
+                series[out],
+                tuple(storage[index * horizon : (index + 1) * horizon].tolist()),
+                (),
+                (),
+                m == 1.0 and geom.length_km != 0.0,
+            )
+        )
+    return NetworkResult(
+        tuple(reaches),
+        series[plan.outlet],
+        tuple(PrintResult(control, members, series[row]) for control, row, members in plan.prints),
+    )
+
+
+@_compile_network
+def _prepare_route_into(
+    operations: array[int],
+    coefficients: array[float],
+    flows: array[float],
+    storage: array[float],
+    metadata: array[float],
+    sources: array[float],
+    weights: array[float],
+    horizon: int,
+    hours: float,
+    exponent: float,
+    il: float,
+    cl: float,
+    mode: int,
+) -> tuple[int, int]:
+    denominator, duration, allowance = _prepare_header(weights, horizon - 1, hours, cl, mode)
+    source_count = len(sources) // 3
+    for i in range(source_count):
+        area, depth, impervious = sources[3 * i], sources[3 * i + 1], sources[3 * i + 2]
+        _validate_impervious(impervious, i + 1)
+        _, _, _, flow, _, _, _ = _source(
+            weights, horizon - 1, denominator, 1.0 / duration, allowance, area, depth, impervious, il, cl, mode
+        )
+        for j in range(horizon):
+            flows[i * horizon + j] = flow[j]
+    return _network_into(
+        operations, coefficients, flows, storage, metadata, source_count, horizon, duration, exponent, hours
+    )
+
+
+def _prepared_route_buffers(event: Event, geometry: Geometry) -> _NetworkBuffers:
+    """Run the shared source and reach kernels without boxing intermediate series."""
+    plan = _resolve_plan(event)
+    # The engine adapter has already validated the complete input model and controls.
+    sources = array(
+        "d",
+        (value.stored for source in zip(event.areas, event.depths, event.impervious, strict=True) for value in source),
+    )
+    buffers = _allocate_network(event, geometry, plan)
+    failed_reach, failed_sample = _prepare_route_into(
+        buffers.operations,
+        buffers.coefficients,
+        buffers.flows,
+        buffers.storage,
+        buffers.metadata,
+        sources,
+        array("d", (weight.stored for weight in event.weights)),
+        event.n + 1,
+        event.h.stored,
+        event.m.stored,
+        event.il.stored,
+        event.cl.stored,
+        event.loss_model,
+    )
+    if failed_sample:
+        _require_convergence(geometry.reaches[failed_reach].reach_id, failed_sample, 50)
+    return buffers
+
+
+def _materialise_sites(event: Event, geometry: Geometry, buffers: _NetworkBuffers) -> NetworkSites:
+    """Copy only physical sites, outlet and required code-11 taps from complete buffers."""
+    plan, flows, storage, metadata = buffers.plan, buffers.flows, buffers.storage, buffers.metadata
+    horizon = event.n + 1
+
+    def row(index: int) -> tuple[float, ...]:
+        return tuple(flows[index * horizon : (index + 1) * horizon].tolist())
+
+    first_source = None
+    first_reach = None
+    if event.controls and event.controls[0].code == 11 and plan.reaches:
+        incoming, out, members = plan.reaches[0]
+        geom = geometry.reaches[0]
+        k, a, dt, m, peak, budget = metadata[:6]
+        first_source = row(0)
+        first_reach = ReachResult(
+            geom.reach_id,
+            k,
+            a,
+            dt,
+            m,
+            members,
+            row(incoming),
+            peak,
+            budget,
+            row(out),
+            tuple(storage[:horizon].tolist()),
+            (),
+            (),
+            m == 1.0 and geom.length_km != 0.0,
+        )
+    prints = tuple(PrintResult(control, members, row(index)) for control, index, members in plan.prints)
+    return NetworkSites(event.source_count, len(plan.reaches), row(plan.outlet), prints, first_source, first_reach)
+
+
 def compute_compiled(event: Event, geometry: Geometry) -> tuple[Preparation, NetworkResult]:
     """Run the compact prepared event; compiler failures are explicit, never fallback."""
     try:
         preparation = prepare_compiled(event)
-        network = route_network(event, geometry, preparation, compiled=True)
+        network = route_network_compiled(event, geometry, preparation)
     except _NUMBA_ERROR as exc:
         message = f"Numba CMD compilation/execution unavailable: {exc}"
         raise ImportError(message) from exc
     return preparation, network
+
+
+def compute_compiled_sites(event: Event, geometry: Geometry) -> NetworkSites:
+    """For validated engine inputs, retain full numeric routing but box only physical outputs."""
+    try:
+        buffers = _prepared_route_buffers(event, geometry)
+    except _NUMBA_ERROR as exc:
+        message = f"Numba CMD compilation/execution unavailable: {exc}"
+        raise ImportError(message) from exc
+    return _materialise_sites(event, geometry, buffers)

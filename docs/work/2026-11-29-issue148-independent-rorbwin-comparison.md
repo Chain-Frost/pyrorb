@@ -1,6 +1,6 @@
 # #148 PY-C — independent runtime adoption and bounded RORBwin population comparison
 
-29–30 November 2026. **Current disposition (section 14, 1 December). The independent reference review is complete. Stop before confirmation with conditional reliability unresolved.** Sections 1–9 retain their dated historical review cutoffs, not live pending flags. This is not a revised frozen Python-only protocol, a new production method, or permission to publish restricted data.
+29–30 November 2026. **Current disposition (sections 15 and 16, 1 December). The fresh reference passed review. The owner stopped the 2,500-event confirmation during cohort 204 pending performance optimisation. Reliability remains unresolved.** Sections 1–9 retain their dated historical review cutoffs, not live pending flags. This is not a revised frozen Python-only protocol, a new production method, or permission to publish restricted data.
 
 ## 1. Evidence baseline and ownership
 
@@ -262,3 +262,27 @@ For every one of the 196 frozen site-threshold pairs I reconstructed the empiric
 For a reference interval [L,U] and margin d, every exact run value that could definitely pass must lie in [U-d,L+d], intersected with the physical range. Here U-L exceeds 2d for each peak. Even an exactly observed confirmation run could not be a definite whole-run pass. This is the predeclared finite-reference precision stop in section 4.1 of the frozen protocol. All 300 confirmation cohorts and 300,000 slots remain unstarted. There is no observed confirmation pass count and no terminal binomial verdict. The stage closes on scientific grounds. No timing criterion enters this decision.
 
 PY-A can integrate this scientific disposition. #148 retains the broader reliability question, #9 the matched native comparison, and #228 the missing rainfall support and annual applicability gates. Any future attempt to improve discrimination would require a separately justified prospective design. Preserve the actual adverse widths and the frozen reference. No native or physical observation was added.
+
+## 15. Prospective 2,500-event follow-up and independent reference admission
+
+1 December 2026. The original 1,000-event result in section 14 remains unresolved. The follow-up tests one candidate budget of 2,500 events on the same .49-interior constructed population. The earlier 500,000 reference events supplied planning information. Both inferential stages here use fresh reservations. [Sizing proposal](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7292188678), [scientific design review](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7292439173) and [owner approval](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7292466725).
+
+An execution agent ran the computations on the original Windows host. As independent reviewer I recreated all 315 new plan and population identities using the pinned source. The 341 earlier and 315 new reservations have distinct roots and identities. The law, existing 14 primary components and margins are unchanged. The follow-up grid places 100 thresholds per site at zero and around the three frozen screening medians in one-eighth-margin increments. I verified this exact grid before any fresh observations. The prior study and reserved retained-plus-scratch allocation for both new stages fit under 8 GiB. One cohort ran at a time under the 4 GiB/process cap.
+
+**Accept the fresh reference and admit the 300 confirmation cohorts.** All fifteen 50,000-event reference cohorts completed with 750,000 paired computed-unvalidated responses and zero failed, missing or unstarted slots. I rehashed the realised plans, sample ledgers, effective requests and paired output ledgers, verified the old-to-new and within-stage identity checks, and read the executor and job receipts. Both site records were present for each event. I verified the finite nonnegative peaks, planned weights, actual per-stratum counts, paired-site identities and the binding to the inclusive 201-point producer window. I independently recounted the CDFs at all 200 thresholds using the 50 original stratum masses, conditional denominator .49 and 15,000 reference events per stratum. Using the adopted confidence kernel, I matched its pointwise endpoints exactly, independently tightened the CDF bands, inverted the peak quantiles and matched every interval, margin and robust set with exact rational arithmetic. The safeguards for ties and missing slots are those in section 11.
+
+| Target conditional peak exceedance | P01 interval width / twice its margin | P02 interval width / twice its margin |
+| --- | ---: | ---: |
+| 1% | 3/4 | 3/4 |
+| 2% | 11/16 | 3/4 |
+| 5% | 11/16 | 3/4 |
+
+All six peak robust sets and all eight CDF robust sets are nonempty. This permits a definite pass in principle. The independently reviewed bands and freeze identities were bound to the written clearance before confirmation. [Pre-confirmation disposition](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7293483631).
+
+## 16. Owner-directed confirmation stop pending performance optimisation
+
+The owner requested a stop during confirmation and a redo after performance optimisation. The controller and its workers exited. The first 203 of 300 reserved cohorts completed with successful process receipts, representing 507,500 paired computed-unvalidated event rows. I independently verified those complete ledgers and component classifications. Cohort 204 started and was interrupted; its results ledger contains the header and zero persisted event rows. Its 2,500 slots are unobserved. The final 96 cohorts (240,000 slots) never launched. Preserve the completed reference, partial execution and original reservations in their existing custody. No terminal 300-cohort decision was computed. The reliability of this candidate remains unresolved.
+
+Timing varied substantially with host load. The first ten confirmation cohorts averaged 10.3 s each. Ten later cohorts averaged 59 s on a saturated host. In a subsequent ten-cohort sample the mean was 20.7 s, including 11.8 s inside the executor and 8.9 s across preparation, startup, verification and cleanup. Checkpointing averaged 0.19 s in that sample. These observations describe the run, without attributing all overhead to any one phase.
+
+Before repeating confirmation, measure the optimised execution path on comparable 2,500-event workloads under recorded host load and verify that it preserves sample identities, paired outputs and scientific classification. Preserve the accepted 750,000-event reference for reuse where equivalence permits. Document the prospective rerun and its treatment of the interrupted evidence before launching. The original 1,000-event decision and the native and annual applicability dispositions remain as previously recorded.

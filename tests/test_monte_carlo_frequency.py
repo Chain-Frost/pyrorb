@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from fractions import Fraction
 from typing import cast
 
 import pytest
@@ -18,6 +19,7 @@ from pyrorb.monte_carlo_frequency import (
     UnmodelledTails,
     build_frequency_curve,
     build_frequency_curves,
+    conditional_median_bracket,
     duration_envelope,
 )
 
@@ -509,3 +511,168 @@ def test_exact_index_excludes_unobserved_stratum_denominators(monkeypatch: pytes
     assert estimate.lower_bound_m3_s == 10.0
     assert estimate.upper_bound_m3_s is None
     assert calls == [(), (5,)]
+
+
+def test_conditional_median_uses_nonuniform_planned_weights() -> None:
+    population, records = _four()
+    curve = build_frequency_curve(population, reversed(records))
+    bracket = conditional_median_bracket(curve, stratum_masses={"h1": Fraction(1, 4), "h2": Fraction(3, 4)})
+    assert bracket.median_peak_m3_s == 30
+    assert bracket.lower == bracket.upper
+    assert bracket.lower.sample_id == "c"
+    assert bracket.modelled_mass == "1"
+    assert not bracket.all_zero
+
+
+def test_conditional_exact_boundary_and_ties_with_unmodelled_tails() -> None:
+    scope = _scope()
+    population = CurvePopulation(
+        scope,
+        (StratumWeight("dry", 0.1, 2), StratumWeight("wet", 0.1, 2)),
+        UnmodelledTails(other_mass=0.8),
+    )
+    rows = (
+        _record(scope, "dry", "zero-b", 0, weight=0.05),
+        _record(scope, "wet", "wet-b", 10, weight=0.05),
+        _record(scope, "wet", "wet-a", 10, weight=0.05),
+        _record(scope, "dry", "zero-a", 0, weight=0.05),
+    )
+    masses = {"dry": Fraction(1, 10), "wet": Fraction(1, 10)}
+    curve = build_frequency_curve(population, rows)
+    bracket = conditional_median_bracket(curve, stratum_masses=masses)
+    assert bracket.modelled_mass == "1/5"
+    assert bracket.median_peak_m3_s == 0
+    assert bracket.lower.sample_id == "zero-a"
+    assert bracket.upper.sample_id == "wet-a"
+    assert bracket.upper.realised_peak_m3_s == 10
+    assert bracket.lower_tie_count == bracket.upper_tie_count == 2
+    assert (
+        conditional_median_bracket(build_frequency_curve(population, reversed(rows)), stratum_masses=masses) == bracket
+    )
+    assert curve.estimate(0.5).representative is None
+    # The original decimal masses, not rounded float cumulative steps,
+    # distinguish a half-mass boundary from an arbitrarily close interior.
+    slightly_more_dry = dict(masses, dry=Fraction("0.10000000000000000000000000001"))
+    interior = conditional_median_bracket(curve, stratum_masses=slightly_more_dry)
+    assert interior.lower == interior.upper
+    assert interior.lower.sample_id == "zero-a"
+
+
+def test_conditional_all_zero_retains_actual_sample() -> None:
+    population, records = _four()
+    zeros = tuple(replace(row, peak_m3_s=0) for row in records)
+    bracket = conditional_median_bracket(
+        build_frequency_curve(population, zeros), stratum_masses={"h1": Fraction(1, 4), "h2": Fraction(3, 4)}
+    )
+    assert bracket.all_zero
+    assert bracket.lower == bracket.upper
+    assert bracket.lower.sample_id == "a"
+    assert bracket.lower_tie_count == 4
+
+
+@pytest.mark.parametrize("status", ["missing", "failed", "unsupported"])
+def test_conditional_missing_or_refused_member_does_not_renormalise(status: PeakStatus) -> None:
+    population, records = _four()
+    incomplete = (*records[:-1], _record(population.scope, "h2", "d", None, status=status, weight=0.375))
+    with pytest.raises(FrequencyInputError, match="complete allocated population"):
+        conditional_median_bracket(
+            build_frequency_curve(population, incomplete), stratum_masses={"h1": Fraction(1, 4), "h2": Fraction(3, 4)}
+        )
+
+
+def test_conditional_absent_or_unallocated_mass_refuses() -> None:
+    population, records = _four()
+    masses = {"h1": Fraction(1, 4), "h2": Fraction(3, 4)}
+    with pytest.raises(FrequencyInputError, match="complete allocated population"):
+        conditional_median_bracket(build_frequency_curve(population, records[:-1]), stratum_masses=masses)
+    unallocated = replace(population, strata=(population.strata[0], replace(population.strata[1], planned_samples=0)))
+    with pytest.raises(FrequencyInputError, match="complete allocated population"):
+        conditional_median_bracket(build_frequency_curve(unallocated, records[:2]), stratum_masses=masses)
+    with pytest.raises(FrequencyInputError, match="all original stratum masses"):
+        conditional_median_bracket(build_frequency_curve(population, records), stratum_masses={"h1": Fraction(1, 4)})
+
+
+def test_many_strict_display_rounding_and_repeated_attained_peaks() -> None:
+    scope = FrequencyScope("plan-rounding", "method-1", "v1", "design", 60, "site-A")
+    allocations = (StratumWeight("a", 0.01, 2), StratumWeight("b", 0.99, 5))
+    population = CurvePopulation(scope, allocations)
+    records = tuple(
+        PeakRecord(scope, name, f"{name}-{i}", mass / len(peaks), "valid", peak, f"e-{name}-{i}", f"i-{name}-{i}")
+        for name, mass, peaks in (("a", 0.01, (20.0, 0.0)), ("b", 0.99, (20.0, 0.0, 20.0, 0.0, 20.0)))
+        for i, peak in enumerate(peaks)
+    )
+    curve = build_frequency_curve(population, reversed(records))
+    targets = (math.nextafter(0.599, 0.0), 0.599, 0.9, 0.599, math.nextafter(0.599, 1.0), 0.1)
+    estimates = curve.estimate_many(targets)
+    assert estimates == tuple(curve.estimate(aep) for aep in targets)
+    assert tuple(item.peak_m3_s for item in estimates) == (20.0, 0.0, 0.0, 0.0, 0.0, 20.0)
+    # Summing rounded products changes the last bit for this observed suffix.
+    assert estimates[1].boundary_strata_known_exceedance_probability == 0.599
+    assert math.fsum((0.01 / 2, 3 * (0.99 / 5))) != 0.599
+    assert estimates[1].representative is not None
+    assert estimates[1].representative.sample_id == "a-1"
+    assert estimates[1].interval_probability_audit is not None
+    assert tuple(item.exceeding_samples for item in estimates[1].interval_probability_audit.strata) == (1, 3)
+
+
+def test_many_exact_common_denominator_exceeds_uint64() -> None:
+    scope = FrequencyScope("plan-big-denominator", "method-1", "v1", "design", 60, "site-A")
+    allocations = tuple(
+        StratumWeight(name, mass, count)
+        for name, mass, count in (
+            ("a", 0.25000000000000006, 17),
+            ("b", 0.25, 19),
+            ("c", 0.24999999999999994, 23),
+            ("d", 0.25, 29),
+        )
+    )
+    units = tuple(Fraction(str(item.probability_mass)) / item.planned_samples for item in allocations)
+    assert math.lcm(*(unit.denominator for unit in units)) > 2**64
+    population = CurvePopulation(scope, allocations)
+    rows = tuple(
+        PeakRecord(
+            scope,
+            item.stratum_id,
+            f"s-{h}-{i}",
+            item.probability_mass / item.planned_samples,
+            "valid",
+            float(h),
+            f"e-{h}-{i}",
+            f"i-{h}-{i}",
+        )
+        for h, item in enumerate(allocations)
+        for i in range(item.planned_samples)
+    )
+    boundary = math.nextafter(0.5, 0.0)
+    targets = (math.nextafter(boundary, 0.0), boundary, 0.5, math.nextafter(0.5, 1.0), 0.99, 0.1, 0.5)
+    curve = build_frequency_curve(population, reversed(rows))
+    assert tuple(item.peak_m3_s for item in curve.estimate_many(targets)) == (2.0, 1.0, 1.0, 1.0, 0.0, 3.0, 1.0)
+    assert curve.estimate_many(targets) == tuple(curve.estimate(aep) for aep in targets)
+    # A manually constructed curve with the same groups but permuted observations
+    # still has the scalar diagnostics contract.
+    unsorted = replace(curve, positive_weight_observations=tuple(reversed(curve.positive_weight_observations)))
+    assert unsorted.estimate_many(targets) == tuple(unsorted.estimate(aep) for aep in targets)
+    partial = build_frequency_curve(population, rows[1:])
+    assert partial.estimate_many(targets) == tuple(partial.estimate(aep) for aep in targets)
+    assert all(item.status == "incomplete" for item in partial.estimate_many(targets))
+
+
+def test_many_equal_interval_contributions_keep_original_allocation_order() -> None:
+    scope = FrequencyScope("plan-interval-tie", "method-1", "v1", "design", 60, "site-A")
+    allocations = tuple(StratumWeight(name, 0.25, 2) for name in ("z", "a", "c", "d"))
+    population = CurvePopulation(scope, allocations)
+    records = tuple(
+        PeakRecord(scope, item.stratum_id, f"{h}-{i}", 0.125, "valid", float(i), f"e-{h}-{i}", f"i-{h}-{i}")
+        for h, item in enumerate(allocations)
+        for i in range(2)
+    )
+    curve = build_frequency_curve(population, records)
+    targets = (0.4, 0.5, 0.9, 0.5, math.nextafter(0.5, 0.0))
+    estimates = curve.estimate_many(targets, confidence_level=0.9, relative_aep_screen=0.15)
+    assert estimates == tuple(curve.estimate(aep, confidence_level=0.9, relative_aep_screen=0.15) for aep in targets)
+    audit = estimates[1].interval_probability_audit
+    assert audit is not None
+    assert audit.maximum_stratum_id == "z"
+    assert tuple(item.stratum_id for item in audit.strata) == ("z", "a", "c", "d")
+    assert audit.known_strict_exceedance_probability == 0.5
+    assert audit.maximum_stratum_share_of_known_exceedance == 0.25

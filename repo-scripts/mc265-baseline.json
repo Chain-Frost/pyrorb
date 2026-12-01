@@ -1,0 +1,186 @@
+{
+  "purpose": "issue265_baseline_input_recipe_not_measured_acceptance",
+  "baseline_commit": "8afedb6dabc3a87675e9570ea1261e08780cb7d0",
+  "baseline_tree": "d9108509bd666350292871c285758e5e651f3713",
+  "publisher_package_code_sha256": "5cdb0be95c9049dc73322ccfd4c09d4d5ec0d7475aa373b6be07b3f10631bde9",
+  "publisher_wheel_sha256": "2400d7fcbb3a5db500709ea0f36d423c416ca67fd52c11a7af02e6628d113d4a",
+  "engine": "python-cmd",
+  "profile": "cmd-6.44",
+  "benchmark_implementation": "numba",
+  "authored": {
+    "recipe": "mc258-authored-v1",
+    "small_events": 10000,
+    "medium_events": 100000,
+    "acceptance_events": 800000,
+    "initial_workers": 8,
+    "chunk_size": 256,
+    "checkpoint_batch_size": 1024
+  },
+  "saved_plan": {
+    "recipe": "mc265-saved-plan-v1",
+    "event_count": 256,
+    "root_seed": 42,
+    "duration_min": 60,
+    "arf_region": "South-West Western Australia",
+    "dry_tail_min": 120,
+    "aep_lower": "0.01",
+    "aep_upper": "0.02",
+    "tp_choices": [
+      {
+        "event_id": "0001",
+        "source_order": 1,
+        "probability": "0.5"
+      },
+      {
+        "event_id": "0002",
+        "source_order": 2,
+        "probability": "0.5"
+      }
+    ],
+    "loss": {
+      "mode": "empirical_scaled_storm_il",
+      "source_id": "synthetic-CDF",
+      "median_storm_il_mm": "2",
+      "cdf_quantiles": [
+        {
+          "nonexceedance": "0",
+          "ratio_to_median": "0"
+        },
+        {
+          "nonexceedance": "1",
+          "ratio_to_median": "2"
+        }
+      ]
+    },
+    "preburst_variants": [
+      "none",
+      "as_exported_depth",
+      "ratio_x_areal_reduced_design_depth"
+    ]
+  },
+  "files": [
+    {
+      "path": "repo-scripts/benchmark_mc_execution.py",
+      "git_blob_sha1": "650bed75cfe4d99a770b985c8a602287d0d5ceac",
+      "bytes": 11447,
+      "sha256": "7cda41cfb253140faaa50eba98d8e84d804ec9528dae6bc3342d8d0889f80a84"
+    },
+    {
+      "path": "src/pyrorb/project_batch.py",
+      "git_blob_sha1": "9343e1e4788efc0fe3ea1a54a1a9efb1d843c009",
+      "bytes": 34664,
+      "sha256": "cfd125a9fb35c421af3bf490d460a4d2324248a7a6e1e20976e4ddba15ddf917"
+    },
+    {
+      "path": "src/pyrorb/monte_carlo_execution.py",
+      "git_blob_sha1": "e0dfeaf86b4df0903a1c9f0be2d55d1c97b2b2fc",
+      "bytes": 55322,
+      "sha256": "e9b5baa9e3d9adec42e9f5fd132e549621ae22539943208cb2290734d64c134d"
+    },
+    {
+      "path": "src/pyrorb/monte_carlo_bridge.py",
+      "git_blob_sha1": "c4c13c22e28cc416a2b2a684831c5e778a445c8e",
+      "bytes": 17005,
+      "sha256": "b49a6886680cfa3ab90de86cf9225d1514f7cc25207ea335b6cb54f870e58300"
+    },
+    {
+      "path": "src/pyrorb/monte_carlo_effective.py",
+      "git_blob_sha1": "bcc387aa57250b6d54c26aec2eb3e8677166c810",
+      "bytes": 52488,
+      "sha256": "4f4cd85321e82b8f5e11aef0ba0e5510edffda7bc79a15c5514903a4ceffbcf0"
+    },
+    {
+      "path": "src/pyrorb/monte_carlo_frequency.py",
+      "git_blob_sha1": "2459177b9b4357ee3c734f20136814a6ad7b4fbc",
+      "bytes": 34569,
+      "sha256": "a4cd812644858613cdcf20f014cfd1c812a989b403826d646971d5009dd9076e"
+    },
+    {
+      "path": "src/pyrorb/monte_carlo_frequency_bridge.py",
+      "git_blob_sha1": "f89a8c030ad1b5d57312031bf04534fe927421e1",
+      "bytes": 17722,
+      "sha256": "ce781e35da861386adcf3406a42574a6880bff6615ae2474fd049b64aa881b6d"
+    },
+    {
+      "path": "src/pyrorb/cmd_engine.py",
+      "git_blob_sha1": "b36eaebb68d2ba536d54ede9cab483d8a3c544d4",
+      "bytes": 19189,
+      "sha256": "164aee25ce297f5048b12c6a201baaf7acbe003a456026f23bc74a0afa8c1167"
+    },
+    {
+      "path": "examples/synthetic-run.json",
+      "git_blob_sha1": "47fb6cf6d86dbf60bf9d87f5bf1fef6fad3b36fe",
+      "bytes": 1680,
+      "sha256": "b207a2f91539cda97cc57032afb5812f3c85485aa5933b3548bfdb4b20720834"
+    },
+    {
+      "path": "examples/arr-design-synthetic-ifd.csv",
+      "git_blob_sha1": "3c5933a56a3587b8f1e34ddc9bfe22042481b9cd",
+      "bytes": 320,
+      "sha256": "dbeeb8ffe2dba7e83b4065ae44ea28cb62dab6d112cd1284a46a285b2c4d0e8b"
+    },
+    {
+      "path": "examples/arr-design-synthetic-patterns.csv",
+      "git_blob_sha1": "21a713ccda9a763852817ac41ee756db62d4c632",
+      "bytes": 855,
+      "sha256": "0d947eec2edcd3bc84c27b1307a39adbc0c98597a3b19922137d7f64a613662c"
+    },
+    {
+      "path": "examples/mc-preburst-config.json",
+      "git_blob_sha1": "01c6bd4fba10a58780832d0e6f3feb53ed46eb7c",
+      "bytes": 266,
+      "sha256": "53db4adf9b459a3febe53f152c5490fc20534f2d9dc1b8de248bbb5df63269ef"
+    },
+    {
+      "path": "tests/fixtures/arr/2016-era-synthetic.txt",
+      "git_blob_sha1": "c5a24743cfce607e2b8493d6e2aecf2a038307d1",
+      "bytes": 2566,
+      "sha256": "607b512c7adf4211e49ab0df2f6d2bb97f4f0adff908c15dead514379ad23c8b"
+    },
+    {
+      "path": "tests/test_monte_carlo_integration.py",
+      "git_blob_sha1": "3b16c22c015d5aed335a597ab7c4043625efff5a",
+      "bytes": 21479,
+      "sha256": "47208267c10b015b097830b63d4deb967430a507d0f63653130229678fb31c87"
+    },
+    {
+      "path": "pyproject.toml",
+      "git_blob_sha1": "b659de9b546e9874b24c47ed1861fc2298ddc38e",
+      "bytes": 1162,
+      "sha256": "524b88213aa63a518f4bf6aa6857d7fddc143a0e9efa38bd6f2b52cae12737dc"
+    }
+  ],
+  "generated_input_hashes": {
+    "evidence": "Baseline runtime; saved-plan hashes from actual CI source and installed wheel, authored hashes from actual Linux runs, including validated 800k input-only freeze.",
+    "saved_plan": {
+      "study.plan.json": "796397ee9c7cdb8101eb875467dcd952a8a51ebd4bd2437d49cded919e3e8e34",
+      "study.samples.jsonl": "34cf9189dc6dffd2f482a2b98ce1dcfe36fa0e3149f5de91675c7fc699e7445d",
+      "none.jsonl": "03624dd7ea7c8367525b4b82b3678057a34823496c5724770f7da2cbfc7d2e77",
+      "as_exported_depth.jsonl": "b39d35f924a9ab773b3ed606560e783a41530431422bcc44fc089a573892296e",
+      "ratio_x_areal_reduced_design_depth.jsonl": "80234e25e6f5f85e4cade5cf728a4164bcbaa5f85e58a94542abdff833851a9d",
+      "project.json": "c28ee02d8245d85e9492c8d431f3a438a8554832789339556afdbaef74e6cc34",
+      "authored-loss.json": "0e3d6b1d2928966857895f215d87ed48fba2fe7738b24313d157ddcf7ae3c7b4",
+      "spec.json": "17a0f1d798051d7792cb657487f68e055efb6bba38f05b9df67f79d998bc6970",
+      "ratio-preburst.json": "b0d93d63777c29d70426384f33889c89de3f31d6adec86d35bf26ae22155ee06"
+    },
+    "authored": {
+      "10000": "63abfd4002c344a3eb90f5cddfd6465fc7a7be109cf813dbc3968c94e5150ef6",
+      "100000": "53716a00f9db70e3cdd7617121dcc98829ef0dbe1298ad8339f402c876a41074",
+      "800000": "9b329d805f72664f115d93ccb6138636332d699783954d70cd21964c8dfc6342",
+      "project.json": "4b42d58b175771068d9792d8138647f70311614581b95fb606b10d36ad1dbc69",
+      "patterns.csv": "cbb5e964dca280a80d07ae0840f1dbbe61b16353e0d303958020b54ef65db7b6"
+    }
+  },
+  "target_host_identity": null,
+  "measurement_status": "linux_development_baseline_measured_target_host_not_run",
+  "authored_800k_input_receipt": {
+    "effective_request_bytes": 938454323,
+    "project_bytes": 10350,
+    "patterns_bytes": 858,
+    "preparation_wall_seconds": 353.611188761,
+    "external_wall_seconds": 354.89,
+    "exit_code": 0,
+    "source_script_sha256": "7cda41cfb253140faaa50eba98d8e84d804ec9528dae6bc3342d8d0889f80a84",
+    "qualification": "Input materialisation and persisted validation only; overlapped development checks. No 800k routing or target-host acceptance."
+  }
+}

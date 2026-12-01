@@ -15,7 +15,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Never, Protocol, cast
+from typing import TYPE_CHECKING, Any, Never, Protocol, cast
 
 from .engine_types import EngineSelection
 from .monte_carlo_effective import (
@@ -27,6 +27,9 @@ from .monte_carlo_effective import (
     read_header,
 )
 from .project_json import load_project
+
+if TYPE_CHECKING:
+    from .monte_carlo_frequency import FrequencyCurve
 
 
 class _VerifiedReader(Protocol):
@@ -45,9 +48,20 @@ class _CSVWriter(Protocol):
     def writerow(self, row: Iterable[object], /) -> object: ...
 
 
+class _PeakGroupView(Protocol):
+    @property
+    def peak_m3_s(self) -> float: ...
+
+    @property
+    def probability_mass(self) -> float: ...
+
+    @property
+    def cumulative_mass(self) -> float: ...
+
+
 class _CurveView(Protocol):
     coverage: object
-    groups: tuple[object, ...]
+    groups: tuple[_PeakGroupView, ...]
 
     def estimate_many(
         self, aeps: Iterable[float], *, confidence_level: float, relative_aep_screen: float
@@ -268,6 +282,37 @@ def _frequency_header(request: Path) -> MCRequestHeader:
     return header
 
 
+def read_mc_representative_curve(
+    project: Path,
+    request: Path,
+    ledger: Path,
+    *,
+    site_id: str,
+    selection: EngineSelection | None = None,
+    wheel_artifact: Path | None = None,
+    read_rows: _VerifiedReader,
+) -> FrequencyCurve:
+    """Reuse verified scalar accounting for one conditional representative population.
+
+    Unlike annual frequency reporting, the fixed-preburst conditional study
+    is permitted here. Do not pool scenarios, durations, or physical sites.
+    """
+    header = read_header(request)
+    if len(header.populations) != 1 or not header.strata:
+        _fail("Representative reporting requires one population and its complete original allocation")
+    if site_id not in {item.identifier for item in load_project(project).run.catchment.print_locations}:
+        _fail("Representative output site is absent from the existing project")
+    population = header.populations[0]
+    api = _frequency_api()
+    verified = read_rows(project, request, ledger, selection=selection, wheel_artifact=wheel_artifact)
+    rows = _collect_peak_rows(verified, header.populations, (site_id,))
+    scope, planned = _curve_population(api, header.plan_sha256, header.policy_id, population, site_id, header.strata)
+    relevant = _sample_records(
+        rows.get((population.scenario_id, population.duration_min), ()), site_index=0, scope=scope, api=api
+    )
+    return cast("FrequencyCurve", api.build_frequency_curve(planned, relevant))
+
+
 def _report(
     project: Path,
     request: Path,
@@ -308,16 +353,15 @@ def _report(
             relevant = _sample_records(rows, site_index=site_index, scope=scope, api=api)
             curve = api.build_frequency_curve(planned, relevant)
             for group in curve.groups:
-                body = asdict(cast("Any", group))
                 csv_writer.writerow(
                     (
                         header.plan_sha256,
                         population.scenario_id,
                         population.duration_min,
                         site_id,
-                        body["peak_m3_s"],
-                        body["probability_mass"],
-                        body["cumulative_mass"],
+                        group.peak_m3_s,
+                        group.probability_mass,
+                        group.cumulative_mass,
                     )
                 )
             estimates = [

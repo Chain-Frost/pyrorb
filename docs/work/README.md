@@ -2,6 +2,14 @@
 
 - [Independent material-project discrepancies (#197/#5/#8)](2026-12-01-issue197-independent-project-errors.md) - C064 saved-precision diagnostic matches 402/402 printed Q; retained N01/N02 scalar and timing audit, unchanged-original and scientific limits, independent review pending.
 
+- [Saved RORBwin PAR characterisation (#144)](2026-12-01-issue144-saved-par-characterisation.md) — verified original-byte inventory, inactive dependency candidates and bounded activation disposition; no saved-project admission.
+
+- [Fixed-cell deterministic ARF reuse (#295)](2026-12-01-issue295-design-cell-reuse.md) — scoped candidate preserving existing Decimal and explicit source-cell contracts; no new arithmetic profile admission.
+
+- [Explicit RecIFD design cell (#8/#63)](2026-12-01-issue8-recifd-explicit-cell.md) — bounded caller-admitted ARR Data Hub 2026v1 preparation; software candidate, original-source qualification separate.
+
+- [Conditional MC actual-event reporting (#274/#241)](2026-12-01-issue274-mc-representative-reporting.md) — candidate weighted representative policy and reporting; validation and independent review pending.
+
 - [Current original-project compatibility (#197)](2026-11-30-issue197-current-project-compatibility.md) — fresh source reassessment and bounded GE 6.45 display/reach-mode reader fix; source and installed-wheel qualification recorded separately.
 
 - [Deterministic engineering workflow and TP labels (#274/#241/#152)](2026-11-30-issue274-deterministic-design-workflow.md) — bounded engineering selection, shared gross forcing and source-order aliases; native selection and MC representative consumers remain separate.

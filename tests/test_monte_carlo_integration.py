@@ -7,8 +7,10 @@ full-domain flood-frequency estimate or RORBwin native parity.
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
+import os
 from collections.abc import Callable
 from dataclasses import replace
 from decimal import Decimal, localcontext
@@ -18,11 +20,13 @@ from typing import cast
 import pytest
 
 from pyrorb import monte_carlo_execution as mc_execution
+from pyrorb.arr_data import ARRFormatError
 from pyrorb.bom_ifd import read_bom_ifd_csv
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import MCInputError, iter_effective_events, validate_effective_request
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request, extend_mc_execution, main
-from pyrorb.monte_carlo_plan import ifd_from_bom, read_sample_plan, write_sample_plan
+from pyrorb.monte_carlo_plan import ifd_from_bom, read_sample_plan, read_sample_records, write_sample_plan
+from pyrorb.monte_carlo_representative import write_mc_representative
 from pyrorb.project_batch import run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, load_project, write_project
 from pyrorb.rorb_model import RunModel, from_json
@@ -161,6 +165,53 @@ def test_saved_b_to_e_request_is_decimal_context_independent(tmp_path: Path) -> 
             )
         outputs.append(request.read_bytes())
     assert outputs[0] == outputs[1] == outputs[2]
+
+
+@pytest.mark.parametrize("selected", [False, True])
+def test_saved_plan_preserves_pattern_reader_context_and_selected_exact_sum(tmp_path: Path, selected: bool) -> None:
+    project, config, ifd, patterns = _fixture(tmp_path)
+    original = patterns.read_bytes()
+    edited = (
+        original.replace(b"rare,10,90\n", b"rare,50.01,50.00\n").replace(b"rare,20,80\n", b"rare,50.01,50.00\n")
+        if selected
+        else original.replace(b"rare,30,70\n", b"rare,50.01,50.00\n")
+    )
+    assert edited != original
+    patterns.write_bytes(edited)
+    spec = json.loads(config.read_text(encoding="utf-8"))
+    spec["sources"]["temporal_patterns"] = hashlib.sha256(edited).hexdigest()
+    config.write_text(json.dumps(spec) + "\n", encoding="utf-8")
+    prefix = tmp_path / "reader-context"
+    assert main(["plan", str(config), str(prefix)]) == 0
+
+    def prepare(request: Path) -> None:
+        prepare_saved_sample_plan(
+            project,
+            prefix.with_suffix(".plan.json"),
+            prefix.with_suffix(".samples.jsonl"),
+            request,
+            ifd_path=ifd,
+            patterns_path=patterns,
+            arf_region="South-West Western Australia",
+            dry_tail_min=120,
+        )
+
+    rejected = tmp_path / "reader-rejected.jsonl"
+    with localcontext() as context:
+        context.prec = 28
+        with pytest.raises(ARRFormatError, match="percentages do not sum"):
+            prepare(rejected)
+    assert not rejected.exists()
+    request = tmp_path / "reader-low-precision.jsonl"
+    with localcontext() as context:
+        context.prec = 3
+        if selected:
+            with pytest.raises(MCInputError, match="exact original 100%"):
+                prepare(request)
+            assert not request.exists()
+        else:
+            prepare(request)
+            assert len(tuple(iter_effective_events(request))) == 2
 
 
 @pytest.mark.parametrize("model_change", ["routing_kc", "catchment_area"])
@@ -491,3 +542,106 @@ def test_explicit_mc_preburst_clamp_and_refusal(tmp_path: Path) -> None:
         assert Decimal(str(event.event.losses["initial_loss_mm"])) == 0
         assert event.event.storm
         assert "preburst_bins" not in event.event.storm
+
+
+def test_actual_mc_representative_reports_and_replay(tmp_path: Path) -> None:
+    project, config, ifd, patterns = _fixture(tmp_path)
+    spec = json.loads(config.read_text(encoding="utf-8"))
+    spec["strata"][0]["count"] = 6
+    config.write_text(json.dumps(spec), encoding="utf-8")
+    assert main(["plan", str(config), str(tmp_path / "study")]) == 0
+    plan_path = tmp_path / "study.plan.json"
+    samples_path = tmp_path / "study.samples.jsonl"
+    request = tmp_path / "effective.jsonl"
+    ledger = tmp_path / "computed.jsonl"
+    prepare_saved_sample_plan(
+        project,
+        plan_path,
+        samples_path,
+        request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+    )
+    assert execute_mc_request(project, request, ledger).complete
+    inputs = {path: path.read_bytes() for path in (plan_path, samples_path, request, ledger)}
+    samples = {sample.sample_id: sample for sample in read_sample_records(samples_path, read_sample_plan(plan_path))}
+    assert len({sample.tp_event_id for sample in samples.values()}) < len(samples)
+    events = {event.sample_id: event for event in iter_effective_events(request)}
+    destination = tmp_path / "representatives"
+    receipt = write_mc_representative(
+        project, plan_path, samples_path, request, ledger, destination, site_id="print_1", adopt="upper"
+    )
+    index = json.loads((destination / "export-index.json").read_bytes())
+    assert index["annual_flood_quantile"] is False
+    assert index["native_selection"] == "not_assessed"
+    assert index["adopted_sample_id"] == receipt.bracket.upper.sample_id
+    # Independent hand-ranked complete scalar ledger, not the reporting selector.
+    rows = [json.loads(line) for line in ledger.read_bytes().splitlines()[1:]]
+    peaks = sorted(row["sites"][0]["peak_m3_s"] for row in rows)
+    assert receipt.bracket.median_peak_m3_s == peaks[2]
+    assert receipt.bracket.upper.realised_peak_m3_s == peaks[3]
+    assert len(index["members"]) == len({receipt.bracket.lower.sample_id, receipt.bracket.upper.sample_id})
+    for member in index["members"]:
+        sample = samples[member["sample_id"]]
+        event = events[sample.sample_id]
+        assert member["arr_event_id"] == sample.tp_event_id
+        label = {"0001": "TP01", "0002": "TP02"}[sample.tp_event_id]
+        assert member["tp_label"] == label
+        assert member["tp_source_sha256"] == hashlib.sha256(patterns.read_bytes()).hexdigest()
+        assert sample.sample_id in member["plot_legend"]
+        assert label in member["plot_legend"]
+        assert label in member["actual_out"]
+        assert label in member["gross_rainfall_csv"]
+        original = run_project_events(project, (event.event,)).outcomes[0]
+        with (destination / member["hydrograph_csv"]).open(encoding="utf-8", newline="") as stream:
+            hydrograph = list(csv.DictReader(stream))
+        assert tuple(row["Time_hours"] for row in hydrograph) == original.physical_time_hours
+        assert tuple(float(row["Discharge_m3_s"]) for row in hydrograph) == original.hydrographs[0].discharge_m3_s
+        with (destination / member["batch_csv"]).open(encoding="utf-8", newline="") as stream:
+            batch_rows = list(csv.DictReader(stream))
+        assert all(row["tp_label"] == label and row["sample_id"] == sample.sample_id for row in batch_rows)
+        assert label in (destination / member["actual_out"]).read_text(encoding="utf-8")
+        assert label in (destination / member["gross_rainfall_csv"]).read_text(encoding="utf-8").splitlines()[0]
+    assert all(path.read_bytes() == before for path, before in inputs.items())
+    with pytest.raises(MCInputError, match="already exists"):
+        write_mc_representative(
+            project, plan_path, samples_path, request, ledger, destination, site_id="print_1", adopt="lower"
+        )
+    prefix = tmp_path / "partial.jsonl"
+    prefix.write_bytes(b"".join(ledger.read_bytes().splitlines(keepends=True)[:-1]))
+    refused = tmp_path / "refused"
+    with pytest.raises(ValueError, match="complete allocated population"):
+        write_mc_representative(
+            project, plan_path, samples_path, request, prefix, refused, site_id="print_1", adopt="lower"
+        )
+    assert not refused.exists()
+    with pytest.raises(ValueError, match="output site is absent"):
+        write_mc_representative(
+            project, plan_path, samples_path, request, ledger, refused, site_id="unknown", adopt="lower"
+        )
+    assert not refused.exists()
+    spec["scenario_id"] = "incompatible"
+    config.write_text(json.dumps(spec), encoding="utf-8")
+    assert main(["plan", str(config), str(tmp_path / "other")]) == 0
+    with pytest.raises(MCInputError, match="original saved sample plan/population"):
+        write_mc_representative(
+            project,
+            tmp_path / "other.plan.json",
+            tmp_path / "other.samples.jsonl",
+            request,
+            ledger,
+            refused,
+            site_id="print_1",
+            adopt="lower",
+        )
+    assert not refused.exists()
+    # The ordinary source and installed-wheel lanes already execute this test.
+    # Capture their exact output inventories, with no numeric normalisation.
+    receipt_path = os.environ.get("PYRORB_MC_REPRESENTATIVE_RECEIPT")
+    if receipt_path is not None:
+        hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in receipt.paths}
+        assert set(hashes) == {path.name for path in destination.iterdir()}
+        with Path(receipt_path).open("x", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(hashes, sort_keys=True, indent=2) + "\n")
