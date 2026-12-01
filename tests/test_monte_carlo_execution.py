@@ -516,16 +516,39 @@ def test_authored_mc_benchmark_frequency_smoke(
     assert receipt["event_count"] == 4
     assert receipt["project_sha256"] == hashlib.sha256((output / "project.json").read_bytes()).hexdigest()
     frozen = tmp_path / "authored-inputs"
-    assert module.main(["--output", str(frozen), "--events", "4", "--prepare-only"]) == 0
+    assert module.main(["--output", str(frozen), "--events", "4", "--prepare-only", "--scalar-preparation"]) == 0
     freeze_receipt = json.loads((frozen / "benchmark.json").read_bytes())
     assert freeze_receipt["routed"] is False
     assert freeze_receipt["runs"] == []
     assert freeze_receipt["request_sha256"] == receipt["request_sha256"]
     assert freeze_receipt["project_sha256"] == receipt["project_sha256"]
     assert freeze_receipt["patterns_sha256"] == receipt["patterns_sha256"]
+    assert freeze_receipt["preparation_mode"] == "scalar"
+    assert receipt["preparation_mode"] == "prepared"
+    assert (frozen / "effective.jsonl").read_bytes() == (output / "effective.jsonl").read_bytes()
 
 
-def test_frozen_saved_plan_preparation_cohort(tmp_path: Path) -> None:
+def test_frozen_authored_hash_mismatch_refuses_before_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "benchmark_mc_execution", ROOT / "repo-scripts" / "benchmark_mc_execution.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    manifest = json.loads((ROOT / "repo-scripts" / "mc265-baseline.json").read_bytes())
+    manifest["generated_input_hashes"]["authored"]["4"] = "0" * 64
+    wrong_manifest = tmp_path / "wrong-manifest.json"
+    wrong_manifest.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(module, "BASELINE_MANIFEST", wrong_manifest)
+    output = tmp_path / "refused"
+    with pytest.raises(ValueError, match="Frozen benchmark input differs"):
+        module.main(["--output", str(output), "--events", "4", "--workers", "1"])
+    assert not list(output.glob("w*-sync*.jsonl"))
+    assert not (output / "benchmark.json").exists()
+
+
+def test_frozen_saved_plan_preparation_cohort(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     spec = importlib.util.spec_from_file_location(
         "benchmark_mc_execution", ROOT / "repo-scripts" / "benchmark_mc_execution.py"
     )
@@ -554,7 +577,10 @@ def test_frozen_saved_plan_preparation_cohort(tmp_path: Path) -> None:
             assert cast("int", variant["distinct_storm_initial_losses"]) > 1
         reports.append(report)
     assert reports[0]["files"] == reports[1]["files"]
-
+    with pytest.raises(FileExistsError):
+        module.main(["--output", str(tmp_path / "baseline"), "--saved-plan-cohort"])
+    with capsys.disabled():
+        print(f"MC265 frozen saved-plan input hashes: {json.dumps(reports[0]['files'], sort_keys=True)}", flush=True)
 
 
 def test_parallel_mc_failure_records_match_serial(tmp_path: Path) -> None:
@@ -1034,6 +1060,17 @@ def test_compiled_mc_serial_spawn_resume_and_frequency(tmp_path: Path) -> None:
     ).complete
     original = serial.read_bytes()
     assert parallel.read_bytes() == original
+    threaded = tmp_path / "compiled-threaded.jsonl"
+    assert execute_mc_request(
+        project,
+        allocated_request,
+        threaded,
+        workers=2,
+        chunk_size=1,
+        cmd_implementation="numba",
+        worker_mode="thread",
+    ).complete
+    assert threaded.read_bytes() == original
     runtime = cast("dict[str, str]", _rows(serial)[0]["cmd_runtime"])
     assert runtime["cmd_implementation"] == "numba"
     assert all(
@@ -1045,7 +1082,7 @@ def test_compiled_mc_serial_spawn_resume_and_frequency(tmp_path: Path) -> None:
     lines = original.splitlines(keepends=True)
     parallel.write_bytes(b"".join(lines[:2]))
     assert execute_mc_request(
-        project, allocated_request, parallel, resume=True, workers=2, cmd_implementation="numba"
+        project, allocated_request, parallel, resume=True, workers=2, cmd_implementation="numba", worker_mode="thread"
     ).complete
     assert parallel.read_bytes() == original
     replay = replay_mc_event(
@@ -1070,6 +1107,85 @@ def test_compiled_mc_serial_spawn_resume_and_frequency(tmp_path: Path) -> None:
         )
         == 0
     )
+
+
+def test_threaded_compiled_preserves_failure_order_and_resume(tmp_path: Path) -> None:
+    pytest.importorskip("numba")
+    project, request, events = _input(tmp_path, count=5, bad=True)
+    last = events[-1]
+    assert last.event.storm is not None
+    last = replace(last, event=replace(last.event, storm={**last.event.storm, "calculation_increments": 12}))
+    mixed = tmp_path / "mixed.jsonl"
+    write_effective_request(mixed, read_header(request), (events[1], events[0], *events[2:-1], last))
+    serial = tmp_path / "serial.jsonl"
+    threaded = tmp_path / "threaded.jsonl"
+    with localcontext() as context:
+        context.prec = 24
+        context.rounding = ROUND_DOWN
+        expected = execute_mc_request(project, mixed, serial, cmd_implementation="numba")
+        actual = execute_mc_request(
+            project,
+            mixed,
+            threaded,
+            workers=2,
+            chunk_size=2,
+            checkpoint_batch_size=1,
+            cmd_implementation="numba",
+            worker_mode="thread",
+        )
+        assert actual == expected
+        assert actual.recorded == 5
+        assert actual.status_counts == {"computed_unvalidated": 4, "invalid_input": 1}
+        original = serial.read_bytes()
+        assert threaded.read_bytes() == original
+        assert [row["status"] for row in _rows(threaded)[1:3]] == ["computed_unvalidated", "invalid_input"]
+        lines = original.splitlines(keepends=True)
+        threaded.write_bytes(b"".join(lines[:3]) + lines[3][:10])
+        resumed = execute_mc_request(
+            project,
+            mixed,
+            threaded,
+            resume=True,
+            recover_partial_tail=True,
+            workers=3,
+            chunk_size=1,
+            checkpoint_batch_size=2,
+            cmd_implementation="numba",
+            worker_mode="thread",
+        )
+        assert resumed == expected
+    assert threaded.read_bytes() == original
+
+
+def test_threaded_compiled_worker_initialisation_failure_is_resumable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("numba")
+    project, request, _ = _input(tmp_path, count=3)
+    ledger = tmp_path / "threaded.jsonl"
+
+    def fail_worker(*_args: object, **_kwargs: object) -> Never:
+        message = "Injected worker initialisation failure"
+        raise MCRunError(message)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("pyrorb.monte_carlo_execution._prepare_mc_worker", fail_worker)
+        with pytest.raises(MCRunError, match="worker terminated"):
+            execute_mc_request(project, request, ledger, workers=2, cmd_implementation="numba", worker_mode="thread")
+    assert len(_rows(ledger)) == 1  # Only the verified header is durable.
+    assert execute_mc_request(
+        project, request, ledger, resume=True, workers=2, cmd_implementation="numba", worker_mode="thread"
+    ).complete
+    expected = tmp_path / "serial.jsonl"
+    assert execute_mc_request(project, request, expected, cmd_implementation="numba").complete
+    assert ledger.read_bytes() == expected.read_bytes()
+
+
+def test_thread_mode_requires_explicit_compiled_implementation(tmp_path: Path) -> None:
+    ledger = tmp_path / "ledger.jsonl"
+    with pytest.raises(MCRunError, match="require explicit compiled"):
+        execute_mc_request(tmp_path / "missing.json", tmp_path / "missing.jsonl", ledger, worker_mode="thread")
+    assert not ledger.exists()
 
 
 def test_verified_frequency_prefix_checks_entire_request(tmp_path: Path) -> None:

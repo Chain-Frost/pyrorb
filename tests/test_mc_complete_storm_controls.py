@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable, Iterator
 from dataclasses import replace
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal, Inexact, localcontext
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -22,6 +24,7 @@ from pyrorb.monte_carlo_effective import (
     MCInputError,
     MCPopulation,
     MCRequestHeader,
+    PreparedARRMaterialiser,
     build_mc_tuflow_rainfall,
     materialise_arr_sample,
     preparation_model_sha256,
@@ -31,7 +34,7 @@ from pyrorb.monte_carlo_effective import (
 )
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request, replay_mc_event
 from pyrorb.project_batch import run_project_events
-from pyrorb.project_json import EmbeddedRun, Project, SourceFile, write_project
+from pyrorb.project_json import EmbeddedRun, Project, SourceFile, load_project, write_project
 from pyrorb.rorb_model import RunModel, from_json
 
 ROOT = Path(__file__).parents[1]
@@ -199,3 +202,84 @@ def test_clamp_reports_all_trials_and_refuses_changed_population(tmp_path: Path)
     request.write_bytes(b"".join([*lines[:-1], lines[1]]))
     with pytest.raises(MCInputError, match="Duplicate"):
         summarise_preburst_clamp(request)
+
+
+@pytest.mark.parametrize(("preburst", "ratio_basis"), [(0, False), (7, False), (7, True)])
+def test_prepared_complete_storm_matches_scalar_request_bytes(tmp_path: Path, preburst: int, ratio_basis: bool) -> None:
+    project, reference_request, _ = _population(tmp_path, preburst=preburst)
+    model = load_project(project).run
+    patterns = read_pattern_file(ROOT / "examples/arr-design-synthetic-patterns.csv", kind="point")
+    selection = select_legacy_preburst_loss(
+        read_arr_file(tmp_path / "arr.txt", legacy_profile="arr2016"),
+        duration_min=60,
+        aep_percent=Decimal(1),
+        method="explicit_preburst",
+    )
+    profile = PreburstProfile("wet-then-gap", 30, (Decimal(100), Decimal(0)))
+    source_sha = hashlib.sha256(b"fixed-12-mm").hexdigest()
+    prepared = PreparedARRMaterialiser(
+        model=model,
+        pattern_set=patterns,
+        bom_source_sha256=source_sha,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+        preburst_depth_mm=Decimal(0),
+        preburst_policy="complete_storm",
+        preburst_selection=selection,
+        preburst_ratio_basis=ratio_basis,
+        preburst_profile=profile,
+    )
+    scalar = partial(
+        materialise_arr_sample,
+        model=model,
+        pattern_set=patterns,
+        bom_source_sha256=source_sha,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+        preburst_depth_mm=Decimal(0),
+        preburst_policy="complete_storm",
+        preburst_selection=selection,
+        preburst_ratio_basis=ratio_basis,
+        preburst_profile=profile,
+    )
+
+    def records(materialise: Callable[..., EffectiveMCEvent]) -> Iterator[EffectiveMCEvent]:
+        losses = ("14", "12.24", "3") if ratio_basis else ("9", str(preburst), "3")
+        for index, il in enumerate(losses):
+            ordinal = 1 if index != 1 else 2
+            yield materialise(
+                pattern_source_order=ordinal,
+                expected_original_tp_id=f"{ordinal:04d}",
+                tp_bin_id="rare",
+                sample_id=f"prepared-{index}",
+                scenario_id="control",
+                stratum_id="h1",
+                stratum_mass=Decimal("0.3"),
+                stratum_size=3,
+                rainfall_aep_percent=Decimal(1) + Decimal(index) / 2,
+                gross_depth_mm=Decimal(10 + index * 2),
+                storm_initial_loss_mm=Decimal(il),
+            )
+
+    header = read_header(reference_request)
+    expected = tuple(records(scalar))
+    scalar_request = tmp_path / "scalar.jsonl"
+    write_effective_request(scalar_request, header, expected)
+    prepared_request = tmp_path / "prepared.jsonl"
+    with localcontext() as ctx:
+        ctx.prec = 12
+        ctx.rounding = ROUND_DOWN
+        ctx.traps[Inexact] = True
+        actual = tuple(records(prepared.materialise))
+        write_effective_request(prepared_request, header, actual)
+    assert prepared_request.read_bytes() == scalar_request.read_bytes()
+    for event in actual:
+        assert event.event.losses is not None
+        assert Decimal(str(event.event.losses["initial_loss_mm"])) == event.storm_initial_loss_mm
+        assert event.event.storm is not None
+        prefix = 2 if event.preburst_depth_mm else 0
+        assert event.event.storm["calculation_increments"] == 6 + prefix
+        if prefix:
+            percentages = event.event.storm["percentages"]
+            assert isinstance(percentages, list)
+            assert Decimal(str(cast("list[object]", percentages)[1])) == 0

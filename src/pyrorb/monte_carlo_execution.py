@@ -20,15 +20,15 @@ import tempfile
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Generator, Iterator
-from concurrent.futures import Future, ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
+from concurrent.futures import BrokenExecutor, Executor, Future, ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from decimal import Context, Decimal, getcontext, setcontext
 from functools import partial
 from itertools import islice, pairwise
 from pathlib import Path
-from typing import BinaryIO, cast
+from threading import local
+from typing import BinaryIO, Literal, cast
 
 from .cmd_engine import CmdImplementation, cmd_implementation_identity
 from .engine_provenance import identify_implementation, verify_installed_wheel
@@ -64,6 +64,7 @@ from .project_json import LoadedProject, load_project
 
 LEDGER_FORMAT = "python-runoff-routing-mc-event-ledger"
 LEDGER_VERSION = 3
+MCWorkerMode = Literal["process", "thread"]
 _STATUS_OK = "computed_unvalidated"
 _LEDGER_ROW_KEYS = {
     "sample_id",
@@ -620,6 +621,35 @@ def _event_chunks(events: Iterator[EffectiveMCEvent], size: int) -> Iterator[tup
         yield chunk
 
 
+def _ordered_chunks(
+    pool: Executor,
+    worker: Callable[[tuple[EffectiveMCEvent, ...], tuple[Decimal, ...] | None], _ChunkResult],
+    chunks: Iterator[tuple[EffectiveMCEvent, ...]],
+    workers: int,
+    required_print_window: tuple[Decimal, ...] | None,
+) -> Generator[_ChunkResult, None, None]:
+    """Bound submission and ready results together; emit only the ordered prefix."""
+    pending: deque[Future[_ChunkResult]] = deque()
+    try:
+        for chunk in islice(chunks, 2 * workers):
+            pending.append(pool.submit(worker, chunk, required_print_window))
+        while pending:
+            result = pending.popleft().result()
+            if (chunk := next(chunks, None)) is not None:
+                pending.append(pool.submit(worker, chunk, required_print_window))
+            yield result
+    except BrokenExecutor as exc:
+        message = "MC worker terminated; resume the verified ledger prefix"
+        raise MCRunError(message) from exc
+    finally:
+        for future in pending:
+            future.cancel()
+
+
+class _ThreadWorkerState(local):
+    prepared: PreparedProjectEvents
+
+
 def _parallel_chunks(
     chunks: Iterator[tuple[EffectiveMCEvent, ...]],
     *,
@@ -631,29 +661,34 @@ def _parallel_chunks(
     header: dict[str, object],
     cmd_implementation: CmdImplementation,
     required_print_window: tuple[Decimal, ...] | None,
+    worker_mode: MCWorkerMode = "process",
 ) -> Generator[_ChunkResult, None, None]:
-    """Bound submission to two cohorts per worker, consuming in request order."""
-    pending: deque[Future[_ChunkResult]] = deque()
+    """Use one worker pool and one ordered result consumer for either mode."""
+    decimal_context = getcontext().copy()
+    if worker_mode == "thread":
+        state = _ThreadWorkerState()
+
+        def init_thread() -> None:
+            # Context and prepared caches are independent for each thread.
+            # Only the already validated immutable project snapshot is shared.
+            setcontext(decimal_context.copy())
+            state.prepared = _prepare_mc_worker(
+                project_path, loaded, selected, wheel_artifact, header, cmd_implementation
+            )
+
+        def route_thread(chunk: tuple[EffectiveMCEvent, ...], expected: tuple[Decimal, ...] | None) -> _ChunkResult:
+            return _route_chunk(state.prepared, chunk, expected)
+
+        with ThreadPoolExecutor(max_workers=workers, initializer=init_thread) as pool:
+            yield from _ordered_chunks(pool, route_thread, chunks, workers, required_print_window)
+        return
     with ProcessPoolExecutor(
         max_workers=workers,
         mp_context=multiprocessing.get_context("spawn"),
         initializer=_init_mc_worker,
-        initargs=(project_path, loaded, selected, wheel_artifact, header, getcontext().copy(), cmd_implementation),
+        initargs=(project_path, loaded, selected, wheel_artifact, header, decimal_context, cmd_implementation),
     ) as pool:
-        try:
-            for chunk in islice(chunks, 2 * workers):
-                pending.append(pool.submit(_worker_chunk, chunk, required_print_window))
-            while pending:
-                result = pending.popleft().result()
-                if (chunk := next(chunks, None)) is not None:
-                    pending.append(pool.submit(_worker_chunk, chunk, required_print_window))
-                yield result
-        except BrokenProcessPool as exc:
-            message = "MC worker terminated; resume the verified ledger prefix"
-            raise MCRunError(message) from exc
-        finally:
-            for future in pending:
-                future.cancel()
+        yield from _ordered_chunks(pool, _worker_chunk, chunks, workers, required_print_window)
 
 
 def _checkpoint_chunks(
@@ -693,11 +728,23 @@ def _checkpoint_chunks(
     return counts, zeros
 
 
-def _validate_execution_options(workers: int, chunk_size: int, checkpoint_batch_size: int) -> None:
+def _validate_execution_options(
+    workers: int,
+    chunk_size: int,
+    checkpoint_batch_size: int,
+    worker_mode: MCWorkerMode,
+    cmd_implementation: CmdImplementation,
+) -> None:
     if any(type(value) is not int or value < 1 for value in (workers, chunk_size, checkpoint_batch_size)):
         message = "MC worker count, chunk size and checkpoint batch size must be positive integers"
         raise MCRunError(message)
-    if sys.platform == "win32" and workers > 61:
+    if worker_mode not in ("process", "thread"):
+        message = "Unknown MC worker mode"
+        raise MCRunError(message)
+    if worker_mode == "thread" and cmd_implementation != "numba":
+        message = "MC thread workers require explicit compiled CMD implementation (numba)"
+        raise MCRunError(message)
+    if worker_mode == "process" and sys.platform == "win32" and workers > 61:
         message = "Windows multiprocessing supports at most 61 MC workers"
         raise MCRunError(message)
 
@@ -740,6 +787,7 @@ def execute_mc_request(
     timings: MCRunTimings | None = None,
     cmd_implementation: CmdImplementation = "reference",
     required_print_window: tuple[Decimal, ...] | None = None,
+    worker_mode: MCWorkerMode = "process",
 ) -> MCRunSummary:
     """Route ordered effective events and synchronise compact checksum-chained batches.
 
@@ -749,11 +797,14 @@ def execute_mc_request(
     an explicit recovery option permits discarding an unterminated final row.
     Use replay_mc_event for unchanged full ordinary batch output.
     An optional exact physical clock is checked at every successful producer in
-    serial or spawned workers, before peak compaction. It does not change the
+    serial or parallel workers, before peak compaction. It does not change the
     ledger schema; a study must pin this guard and its invocation externally,
     including any authorised resume. Failed outcomes retain their original status.
+    Spawn processes remain the default. Explicit compiled CMD may use thread
+    workers with independent Decimal contexts and prepared caches. Worker mode
+    is scheduling only, not a new numerical implementation or ledger identity.
     """
-    _validate_execution_options(workers, chunk_size, checkpoint_batch_size)
+    _validate_execution_options(workers, chunk_size, checkpoint_batch_size, worker_mode, cmd_implementation)
     _validate_required_print_window(required_print_window)
     if recover_partial_tail and not resume:
         message = "Partial-tail recovery requires resume"
@@ -819,6 +870,7 @@ def execute_mc_request(
                 header=header,
                 cmd_implementation=cmd_implementation,
                 required_print_window=required_print_window,
+                worker_mode=worker_mode,
             )
         ) as results:
             counts, zeros = _checkpoint_chunks(
@@ -1187,6 +1239,7 @@ def _run_cli(args: argparse.Namespace, selected: EngineSelection | None) -> int:
         recover_partial_tail=args.recover_partial_tail,
         timings=timings,
         cmd_implementation=args.cmd_implementation,
+        worker_mode=args.worker_mode,
     )
     print(report.to_text(), end="")
     if timings is not None:
@@ -1220,6 +1273,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("ledger", type=Path)
     run.add_argument("--resume", action="store_true")
     run.add_argument("--workers", type=int, default=1)
+    run.add_argument("--worker-mode", choices=("process", "thread"), default="process")
     run.add_argument("--chunk-size", type=int, default=64)
     run.add_argument("--checkpoint-batch-size", type=int, default=256)
     run.add_argument("--recover-partial-tail", action="store_true")

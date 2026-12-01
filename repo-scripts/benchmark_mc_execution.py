@@ -17,7 +17,6 @@ from time import perf_counter
 from typing import cast
 
 import pyrorb
-
 from pyrorb.arr_patterns import read_pattern_file
 from pyrorb.bom_ifd import read_bom_ifd_csv
 from pyrorb.cmd_engine import CmdImplementation, cmd_implementation_identity
@@ -29,13 +28,14 @@ from pyrorb.monte_carlo_effective import (
     MCAllocation,
     MCPopulation,
     MCRequestHeader,
+    PreparedARRMaterialiser,
     materialise_arr_sample,
     preparation_model_sha256,
     sha256_file,
     validate_effective_request,
     write_effective_request,
 )
-from pyrorb.monte_carlo_execution import MCRunTimings, execute_mc_request, iter_verified_mc_results
+from pyrorb.monte_carlo_execution import MCRunTimings, MCWorkerMode, execute_mc_request, iter_verified_mc_results
 from pyrorb.monte_carlo_frequency_bridge import write_mc_frequency
 from pyrorb.monte_carlo_plan import ifd_from_bom
 from pyrorb.project_json import EmbeddedRun, Project, SourceFile, write_project
@@ -102,7 +102,7 @@ def _authored_model() -> RunModel:
     return RunModel(parameters, catchment, storm)
 
 
-def _prepare(directory: Path, count: int) -> tuple[Path, Path]:
+def _prepare(directory: Path, count: int, *, scalar_preparation: bool = False) -> tuple[Path, Path]:
     model = _authored_model()
     project = directory / "project.json"
     request = directory / "effective.jsonl"
@@ -125,11 +125,33 @@ def _prepare(directory: Path, count: int) -> tuple[Path, Path]:
     )
     synthetic_source = hashlib.sha256(b"authored synthetic depth, not BoM evidence").hexdigest()
 
+    # Bind the same immutable settings once; keep a scalar comparison route.
+    materialise = (
+        partial(
+            materialise_arr_sample,
+            model=model,
+            pattern_set=pattern_set,
+            bom_source_sha256=synthetic_source,
+            arf_region="South-West Western Australia",
+            preburst_depth_mm=Decimal(0),
+            preburst_policy="none",
+            dry_tail_min=DRY_STEPS * 60,
+        )
+        if scalar_preparation
+        else PreparedARRMaterialiser(
+            model=model,
+            pattern_set=pattern_set,
+            bom_source_sha256=synthetic_source,
+            arf_region="South-West Western Australia",
+            preburst_depth_mm=Decimal(0),
+            preburst_policy="none",
+            dry_tail_min=DRY_STEPS * 60,
+        ).materialise
+    )
+
     def records() -> Iterator[EffectiveMCEvent]:
         for index in range(count):
-            yield materialise_arr_sample(
-                model=model,
-                pattern_set=pattern_set,
+            yield materialise(
                 pattern_source_order=1 + index % PATTERN_COUNT,
                 sample_id=f"authored-{index:08d}",
                 scenario_id="benchmark",
@@ -138,12 +160,7 @@ def _prepare(directory: Path, count: int) -> tuple[Path, Path]:
                 stratum_size=count,
                 rainfall_aep_percent=Decimal(2),
                 gross_depth_mm=Decimal(0 if index % 25 == 0 else 30 + index % 171),
-                bom_source_sha256=synthetic_source,
-                arf_region="South-West Western Australia",
                 storm_initial_loss_mm=Decimal(5 + index % 10),
-                preburst_depth_mm=Decimal(0),
-                preburst_policy="none",
-                dry_tail_min=DRY_STEPS * 60,
             )
 
     write_effective_request(request, header, records())
@@ -160,6 +177,7 @@ def _measure(
     wheel_artifact: Path | None,
     preparation_seconds: float,
     cmd_implementation: CmdImplementation,
+    worker_mode: MCWorkerMode = "process",
 ) -> dict[str, object]:
     stem = f"w{workers}-sync{checkpoint_size}"
     ledger = project.parent / f"{stem}.jsonl"
@@ -175,6 +193,7 @@ def _measure(
         wheel_artifact=wheel_artifact,
         timings=timings,
         cmd_implementation=cmd_implementation,
+        worker_mode=worker_mode,
     )
     execution_seconds = perf_counter() - started
     if not summary.complete or not 0 < summary.zero_peak_events < summary.recorded:
@@ -197,6 +216,7 @@ def _measure(
     total_seconds = preparation_seconds + execution_seconds + frequency_seconds
     return {
         "workers": workers,
+        "worker_mode": worker_mode,
         "chunk_size": chunk_size,
         "checkpoint_batch_size": checkpoint_size,
         "events": summary.recorded,
@@ -240,6 +260,12 @@ def _runtime_receipt(wheel_artifact: Path | None) -> dict[str, object]:
     }
 
 
+def _verify_frozen_hash(name: str, actual: str, expected: str) -> None:
+    if actual != expected:
+        message = f"Frozen benchmark input differs: {name}: expected {expected}, got {actual}"
+        raise ValueError(message)
+
+
 def _write_json(path: Path, payload: object) -> None:
     with path.open("x", encoding="utf-8", newline="\n") as stream:
         stream.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
@@ -256,7 +282,10 @@ def _write_receipt(directory: Path, report: dict[str, object], started: float) -
 
 def _copy_saved_inputs(directory: Path, manifest: dict[str, object]) -> None:
     root = BASELINE_MANIFEST.parent.parent
-    hashes = {item["path"]: item["sha256"] for item in cast("list[dict[str, object]]", manifest["files"])}
+    hashes = {
+        cast("str", item["path"]): cast("str", item["sha256"])
+        for item in cast("list[dict[str, object]]", manifest["files"])
+    }
     sources = {
         "examples/synthetic-run.json": "synthetic-run.json",
         "examples/arr-design-synthetic-ifd.csv": "ifd.csv",
@@ -288,7 +317,7 @@ def _saved_plan(directory: Path, recipe: dict[str, object]) -> tuple[Path, Path,
     _write_json(loss_source, loss)
     duration = cast("int", recipe["duration_min"])
     lower, upper = cast("str", recipe["aep_lower"]), cast("str", recipe["aep_upper"])
-    spec = {
+    spec: dict[str, object] = {
         "schema_version": 1,
         "policy": {"id": "monte-carlo-statistics", "version": "1", "status": "reviewed"},
         "scenario_id": "synthetic",
@@ -427,6 +456,14 @@ def _saved_plan_cohort(directory: Path, wheel_artifact: Path | None) -> None:
     if any(len({draw[column] for draw in baseline_draws}) < 2 for column in (1, 2, 5)):
         message = "Saved-plan benchmark must vary temporal pattern, rainfall AEP and storm initial loss"
         raise ValueError(message)
+    files = {
+        path.name: {"sha256": sha256_file(path), "bytes": path.stat().st_size}
+        for path in sorted(directory.iterdir())
+        if path.is_file()
+    }
+    frozen = cast("dict[str, dict[str, str]]", manifest["generated_input_hashes"])["saved_plan"]
+    for name, expected in frozen.items():
+        _verify_frozen_hash(name, cast("str", files[name]["sha256"]), expected)
     report: dict[str, object] = {
         **_runtime_receipt(wheel_artifact),
         "purpose": "saved_plan_preparation_cohort_not_routed_or_annual_frequency",
@@ -438,11 +475,7 @@ def _saved_plan_cohort(directory: Path, wheel_artifact: Path | None) -> None:
         "project_sha256": sha256_file(project),
         "plan_sha256": sha256_file(plan),
         "samples_sha256": sha256_file(samples),
-        "files": {
-            path.name: {"sha256": sha256_file(path), "bytes": path.stat().st_size}
-            for path in sorted(directory.iterdir())
-            if path.is_file()
-        },
+        "files": files,
         "variants": receipts,
     }
     _write_receipt(directory, report, started)
@@ -456,16 +489,18 @@ def main(argv: list[str] | None = None) -> int:
     modes.add_argument("--prepare-only", action="store_true", help="freeze authored inputs without routing")
     modes.add_argument("--saved-plan-cohort", action="store_true", help="fixed 256-draw saved-plan preparation control")
     parser.add_argument("--workers", nargs="+", type=int, default=[1, 2, 4])
+    parser.add_argument("--worker-mode", choices=("process", "thread"), default="process")
     parser.add_argument("--chunk-size", type=int, default=4)
     parser.add_argument("--checkpoint-batch-size", type=int, default=256)
     parser.add_argument("--compare-serial", action="store_true", help="also run the per-event sync baseline")
+    parser.add_argument("--scalar-preparation", action="store_true", help="use the scalar authored materialiser")
     parser.add_argument("--wheel-artifact", type=Path)
     parser.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
     args = parser.parse_args(argv)
     output: Path = args.output.absolute()
     if args.saved_plan_cohort:
-        if args.events is not None:
-            parser.error("--saved-plan-cohort uses the frozen manifest event count")
+        if args.events is not None or args.scalar_preparation:
+            parser.error("--saved-plan-cohort uses the frozen manifest event count and saved-plan bridge")
         output.mkdir(parents=True, exist_ok=False)
         _saved_plan_cohort(output, args.wheel_artifact)
         return 0
@@ -473,12 +508,24 @@ def main(argv: list[str] | None = None) -> int:
     worker_counts: list[int] = args.workers
     checkpoint_size: int = args.checkpoint_batch_size
     implementation: CmdImplementation = args.cmd_implementation
+    worker_mode: MCWorkerMode = args.worker_mode
+    if worker_mode == "thread" and implementation != "numba":
+        parser.error("Thread workers require --cmd-implementation numba")
     if count < 2 or min(args.chunk_size, checkpoint_size, *worker_counts) < 1:
         parser.error("At least two events and positive worker, chunk and checkpoint sizes are required")
     output.mkdir(parents=True, exist_ok=False)
     started = perf_counter()
-    project, request = _prepare(output, count)
+    project, request = _prepare(output, count, scalar_preparation=args.scalar_preparation)
     preparation_seconds = perf_counter() - started
+    manifest = cast("dict[str, object]", json.loads(BASELINE_MANIFEST.read_bytes()))
+    frozen = cast("dict[str, dict[str, str]]", manifest["generated_input_hashes"])["authored"]
+    project_sha256 = sha256_file(project)
+    patterns_sha256 = sha256_file(output / "patterns.csv")
+    request_sha256 = sha256_file(request)
+    _verify_frozen_hash("project.json", project_sha256, frozen["project.json"])
+    _verify_frozen_hash("patterns.csv", patterns_sha256, frozen["patterns.csv"])
+    if (expected := frozen.get(str(count))) is not None:
+        _verify_frozen_hash(f"effective.jsonl ({count} events)", request_sha256, expected)
     configs = {} if args.prepare_only else dict.fromkeys((workers, checkpoint_size) for workers in worker_counts)
     if args.compare_serial and not args.prepare_only:
         configs = {(1, 1): None, **configs}
@@ -492,6 +539,7 @@ def main(argv: list[str] | None = None) -> int:
             wheel_artifact=args.wheel_artifact,
             preparation_seconds=preparation_seconds,
             cmd_implementation=implementation,
+            worker_mode=worker_mode,
         )
         for workers, checkpoint in configs
     ]
@@ -507,13 +555,14 @@ def main(argv: list[str] | None = None) -> int:
         "compiled_dependencies": cmd_implementation_identity(implementation),
         "routed": not args.prepare_only,
         "event_count": count,
-        "project_sha256": sha256_file(project),
-        "patterns_sha256": sha256_file(output / "patterns.csv"),
+        "project_sha256": project_sha256,
+        "patterns_sha256": patterns_sha256,
+        "preparation_mode": "scalar" if args.scalar_preparation else "prepared",
         "sources": 11,
         "reaches": 17,
         "sites": 2,
         "inclusive_ordinates": WET_STEPS + DRY_STEPS + 1,
-        "request_sha256": sha256_file(request),
+        "request_sha256": request_sha256,
         "request_bytes": request.stat().st_size,
         "effective_request_preparation_seconds": preparation_seconds,
         "runs": receipts,
