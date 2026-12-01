@@ -1,5 +1,39 @@
 # Regression and performance contract
 
+## Dedicated dry-event qualification budget
+
+[Owner direction, 1 December 2026](https://github.com/Chain-Frost/pyrorb/issues/1#issuecomment-7310620167):
+use at most **three distinct dedicated zero-flow routing qualification cases** across the programme,
+not three per model, numerical profile, worker or investigation. Reuse existing controls for zero input,
+positive rainfall wholly absorbed by losses, and exact loss equality (preferably with multiple outlets
+where reporting is the question). Do not launch another campaign merely to fill these slots.
+An additional dedicated dry case requires a documented material defect or genuinely different
+computational pathway, a distinct acceptance question and proportionate review.
+
+Select future positive-flow cases first, including materially different loss, storage, routing and
+multi-outlet configurations. Inventory original source admission and retain every event identity,
+classification, clock, weight and adverse result even when routing only a selected subset. Mark
+unexecuted cases as not run; do not count them as passes or extrapolate dry agreement to wet routing.
+Do not repeat investigations of the 26 specifically accepted negligible M04 reported-volume residuals
+or expand the already recorded three dry GE 6.52 comparisons solely for qualification counts.
+
+Keep all authenticated historical references and required regression comparisons, including both
+original zero-flow native reports. Identical published CATG/STM/PAR triplets in the explicitly
+registered `fig67-zero` / `wheel-zero` repeat-control pair need only one fresh computation per
+source or isolated-wheel invocation of the existing CMD probe. Compare each reference independently;
+record the actual execution case/project identity for the reused result, check identical effective
+inputs and retain both original report outcomes. Do not reuse prior-runtime results, infer a pass
+from a skipped computation, or silently substitute one original reference for another.
+The existing `pub-zero-runoff` and `pub-loss-equality` analytical controls supply the other two distinct
+dedicated dry inputs. Existing unit-level guards and mixed wet/dry events test separate behaviours;
+do not delete a distinct required contract merely because one expected output is zero.
+
+This budget does **not** filter naturally occurring zero or near-zero Monte Carlo events, dry sites
+within otherwise wet events, frozen study reservations, weighted samples, or historical records.
+Retain their exact probability masses, event identities and results. Do not change `#148` or `#290`
+frozen evidence or acceptance tolerances. No new native dry run or repeated campaign is required for
+administrative PR closure.
+
 ## Evidence layers
 
 1. Parser/model fixtures: structural expectations, malformed inputs and unsupported features.
