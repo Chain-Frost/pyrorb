@@ -9,28 +9,36 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import replace
-from decimal import Decimal, localcontext
+from decimal import Decimal, Inexact, getcontext, localcontext
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
-from pyrorb.arr_arf import calculate_arr2019_arf, published_coefficients
+from pyrorb import arr_design_batch
+from pyrorb.arr_arf import ARFCoefficients, ARFResult, calculate_arr2019_arf, published_coefficients
+from pyrorb.arr_data import ARRFormatError
 from pyrorb.arr_design_batch import (
     DesignBatchResult,
+    DesignConfig,
     DesignConfigError,
     build_design_tuflow_rainfall,
     read_design_config,
     run_design_batch,
     write_design_outputs,
 )
+from pyrorb.arr_patterns import Pattern, PatternSet
 from pyrorb.arr_result_summary import (
     ResultSummaryError,
     read_deterministic_results,
     summarize_deterministic_results,
     write_summary,
 )
+from pyrorb.arr_selection import TemporalPatternSelection
+from pyrorb.arr_storm import RawHyetograph
+from pyrorb.bom_ifd import BoMIFD, BoMProbability
 from pyrorb.engine_types import EngineSelection
 from pyrorb.project_batch import load_event_request, run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, write_project
@@ -1133,3 +1141,173 @@ def test_recifd_failed_cell_remains_reportable_but_not_selectable(tmp_path: Path
     )
     assert not summary.data["software_population_complete"]
     assert summary.data["engineering_selection"][0]["status"] == "ineligible_population"
+
+
+def _track_cell_arf(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, Decimal]]:
+    calls: list[tuple[int, Decimal]] = []
+
+    def tracked(
+        *,
+        catchment_area_km2: Decimal,
+        duration_min: int,
+        aep_percent: Decimal,
+        coefficients: ARFCoefficients | None = None,
+    ) -> ARFResult:
+        calls.append((duration_min, aep_percent))
+        return calculate_arr2019_arf(
+            catchment_area_km2=catchment_area_km2,
+            duration_min=duration_min,
+            aep_percent=aep_percent,
+            coefficients=coefficients,
+        )
+
+    monkeypatch.setattr(arr_design_batch, "calculate_arr2019_arf", tracked)
+    return calls
+
+
+def _uncached_cell_arf(config: DesignConfig, selection: TemporalPatternSelection) -> Callable[[], ARFResult]:
+    """Test oracle: the original per-member evaluation at the original call site."""
+
+    def evaluate() -> ARFResult:
+        return arr_design_batch.calculate_arr2019_arf(
+            catchment_area_km2=config.catchment_area_km2,
+            duration_min=selection.duration_min,
+            aep_percent=selection.aep_percent,
+            coefficients=published_coefficients(config.arf_region),
+        )
+
+    return evaluate
+
+
+def _fixed_cell_test_config(tmp_path: Path, mode: str) -> Path:
+    if mode == "recifd":
+        path, _ = _recifd_config(tmp_path)
+    elif mode == "complete":
+        path, _ = _complete_config(tmp_path)
+    else:
+        path, data = _config(tmp_path)
+        if mode == "written":
+            data.update(durations_min=[60], aep_labels=["1%"], rainfall_preparation="published_arf_stm_2dp")
+            _write_config(path, data)
+    return path
+
+
+@pytest.mark.parametrize(("mode", "cells"), [("bom", 4), ("recifd", 1), ("written", 1), ("complete", 1)])
+def test_fixed_design_cell_reuses_factor_with_exact_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, cells: int
+) -> None:
+    config = _fixed_cell_test_config(tmp_path, mode)
+    calls = _track_cell_arf(monkeypatch)
+    candidate = run_design_batch(config)
+    assert candidate.succeeded
+    assert len(calls) == cells
+    assert len(set(calls)) == cells
+    candidate_paths = write_design_outputs(tmp_path / "cached", candidate)
+    calls.clear()
+    monkeypatch.setattr(arr_design_batch, "_cell_arf_evaluator", _uncached_cell_arf)
+    reference = run_design_batch(config)
+    assert reference.succeeded
+    assert len(calls) == cells * 10
+    assert len(set(calls)) == cells
+    reference_paths = write_design_outputs(tmp_path / "scalar", reference)
+    candidate_bytes = tuple(path.read_bytes() for path in candidate_paths)
+    reference_bytes = tuple(path.read_bytes() for path in reference_paths)
+    assert candidate_bytes == reference_bytes
+    assert candidate.effective == reference.effective
+    assert candidate.event_request == reference.event_request
+    for record in _audit(candidate)["members"]:
+        event_id = record["event_id"]
+        candidate_rainfall = build_design_tuflow_rainfall(candidate, event_id)
+        reference_rainfall = build_design_tuflow_rainfall(reference, event_id)
+        assert candidate_rainfall.to_csv() == reference_rainfall.to_csv()
+
+
+@pytest.mark.parametrize("bad_member", [1, 6])
+def test_fixed_design_cell_retains_gross_refusal_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_member: int
+) -> None:
+    config, data = _config(tmp_path)
+    data.update(durations_min=[60], aep_labels=["1%"])
+    _write_config(config, data)
+    calls = _track_cell_arf(monkeypatch)
+    original = arr_design_batch.storm_from_bom
+    visited: list[str] = []
+
+    def guarded(
+        source: BoMIFD,
+        probability: BoMProbability,
+        pattern_set: PatternSet,
+        pattern: Pattern,
+        *,
+        convert_intensity: bool = False,
+    ) -> RawHyetograph:
+        visited.append(pattern.event_id)
+        if len(visited) == bad_member:
+            message = "Synthetic invalid gross rainfall"
+            raise ARRFormatError(message)
+        return original(source, probability, pattern_set, pattern, convert_intensity=convert_intensity)
+
+    monkeypatch.setattr(arr_design_batch, "storm_from_bom", guarded)
+    rejected = run_design_batch(config)
+    assert not rejected.succeeded
+    assert not rejected.routed.outcomes
+    assert len(visited) == bad_member
+    assert len(calls) == (0 if bad_member == 1 else 1)
+    assert _audit(rejected)["cells"][0]["error"] == "Synthetic invalid gross rainfall"
+    visited.clear()
+    calls.clear()
+    monkeypatch.setattr(arr_design_batch, "_cell_arf_evaluator", _uncached_cell_arf)
+    reference = run_design_batch(config)
+    assert rejected.effective == reference.effective
+    assert rejected.event_request == reference.event_request
+    assert len(visited) == bad_member
+    assert len(calls) == bad_member - 1
+
+
+@pytest.mark.parametrize("change", ["precision", "sticky", "trap"])
+def test_fixed_design_cell_retains_decimal_context_behaviour(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    config, data = _config(tmp_path)
+    data.update(durations_min=[60], aep_labels=["1%"])
+    _write_config(config, data)
+    calls = _track_cell_arf(monkeypatch)
+    original = arr_design_batch.storm_from_bom
+    visited = 0
+
+    def changing(
+        source: BoMIFD,
+        probability: BoMProbability,
+        pattern_set: PatternSet,
+        pattern: Pattern,
+        *,
+        convert_intensity: bool = False,
+    ) -> RawHyetograph:
+        nonlocal visited
+        visited += 1
+        gross = original(source, probability, pattern_set, pattern, convert_intensity=convert_intensity)
+        if visited == 2:
+            context = getcontext()
+            if change == "precision":
+                context.prec -= 1
+            elif change == "sticky":
+                context.clear_flags()
+            else:
+                context.traps[Inexact] = True
+        return gross
+
+    monkeypatch.setattr(arr_design_batch, "storm_from_bom", changing)
+    with localcontext() as candidate_context:
+        candidate = run_design_batch(config)
+        candidate_flags = dict(candidate_context.flags)
+    assert len(calls) == 2
+    visited = 0
+    calls.clear()
+    monkeypatch.setattr(arr_design_batch, "_cell_arf_evaluator", _uncached_cell_arf)
+    with localcontext() as reference_context:
+        reference = run_design_batch(config)
+        reference_flags = dict(reference_context.flags)
+    assert candidate.effective == reference.effective
+    assert candidate.event_request == reference.event_request
+    assert candidate.routed.to_json() == reference.routed.to_json()
+    assert candidate_flags == reference_flags
