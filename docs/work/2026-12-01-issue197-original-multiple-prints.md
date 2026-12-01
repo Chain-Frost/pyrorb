@@ -106,3 +106,35 @@ Next action: independent PY-C scientific and implementation review of this exact
 retained effective-input/volume limitations, followed by coordinator-controlled integration with PY-I.
 The bounded software/evidence batch is reviewable; historical/native/physical acceptance remains
 incomplete and #197/#91/#5/#7 remain open. No separate merge or release is authorised by this receipt.
+
+## Two-event input precision and volume trace
+
+Pinned software `06bf2467abe7b68ef01eaa80bd05134a39c0b3a3`, qualification documentation `d3ff391c51065e99df163b5902c9cbae1e954d95`. Windows, CPython 3.14.6. Two source executions reproduced both complete named hydrographs in each retained source/wheel ledger (804 ordinates). The 26 failures were inspected in the ledger. Differences below are candidate minus reference. Each percentage uses the corresponding native quantity as denominator.
+
+| Source | Disposition for the two events | Observation |
+| --- | --- | --- |
+| CATG token decoding | Ruled out as a loss of precision or order in Python | All 17 computational lengths, 11 areas, 11 fractions and 29 control codes agree exactly with the original tokens. The printed control sequence agrees. |
+| Decimal to binary32 storage | Representation error demonstrated. Double rounding ruled out for all traced operands. | Of 160 adapter operand occurrences, 107 differ from the original decimal at binary32 storage. All 160 equal direct nearest-even rounding under exact rational midpoint checks. No native operand bit patterns are available. |
+| Geometry and routing | No discrepancy at the available geometry print precision. Internal native arithmetic unresolved. | All 68 checks per event match printed lengths, relative delays, areas, distances, impervious fractions and mean distance. For the dry case all 17 Python reaches have zero inflow, storage and outflow throughout. |
+| Rainfall and loss | Python loss explains zero candidate runoff. A native internal difference remains unresolved. | Gross rainfall and excess match all printed subarea/catchment bins (48 dry and 576 wet checks). Initial loss never crosses on the dry event. On the wet event the first source crosses in bin 3. |
+| Volume and reporting | Native scalar discrepancy demonstrated. Cause unresolved. | In all 26 failing outlet series the 201 printed and calculated Q are zero, as is Python stored excess. Each sibling site reports zero volume. The native outlet reports 4.96E-22 m³ and peak time 16.7 h. Every failure uses the same timestep. The other 22 zero-flow outlets use longer timesteps and report zero volume. |
+| Historical effective parameters | Unresolved | Both projections match the four printed routing/loss tokens. Neither event has a saved PAR independently bound to its historical run. |
+
+| Event and site | Peak Q difference at table precision (m³/s) | First maximum, candidate / reference | Inclusive diagnostic minus native reported volume (m³) | Physical trapezoid difference against printed Q (m³) |
+| --- | ---: | --- | ---: | ---: |
+| Dry, first | 0 (undefined %) | 0 / 0, all tied | 0 (undefined %) | 0 (undefined %) |
+| Dry, outlet | 0 (undefined %) | 0 / 0, all tied | −4.96E−22 (−100%) | 0 (undefined %) |
+| Wet, first | +0.001797 (+0.000129%) | 25 / 25 | +27,595.682 (+0.050449%) | +359.510 (+0.000657%) |
+| Wet, outlet | +0.004277 (+0.000311%) | 25 / 25 | −5,121.233 (−0.009362%) | +258.569 (+0.000473%) |
+
+The wet peaks occur at 25 h on both physical and original printed clocks. Both wet volume diagnostics fall inside the native scalar's printed interval. The dry first maxima have elapsed time zero and raw table clock 0.00 h. Unique peak time is undefined. The native outlet scalar time is at the rounded end of the horizon. Forward, reversed, accurately summed and exact rational inclusive sums of the dry candidate ordinates all give zero, as does the trapezoid. Changing summation order on those ordinates cannot produce the native token. A smaller-than-display native flow, storage residue or a separate reporting accumulator would require native evidence. The reported volume itself lies within the normal binary32 magnitude range.
+
+An earlier exploratory comparison of the same wet report had first-site peak error +195.281 m³/s (+13.988%) and physical volume error +8,268,975 m³ (+15.109%). Its recorded storm hash differs from the report-declared capture used for this replay. The first established difference between those diagnostics is input identity. The older storm bytes are absent from the restored originals. The retained results cannot isolate an arithmetic cause or attribute the entire improvement to storm choice.
+
+Independent scientific and implementation review is requested. Resolving the dry scalar requires full-precision native outlet ordinates through the final step, routing/storage states and the pre-format volume accumulator with its integration and time convention. Resolving historical input precision requires the run-bound CATG, STM, effective settings and executable identity. The complete trace, source locations, hashes and regeneration script are in private custody. The bounded findings leave #197 and #91 open.
+
+## Owner engineering acceptance, 1 December 2026
+
+The owner accepts the volume discrepancy as negligible for the 26 observed M04 second-outlet records. Each has 201 zero printed and calculated discharge ordinates, native reported volume 4.96E-22 m3 and candidate volume zero. The retained signed difference is -4.96E-22 m3 (-100%). These records require no further investigation or numerical correction for engineering acceptance. The native cause is undetermined.
+
+The diagnostic ledger records 168 volume passes and 26 failures. The engineering disposition accepts those 26 exceptions by record identity. All other records, including wet flows and other dry discrepancies, use the existing checks. Unique peak time remains undefined for all 96 all-zero series. Independent review of source binding and implementation and authentication of historical effective inputs remain open.

@@ -31,12 +31,15 @@ from .monte_carlo_effective import (
     MCInputError,
     MCPopulation,
     MCRequestHeader,
+    PreparedARRMaterialiser,
+    build_mc_float64_context,
     is_contained_mc_source,
-    materialise_arr_sample,
     preparation_model_sha256,
+    require_mc_preparation,
     sha256_file,
     write_effective_request,
 )
+from .preparation_profile import DECIMAL_PREPARATION, FLOAT64_PREPARATION, PreparationProfile
 from .project_json import SourceFile, load_project
 from .rorb_model import RunModel
 
@@ -302,15 +305,21 @@ def _materialised(
     model: RunModel,
     patterns_path: Path,
     pattern_kind: str,
+    pattern_sha256: str,
     strata: tuple[MCAllocation, ...],
     bom_sha256: str,
     arf_region: str,
     dry_tail_min: int,
     preburst: _PreparedPreburst,
+    preparation_profile: PreparationProfile = DECIMAL_PREPARATION,
+    allow_research: bool = False,
 ) -> Iterator[EffectiveMCEvent]:
     if pattern_kind not in {"point", "areal"}:
         _fail("Unexpected pattern source kind")
     patterns = read_pattern_file(patterns_path, kind=cast("PatternKind", pattern_kind))
+    if patterns.source_sha256 != pattern_sha256:
+        _fail("Temporal-pattern source changed after the saved sample-plan source check")
+    materialiser: PreparedARRMaterialiser | None = None
     allocation = {item.stratum_id: item for item in strata}
     for record in records:
         planned = allocation.get(record.stratum_id)
@@ -324,9 +333,22 @@ def _materialised(
             _fail("Sample scenario/duration/stratum allocation differs from its plan")
         with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
             aep_percent = record.aep_fraction * 100
-        event = materialise_arr_sample(
-            model=model,
-            pattern_set=patterns,
+        if materialiser is None:
+            materialiser = PreparedARRMaterialiser(
+                model=model,
+                pattern_set=patterns,
+                bom_source_sha256=bom_sha256,
+                arf_region=arf_region,
+                dry_tail_min=dry_tail_min,
+                preburst_depth_mm=Decimal(0),
+                preburst_policy=preburst.policy,
+                preburst_selection=preburst.selection,
+                preburst_ratio_basis=preburst.ratio_basis,
+                preburst_profile=preburst.profile,
+                preparation_profile=preparation_profile,
+                allow_research=allow_research,
+            )
+        event = materialiser.materialise(
             pattern_source_order=record.tp_source_order,
             expected_original_tp_id=record.tp_event_id,
             tp_bin_id=record.tp_bin_id,
@@ -337,15 +359,7 @@ def _materialised(
             stratum_size=planned.planned_samples,
             rainfall_aep_percent=aep_percent,
             gross_depth_mm=record.gross_ifd_depth_mm,
-            bom_source_sha256=bom_sha256,
-            arf_region=arf_region,
             storm_initial_loss_mm=record.storm_initial_loss_mm,
-            preburst_depth_mm=Decimal(0),
-            preburst_policy=preburst.policy,
-            preburst_selection=preburst.selection,
-            preburst_ratio_basis=preburst.ratio_basis,
-            preburst_profile=preburst.profile,
-            dry_tail_min=dry_tail_min,
         )
         if event.probability_weight != record.event_probability_weight:
             _fail("The submitted B sample has a stale weight from a different plan revision")
@@ -364,8 +378,11 @@ def prepare_saved_sample_plan(
     dry_tail_min: int,
     loss_source_path: Path | None = None,
     preburst_config_path: Path | None = None,
+    preparation_profile: PreparationProfile = DECIMAL_PREPARATION,
+    allow_research: bool = False,
 ) -> MCRequestHeader:
-    """Validate B's saved plan/draws without RNG, then emit exact effective events."""
+    """Validate saved draws without RNG; float64 research requires explicit opt-in."""
+    require_mc_preparation(preparation_profile, allow_research=allow_research)
     api = _sample_api()
     plan = api.read_sample_plan(plan_path)
     spec = plan.spec()
@@ -395,6 +412,24 @@ def prepare_saved_sample_plan(
     event_count = sum(item.planned_samples for item in allocations)
     if not event_count:
         _fail("This execution boundary needs at least one planned sample; zero-allocation mass remains explicit")
+    original_hashes = _obj(spec["sources"], "sources")
+    pattern_hash = cast("str", original_hashes["temporal_patterns"])
+    bom_hash = cast("str", original_hashes["ifd"])
+    context = (
+        build_mc_float64_context(
+            model,
+            pattern_source_sha256=pattern_hash,
+            bom_source_sha256=bom_hash,
+            arf_region=arf_region,
+            dry_tail_min=dry_tail_min,
+            preburst_policy=preburst.policy,
+            preburst_selection=preburst.selection,
+            preburst_ratio_basis=preburst.ratio_basis,
+            preburst_profile=preburst.profile,
+        )
+        if preparation_profile == FLOAT64_PREPARATION
+        else None
+    )
     header = MCRequestHeader(
         plan_sha256=plan.plan_id,
         policy_id=_policy_id(spec) if preburst.selection is None else CONDITIONAL_PREBURST_POLICY,
@@ -405,6 +440,8 @@ def prepare_saved_sample_plan(
         strata=allocations,
         sample_population_id=plan.population_id,
         parent_plan_sha256=plan.parent_plan_id,
+        preparation_profile=preparation_profile,
+        float64_context=context,
     )
     with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
         area_km2 = sum((s.area_km2 for s in model.catchment.subareas), Decimal(0))
@@ -415,11 +452,14 @@ def prepare_saved_sample_plan(
         model=model,
         patterns_path=patterns_path,
         pattern_kind=kind,
+        pattern_sha256=pattern_hash,
         strata=allocations,
-        bom_sha256=cast("str", _obj(spec["sources"], "sources")["ifd"]),
+        bom_sha256=bom_hash,
         arf_region=arf_region,
         dry_tail_min=dry_tail_min,
         preburst=preburst,
+        preparation_profile=preparation_profile,
+        allow_research=allow_research,
     )
-    write_effective_request(request_path, header, events)
+    write_effective_request(request_path, header, events, allow_research=allow_research)
     return header

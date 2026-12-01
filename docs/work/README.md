@@ -1,8 +1,16 @@
 # Current work and evidence index
 
-- [Bounded GE 6.52 original CATG candidate (#197)](2026-12-01-issue197-ge652-original-admission.md) — source-verified grammar and directed ID/print binding; authentic original admission and source/wheel qualification pending.
+- [Bounded GE 6.52 original CATG candidate (#197)](2026-12-01-issue197-ge652-original-admission.md) — source-verified grammar and directed ID/print binding; 13/47 original admissions and source/wheel qualification recorded; historical effective-state and wet native acceptance remain open.
 
 - [Original multiple-print CATG qualification (#197/#91)](2026-12-01-issue197-original-multiple-prints.md) — 9/47 original admissions; 97 projected-settings executions and 38,994 printed Q matches; native-effective/scalar limits and independent review retained.
+
+- [Saved RORBwin PAR characterisation (#144)](2026-12-01-issue144-saved-par-characterisation.md) — verified original-byte inventory, inactive dependency candidates and bounded activation disposition; no saved-project admission.
+
+- [Fixed-cell deterministic ARF reuse (#295)](2026-12-01-issue295-design-cell-reuse.md) — scoped candidate preserving existing Decimal and explicit source-cell contracts; no new arithmetic profile admission.
+
+- [Explicit RecIFD design cell (#8/#63)](2026-12-01-issue8-recifd-explicit-cell.md) — bounded caller-admitted ARR Data Hub 2026v1 preparation; software candidate, original-source qualification separate.
+
+- [Conditional MC actual-event reporting (#274/#241)](2026-12-01-issue274-mc-representative-reporting.md) — candidate weighted representative policy and reporting; validation and independent review pending.
 
 - [Current original-project compatibility (#197)](2026-11-30-issue197-current-project-compatibility.md) — fresh source reassessment and bounded GE 6.45 display/reach-mode reader fix; source and installed-wheel qualification recorded separately.
 

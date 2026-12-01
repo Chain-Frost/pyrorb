@@ -70,7 +70,8 @@ def _bracket_upper_bound(
     previous_outflow: float,
     previous_inflow: float,
     current_inflow: float,
-) -> float:
+) -> tuple[float, float]:
+    """Return the finite upper bracket and its already evaluated residual."""
     upper = max(previous_outflow, previous_inflow, current_inflow)
     # Start near the input scale, without a 1 m³/s floor. Trapezoidal
     # discretisation can overshoot endpoint flow, so expand the upper bound.
@@ -82,7 +83,7 @@ def _bracket_upper_bound(
             message = "Non-finite residual while bracketing a routed discharge."
             raise RoutingNumericalError(message)
         if residual >= 0.0:
-            return upper
+            return upper, residual
         upper *= 2.0
     message = "Unable to bracket a nonnegative routed discharge."
     raise RoutingNumericalError(message)
@@ -107,7 +108,7 @@ def _nonlinear_root(
     """
     lower = 0.0
     f_lower = -target
-    upper = _bracket_upper_bound(
+    upper, f_upper = _bracket_upper_bound(
         coefficient_k=coefficient_k,
         exponent_m=exponent_m,
         half_step=half_step,
@@ -116,7 +117,6 @@ def _nonlinear_root(
         previous_inflow=previous_inflow,
         current_inflow=current_inflow,
     )
-    f_upper = _residual(upper, coefficient_k=coefficient_k, exponent_m=exponent_m, half_step=half_step, target=target)
     side = 0
     tolerance = 1e-12 * target
     for _ in range(256):
@@ -195,7 +195,9 @@ def route_reach(
         message = "At least one inflow ordinate is required."
         raise RoutingDomainError(message)
     for index, value in enumerate(inflow_m3_s):
-        _check_nonnegative_finite(value, f"Inflow ordinate {index}")
+        if not math.isfinite(value) or value < 0.0:
+            message = f"Inflow ordinate {index} must be finite and nonnegative."
+            raise RoutingDomainError(message)
     if coefficient_k == 0.0:
         return tuple(inflow_m3_s)
     half_step = 0.5 * time_step_hours

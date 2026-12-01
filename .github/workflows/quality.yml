@@ -55,6 +55,9 @@ jobs:
       - name: Install development dependencies
         run: python -m pip install -r requirements-catg.txt -e ".[dev]"
       - name: Strict local quality checks (no native engines)
+        env:
+          PYRORB_MC_REPRESENTATIVE_RECEIPT: ${{ runner.temp }}/pyrorb-source-mc-representative.json
+          PYRORB_RECIFD_RECEIPT: ${{ runner.temp }}/pyrorb-source-recifd.json
         run: python repo-scripts/check_local.py
       - name: Verify fresh source CMD 36-case regression (fail-closed)
         run: |
@@ -73,6 +76,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem 'dist/*.tar.gz' | Get-FileHash -Algorithm SHA256
       - name: Verify installed wheel outside checkout
+        env:
+          PYRORB_MC_REPRESENTATIVE_RECEIPT: ${{ runner.temp }}/pyrorb-wheel-mc-representative.json
+          PYRORB_RECIFD_RECEIPT: ${{ runner.temp }}/pyrorb-wheel-recifd.json
         shell: pwsh
         run: |
           $target = Join-Path $env:RUNNER_TEMP 'runoff-wheel-smoke'
@@ -86,6 +92,7 @@ jobs:
           $publicDesignTests = (Resolve-Path 'tests/test_arr_design_batch.py').Path
           $publicSummaryTests = (Resolve-Path 'tests/test_arr_result_summary.py').Path
           $s5AcceptanceTests = (Resolve-Path 'tests/test_s5_workflow_acceptance.py').Path
+          $savedParTests = (Resolve-Path 'tests/test_par_project_import.py').Path
           $publicFrequencyTests = (Resolve-Path 'tests/test_monte_carlo_frequency.py').Path
           $readerContractTests = (Resolve-Path 'tests/test_rorb_reader_contract.py').Path
           $canonicalReaderTests = (Resolve-Path 'tests/test_canonical_rorb_reader.py').Path
@@ -130,10 +137,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -m pytest "$publicNativeTests" "$publicDatasetTests" "$publicScalarTests" "$publicBatchTests" "$publicDesignTests" "$publicSummaryTests" "$s5AcceptanceTests" "$publicFrequencyTests" -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -m pytest "${savedParTests}::test_saved_design_public_combined_preburst_matches_cmd_parameters" -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $sourceRecIFD = Join-Path $env:RUNNER_TEMP 'pyrorb-source-recifd.json'
+            $wheelRecIFD = $env:PYRORB_RECIFD_RECEIPT
+            if (!(Test-Path -LiteralPath $sourceRecIFD -PathType Leaf) -or !(Test-Path -LiteralPath $wheelRecIFD -PathType Leaf)) {
+              throw 'Missing source or isolated-wheel RecIFD report receipt'
+            }
+            if ((Get-FileHash $sourceRecIFD).Hash -ne (Get-FileHash $wheelRecIFD).Hash) { throw 'Source and wheel RecIFD report artifacts differ' }
+            Write-Host 'RecIFD source and isolated-wheel artifact inventories agree (verified path locators normalised)'
+            Get-Content -LiteralPath $wheelRecIFD
             # Source fixtures remain read-only; the package under test is this
             # exact wheel installed in $target outside the source checkout.
             python -m pytest "$publicMCExecutionTests" "$publicMCBridgeTests" "$publicMCIntegrationTests" "$publicMCScientificTests" "$publicMCPlanTests" "$publicMCCompleteStormTests" "$publicGE645Tests" "$publicGE652Tests" -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $sourceMC = Join-Path $env:RUNNER_TEMP 'pyrorb-source-mc-representative.json'
+            $wheelMC = $env:PYRORB_MC_REPRESENTATIVE_RECEIPT
+            if (!(Test-Path -LiteralPath $sourceMC -PathType Leaf) -or !(Test-Path -LiteralPath $wheelMC -PathType Leaf)) {
+              throw 'Missing source or installed-wheel representative report receipt'
+            }
+            if ((Get-FileHash $sourceMC).Hash -ne (Get-FileHash $wheelMC).Hash) { throw 'Source and installed-wheel MC representative reports differ' }
+            Write-Host 'Exact source/installed-wheel representative report inventories and bytes agree'
+            Get-Content -LiteralPath $wheelMC
           python -m pytest "$readerContractTests" "$canonicalReaderTests" "$reader645Tests" "$reader652Tests" "$rainfallExportTests" -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -c "from decimal import Decimal; from pyrorb.rorbwin_losses import calculate_rorbwin_652_excess; r=calculate_rorbwin_652_excess((Decimal(10),), timestep_min=60, initial_loss_mm=Decimal(0), continuing_loss_mm_per_hour=Decimal(0)); assert r.excess_increments_mm == (Decimal(10),); print('S6 experimental installed-wheel smoke OK')"
@@ -218,7 +243,10 @@ jobs:
           $completeStorm = (Resolve-Path 'tests/test_mc_complete_storm_controls.py').Path
           $checks = @(
             "${kernel}::test_multireach_full_state_and_loss_equivalence",
+            "${kernel}::test_existing_public_cmd_corpus",
             "${mc}::test_compiled_mc_serial_spawn_resume_and_frequency",
+            "${mc}::test_threaded_compiled_preserves_failure_order_and_resume",
+            "${mc}::test_threaded_compiled_worker_initialisation_failure_is_resumable",
             "${mc}::test_conditional_compiled_paired_window",
             "${mc}::test_mc_required_print_window",
             "${mc}::test_checkpoint_refuses_changed_package_code_identity",
@@ -245,6 +273,24 @@ jobs:
             Remove-Item Env:RUNOFF_ENGINE_WHEEL -ErrorAction SilentlyContinue
             Pop-Location
           }
+      # Retain only public, already built artifacts for exact opt-in qualification replay.
+      - name: Retain qualified compiled distributions and benchmark inputs
+        if: matrix.python-version == '3.11' && github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[compiled check]')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pyrorb-compiled-qualification
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            repo-scripts/benchmark_mc_execution.py
+            repo-scripts/mc265-baseline.json
+            examples/synthetic-run.json
+            examples/arr-design-synthetic-ifd.csv
+            examples/arr-design-synthetic-patterns.csv
+            examples/mc-preburst-config.json
+            tests/fixtures/arr/2016-era-synthetic.txt
+          if-no-files-found: error
+          retention-days: 7
       - name: Preflight release artifacts before merging activation PR
         if: matrix.python-version == '3.11' && github.event_name == 'pull_request' && github.event.pull_request.number == 220
         shell: pwsh

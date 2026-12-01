@@ -1,7 +1,8 @@
 """Bounded, independent RORB-style single-storm calculation.
 
-Supports explicit DESIGN storms, one uniform pervious ISA, IL/CL or IL/RoC, natural
-reaches and the stack control-vector subset 1/3/4/5/7. No native process,
+Supports explicit DESIGN storms, one uniform pattern, IL/CL or IL/RoC, ordinary
+impervious fractions, natural reaches and controls 1/2/3/4/5/7, including combined
+pre-burst forcing within the typed boundary. No native process,
 I/O, GIS, fitted constants or inferred print-site identities are involved.
 The first output sample is at t=0; rainfall in a bin enters at its END sample.
 The time/phase and independently selected loss-crossing rules are not CMD parity claims.
