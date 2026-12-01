@@ -71,3 +71,21 @@ total. Refuse nonfinite or unrepresentable inputs and unsupported domains.
 No fresh validation is claimed in this work record. Focused tests accompany
 the first increment; ordinary CI and final integration qualification remain
 required. No native execution or scientific acceptance.
+
+## Subsequent fixed-cell reuse increment
+
+NP-D's [#305 measured fixed-cell experiment](https://github.com/Chain-Frost/pyrorb/pull/305)
+showed a useful full-factor reuse opportunity and no benefit from a general
+varying-AEP factor cache. The explicit `FixedARRCell` is a request-local
+optimisation selection on `PreparedARRMaterialiser`, not a persisted numerical
+method, and cannot be inferred from repeated draws. Exact duration and Decimal
+AEP tuple (including exponent) must match on every call; the immutable model,
+source, coefficient region, profile and settings are bound to the materialiser.
+Changes to the bound arithmetic context refuse before preparing another pattern.
+The full factor is calculated lazily after original gross/source admission,
+then reused across ordinals, with the existing per-bin Decimal order and
+independent persisted validation unchanged. No additional cache in the varying
+saved-plan path. Tests assert call counts, byte equality, exact token mismatch,
+context refusal, first invalid gross, late failure cleanup and no-clobber.
+These tests require fresh candidate CI; no timing or complete qualification
+is claimed for this increment.

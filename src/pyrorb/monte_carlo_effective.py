@@ -17,7 +17,7 @@ from decimal import ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, InvalidOp
 from pathlib import Path
 from typing import Literal, Never, cast
 
-from .arr_arf import ARFCoefficients, PreparedARR2019ARF, apply_arr2019_arf_to_bom_storm, published_coefficients
+from .arr_arf import ARFCoefficients, ARFResult, PreparedARR2019ARF, apply_arr2019_arf_to_bom_storm, published_coefficients
 from .arr_design_batch import PreburstProfile
 from .arr_losses import PreburstLossSelection, combined_storm_weights, explicit_preburst_increments
 from .arr_patterns import Pattern, PatternSet
@@ -1056,6 +1056,28 @@ _MAX_PREPARED_PATTERNS = 128
 
 
 @dataclass(frozen=True, slots=True)
+class FixedARRCell:
+    """An explicitly invariant duration and exact AEP token, not a sampled-AEP cache."""
+
+    duration_min: int
+    aep_percent: Decimal
+
+    def __post_init__(self) -> None:
+        _int(self.duration_min, "fixed duration", max_value=10080)
+        if self.duration_min < 30 or not self.aep_percent.is_finite() or not 1 <= self.aep_percent <= 50:
+            _fail("Fixed cell requires standard ARR duration and AEP")
+
+
+def _same_arr_context(left: Context, right: Context) -> bool:
+    """Compare arithmetic settings; sticky flags do not alter the calculation."""
+    return (
+        (left.prec, left.rounding, left.Emin, left.Emax, left.capitals, left.clamp)
+        == (right.prec, right.rounding, right.Emin, right.Emax, right.capitals, right.clamp)
+        and left.traps == right.traps
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class _PreparedPattern:
     pattern: Pattern
     timestep_hours: str
@@ -1072,7 +1094,8 @@ class PreparedARRMaterialiser:
     Each instance holds the exact model and ordered PatternSet, including the
     source bytes/hash, and all fixed preparation settings. Ordinal metadata is
     never shared across instances. The caller still validates the persisted
-    request independently; no event, weight, depth, or ARF result is cached.
+    request independently. Only an explicitly declared fixed cell may reuse
+    one full ARF result; varying AEPs always evaluate their actual factor.
     """
 
     model: RunModel
@@ -1086,6 +1109,9 @@ class PreparedARRMaterialiser:
     preburst_ratio_basis: bool = False
     preburst_profile: PreburstProfile | None = None
     preparation_profile: PreparationProfile = field(default=DECIMAL_PREPARATION, kw_only=True)
+    fixed_cell: FixedARRCell | None = field(default=None, kw_only=True)
+    _fixed_context: Context | None = field(init=False, repr=False, compare=False, default=None)
+    _fixed_arf: ARFResult | None = field(init=False, repr=False, compare=False, default=None)
     _area: Decimal = field(init=False, repr=False)
     _coefficients: ARFCoefficients = field(init=False, repr=False)
     _patterns: dict[int, _PreparedPattern] = field(
@@ -1113,6 +1139,18 @@ class PreparedARRMaterialiser:
         _sha(bom_source_sha256, "BoM input SHA-256")
         object.__setattr__(self, "_area", _sum_precise(a.area_km2 for a in model.catchment.subareas))
         object.__setattr__(self, "_coefficients", published_coefficients(self.arf_region))
+        if self.fixed_cell is not None:
+            object.__setattr__(self, "_fixed_context", MC_ARR_DECIMAL_CONTEXT.copy())
+
+    def _fixed_factor(self, prepared: _PreparedPattern, aep_percent: Decimal, cell: FixedARRCell) -> ARFResult:
+        if prepared.pattern.duration_min != cell.duration_min or aep_percent.as_tuple() != cell.aep_percent.as_tuple():
+            _fail("Draw differs from the explicitly declared fixed ARR cell")
+        factor = self._fixed_arf
+        if factor is None:
+            # Keep the original first valid source/gross admission before evaluation.
+            factor = prepared.arf.calculate(aep_percent)
+            object.__setattr__(self, "_fixed_arf", factor)
+        return factor
 
     def _pattern_for(
         self, source_order: int, expected_original_tp_id: str | None, tp_bin_id: str | None
@@ -1171,6 +1209,9 @@ class PreparedARRMaterialiser:
         tp_bin_id: str | None = None,
     ) -> EffectiveMCEvent:
         """Materialise one draw without sharing mutable event arrays or changing arithmetic."""
+        fixed_context = self._fixed_context
+        if fixed_context is not None and not _same_arr_context(fixed_context, MC_ARR_DECIMAL_CONTEXT):
+            _fail("Fixed ARR cell arithmetic context changed; prepare a new cell")
         prepared = self._pattern_for(pattern_source_order, expected_original_tp_id, tp_bin_id)
         pattern = prepared.pattern
         preburst_depth_mm = self.preburst_depth_mm
@@ -1195,7 +1236,11 @@ class PreparedARRMaterialiser:
                 total_mm=gross_depth_mm,
                 operations=("B_EXPLICIT_GROSS_DEPTH_MM", "SOURCE_TP_PERCENT_ONLY", "NO_ARF_OR_LOSS_YET"),
             )
-            factor = prepared.arf.calculate(rainfall_aep_percent)
+            factor = (
+                prepared.arf.calculate(rainfall_aep_percent)
+                if self.fixed_cell is None
+                else self._fixed_factor(prepared, rainfall_aep_percent, self.fixed_cell)
+            )
             areal = apply_arr2019_arf_to_bom_storm(gross, factor)
             weights = pattern.increments_percent
             total = areal.total_mm
