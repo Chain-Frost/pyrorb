@@ -17,6 +17,7 @@ import pytest
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome, EngineSelection
 from pyrorb.project_json import EmbeddedRun, Project, project_to_json, write_project
+from pyrorb.regression_dataset import compare_fresh_cmd_case
 from pyrorb.rorb_model import RunModel, from_json
 
 ROOT = Path(__file__).parents[1]
@@ -98,7 +99,7 @@ def test_scalar_failure_forces_nonzero_even_when_every_retained_q_passes(
     namespace = runpy.run_path(str(ROOT / "repo-scripts" / "cmd_public_probe.py"))
     main = cast("Callable[[], int]", namespace["main"])
 
-    def fake_one(case: dict[str, Any]) -> dict[str, Any]:
+    def fake_one(case: dict[str, Any], _repeats: object) -> dict[str, Any]:
         retained = "cmd-reviewed" in case["sets"] or "timestep" in case["sets"]
         if not retained:
             return {"case_id": case["case_id"], "status": "source_unsupported"}
@@ -126,7 +127,7 @@ def test_scalar_baseline_pass_retains_full_population_incomplete(
     namespace = runpy.run_path(str(ROOT / "repo-scripts" / "cmd_public_probe.py"))
     main = cast("Callable[[], int]", namespace["main"])
 
-    def fake_one(case: dict[str, Any]) -> dict[str, Any]:
+    def fake_one(case: dict[str, Any], _repeats: object) -> dict[str, Any]:
         retained = "cmd-reviewed" in case["sets"] or "timestep" in case["sets"]
         if not retained:
             return {"case_id": case["case_id"], "status": "source_unsupported"}
@@ -171,7 +172,7 @@ def test_unretained_admitted_failure_is_not_masked_by_the_retained_baseline(
     main = cast("Callable[[], int]", namespace["main"])
     affected = "H1-three-source-asymmetric"
 
-    def fake_one(case: dict[str, Any]) -> dict[str, Any]:
+    def fake_one(case: dict[str, Any], _repeats: object) -> dict[str, Any]:
         case_id = str(case["case_id"])
         if "cmd-reviewed" in case["sets"] or "timestep" in case["sets"]:
             return {
@@ -210,7 +211,7 @@ def test_new_admission_with_incomplete_scalar_is_reported_without_fake_failure(
     namespace = runpy.run_path(str(ROOT / "repo-scripts" / "cmd_public_probe.py"))
     main = cast("Callable[[], int]", namespace["main"])
 
-    def fake_one(case: dict[str, Any]) -> dict[str, Any]:
+    def fake_one(case: dict[str, Any], _repeats: object) -> dict[str, Any]:
         case_id = str(case["case_id"])
         if "cmd-reviewed" in case["sets"] or "timestep" in case["sets"]:
             return {
@@ -260,7 +261,7 @@ def test_required_admission_must_not_be_omitted_or_turned_into_false_scalar_succ
     main = cast("Callable[[tuple[str, ...]], int]", namespace["main"])
     case_required = "H1-three-source-asymmetric"
 
-    def fake_one(case: dict[str, Any]) -> dict[str, Any]:
+    def fake_one(case: dict[str, Any], _repeats: object) -> dict[str, Any]:
         case_id = str(case["case_id"])
         if "cmd-reviewed" in case["sets"] or "timestep" in case["sets"]:
             return {
@@ -296,7 +297,7 @@ def test_required_case_selection_rejects_unknown_or_duplicate_without_computing(
     namespace = runpy.run_path(str(ROOT / "repo-scripts" / "cmd_public_probe.py"))
     main = cast("Callable[[tuple[str, ...]], int]", namespace["main"])
 
-    def must_not_run(_case: dict[str, Any]) -> dict[str, Any]:
+    def must_not_run(_case: dict[str, Any], _repeats: object) -> dict[str, Any]:
         pytest.fail("Invalid required-case selection must fail before running any simulation")
 
     monkeypatch.setitem(main.__globals__, "_one", must_not_run)
@@ -327,20 +328,52 @@ def test_original_new_cmd_cases_use_reviewed_stored_time_for_each_scalar(case_id
     assert all(field["verdict"] == "pass" for field in reporting["metrics"].values())
 
 
-@pytest.mark.parametrize("case_id", ["fig67-zero", "wheel-zero"])
-def test_original_zero_runoff_keeps_undefined_peak_time(case_id: str) -> None:
-    """An all-zero Q series has no uniquely measurable physical peak time."""
+def test_dry_repeat_control_reuses_only_the_exact_current_execution(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Retain both independent native references without re-running identical dry inputs."""
+    register = json.loads((ROOT / "tests" / "fixtures" / "regression-v1" / "register.json").read_bytes())
+    cases = {case["case_id"]: case for case in register["cases"]}
+    original, repeated = cases["fig67-zero"], cases["wheel-zero"]
+    assert original["inputs"] == repeated["inputs"]
+    assert original["reference"]["sha256"] != repeated["reference"]["sha256"]
     namespace = runpy.run_path(str(ROOT / "repo-scripts" / "cmd_public_probe.py"))
-    compute = cast("Callable[[dict[str, Any]], dict[str, Any]]", namespace["_one"])
-    register = json.loads((ROOT / "tests" / "fixtures" / "regression-v1" / "register.json").read_text(encoding="utf-8"))
-    case = next(item for item in register["cases"] if item["case_id"] == case_id)
-    result = compute(case)
+    one = namespace["_one"]
+    executions: list[str] = []
+    original_runner = one.__globals__["run_engine_project"]
 
-    assert result["status"] == "printed_pass"
-    assert result["rows"] == 301
-    metrics = result["fresh_reporting"]["metrics"]
-    assert result["fresh_reporting"]["classification"] == "incomplete"
-    assert metrics["peak_magnitude"]["verdict"] == "pass"
-    assert metrics["peak_time"]["verdict"] == "incomplete"
-    assert metrics["peak_time"]["reason"] == "zero_flow_time_undefined"
-    assert metrics["native_reported_volume"]["verdict"] == "pass"
+    def count_run(path: Path) -> EngineOutcome:
+        outcome = original_runner(path)
+        executions.append(outcome.project_id)
+        return outcome
+
+    monkeypatch.setitem(one.__globals__, "run_engine_project", count_run)
+    repeats: dict[str, tuple[dict[str, Any], EngineOutcome, str]] = {}
+    first = one(original, repeats)
+    second = one(repeated, repeats)
+    assert executions == ["fig67-zero"]
+    assert first["case_id"] == "fig67-zero"
+    assert second["case_id"] == "wheel-zero"
+    assert first["execution_reused"] is False
+    assert second["execution_reused"] is True
+    assert second["execution_case_id"] == "fig67-zero"
+    assert first["project_sha256"] == second["project_sha256"]
+    for result in (first, second):
+        assert result["status"] == "printed_pass"
+        assert result["rows"] == 301
+        assert result["fresh_reporting"]["classification"] == "incomplete"
+        metrics = result["fresh_reporting"]["metrics"]
+        assert metrics["peak_magnitude"]["verdict"] == "pass"
+        assert metrics["peak_time"]["verdict"] == "incomplete"
+        assert metrics["peak_time"]["reason"] == "zero_flow_time_undefined"
+        assert metrics["native_reported_volume"]["verdict"] == "pass"
+
+    data = ROOT / "tests" / "fixtures" / "regression-v1"
+    _, outcome, _ = repeats["fig67-zero"]
+    # Preserve the ordinary fail-closed event-identity guard, and refuse changed
+    # source/effective settings or an unregistered repeat association.
+    assert compare_fresh_cmd_case(data, repeated, outcome)["classification"] == "invalid"
+    for field in ("inputs", "engine_profile", "effective_inputs"):
+        altered = {**original, field: {}}
+        invalid = compare_fresh_cmd_case(data, repeated, outcome, repeat_of=altered)
+        assert invalid["classification"] == "invalid"
+    invalid = compare_fresh_cmd_case(data, original, outcome, repeat_of=original)
+    assert invalid["classification"] == "invalid"
