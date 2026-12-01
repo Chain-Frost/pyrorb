@@ -28,7 +28,7 @@ from pyrorb.monte_carlo_effective import (
 from pyrorb.project_batch import ProjectEvent
 
 _WEIGHTS = ("0", "-0.00", "10", "10.00", "20", "20", "0E-2", "40")
-_GROSS = Decimal("99999999999999999999999999999")
+_GROSS = Decimal(99999999999999999999999999999)
 _ARF = Decimal("0.9999999999999999999999999999")
 
 
@@ -148,6 +148,8 @@ def test_repeated_tokens_do_not_mask_first_refusal(field: str, values: list[obje
 
 
 class _ControlText(str):
+    __slots__ = ()
+
     def __iter__(self) -> Iterator[str]:
         # Keep the historical scalar iteration behaviour for unusual public API inputs.
         return iter(("\x01",))
