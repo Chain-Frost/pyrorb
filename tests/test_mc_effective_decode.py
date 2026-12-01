@@ -88,22 +88,27 @@ def _record(
 
 @pytest.mark.parametrize("rounding", [ROUND_DOWN, ROUND_UP, ROUND_HALF_EVEN])
 @pytest.mark.parametrize("precision", [3, 17, 60])
+@pytest.mark.parametrize("prior_flags", [False, True])
 def test_repeated_tokens_preserve_scalar_decimal_order_and_context(
-    rounding: Literal["ROUND_DOWN", "ROUND_UP", "ROUND_HALF_EVEN"], precision: int
+    rounding: Literal["ROUND_DOWN", "ROUND_UP", "ROUND_HALF_EVEN"], precision: int, prior_flags: bool
 ) -> None:
     with localcontext() as context:
         context.prec = precision
         context.rounding = rounding
         context.traps[Inexact] = True
         context.traps[Rounded] = True
+        # Decimal flags are sticky and localcontext() inherits them.
+        context.clear_flags()
+        context.flags[Inexact] = prior_flags
+        context.flags[Rounded] = prior_flags
+        flags_before = context.flags.copy()
         record = _record()
         assert record.event.storm is not None
         assert record.event.storm["percentages"] == list(_WEIGHTS)
         # At Decimal-28, direct gross*ARF produces a DIFFERENT depth.
         assert record.event.storm["depths_mm"] == ["1.000000000000000000000000000E+29"] * 11
-        assert not context.flags[Inexact]
-        assert not context.flags[Rounded]
         assert record.digest() == hashlib.sha256(encode_jsonl_line(record.to_dict())).hexdigest()
+        assert context.flags == flags_before
 
 
 @pytest.mark.parametrize("ratio_basis", [False, True])
