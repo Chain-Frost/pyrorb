@@ -15,7 +15,7 @@ from types import ModuleType
 import pytest
 
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import EngineSelection
+from pyrorb.engine_types import EngineOutcome, EngineSelection
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
 from pyrorb.project_json import (
@@ -638,3 +638,86 @@ def test_saved_design_refuses_unqualified_dependency_closure(tmp_path: Path) -> 
         _import(target, par)
     assert not target.exists()
     assert not (tmp_path / "sources").exists()
+
+
+@pytest.mark.parametrize(
+    ("kc", "initial", "continuing"),
+    [("10.000", "20.000", "2.000"), ("12.000", "24.000", "5.000")],
+    ids=["legacy-control", "persisted-tuple"],
+)
+def test_saved_design_public_combined_preburst_matches_cmd_parameters(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kc: str, initial: str, continuing: str
+) -> None:
+    """Compare parameter-source projections on approved public inputs, not native RORBwin results."""
+    objects = Path(__file__).absolute().parent / "fixtures" / "regression-v1" / "native-cmd" / "objects"
+    catg = objects / "5ca232d0ac52719458b39582f28b2634012325329345816f3b4daf74140bba07.catg"
+    stm = objects / "4371d9e952d3ba6ea9cd7b226c2f2b19a9998bce4186aab83cf61de91a9ccc3b.stm"
+    assert hashlib.sha256(catg.read_bytes()).hexdigest() == catg.stem
+    assert hashlib.sha256(stm.read_bytes()).hexdigest() == stm.stem
+    params = ParameterSet(
+        "catchment.catg",
+        "storm.stm",
+        True,
+        3,
+        1,
+        1,
+        1,
+        (RoutingValue(1, Decimal(kc), Decimal("0.800")),),
+        (LossValue(1, 1, Decimal(initial), Decimal(continuing)),),
+    )
+    saved_bytes = _saved_design_bytes(changes={21: f"{kc} 0.800", 22: f"{initial} {continuing}"})
+    outcomes: dict[str, EngineOutcome] = {}
+    for label, data, kind in (
+        ("saved", saved_bytes, "rorbwin_saved_par"),
+        ("cmd", serialize_cmd_par(params), "cmd_par"),
+    ):
+        par = tmp_path / f"{label}.par"
+        par.write_bytes(data)
+        target = tmp_path / f"{label}.json"
+        _import(target, par, catchment=catg, storm=stm)
+        loaded = load_project(target)
+        assert loaded.parameter_source_kind == kind
+        assert loaded.run.parameters == params
+        assert loaded.run.storm.calculation_increments == 300
+        assert loaded.run.storm.pattern_basis == "combined_preburst_percent"
+        assert tuple(binding.staged.sha256 for binding in loaded.project.source_bindings) == (
+            hashlib.sha256(data).hexdigest(),
+            catg.stem,
+            stm.stem,
+        )
+        result = run_engine_project(target, selection=EngineSelection.for_engine("python-cmd"))
+        assert result.status == "computed_unvalidated", result.diagnostics
+        assert result.native_parity_status == "not_assessed"
+        outcomes[label] = result
+
+    saved = outcomes["saved"]
+    cmd = outcomes["cmd"]
+    assert saved.model_sha256 == cmd.model_sha256
+    assert saved.hydrographs == cmd.hydrographs
+    assert saved.physical_time_hours == cmd.physical_time_hours
+    assert tuple(map(Decimal, saved.physical_time_hours)) == tuple(i * Decimal("0.5") for i in range(301))
+    assert saved.requested_print_ids == ("print_1",)
+    assert len(saved.hydrographs) == 1
+    discharge = saved.hydrographs[0].discharge_m3_s
+    assert len(discharge) == 301
+    assert max(discharge) > 0
+
+    # Full deterministic diagnostic receipt for source/installed-wheel comparison.
+    # This is a new Python projection, never a saved native or scientific acceptance result.
+    receipt = {
+        "scope": "authored_saved_par_public_inputs",
+        "parameter_tuple": [kc, "0.800", initial, continuing],
+        "catg_sha256": catg.stem,
+        "stm_sha256": stm.stem,
+        "saved_par_sha256": hashlib.sha256(saved_bytes).hexdigest(),
+        "model_sha256": saved.model_sha256,
+        "implementation_revision": saved.implementation_revision,
+        "engine": saved.effective_selection.engine,
+        "profile": saved.effective_selection.numerical_profile,
+        "status": saved.status,
+        "print_id": saved.hydrographs[0].print_id,
+        "physical_time_hours": saved.physical_time_hours,
+        "q_hex": [value.hex() for value in discharge],
+    }
+    with capsys.disabled():
+        print("saved-par-public-projection: " + json.dumps(receipt, sort_keys=True))

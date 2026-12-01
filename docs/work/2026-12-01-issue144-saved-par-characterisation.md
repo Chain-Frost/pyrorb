@@ -314,3 +314,57 @@ A new supported profile still requires independent source/activity
 review and supported dependency closure. PY-J retains parser ownership;
 PY-K/PY-C retain independent matched-event/scientific review. No separate
 merge or release requested.
+
+## Persisted-tuple continuation and public-input bridge
+
+The owner instructed PY-J to continue after the native refusal. The
+bounded delivery at `13cb5eb2849fe42ffb4575452ba684efa4e73cc5` passed
+[quality 46544374943](https://github.com/Chain-Frost/pyrorb/actions/runs/46544374943)
+(2,149 source tests passed, seven skipped; complete source/wheel reports
+equal). The [automated review](https://github.com/Chain-Frost/pyrorb/pull/289#issuecomment-7296234834)
+completed with no findings at that head; this is not independent
+scientific acceptance.
+
+The existing approved public CMD register already contains
+`fig67-ilcl-confirmed` at the same effective control parameters as native
+legacy A. Its CATG is byte-identical to A's retained source. Its public
+STM differs from the retained private source only in the path comment at
+record 5; all calculation records, annotations, title, depth/weights and
+horizon agree. This provides a public-input bridge without transferring
+private files. Direct comparison of the two native reported outlet
+series finds all 301 printed Q tokens equal by sample index, identical
+printed peak, first-peak index and trapezoidal volume. The raw CMD and
+RORBwin clocks remain distinct (one-based CMD labels versus zero-based
+RORBwin labels); model elapsed time is evaluated separately. The exact
+source/installed-wheel CMD reports in the successful workflow both
+pass this existing 301-row CMD case, including the reported scalar
+checks. This is a matched-reference, public-source diagnostic, not
+a claim of executing the exact private triplet or proving general
+RORBwin equivalence.
+
+The next focused software check uses the existing approved public
+CATG/STM and synthetic legacy saved-PAR records, with explicit CMD
+parameter files at both the legacy control tuple and the genuinely
+persisted transition tuple. It requires exact typed parameter, model,
+full-horizon Q and physical-clock equality between the two import
+paths, retains separate original source identities, and emits complete
+hexadecimal discharge tokens for prediction-first review. Run the same
+check from source and the isolated wheel in the existing ordinary
+quality lane. No register entry, reference output, tolerances, kernel
+or effective ARR2016 admission changes. Results remain pending until
+the specific test receipt is observed.
+
+The next native comparison will use the persisted B tuple for both
+legacy-marker and populated-marker supplied DESIGN configurations.
+Reuse the prior authenticated inputs and B native save; do not repeat
+legacy A at its prior tuple, change B's parameter records, or use
+Cancel-discarded settings as effective values. Only two isolated native
+calculations are in scope. Freeze the two matched configurations and
+the full-series comparison rule before dispatch; retain any refusal.
+A match can qualify only this specific controlled scenario, not every
+ARR2016 table or original project. Independent review and original
+CATG/STM admission remain separate.
+
+The coordinated topic update incorporates #285's nonoverlapping
+README/STATUS/BACKLOG advance at `b451c4c2520407cdfb320936ebe4f05a75793ee4`. It does
+not merge any PR to main or change the publication policy.
