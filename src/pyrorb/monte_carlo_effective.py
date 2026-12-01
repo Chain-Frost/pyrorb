@@ -17,7 +17,13 @@ from decimal import ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, InvalidOp
 from pathlib import Path
 from typing import Literal, Never, cast
 
-from .arr_arf import ARFCoefficients, ARFResult, PreparedARR2019ARF, apply_arr2019_arf_to_bom_storm, published_coefficients
+from .arr_arf import (
+    ARFCoefficients,
+    ARFResult,
+    PreparedARR2019ARF,
+    apply_arr2019_arf_to_bom_storm,
+    published_coefficients,
+)
 from .arr_design_batch import PreburstProfile
 from .arr_losses import PreburstLossSelection, combined_storm_weights, explicit_preburst_increments
 from .arr_patterns import Pattern, PatternSet
