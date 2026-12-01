@@ -957,3 +957,100 @@ def test_standard_output_csv_comparison_rejects_extra_csv_hydrograph(tmp_path: P
     result = compare_output_csv(output, csv)
     assert result["status"] == "mismatch"
     assert result["flows_match"] is False
+
+
+def _arr2016_saved_records(record_count: int, anchor: int, mode: str) -> list[str]:
+    """Authored structural controls; no private source paths or numerical evidence."""
+    records = ["0"] * record_count
+    for line, value in {
+        1: "synthetic work",
+        2: "2",
+        3: "",
+        4: "catchment.catg",
+        5: "storm.stm",
+        6: "",
+        7: "",
+        8: "",
+        9: "3",
+        10: "T",
+        11: "3",
+        12: "3",
+        13: "1",
+        14: "1 2 3 4 5 6 7 8",
+        15: f"ARR2016 {mode}",
+        16: "T F",
+        17: "inactive.map",
+        18: "",
+        19: "synthetic output",
+        21: "12.34567890123456789 0.800",
+        22: "20.123456789123456789 2.456D+00",
+        anchor: "ARR2016",
+        anchor + 1: "depth.csv",
+        anchor + 2: "data.txt",
+        anchor + 5: "patterns.csv",
+        anchor + 6: "STANDARDAREA 1",
+    }.items():
+        records[line - 1] = value
+    records[-10:-1] = ["-999.00"] * 9
+    return records
+
+
+@pytest.mark.parametrize(
+    ("record_count", "anchor", "mode"),
+    [
+        (754, 530, "EnsARR16"),
+        (754, 530, "MCARR16"),
+        (755, 530, "EnsARR16"),
+        (755, 530, "MCARR16"),
+        (758, 533, "MCARR16"),
+        (784, 531, "EnsARR16"),
+        (784, 531, "MCARR16"),
+        (785, 531, "EnsARR16"),
+        (785, 531, "MCARR16"),
+        (818, 535, "EnsARR16"),
+        (818, 535, "MCARR16"),
+    ],
+)
+def test_arr2016_saved_candidates_keep_exact_tokens_without_admission(
+    record_count: int, anchor: int, mode: str
+) -> None:
+    records = _arr2016_saved_records(record_count, anchor, mode)
+    raw = ("\r\n".join(records) + "\r\n").encode("ascii")
+    document = read_rorb_bytes(raw)
+    assert document.kind == "saved_settings"
+    assert document.status == "partial"
+    assert document.original_bytes == raw
+    assert document.metadata["input_mode_token"] == records[1]
+    assert document.metadata["stored_mode_marker"] == f"ARR2016 {mode}"
+    assert document.metadata["arr2016_reference_record"] == anchor
+    candidates = document.section("parameter_candidates")
+    assert candidates.source_decimal(0, "first") == Decimal("12.34567890123456789")
+    assert candidates.source_decimal(1, "first") == Decimal("20.123456789123456789")
+    assert candidates.source_tokens[1]["second"] == "2.456D+00"
+    assert all(row["active"] is None for row in candidates.rows)
+    references = document.section("reference_candidates")
+    assert [row["line"] for row in references.rows[-3:]] == [anchor + 1, anchor + 2, anchor + 5]
+    assert all(row["active"] is None for row in references.rows)
+
+
+@pytest.mark.parametrize(
+    ("line", "replacement"),
+    [(15, "ARR2016 AnotherMode"), (530, "unknown"), (536, "OTHERAREA 1"), (550, "ARR2016")],
+)
+def test_arr2016_unknown_or_ambiguous_layout_is_refused(line: int, replacement: str) -> None:
+    records = _arr2016_saved_records(755, 530, "EnsARR16")
+    records[line - 1] = replacement
+    document = read_rorb_bytes(("\n".join(records) + "\n").encode("ascii"))
+    assert document.status == "unsupported"
+    assert not document.sections
+
+
+def test_arr2016_invalid_candidate_does_not_displace_following_tokens() -> None:
+    records = _arr2016_saved_records(755, 530, "EnsARR16")
+    records[20] = "1E-999999999999999999999 0.800"
+    document = read_rorb_bytes(("\n".join(records) + "\n").encode("ascii"))
+    assert document.status == "invalid"
+    candidates = document.section("parameter_candidates")
+    assert not candidates.valid
+    assert candidates.rows[0]["line"] == 22
+    assert candidates.source_decimal(0, "first") == Decimal("20.123456789123456789")

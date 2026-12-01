@@ -92,6 +92,7 @@ jobs:
           $publicDesignTests = (Resolve-Path 'tests/test_arr_design_batch.py').Path
           $publicSummaryTests = (Resolve-Path 'tests/test_arr_result_summary.py').Path
           $s5AcceptanceTests = (Resolve-Path 'tests/test_s5_workflow_acceptance.py').Path
+          $savedParTests = (Resolve-Path 'tests/test_par_project_import.py').Path
           $publicFrequencyTests = (Resolve-Path 'tests/test_monte_carlo_frequency.py').Path
           $readerContractTests = (Resolve-Path 'tests/test_rorb_reader_contract.py').Path
           $canonicalReaderTests = (Resolve-Path 'tests/test_canonical_rorb_reader.py').Path
@@ -134,6 +135,8 @@ jobs:
             python -m pyrorb.regression_dataset preflight "$publicRegister" --set cmd-eligible --full-index
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -m pytest "$publicNativeTests" "$publicDatasetTests" "$publicScalarTests" "$publicBatchTests" "$publicDesignTests" "$publicSummaryTests" "$s5AcceptanceTests" "$publicFrequencyTests" -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -m pytest "${savedParTests}::test_saved_design_public_combined_preburst_matches_cmd_parameters" -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $sourceRecIFD = Join-Path $env:RUNNER_TEMP 'pyrorb-source-recifd.json'
             $wheelRecIFD = $env:PYRORB_RECIFD_RECEIPT

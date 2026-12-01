@@ -15,8 +15,9 @@ from types import ModuleType
 import pytest
 
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import EngineSelection
+from pyrorb.engine_types import EngineOutcome, EngineSelection
 from pyrorb.native_cmd import NativeConfiguration
+from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
 from pyrorb.project_json import (
     LegacyRunFiles,
     ProjectError,
@@ -26,7 +27,7 @@ from pyrorb.project_json import (
     save_project_as,
     write_project,
 )
-from pyrorb.rorb_codec import serialize_catg, serialize_cmd_par, serialize_design_stm
+from pyrorb.rorb_codec import FormatProblem, parse_cmd_par, serialize_catg, serialize_cmd_par, serialize_design_stm
 from pyrorb.rorb_model import (
     CatchmentModel,
     ControlStep,
@@ -41,6 +42,7 @@ from pyrorb.rorb_model import (
     to_json,
 )
 from pyrorb.rorb_par import inspect_par_bytes, read_par_file
+from pyrorb.rorb_readers.readers import read_rorb_bytes
 
 
 def _inputs(
@@ -407,3 +409,412 @@ def test_relocation_symlink_is_rejected_before_external_directory_creation(tmp_p
     assert not destination.exists()
     assert tuple(outside.iterdir()) == (sentinel,)
     assert sentinel.read_text(encoding="utf-8") == "unchanged"
+
+
+def _saved_design_bytes(
+    cat_reference: str = "catchment.catg",
+    storm_reference: str = "storm.stm",
+    *,
+    changes: dict[int, str] | None = None,
+) -> bytes:
+    """Authored synthetic analogue of the bounded saved-setting record layout."""
+    records = [
+        "synthetic working directory",
+        "2",
+        "",
+        cat_reference,
+        storm_reference,
+        "",
+        "",
+        "",
+        "3",
+        "T",
+        "3",
+        "3",
+        "1",
+        "1 0 2 0 1 200 0 0.00",
+        "ARR SinglARR87",
+        "T F",
+        "inactive.map",
+        "",
+        "synthetic output directory",
+        "1 11 1 1 11 12 12 5 1 4 2 2 1 1 100",
+        "12.345 0.800",
+        "20.123 2.456",
+        "0.000 0.000",
+        "0.000 0.000",
+        "0.000 0.000",
+    ]
+    for _ in range(98):
+        records.extend(["0.000 0.800", *["0.000 0.000"] * 4])
+    assert len(records) == 515
+    records.extend(
+        [
+            " ".join(["1.00"] * 20),
+            " ".join(["1.00"] * 20),
+            "0.4000 0.1400 0.7000 -0.4800 0.0002 0.4000 0.4100 0.3000",
+            "0.1000 0.1400 0.8790 0.0290 0.2330 1.2550",
+            "0 0 0 0",
+            "1",
+            "0.0000E+00" * 4,
+            "0.0000E+00" * 3,
+            "0.0000E+00" * 2,
+            "0.0000E+00" * 2,
+            "50 20 10 3.1900 2.2600 1.7100 1.4000 1.2000 1.0000 0.8500 0.6800 0.5300 0.3900 0.1400",
+            "T 5",
+            " ".join(["100.00"] * 5),
+            " ".join(["1.00"] * 30),
+            "ARR2016",
+            "",
+            "",
+            "1 1",
+            " ".join(["0.0000"] * 9),
+            "",
+            "STANDARDAREA 1",
+            " ".join(["1"] * 30),
+            "1",
+            "",
+            "0 0 0 0 1 1 0 0 0 -999",
+            "0",
+            "0.00 0.00 0.00 0.00",
+        ]
+    )
+    records.extend([" ".join(["100.00"] * 5)] * 29)
+    records.extend([" ".join(["-999.00"] * 10)] * 183)
+    records.append(" ".join(["0"] * 20))
+    assert len(records) == 755
+    for line, value in (changes or {}).items():
+        records[line - 1] = value
+    return ("\r\n".join(records) + "\r\n").encode("utf-8")
+
+
+def _saved_ensemble_design_bytes(
+    cat_reference: str = "catchment.catg",
+    storm_reference: str = "storm.stm",
+    *,
+    kc: str = "12.345",
+    initial: str = "20.123",
+    continuing: str = "2.456",
+    changes: dict[int, str] | None = None,
+) -> bytes:
+    """Synthetic populated-layout analogue, not a copy of private native rainfall data."""
+    loss = f"{initial} {continuing}"
+    records = {
+        14: "12 12 21 21 1 200 0 0.00",
+        15: "ARR2016 EnsARR16",
+        21: f"{kc} 0.800",
+        22: loss,
+        531: "missing-depth.csv",
+        532: "missing-data.txt",
+        534: "0.1 0.2 0.3 0.4 0.0 0.5 0.6 0.001 -0.002",
+        535: "missing-patterns.csv",
+        573: "-999.00 0.25 -999.00 0.50 0.25 -999.00 1.00 1.00 3.00 -999.00",
+        574: "3.00 -999.00 2.00 2.00 3.00 3.00 3.00 3.00 3.00 -999.00",
+    }
+    for line in range(23, 516):
+        if (line - 21) % 5 != 0:
+            records[line] = loss
+    for line in (641, 653, 659, 671, 677, 683, 695, 707, 713, 719, 725, 731, 737, 743):
+        records[line] = " ".join(("0.125",) * 10)
+        records[line + 1] = " ".join(("0.25",) * 3 + ("-999.00",) * 7)
+    records.update(changes or {})
+    return _saved_design_bytes(cat_reference, storm_reference, changes=records)
+
+
+def test_populated_saved_design_preserves_only_effective_settings() -> None:
+    raw = _saved_ensemble_design_bytes(kc="12.34567890123456789")
+    inspection = inspect_par_bytes(raw)
+    assert inspection.kind == "rorbwin_saved_par"
+    assert inspection.status == "parsed"
+    assert inspection.parameters is not None
+    assert inspection.parameters.routing[0].kc == Decimal("12.34567890123456789")
+    document = read_rorb_bytes(raw)
+    assert document.status == "partial"
+    assert document.original_bytes == raw
+    assert document.metadata["activity_scope"] == "supplied_storm_projection"
+    assert document.metadata["arr2016_reference_record"] == 530
+    assert document.section("effective_parameters").source_decimal(0, "first") == inspection.parameters.routing[0].kc
+    references = document.section("reference_candidates")
+    assert [row["active"] for row in references.rows] == [True, True, False, False, False, False]
+    with pytest.raises(FormatProblem, match="RORBwin"):
+        parse_cmd_par(raw)
+
+
+@pytest.mark.parametrize(
+    ("line", "value", "status"),
+    [
+        (2, "3", "unsupported"),
+        (10, "F", "unsupported"),
+        (14, "1 0 2 0 1 200 0 0.00", "unsupported"),
+        (15, "ARR2016 MCARR16", "unsupported"),
+        (23, "21.123 2.456", "unsupported"),
+        (26, "5.000 0.800", "unsupported"),
+        (527, "F 5", "unsupported"),
+        (531, "", "unsupported"),
+        (534, "0.1", "unsupported"),
+        (534, "0.1 0.2 0.3 0.4 NaN 0.5 0.6 0.001 -0.002", "invalid"),
+        (540, "1 0 0 0 1 1 0 0 0 -999", "unsupported"),
+        (573, " ".join(("-999.00",) * 10), "unsupported"),
+        (641, " ".join(("-999.00",) * 10), "unsupported"),
+        (642, " ".join(("0.125",) * 10), "unsupported"),
+        (650, " ".join(("0.125",) * 10), "unsupported"),
+    ],
+)
+def test_populated_saved_design_refuses_uncharacterised_settings(line: int, value: str, status: str) -> None:
+    raw = _saved_ensemble_design_bytes(changes={line: value})
+    inspection = inspect_par_bytes(raw)
+    assert inspection.status == status
+    assert inspection.parameters is None
+    document = read_rorb_bytes(raw)
+    assert all(section.name != "effective_parameters" for section in document.sections)
+    assert all(
+        row["active"] is None
+        for section in document.sections
+        if section.name in {"reference_candidates", "parameter_candidates"}
+        for row in section.rows
+    )
+
+
+def _saved_design_inputs(root: Path) -> tuple[Path, Path, Path]:
+    par, cat, stm, run = _inputs(root)
+    areas = tuple(SubArea(f"area_{i}", Decimal(i + 1), chr(64 + i)) for i in range(1, 6))
+    reaches = tuple(
+        Reach(f"reach_{i}", Decimal(i), f"Reach {i} Sub-area {area.label}") for i, area in enumerate(areas, 1)
+    )
+    controls = tuple(
+        ControlStep(1, area.identifier, reach.identifier, label=reach.label)
+        for area, reach in zip(areas, reaches, strict=True)
+    )
+    catchment = replace(
+        run.catchment,
+        subareas=areas,
+        reaches=reaches,
+        controls=(*controls, run.catchment.controls[-1]),
+    )
+    storm = replace(
+        run.storm,
+        calculation_increments=300,
+        depths_mm=(Decimal(100),) * 5,
+        subarea_ids=tuple(area.identifier for area in areas),
+    )
+    cat.write_bytes(serialize_catg(catchment))
+    stm.write_bytes(serialize_design_stm(storm))
+    par.write_bytes(_saved_design_bytes(r"Q:\obsolete\model.catg", r"Q:\obsolete\event.stm"))
+    return par, cat, stm
+
+
+def test_saved_design_exact_settings_and_separate_cmd_boundary() -> None:
+    data = _saved_design_bytes(changes={21: "12.34567890123456789 0.800", 22: "20.123456789123456789 2.456"})
+    inspection = inspect_par_bytes(data)
+    assert inspection.kind == "rorbwin_saved_par"
+    assert inspection.status == "parsed"
+    assert inspection.source.sha256 == hashlib.sha256(data).hexdigest()
+    params = inspection.parameters
+    assert params is not None
+    assert params.routing[0].kc == Decimal("12.34567890123456789")
+    assert params.losses[0].initial_loss_mm == Decimal("20.123456789123456789")
+    assert params.losses[0].continuing == Decimal("2.456")
+    assert params.lumped_kc
+    assert params.num_isa == 1
+    assert params.num_bursts == 1
+    assert params.loss_model == 1
+    assert next(field for field in inspection.fields if field.line == 21).raw == "12.34567890123456789 0.800"
+    doc = read_rorb_bytes(data)
+    assert doc.kind == "saved_settings"
+    assert doc.original_bytes == data
+    assert not doc.fully_interpreted
+    assert doc.section("effective_parameters").source_decimal(0, "first") == params.routing[0].kc
+    assert doc.section("reference_candidates").rows[2]["active"] is False
+    with pytest.raises(FormatProblem, match="RORBwin"):
+        parse_cmd_par(data)
+
+
+@pytest.mark.parametrize(
+    ("line", "value", "status"),
+    [
+        (2, "3", "unsupported"),
+        (9, "2", "unsupported"),
+        (10, "F", "unsupported"),
+        (15, "ARR2016 EnsARR16", "unsupported"),
+        (21, "0.000 0.800", "invalid"),
+        (21, "1.000 NaN", "invalid"),
+        (21, "1E-999999999999999999999 0.800", "invalid"),
+        (22, "1.000 -0.100", "invalid"),
+        (22, "1.000", "invalid"),
+        (23, "1.000 0.000", "unsupported"),
+        (527, "T 0", "unsupported"),
+        (531, "unresolved.csv", "unsupported"),
+        (540, "1 0 0 0 1 1 0 0 0 -999", "unsupported"),
+        (754, "0.00", "unsupported"),
+    ],
+)
+def test_saved_design_fails_closed_on_other_settings(line: int, value: str, status: str) -> None:
+    inspection = inspect_par_bytes(_saved_design_bytes(changes={line: value}))
+    assert inspection.status == status
+    assert inspection.parameters is None
+
+
+def test_saved_design_truncation_and_additional_records_are_not_admitted() -> None:
+    data = _saved_design_bytes()
+    for malformed in (data.rsplit(b"\r\n", 2)[0] + b"\r\n", data + b"unexpected\r\n"):
+        inspection = inspect_par_bytes(malformed)
+        assert inspection.status == "unsupported"
+        assert inspection.parameters is None
+
+
+@pytest.mark.parametrize("populated", [False, True])
+def test_saved_design_import_execution_relocation_and_native_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, populated: bool
+) -> None:
+    par, cat, stm = _saved_design_inputs(tmp_path / "original")
+    if populated:
+        par.write_bytes(_saved_ensemble_design_bytes(r"Q:\obsolete\model.catg", r"Q:\obsolete\event.stm"))
+    payloads = (par.read_bytes(), cat.read_bytes(), stm.read_bytes())
+    root = tmp_path / "project"
+    root.mkdir()
+    target = root / "saved.json"
+    _import(target, par, catchment=cat.absolute(), storm=stm.absolute())
+    loaded = load_project(target)
+    assert loaded.parameter_source_kind == "rorbwin_saved_par"
+    assert loaded.run.parameters.routing[0].kc == Decimal("12.345")
+    assert loaded.run.parameters.losses[0].initial_loss_mm == Decimal("20.123")
+    # The stored generation horizon is 200. The active existing STM has 300.
+    assert loaded.run.storm.calculation_increments == 300
+    assert tuple(binding.origin for binding in loaded.project.source_bindings) == ("explicit", "override", "override")
+    for binding, raw in zip(loaded.project.source_bindings, payloads, strict=True):
+        assert (root / binding.staged.path).read_bytes() == raw
+        assert binding.staged.sha256 == hashlib.sha256(raw).hexdigest()
+
+    relocated_root = tmp_path / "relocated"
+    relocated_root.mkdir()
+    relocated = relocated_root / "saved.json"
+    save_project_as(target, relocated)
+    shutil.rmtree(par.parent)
+    shutil.rmtree(root)
+    reopened = load_project(relocated)
+    assert reopened.run == loaded.run
+    assert reopened.parameter_source_kind == "rorbwin_saved_par"
+    outcome = run_engine_project(relocated, selection=EngineSelection.for_engine("python-cmd"))
+    assert outcome.status == "computed_unvalidated"
+    assert len(outcome.hydrographs[0].discharge_m3_s) == 301
+
+    def must_not_launch(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Native CMD must refuse the unqualified saved-PAR conversion")
+
+    monkeypatch.setattr("pyrorb.native_cmd.capture_cmd", must_not_launch)
+    executable = tmp_path / "native-stub.exe"
+    executable.write_bytes(b"no native launch permitted")
+    config = NativeConfiguration(
+        executable,
+        "0" * 64,
+        "6.44",
+        "synthetic test banner",
+        "cmd-6.44",
+        tmp_path,
+        (("print_1", "Hyd001"),),
+    )
+    refused = run_engine_project(relocated, selection=EngineSelection.for_engine("rorb-cmd"), native_config=config)
+    assert refused.status == "unsupported_feature"
+    assert refused.diagnostics[0].code == "native_saved_par_source"
+    with pytest.raises(NativeExportError, match="RORBwin"):
+        export_cmd_package(relocated, tmp_path / "native-package", target=NativeCmdExportTarget("cmd-6.44"))
+
+
+def test_saved_design_refuses_unqualified_dependency_closure(tmp_path: Path) -> None:
+    par, _, _, _ = _inputs(tmp_path / "original")
+    par.write_bytes(_saved_design_bytes())
+    target = tmp_path / "saved.json"
+    with pytest.raises(ProjectError, match="five-subarea"):
+        _import(target, par)
+    assert not target.exists()
+    assert not (tmp_path / "sources").exists()
+
+
+@pytest.mark.parametrize(
+    ("kc", "initial", "continuing"),
+    [("10.000", "20.000", "2.000"), ("12.000", "24.000", "5.000")],
+    ids=["legacy-control", "persisted-tuple"],
+)
+def test_saved_design_public_combined_preburst_matches_cmd_parameters(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kc: str, initial: str, continuing: str
+) -> None:
+    """Compare parameter-source projections on approved public inputs, not native RORBwin results."""
+    objects = Path(__file__).absolute().parent / "fixtures" / "regression-v1" / "native-cmd" / "objects"
+    catg = objects / "5ca232d0ac52719458b39582f28b2634012325329345816f3b4daf74140bba07.catg"
+    stm = objects / "4371d9e952d3ba6ea9cd7b226c2f2b19a9998bce4186aab83cf61de91a9ccc3b.stm"
+    assert hashlib.sha256(catg.read_bytes()).hexdigest() == catg.stem
+    assert hashlib.sha256(stm.read_bytes()).hexdigest() == stm.stem
+    params = ParameterSet(
+        "catchment.catg",
+        "storm.stm",
+        True,
+        3,
+        1,
+        1,
+        1,
+        (RoutingValue(1, Decimal(kc), Decimal("0.800")),),
+        (LossValue(1, 1, Decimal(initial), Decimal(continuing)),),
+    )
+    saved_bytes = _saved_design_bytes(changes={21: f"{kc} 0.800", 22: f"{initial} {continuing}"})
+    ensemble_bytes = _saved_ensemble_design_bytes(kc=kc, initial=initial, continuing=continuing)
+    outcomes: dict[str, EngineOutcome] = {}
+    for label, data, kind in (
+        ("saved", saved_bytes, "rorbwin_saved_par"),
+        ("ensemble", ensemble_bytes, "rorbwin_saved_par"),
+        ("cmd", serialize_cmd_par(params), "cmd_par"),
+    ):
+        par = tmp_path / f"{label}.par"
+        par.write_bytes(data)
+        target = tmp_path / f"{label}.json"
+        _import(target, par, catchment=catg, storm=stm)
+        loaded = load_project(target)
+        assert loaded.parameter_source_kind == kind
+        assert loaded.run.parameters == params
+        assert loaded.run.storm.calculation_increments == 300
+        assert loaded.run.storm.pattern_basis == "combined_preburst_percent"
+        assert tuple(binding.staged.sha256 for binding in loaded.project.source_bindings) == (
+            hashlib.sha256(data).hexdigest(),
+            catg.stem,
+            stm.stem,
+        )
+        result = run_engine_project(target, selection=EngineSelection.for_engine("python-cmd"))
+        assert result.status == "computed_unvalidated", result.diagnostics
+        assert result.native_parity_status == "not_assessed"
+        outcomes[label] = result
+
+    saved = outcomes["saved"]
+    cmd = outcomes["cmd"]
+    assert saved.model_sha256 == cmd.model_sha256
+    assert saved.hydrographs == cmd.hydrographs
+    assert saved.physical_time_hours == cmd.physical_time_hours
+    ensemble = outcomes["ensemble"]
+    assert ensemble.model_sha256 == saved.model_sha256
+    assert ensemble.hydrographs == saved.hydrographs
+    assert ensemble.physical_time_hours == saved.physical_time_hours
+    assert tuple(map(Decimal, saved.physical_time_hours)) == tuple(i * Decimal("0.5") for i in range(301))
+    assert saved.requested_print_ids == ("print_1",)
+    assert len(saved.hydrographs) == 1
+    discharge = saved.hydrographs[0].discharge_m3_s
+    assert len(discharge) == 301
+    assert max(discharge) > 0
+
+    # Full deterministic diagnostic receipt for source/installed-wheel comparison.
+    # This is a new Python projection, never a saved native or scientific acceptance result.
+    receipt = {
+        "scope": "authored_saved_par_public_inputs",
+        "parameter_tuple": [kc, "0.800", initial, continuing],
+        "catg_sha256": catg.stem,
+        "stm_sha256": stm.stem,
+        "saved_par_sha256": hashlib.sha256(saved_bytes).hexdigest(),
+        "ensemble_par_sha256": hashlib.sha256(ensemble_bytes).hexdigest(),
+        "model_sha256": saved.model_sha256,
+        "implementation_revision": saved.implementation_revision,
+        "engine": saved.effective_selection.engine,
+        "profile": saved.effective_selection.numerical_profile,
+        "status": saved.status,
+        "print_id": saved.hydrographs[0].print_id,
+        "physical_time_hours": saved.physical_time_hours,
+        "q_hex": [value.hex() for value in discharge],
+    }
+    with capsys.disabled():
+        print("saved-par-public-projection: " + json.dumps(receipt, sort_keys=True))

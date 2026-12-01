@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Saved RORBwin PAR characterisation (#144)](2026-12-01-issue144-saved-par-characterisation.md) — verified original-byte inventory, inactive dependency candidates and bounded activation disposition; no saved-project admission.
+
 - [Explicit RecIFD design cell (#8/#63)](2026-12-01-issue8-recifd-explicit-cell.md) — bounded caller-admitted ARR Data Hub 2026v1 preparation; software candidate, original-source qualification separate.
 
 - [Conditional MC actual-event reporting (#274/#241)](2026-12-01-issue274-mc-representative-reporting.md) — candidate weighted representative policy and reporting; validation and independent review pending.

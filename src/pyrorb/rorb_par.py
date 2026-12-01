@@ -1,4 +1,4 @@
-"""Strict read-only inspection of the documented single-burst RORB_CMD parameter dialect."""
+"""Separate read-only CMD and bounded RORBwin saved-parameter inspection."""
 
 from __future__ import annotations
 
@@ -19,6 +19,12 @@ from .rorb_documents import (
     SourceField,
     decimal_number,
     positive_integer,
+)
+from .rorb_readers.parameter_reader import (
+    parse_supplied_design_settings,
+    recognises_rorbwin_saved_par,
+    resembles_supplied_design,
+    resembles_supplied_ensemble_design,
 )
 
 
@@ -111,36 +117,6 @@ def _parse(cursor: _Cursor) -> ParameterModel:
     )
 
 
-def _recognised_rorbwin_saved_par(lines: tuple[str, ...]) -> bool:  # noqa: C901 -- independent saved-layout signatures
-    """Narrow 6.52-family saved-PAR signature from four retained native GUI captures.
-
-    Original saved files have a directory, run-mode integer, blank separator,
-    CATG/STM paths, four control lines, ARR mode header and long numeric tables.
-    This is deliberately *not* a broad RORBwin grammar or guessed version.
-    """
-    if len(lines) < 700 or len(lines) < 20 or lines[2].strip():
-        return False
-    if not re.fullmatch(r"[123]", lines[1].strip()):
-        return False
-    if not lines[3].strip().lower().endswith((".catg", ".cat")):
-        return False
-    if not lines[4].strip().lower().endswith(".stm"):
-        return False
-    if any(lines[index].strip() for index in (5, 6, 7)):
-        return False
-    if lines[8].strip() not in {"1", "2", "3"} or lines[9].strip() not in {"T", "F"}:
-        return False
-    if not all(re.fullmatch(r"[0-9]+", lines[index].strip()) for index in (10, 11, 12)):
-        return False
-    if len(lines[13].split()) < 8:
-        return False
-    if not lines[14].strip().startswith(("ARR ", "ARR2016 ")):
-        return False
-    if lines[15].split() != ["T", "F"]:
-        return False
-    return sum("-999.00" in line for line in lines[-60:]) >= 5
-
-
 def inspect_par_bytes(data: bytes, *, source_path: Path | None = None) -> Inspection:
     """Classify PAR bytes without touching the filesystem or following references."""
     try:
@@ -156,7 +132,67 @@ def inspect_par_bytes(data: bytes, *, source_path: Path | None = None) -> Inspec
         encoding,
         tuple(text.splitlines()),
     )
+    if resembles_supplied_design(source.lines) or resembles_supplied_ensemble_design(source.lines):
+        return _inspect_saved_design(source)
     return inspect_cmd_parameters(source)
+
+
+def _inspect_saved_design(source: RorbSource) -> Inspection:
+    """Project a proved saved scenario, never through the CMD record parser."""
+    try:
+        saved = parse_supplied_design_settings(source.lines)
+    except NotImplementedError as exc:
+        return Inspection(
+            "rorbwin_saved_par",
+            "unsupported",
+            source,
+            (Diagnostic("saved_design_unsupported", str(exc), "unsupported"),),
+        )
+    except ValueError as exc:
+        return Inspection(
+            "rorbwin_saved_par",
+            "invalid",
+            source,
+            (Diagnostic("saved_design_invalid", str(exc), "error"),),
+        )
+    fields = tuple(
+        SourceField(line, label, source.lines[line - 1].strip(), source.lines[line - 1])
+        for line, label in (
+            (2, "input_mode"),
+            (4, "catchment_reference"),
+            (5, "storm_reference"),
+            (9, "output_detail"),
+            (10, "lumped_kc"),
+            (15, "stored_mode_marker"),
+            (21, "routing_pair"),
+            (22, "loss_pair"),
+        )
+    )
+    parameters = ParameterModel(
+        saved.catchment_reference,
+        saved.storm_reference,
+        True,
+        3,
+        1,
+        1,
+        1,
+        (RoutingParameter(1, saved.kc, saved.m, 21),),
+        (LossParameter(1, 1, saved.initial_loss_mm, saved.continuing_loss_mm_h, 22),),
+    )
+    return Inspection(
+        "rorbwin_saved_par",
+        "parsed",
+        source,
+        (
+            Diagnostic(
+                "saved_design_bounded",
+                "Bounded supplied DESIGN settings only; CATG/STM closure and engine support are separate gates.",
+                "warning",
+            ),
+        ),
+        fields,
+        parameters=parameters,
+    )
 
 
 def read_par_file(path: Path) -> Inspection:
@@ -168,7 +204,7 @@ def inspect_cmd_parameters(source: RorbSource) -> Inspection:
     """Only the documented CMD V2 signature is accepted; GUI .par is not CMD."""
     lines = source.lines
     if not lines or lines[0] != "# BEGIN":
-        if _recognised_rorbwin_saved_par(lines):
+        if recognises_rorbwin_saved_par(lines):
             return Inspection(
                 "rorbwin_saved_par",
                 "unsupported",
@@ -176,8 +212,8 @@ def inspect_cmd_parameters(source: RorbSource) -> Inspection:
                 (
                     Diagnostic(
                         "rorbwin_saved_par_deferred",
-                        "Recognised RORBwin 6.52-family saved PAR; settings import is deferred. "
-                        "Use a supported RORB_CMD PAR; do not treat these settings as CMD.",
+                        "Recognised RORBwin saved PAR outside this CMD parser. "
+                        "Use saved-PAR inspection; never treat GUI settings as CMD.",
                         "unsupported",
                     ),
                 ),

@@ -186,6 +186,9 @@ def _preflight(loaded: LoadedProject, config: NativeConfiguration) -> LegacyRunF
     if any(asset.role != "reference" for asset in loaded.project.assets):
         message = "Native adapter cannot silently prepare external rainfall/curve data"
         raise NativeBoundaryError(message, status="unsupported_feature", code="unprepared_rainfall")
+    if loaded.parameter_source_kind == "rorbwin_saved_par":
+        message = "Native CMD conversion from a RORBwin saved PAR has not been qualified"
+        raise NativeBoundaryError(message, status="unsupported_feature", code="native_saved_par_source")
     _guard_native_effective_sources(loaded)
     params = model.parameters
     storm = model.storm
