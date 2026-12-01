@@ -15,15 +15,19 @@ import sys
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
 from statistics import fmean, median
 from typing import Any, Literal, Never, cast
 
+from .arr_design_batch import RECIFD_EFFECTIVE_FORMAT, RECIFD_METHOD_PROFILE
+from .arr_import import BASELINES
 from .arr_selection import temporal_pattern_label
 
 REPORT_FORMAT = "python-runoff-routing-arr2019-result-summary"
+RECIFD_REPORT_FORMAT = "python-runoff-routing-arr2026-result-summary"
 EFFECTIVE_FORMAT = "python-runoff-routing-arr2019-effective-events"
 ROUTED_FORMAT = "python-runoff-routing-event-results"
 REPORT_VERSION = 1
@@ -97,20 +101,184 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 def _format_check(effective: Mapping[str, Any], routed: Mapping[str, Any]) -> None:
+    effective_format = effective.get("format")
+    if effective_format not in (EFFECTIVE_FORMAT, RECIFD_EFFECTIVE_FORMAT):
+        _fail("Unrecognised effective results contract")
     for payload, name, expected in (
-        (effective, "effective", EFFECTIVE_FORMAT),
+        (effective, "effective", effective_format),
         (routed, "routed", ROUTED_FORMAT),
     ):
         if payload.get("format") != expected or type(payload.get("schema_version")) is not int:
             _fail(f"Unrecognised {name} results contract")
         if payload["schema_version"] != REPORT_VERSION:
             _fail(f"Unsupported {name} results version")
-    if effective.get("method_profile") not in (
-        "arr2019-bom-published-arf-burst-only-v1",
-        "arr2019-bom-published-arf-stm-2dp-burst-only-v1",
-        "arr2019-bom-published-arf-complete-storm-v1",
-    ):
+    methods = (
+        (RECIFD_METHOD_PROFILE,)
+        if effective_format == RECIFD_EFFECTIVE_FORMAT
+        else (
+            "arr2019-bom-published-arf-burst-only-v1",
+            "arr2019-bom-published-arf-stm-2dp-burst-only-v1",
+            "arr2019-bom-published-arf-complete-storm-v1",
+        )
+    )
+    if effective.get("method_profile") not in methods:
         _fail("Unrecognised generated-rainfall method profile")
+
+
+def _recifd_digest(value: object) -> str:
+    token = _text(value, "RecIFD source SHA-256")
+    if len(token) != 64 or any(char not in "0123456789abcdef" for char in token):
+        _fail("Invalid RecIFD source SHA-256")
+    return token
+
+
+def _recifd_source_admission(effective: Mapping[str, Any], selection: Mapping[str, Any]) -> dict[str, Any]:
+    """Require the producer's explicit admission, not just a recognised format."""
+    sources = _object(effective.get("source_files"), "RecIFD source files")
+    ifd = _object(sources.get("recifd"), "RecIFD source")
+    patterns = _object(sources.get("temporal_patterns"), "RecIFD pattern source")
+    admission = _object(selection.get("recifd_source_admission"), "RecIFD source admission")
+    name = _text(admission.get("dataset_name"), "RecIFD dataset name")
+    baseline = BASELINES.get(name)
+    expected_source = {
+        "source_system": "ARR Data Hub",
+        "datahub_version": "2026v1",
+        "source_layer": "RecIFD",
+        "dataset_name": name,
+        "baseline": baseline,
+        "duration_unit": "min",
+        "probability_unit": "AEP_PERCENT",
+        "units": "mm",
+        "climate_policy": "AS_EXPORTED_NO_FURTHER_UPLIFT",
+        "depth_basis": "point_depth_as_exported_mm",
+        "arf_policy": "published_book2_once",
+    }
+    if baseline is None or admission.get("baseline") != baseline:
+        _fail("RecIFD baseline admission is inconsistent")
+    if any(ifd.get(key) != value for key, value in expected_source.items()):
+        _fail("RecIFD source metadata differs from the declared admission")
+    if _recifd_digest(ifd.get("sha256")) != admission.get("ifd_source_sha256") or _recifd_digest(
+        patterns.get("sha256")
+    ) != admission.get("tp_source_sha256"):
+        _fail("RecIFD admitted source hashes differ from the source records")
+    references = (
+        ifd.get("point_depth_applicability_reference"),
+        admission.get("tp_cell_reference"),
+        admission.get("loss_applicability_reference"),
+    )
+    if any(not isinstance(value, str) or not value.strip() for value in references):
+        _fail("RecIFD applicability references are missing")
+    if (
+        selection.get("loss_profile") != "project_il_cl"
+        or admission.get("loss_basis") != "adopted_burst_no_preburst"
+        or admission.get("hydrological_qualification") != "caller_declared_not_assessed"
+    ):
+        _fail("RecIFD loss admission or qualification is inconsistent")
+    _validate_recifd_pattern_context(selection, patterns, admission)
+    return admission
+
+
+def _validate_recifd_pattern_context(
+    selection: Mapping[str, Any], patterns: Mapping[str, Any], admission: Mapping[str, Any]
+) -> None:
+    kind = selection.get("pattern_kind")
+    if kind not in ("point", "areal") or patterns.get("kind") != kind:
+        _fail("RecIFD pattern source kind differs from selection")
+    if not {"tp_area_bin", "tp_aep_band"} <= admission.keys():
+        _fail("RecIFD explicit pattern-cell metadata is missing")
+    area = admission["tp_area_bin"]
+    band = admission["tp_aep_band"]
+    if kind == "point" and (area is not None or not isinstance(band, str) or not band):
+        _fail("RecIFD point pattern cell requires frequency band and no area bin")
+    if kind == "areal" and (not isinstance(area, str) or not area):
+        _fail("RecIFD areal pattern cell requires an explicit area bin")
+    if band is not None and band not in ("frequent", "intermediate", "rare", "very rare"):
+        _fail("Unrecognised RecIFD pattern-cell frequency band")
+    _text(selection.get("tp_region"), "RecIFD temporal region")
+
+
+def _recifd_cell_probability(value: object) -> str:
+    token = _text(value, "RecIFD admitted AEP percentage")
+    try:
+        probability = Decimal(token)
+    except InvalidOperation as exc:
+        message = "Invalid RecIFD admitted AEP percentage"
+        raise ResultSummaryError(message) from exc
+    if not probability.is_finite() or not 0 < probability <= 100 or token != str(probability):
+        _fail("Invalid RecIFD admitted AEP percentage")
+    return token
+
+
+def _validate_recifd_cell(
+    cells: list[dict[str, Any]], admission: Mapping[str, Any], selection: Mapping[str, Any]
+) -> None:
+    ids = [
+        _text(value, "RecIFD admitted EventID")
+        for value in _array(admission.get("declared_source_order_event_ids"), "RecIFD admitted cohort")
+    ]
+    if len(ids) != 10 or len(set(ids)) != 10:
+        _fail("RecIFD admission requires ten distinct source-order EventIDs")
+    if len(cells) != 1:
+        _fail("RecIFD reporting requires exactly one admitted duration/AEP cell")
+    cell = cells[0]
+    aep = _recifd_cell_probability(admission.get("aep_percent"))
+    if _int(cell.get("expected_count"), "RecIFD expected count") != 10 or cell.get("aep_label") != f"{aep}% AEP":
+        _fail("RecIFD cell probability or expected population differs from admission")
+    if cell.get("status") == "input_error":
+        if cell.get("ready_count") != 0 or cell.get("original_tp_ids") not in ([], ids):
+            _fail("RecIFD failed cell is inconsistent with the declared admission")
+        return
+    expected_cell = {
+        "status": "ready",
+        "original_tp_ids": ids,
+        "aep_percent": aep,
+        "source_kind": selection.get("pattern_kind"),
+        "area_bin": admission["tp_area_bin"],
+        "frequency_band": admission["tp_aep_band"],
+        "selection_policy": "ARR2026_EXPLICIT_SOURCE_CELL_V1",
+    }
+    if any(key not in cell or cell[key] != value for key, value in expected_cell.items()):
+        _fail("RecIFD selected cell differs from the declared source-order admission")
+
+
+def _validate_recifd_members(
+    effective: Mapping[str, Any], selection: Mapping[str, Any], admission: Mapping[str, Any]
+) -> None:
+    """Bind ready member source identities; general validator binds outcomes and clocks."""
+    expected = {
+        "ifd_source_sha256": admission["ifd_source_sha256"],
+        "ifd_dataset_name": admission["dataset_name"],
+        "ifd_baseline": admission["baseline"],
+        "tp_source_sha256": admission["tp_source_sha256"],
+        "pattern_kind": selection["pattern_kind"],
+        "tp_region": selection["tp_region"],
+        "tp_area_bin": admission["tp_area_bin"],
+        "tp_aep_band": admission["tp_aep_band"],
+        "aep_percent": admission["aep_percent"],
+        "source_units": "mm",
+        "rainfall_preparation": "published_decimal",
+        "preburst_bins": 0,
+        "effective_losses": None,
+    }
+    for raw in _array(effective.get("members"), "RecIFD members"):
+        member = _object(raw, "RecIFD member")
+        if member.get("event_id") is None:
+            continue
+        if any(key not in member or member[key] != value for key, value in expected.items()):
+            _fail("RecIFD ready member source identity or preparation differs from admission")
+        loss = _object(member.get("loss"), "RecIFD member loss")
+        if loss.get("loss_basis") != "adopted_burst" or loss.get("preburst_applied_depth_mm") != "0":
+            _fail("RecIFD ready member loss basis differs from admission")
+
+
+def _validate_recifd_report(
+    effective: Mapping[str, Any], selection: Mapping[str, Any], cells: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Internal consistency only; the reporter does not authenticate source files."""
+    admission = _recifd_source_admission(effective, selection)
+    _validate_recifd_cell(cells, admission, selection)
+    _validate_recifd_members(effective, selection, admission)
+    return admission
 
 
 def _source_candidates(cell: Mapping[str, Any]) -> list[dict[str, object]]:
@@ -464,7 +632,11 @@ class DeterministicSummary:
 
     def to_text(self) -> str:
         lines = [
-            "ARR2019 deterministic outcome summaries (observed software metrics)",
+            (
+                "ARR2026 explicit RecIFD outcome summaries (observed software metrics)"
+                if self.data["format"] == RECIFD_REPORT_FORMAT
+                else "ARR2019 deterministic outcome summaries (observed software metrics)"
+            ),
             f"Engine: {self.data['engine']}/{self.data['numerical_profile']}",
             f"Prepared events: {self.data['prepared_population']}/{self.data['expected_population']}",
             f"Software population complete: {self.data['software_population_complete']}",
@@ -710,6 +882,8 @@ def summarize_deterministic_results(
     cells = [_object(raw, "cell") for raw in _array(effective.get("cells"), "cells")]
     if [(cell.get("duration_min"), cell.get("aep_label")) for cell in cells] != axes:
         _fail("Cell order/population differs from the recorded duration/AEP axes")
+    is_recifd = effective.get("format") == RECIFD_EFFECTIVE_FORMAT
+    admission = _validate_recifd_report(effective, selection, cells) if is_recifd else None
     members, outcomes, sites = _validate_population(effective, routed, cells, selection)
     volumes = _volume_map(routed)
     summaries: list[dict[str, Any]] = []
@@ -718,6 +892,9 @@ def summarize_deterministic_results(
         for site in sites or (None,):
             rows = [_member_row(member, site, _bound_outcome(member, outcomes), volumes) for member in members[key]]
             summaries.append(_site_summary(cell, site, rows, _int(cell["expected_count"], "expected count")))
+    if is_recifd:
+        for site_summary in summaries:
+            site_summary["representative_selection"]["candidate_native_profile"] = None
     critical = _critical_duration_records(aeps, sites, summaries)
     complete = bool(sites) and all(row["complete_comparable_population"] for row in summaries)
     software_execution_success = bool(outcomes) and all(
@@ -725,9 +902,9 @@ def summarize_deterministic_results(
     )
     summary = DeterministicSummary(
         {
-            "format": REPORT_FORMAT,
+            "format": RECIFD_REPORT_FORMAT if is_recifd else REPORT_FORMAT,
             "schema_version": REPORT_VERSION,
-            "source_effective_format": EFFECTIVE_FORMAT,
+            "source_effective_format": effective["format"],
             "source_routed_format": ROUTED_FORMAT,
             "method_profile": effective.get("method_profile"),
             "engine": selection.get("engine"),
@@ -735,6 +912,7 @@ def summarize_deterministic_results(
             "duration_axis_min": durations,
             "aep_label_axis": aeps,
             "source_files": effective.get("source_files"),
+            **({"recifd_source_admission": admission} if admission is not None else {}),
             "expected_population": effective["expected_population"],
             "prepared_population": len(outcomes),
             "physical_print_sites": list(sites),
@@ -744,7 +922,7 @@ def summarize_deterministic_results(
             "generated_input_reference_status": effective.get("generated_input_reference_status"),
             "routed_native_reference_status": effective.get("routed_native_reference_status"),
             "selection_qualification": "unverified",
-            "native_reference_profile_candidate": NATIVE_PROFILE_UNVERIFIED,
+            "native_reference_profile_candidate": None if is_recifd else NATIVE_PROFILE_UNVERIFIED,
             "site_population_count": len(summaries),
             "cell_sites": summaries,
             "critical_durations": critical,
