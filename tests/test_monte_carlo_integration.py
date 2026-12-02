@@ -24,8 +24,8 @@ import pytest
 
 from pyrorb import arr_design_batch
 from pyrorb import monte_carlo_execution as mc_execution
-from pyrorb.arr_result_summary import read_deterministic_results
 from pyrorb.arr_data import ARRFormatError
+from pyrorb.arr_result_summary import read_deterministic_results
 from pyrorb.bom_ifd import read_bom_ifd_csv
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import MCInputError, iter_effective_events, validate_effective_request
@@ -653,7 +653,9 @@ def test_actual_mc_representative_reports_and_replay(tmp_path: Path) -> None:
             handle.write(json.dumps(hashes, sort_keys=True, indent=2) + "\n")
 
 
-def test_public_engineering_campaign_publication_and_relocation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_public_engineering_campaign_publication_and_relocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     sources = tmp_path / "sources"
     copytree(EXAMPLES, sources)
     before = {path.name: path.read_bytes() for path in sources.iterdir() if path.is_file()}
@@ -676,7 +678,12 @@ def test_public_engineering_campaign_publication_and_relocation(tmp_path: Path, 
     root = campaign / "RORB"
     assert not (campaign / ".staging").exists()
     assert {path.name for path in root.iterdir() if path.is_dir()} == {
-        "gis", "_archive", "Ensembles", "CCNear", "CCFar", "MonteCarlo"
+        "gis",
+        "_archive",
+        "Ensembles",
+        "CCNear",
+        "CCFar",
+        "MonteCarlo",
     }
     index: dict[str, Any] = json.loads((root / "publication-index.json").read_bytes())
     assert (index["engine"], index["numerical_profile"]) == ("python-cmd", "cmd-6.44")
@@ -759,3 +766,30 @@ def _check_relocated_campaign(root: Path, index: dict[str, Any], tmp_path: Path)
     assert {row["aep_percent"] for row in rows} == {"1.0", "2.0"}
     assert all(row["quantile_status"] == "incomplete" and row["peak_m3_s"] == "" for row in rows)
     assert all(row["sampling_status"] == "not_assessed" for row in rows)
+
+
+def test_public_engineering_campaign_retains_failed_stage_without_publication(tmp_path: Path) -> None:
+    sources = tmp_path / "sources"
+    copytree(EXAMPLES, sources)
+    invalid = sources / "synthetic-run.json"
+    invalid.write_bytes(b"not a model")
+    campaign = tmp_path / "campaign"
+    # Fixed interpreter and synthetic invalid source; arguments are local paths.
+    completed = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            str(EXAMPLES / "engineering_campaign.py"),
+            "--sources",
+            str(sources),
+            "--output",
+            str(campaign),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode != 0
+    assert (campaign / ".staging").is_dir()
+    assert not (campaign / "RORB").exists()
+    assert invalid.read_bytes() == b"not a model"

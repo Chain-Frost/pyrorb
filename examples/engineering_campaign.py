@@ -300,7 +300,9 @@ def run_campaign(sources: Path, output: Path) -> Path:
     if original != {name: sha256_file(sources / name) for name in names}:
         msg = "Synthetic source bytes changed during calculation; publication refused"
         raise ValueError(msg)
-    files = {path.relative_to(stage).as_posix(): sha256_file(path) for path in sorted(stage.rglob("*")) if path.is_file()}
+    files = {
+        path.relative_to(stage).as_posix(): sha256_file(path) for path in sorted(stage.rglob("*")) if path.is_file()
+    }
     _json_file(
         stage / "publication-index.json",
         {
