@@ -265,3 +265,21 @@ implied. See [engineering result selection](ARR_DETERMINISTIC_RESULTS.md).
 New effective records and design CSV rows include the TP01–TP10 presentation
 alias and source-order/context fields. The stable internal event ID already
 contains its duration/AEP-axis/TP ordinal; retain it for exact replay and joins.
+
+### Engineering float64 complete storm (Assignment I, increment 1)
+
+For the explicitly selected `python/engineering-v1` engine, use ARR2019
+design schema version 2 with `direct_gross_bins` (the version 2 default)
+and the same complete-storm loss object as the version 1 example.
+The existing median default, explicit source-point match, exported-depth
+or ratio-times-once-adjusted-burst basis and identified preburst grid apply.
+The full adopted project or ARR storm IL/CL is passed to the existing
+engineering routing loss kernel once. A positive prefix, including any
+declared dry bins, advances the physical burst start; a zero preburst adds
+no artificial prefix. The minimum dry tail and optional common elapsed
+horizon must cover the entire storm. Replay uses the existing version 2
+direct-bin request, and gross TUFLOW export uses the same prepared bins.
+
+This is a uniform, pervious, single-ISA IL/CL engineering increment.
+It does not admit native generated-input parity, multiple gauges or
+spatial depth mappings, or change the existing Decimal/CMD contract.

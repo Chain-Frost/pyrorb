@@ -1370,3 +1370,83 @@ def test_engineering_float64_design_rejects_unqualified_contracts(tmp_path: Path
     _write_config(config, data)
     with pytest.raises(DesignConfigError, match="requires float64/1"):
         run_design_batch(config)
+
+@pytest.mark.parametrize(
+    ("preburst_mm", "basis", "expected_depth", "expected_prefix"),
+    [
+        ("2", "as_exported_depth", 2.0, 0.0),
+        ("3", "as_exported_depth", 3.0, 0.0),
+        ("7", "as_exported_depth", 7.0, 3.0),
+        ("7", "ratio_x_areal_reduced_design_depth", 12.24, 8.24),
+    ],
+)
+def test_engineering_float64_complete_storm(
+    tmp_path: Path, preburst_mm: str, basis: str, expected_depth: float, expected_prefix: float
+) -> None:
+    config, data = _complete_config(tmp_path, preburst_mm=preburst_mm)
+    cast("dict[str, object]", data["loss"])["depth_basis"] = basis
+    data.update(schema_version=2, engine="python", numerical_profile="engineering-v1")
+    _write_config(config, data)
+    direct = run_design_batch(config)
+    assert direct.succeeded
+    member = _audit(direct)["members"][0]
+    assert member["loss"]["preburst_percentile"] == 50
+    assert member["loss"]["preburst_percentile_defaulted"] is True
+    assert float(member["loss"]["preburst_applied_depth_mm"]) == pytest.approx(expected_depth)
+    assert member["loss"]["burst_initial_loss_mm"] is None
+    assert member["preburst_bins"] == 2
+    assert member["burst_start_seconds"] == 3600
+    assert member["time_edges_seconds"] == [0, 1800, 3600, 5400, 7200]
+    assert member["calculation_end_seconds"] == 14400
+    assert tuple(map(float, member["prepared_gross_increments_mm"])) == pytest.approx(
+        (expected_depth, 0.0, 1.2, 10.8)
+    )
+    request = tmp_path / "complete-direct.events.json"
+    request.write_text(json.dumps(direct.event_request), encoding="utf-8")
+    events = load_event_request(request)
+    first = events[0]
+    assert isinstance(first, PreparedProjectEvent)
+    assert first.initial_loss_mm == 3.0
+    assert first.continuing_loss_mm_h == 2.0
+    assert first.rainfall_mm == tuple(map(float, member["prepared_gross_increments_mm"]))
+    assert first.calculation_increments == 8
+    replay = run_project_events(Path(str(data["project"])), events, selection=EngineSelection.for_engine("python"))
+    assert replay == direct.routed
+    summary = summarize_deterministic_results(direct.effective, json.loads(direct.routed.to_json()))
+    assert summary.data["preparation_profile"] == "float64/1"
+    boundary = build_design_tuflow_rainfall(direct, first.event_id)
+    assert boundary.time_edges_seconds == (0, 1800, 3600, 5400, 7200)
+    assert tuple(row.depths_mm[0] for row in boundary.rows[1:5]) == tuple(
+        Decimal(repr(value)) for value in first.rainfall_mm
+    )
+
+    # Compare all hydrographs with the independently represented existing path.
+    data["schema_version"] = 1
+    _write_config(config, data)
+    represented = run_design_batch(config)
+    assert represented.succeeded
+    for old, new in zip(represented.routed.outcomes, direct.routed.outcomes, strict=True):
+        assert new.physical_time_hours == old.physical_time_hours
+        assert len(new.hydrographs) == len(old.hydrographs)
+        for old_graph, new_graph in zip(old.hydrographs, new.hydrographs, strict=True):
+            assert new_graph.discharge_m3_s == pytest.approx(old_graph.discharge_m3_s, rel=1e-5, abs=1e-8)
+    # The prefix either yields runoff or consumes the full/remaining storm IL.
+    discharge = direct.routed.outcomes[0].hydrographs[0].discharge_m3_s
+    assert (discharge[1] > 0) == (expected_prefix > 0)
+
+
+def test_engineering_float64_complete_storm_grid_and_horizon(tmp_path: Path) -> None:
+    config, data = _complete_config(tmp_path)
+    data.update(schema_version=2, engine="python", numerical_profile="engineering-v1")
+    _write_config(config, data)
+    result = run_design_batch(config, calculation_horizon_min=270)
+    assert result.succeeded
+    assert _audit(result)["members"][0]["calculation_end_seconds"] == 16200
+    assert not run_design_batch(config, calculation_horizon_min=180).succeeded
+    profile = cast("dict[str, object]", cast("dict[str, object]", data["loss"])["preburst_profile"])
+    profile["timestep_min"] = 60
+    _write_config(config, data)
+    refused = run_design_batch(config)
+    assert not refused.succeeded
+    assert _audit(refused)["prepared_population"] == 0
+    assert "no resampling" in _audit(refused)["cells"][0]["error"]
