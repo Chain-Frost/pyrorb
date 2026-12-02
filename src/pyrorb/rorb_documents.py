@@ -124,7 +124,10 @@ class Inspection:
 
     def to_json(self) -> str:
         """Return deterministic machine-readable inspection diagnostics."""
-        return json.dumps(asdict(self), indent=2, sort_keys=True, default=str)
+        data = asdict(self)
+        if self.catchment is not None and self.catchment.unprinted_outlet_node is None:
+            del data["catchment"]["unprinted_outlet_node"]
+        return json.dumps(data, indent=2, sort_keys=True, default=str)
 
 
 def decimal_number(text: str) -> Decimal:

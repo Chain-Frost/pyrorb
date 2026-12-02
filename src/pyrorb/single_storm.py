@@ -10,7 +10,7 @@ The time/phase and independently selected loss-crossing rules are not CMD parity
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Literal
 
 from pyrorb.reach_routing import RoutingDomainError, RoutingNumericalError, route_reach
@@ -68,6 +68,7 @@ class Catchment:
     controls: tuple[Control, ...]
     areas_km2: tuple[float, ...]
     impervious_fractions: tuple[float, ...] = ()
+    unprinted_outlet_node: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +81,14 @@ class StormResult:
     average_distance_km: float
     route_factors: tuple[float, ...]
     dt_hours: float
+    unprinted_outlet_m3_s: tuple[float, ...] | None = None
+
+    def to_diagnostics(self) -> dict[str, object]:
+        """Keep the physical terminal distinct from requested print outputs."""
+        data = asdict(self)
+        if self.unprinted_outlet_m3_s is None:
+            del data["unprinted_outlet_m3_s"]
+        return data
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +113,24 @@ def _check_finite_nonnegative(value: float, label: str) -> None:
         raise RoutingDomainError(message)
 
 
+def _check_outlet(catchment: Catchment) -> None:
+    """Require a final print unless an explicit intermediate-only terminal is declared."""
+    if not catchment.controls or (catchment.unprinted_outlet_node is None and catchment.controls[-1].code != 7):
+        message = "The model must terminate at a printed outlet or declare an unprinted terminal."
+        raise RoutingDomainError(message)
+    node = catchment.unprinted_outlet_node
+    if node is not None and (
+        type(node) is not int
+        or node <= 0
+        or catchment.controls[-1].code == 7
+        or sum(command.code == 7 for command in catchment.controls) != 1
+        or any(command.reach_length_km <= 0 for command in catchment.controls if command.code in (1, 2, 5))
+        or any(catchment.impervious_fractions)
+    ):
+        message = "Unprinted outlet requires one intermediate print and positive natural reaches."
+        raise RoutingDomainError(message)
+
+
 def _check_catchment(catchment: Catchment) -> None:
     if not catchment.areas_km2:
         message = "At least one subarea is required."
@@ -119,9 +146,7 @@ def _check_catchment(catchment: Catchment) -> None:
     if any(not math.isfinite(fi) or not 0 <= fi <= 1 for fi in catchment.impervious_fractions):
         message = "Impervious fractions must be finite values in [0, 1]."
         raise RoutingDomainError(message)
-    if not catchment.controls or catchment.controls[-1].code != 7:
-        message = "The model must terminate at a printed outlet."
-        raise RoutingDomainError(message)
+    _check_outlet(catchment)
     for command in catchment.controls:
         if command.code not in {1, 2, 3, 4, 5, 7}:
             message = f"Unsupported control code: {command.code}."
@@ -185,7 +210,7 @@ def _distance_analysis(catchment: Catchment) -> tuple[float, tuple[float, ...]]:
         message = "Control vector does not consume each source exactly once or leaves stored flows."
         raise RoutingDomainError(message)
     if running is None or set(running) != set(range(source_index)):
-        message = "Final printed outlet must contain each subarea once."
+        message = "Final computational outlet must contain each subarea once."
         raise RoutingDomainError(message)
     total_area = math.fsum(catchment.areas_km2)
     dav = math.fsum(area * running[index] for index, area in enumerate(catchment.areas_km2)) / total_area
@@ -458,4 +483,12 @@ def calculate_prepared_storm(  # noqa: C901 -- ordered source/control stack
                     message = "No running hydrograph to print."
                     raise RoutingDomainError(message)
                 outputs.append(routed)
-    return StormResult(tuple(outputs), excesses, sources, dav, factors, storm.timestep_hours)
+    return StormResult(
+        tuple(outputs),
+        excesses,
+        sources,
+        dav,
+        factors,
+        storm.timestep_hours,
+        routed if catchment.unprinted_outlet_node is not None else None,
+    )

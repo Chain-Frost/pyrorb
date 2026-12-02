@@ -293,6 +293,9 @@ class CatchmentModel:
     print_locations: tuple[PrintLocation, ...]
     storages: tuple[Storage, ...] = ()
     reach_mode: ReachMode | Literal["implicit_natural", "explicit_reach_types"] = ReachMode.IMPLICIT_NATURAL
+    # Explicit terminal identity for the characterised GE 6.52 intermediate-only profile.
+    # None retains the original final-code-7 contract.
+    unprinted_outlet_node: int | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -323,6 +326,24 @@ def _validate_code11_layout(model: CatchmentModel) -> None:
         raise ValueError(message)
 
 
+def _validate_unprinted_outlet(model: CatchmentModel) -> None:
+    """Admit only the explicit positive natural-reach intermediate-only contract."""
+    node = model.unprinted_outlet_node
+    if node is None:
+        return
+    if (
+        type(node) is not int
+        or node <= 0
+        or model.reach_mode != "implicit_natural"
+        or len(model.print_locations) != 1
+        or model.controls[-1].code == 7
+        or any(reach.length_km <= 0 for reach in model.reaches)
+        or any(area.impervious_fraction != 0 for area in model.subareas)
+    ):
+        message = "Unprinted outlet requires one intermediate print and an explicit positive natural-reach terminal"
+        raise ValueError(message)
+
+
 def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit stack-machine validation
     """Validate the supported stack machine and one-to-one source/reach identity order."""
     if not model.title.strip() or not model.subareas or not model.reaches or not model.controls:
@@ -335,6 +356,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
         message = "Unknown reach encoding mode"
         raise ValueError(message)
     _validate_code11_layout(model)
+    _validate_unprinted_outlet(model)
     # The natural-reach stack semantics do not depend on the source wire encoding.
     # CATG dialect-specific admission (including implicit code 2) belongs to the reader.
     zero_reaches = {reach.identifier for reach in model.reaches if reach.length_km == 0}
@@ -433,7 +455,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
         or reach_cursor != len(reaches)
         or print_cursor != len(prints)
         or not prints
-        or model.controls[-1].code != 7
+        or (model.unprinted_outlet_node is None and model.controls[-1].code != 7)
     ):
         message = "Unbalanced catchment vector or missing final complete outlet print"
         raise ValueError(message)
@@ -684,6 +706,7 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
         "print_locations": [{"identifier": item.identifier, "label": item.label} for item in model.print_locations],
         "storages": [{"identifier": item.identifier, "kind": item.kind} for item in model.storages],
         **({"reach_mode": str(model.reach_mode)} if model.reach_mode != "implicit_natural" else {}),
+        **({"unprinted_outlet_node": model.unprinted_outlet_node} if model.unprinted_outlet_node is not None else {}),
     }
 
 
@@ -893,8 +916,8 @@ def _storage(raw: object) -> Storage:
 
 def _catchment(raw: object) -> CatchmentModel:
     fields = {"title", "subareas", "reaches", "controls", "print_locations", "storages"}
-    if isinstance(raw, dict) and "reach_mode" in raw:
-        fields.add("reach_mode")
+    if isinstance(raw, dict):
+        fields.update(key for key in ("reach_mode", "unprinted_outlet_node") if key in raw)
     record = _object(cast("object", raw), fields)
     mode = _string(record.get("reach_mode", "implicit_natural"))
     if mode not in ("implicit_natural", "explicit_reach_types"):
@@ -908,6 +931,7 @@ def _catchment(raw: object) -> CatchmentModel:
         tuple(_print_location(item) for item in _items(record["print_locations"])),
         tuple(_storage(item) for item in _items(record["storages"])),
         ReachMode(mode),
+        _integer_field(record, "unprinted_outlet_node") if "unprinted_outlet_node" in record else None,
     )
 
 

@@ -176,7 +176,9 @@ def _check_scope(loaded: LoadedProject) -> None:
         catchment.print_locations
     ):
         _unsupported("cmd_print_sites", "Every code-7 print needs a distinct explicit physical site")
-    if catchment.controls[-1].code != 7 or any(step.code not in (1, 2, 3, 4, 5, 7, 11) for step in catchment.controls):
+    if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code != 7) or any(
+        step.code not in (1, 2, 3, 4, 5, 7, 11) for step in catchment.controls
+    ):
         _unsupported("cmd_controls", "Unknown control order or non-terminal outlet")
     if storm.start_increment + len(storm.percentages) > storm.calculation_increments:
         _unsupported("cmd_horizon", "Event calculation horizon does not include all rainfall bins")
@@ -363,7 +365,9 @@ def _checked_cmd_output(
         raise CmdBoundaryError(
             _INCOMPLETE_OUTPUT, "cmd_print_order", "Computed prints no longer follow original code-7 control order"
         )
-    if sites.prints[-1].q != sites.outlet:
+    if any(not math.isfinite(value) or value < 0 for value in sites.outlet):
+        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_outlet_values", "Computed outlet has invalid discharge")
+    if loaded.run.catchment.unprinted_outlet_node is None and sites.prints[-1].q != sites.outlet:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_final_print", "Final print does not match connected outlet")
     diagnostics = (
         _detailed_cmd_diagnostics(loaded, event, full_result)
@@ -441,6 +445,14 @@ def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: Candi
         "model_input_sha256": event.input_sha256,
         "ordered_source_ids": source_ids,
         "ordered_reach_ids": reach_ids,
+        **(
+            {
+                "unprinted_outlet_node": loaded.run.catchment.unprinted_outlet_node,
+                "unprinted_outlet_m3_s": result.network.outlet,
+            }
+            if loaded.run.catchment.unprinted_outlet_node is not None
+            else {}
+        ),
         "print_sites": tuple(
             {
                 "print_id": location.identifier,

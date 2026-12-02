@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [GE 6.52 intermediate-only original qualification (#197)](2026-12-02-issue197-intermediate-print-admission.md) records 26/47 admissions, individual source/wheel agreement, four frozen wet events and measured physical-outlet continuity residuals. Assignment L review is pending.
+
 - [Bounded GE 6.45 F F original admission (#197)](2026-12-02-issue197-ge645-ff-original-admission.md) — 16/47 original CATGs; source/wheel full-record agreement, five wet projected cases and both adverse cases preserved; reviewed, integrated in held #315, combined quality pending.
 
 - [Practical engineering workflow closeout (#241)](2026-12-02-issue241-engineering-workflow.md) — original findings disposition, staged scenario recipe, relocation/reporting and corrected MCP discovery; exact-head source/installed quality and independent scope review complete; integrated via #310, combined qualification pending.
