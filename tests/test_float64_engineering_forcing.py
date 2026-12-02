@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from decimal import Decimal
+from itertools import pairwise
 
 import pytest
 
@@ -34,7 +35,7 @@ def test_prepared_complete_storm_preserves_bins_and_continuity() -> None:
     discharge = numerical.outlets_m3_s[0]
     assert len(discharge) == 33
     assert discharge[0] == 0
-    volume = math.fsum((left + right) * 900 for left, right in zip(discharge[:-1], discharge[1:], strict=True))
+    volume = math.fsum((left + right) * 900 for left, right in pairwise(discharge))
     terminal_storage = 3600 * catchment.reach_coefficients[0] * discharge[-1]
     assert volume + terminal_storage == pytest.approx(3300, rel=1e-9, abs=1e-7)
     assert run_explicit_batch(catchment, (event,))[0] == result
