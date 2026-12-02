@@ -10,7 +10,7 @@ import argparse
 import hashlib
 import json
 import sys
-from dataclasses import asdict, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -149,7 +149,7 @@ def _python(
         ),
         physical_time_hours=clock,
         internal_quantities="python_available",
-        python_diagnostics=asdict(result.numerical),
+        python_diagnostics=result.numerical.to_diagnostics(),
     )
 
 

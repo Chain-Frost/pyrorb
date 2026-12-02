@@ -179,7 +179,9 @@ class RunResult:
 
     def to_json(self) -> str:
         """JSON offline report with clearly marked, unverified model time coordinates."""
-        return json.dumps(asdict(self), indent=2, sort_keys=True, allow_nan=False) + "\n"
+        data = asdict(self)
+        data["numerical"] = self.numerical.to_diagnostics()
+        return json.dumps(data, indent=2, sort_keys=True, allow_nan=False) + "\n"
 
     def to_csv(self) -> str:
         """Long-form CSV. Elapsed time is calculated, not copied from native labels."""
@@ -277,7 +279,9 @@ def _validated_solver_inputs(model: RunModel) -> tuple[Catchment, Storm, Losses,
         error = RunInputError("unsupported", "control_code", message, role="catchment")
         raise error
     controls = tuple(Control(cast("ControlCode", code), length) for code, length in payload.controls)
-    catchment = Catchment(controls, payload.areas_km2, payload.impervious_fractions)
+    catchment = Catchment(
+        controls, payload.areas_km2, payload.impervious_fractions, model.catchment.unprinted_outlet_node
+    )
     storm = Storm(
         payload.timestep_hours,
         payload.calculation_increments,
@@ -356,9 +360,17 @@ def run_prepared_rainfall(
 
 def _bind_result(model: RunModel, numerical: StormResult) -> RunResult:
     """Share output validation and original print identities across both inputs."""
+    terminal = numerical.unprinted_outlet_m3_s
+    if model.catchment.unprinted_outlet_node is not None and (
+        terminal is None or len(terminal) != len(numerical.outlets_m3_s[0])
+    ):
+        message = "Solver did not retain the complete unprinted physical outlet"
+        raise RunInputError("invalid", "outlet_horizon", message, role="catchment")
     if any(
         not math.isfinite(value) or value < 0
-        for series in (*numerical.outlets_m3_s, *numerical.rainfall_excess_mm, *numerical.source_hydrographs_m3_s)
+        for series in (
+            *numerical.outlets_m3_s, *numerical.rainfall_excess_mm, *numerical.source_hydrographs_m3_s, terminal or ()
+        )
         for value in series
     ):
         message = "Solver produced non-finite or negative discharge or rainfall excess"

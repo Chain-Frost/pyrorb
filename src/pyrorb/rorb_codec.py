@@ -680,8 +680,8 @@ def _validate_annotated_node(line: int, tokens: tuple[str, ...], count: int, *, 
     if not area_valid or fi != 0 or _integer(tokens[-1], line) != 0:
         message = "Annotated graphical source area, impervious fraction or comment field is uncharacterised"
         raise _problem(message, line, unsupported=True)
-    if (end == 1) != (downstream == 0) or (end == 1 and (source != 0 or native_print != 70)):
-        message = "Annotated graphical profile requires a terminal non-source node with ordinary print 70"
+    if (end == 1) != (downstream == 0) or (end == 1 and (source != 0 or (background_645 and native_print != 70))):
+        message = "Annotated graphical profile requires a terminal non-source node and characterised print selection"
         raise _problem(message, line, unsupported=True)
     expected_excess = 0 if background_645 else 7 * end
     if native_print not in (0, 70) or excess != expected_excess:
@@ -689,9 +689,10 @@ def _validate_annotated_node(line: int, tokens: tuple[str, ...], count: int, *, 
         raise _problem(message, line, unsupported=True)
 
 
-def _annotated_graphical_nodes(
-    header: tuple[str, ...], *, background_645: bool
-) -> tuple[dict[int, tuple[int, tuple[str, ...]]], dict[int, tuple[int, str]], int, tuple[SourceSpan, ...]]:
+_AnnotatedNodes = tuple[dict[int, tuple[int, tuple[str, ...]]], dict[int, tuple[int, str]], int, tuple[SourceSpan, ...]]
+
+
+def _annotated_graphical_nodes(header: tuple[str, ...], *, background_645: bool) -> _AnnotatedNodes:
     rows = _graphic_entity_rows(header, "#NODES", columns=13 if background_645 else 14)
     nodes: dict[int, tuple[int, tuple[str, ...]]] = {}
     points: dict[int, tuple[int, str]] = {}
@@ -715,7 +716,7 @@ def _annotated_graphical_nodes(
                 raise _problem(message, line, unsupported=True)
             points[node] = (line, following[1:].strip())
             spans.append(SourceSpan("graphical_print_label", line + 1, following[1:].strip()))
-    counts = (1, 2) if background_645 else (2,)
+    counts = (1, 2) if background_645 else (2,) if outlets and outlets[0] in points else (1,)
     if len(outlets) != 1 or len(points) not in counts or len({label for _, label in points.values()}) != len(points):
         message = "Annotated graphical profile requires one outlet and distinct named ordinary prints"
         raise _problem(message, unsupported=True)
@@ -788,10 +789,10 @@ def _annotated_source_span(
 
 
 def _bind_annotated_graphics(
-    header: tuple[str, ...], model: CatchmentModel, *, background_645: bool
+    header: tuple[str, ...], model: CatchmentModel, node_binding: _AnnotatedNodes, *, background_645: bool
 ) -> tuple[SourceSpan, ...]:
     """Bind the unchanged computation vector by explicit IDs, not drawing order or unique lengths."""
-    nodes, points, outlet, node_spans = _annotated_graphical_nodes(header, background_645=background_645)
+    nodes, points, outlet, node_spans = node_binding
     if len(model.print_locations) != len(points):
         message = "Ordinary print count differs from the annotated graphical selection"
         raise _problem(message, unsupported=True)
@@ -1002,6 +1003,8 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     if len(areas) != len(names):
         message = f"Subarea count {len(areas)} differs from source controls {len(names)}"
         raise _problem(message)
+    node_binding = _annotated_graphical_nodes(graphics, background_645=background_645) if annotated_graphics else None
+    unprinted_outlet = node_binding[2] if node_binding is not None and node_binding[2] not in node_binding[1] else None
     try:
         model = CatchmentModel(
             lines[0].strip(),
@@ -1012,11 +1015,15 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             tuple(controls),
             tuple(prints),
             reach_mode="explicit_reach_types" if explicit_types else "implicit_natural",
+            unprinted_outlet_node=unprinted_outlet,
         )
     except ValueError as exc:
         raise _problem(str(exc)) from exc
-    if annotated_graphics:
-        graphical_spans = _bind_annotated_graphics(graphics, model, background_645=background_645)
+    if node_binding is not None:
+        graphical_spans = _bind_annotated_graphics(graphics, model, node_binding, background_645=background_645)
+        if unprinted_outlet is not None:
+            line, tokens = node_binding[0][unprinted_outlet]
+            graphical_spans = (*graphical_spans, SourceSpan("physical_outlet_node_id", line, tokens[1]))
     elif graphical_645 and (multiple_graphical_prints or len(model.print_locations) > 1):
         graphical_spans = (*graphical_spans, *_bind_645_multiple_prints(graphics, model))
     dialect: Dialect
@@ -1341,6 +1348,9 @@ def render_catg_with_graphics(
 ) -> bytes:
     """Adapt validated ordered model records to the pinned PyRomb renderer."""
     model.__post_init__()
+    if model.unprinted_outlet_node is not None:
+        message = "Edited intermediate-only CATG export is unsupported; preserve the unchanged original bytes"
+        raise CatgWriterLossError(message)
     if any(step.code == 11 for step in model.controls):
         message = "Edited code-11 CATG export is unsupported by the pinned PyRomb renderer"
         raise CatgWriterLossError(message)
