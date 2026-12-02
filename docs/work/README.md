@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Practical engineering workflow closeout (#241)](2026-12-02-issue241-engineering-workflow.md) — original findings disposition, staged scenario recipe, relocation/reporting and corrected MCP discovery; exact-head source/installed quality and independent scope review complete; integrated via #310, combined qualification pending.
+
 - [Integrated bounded GE 6.52 original CATG (#197)](2026-12-01-issue197-ge652-original-admission.md) — source-verified grammar and directed ID/print binding; 13/47 original admissions and source/wheel qualification recorded; historical effective-state and wet native acceptance remain open.
 
 - [Original multiple-print CATG qualification (#197/#91)](2026-12-01-issue197-original-multiple-prints.md) — 9/47 original admissions; 97 projected-settings executions and 38,994 printed Q matches; native-effective/scalar limits and independent review retained.

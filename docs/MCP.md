@@ -125,6 +125,16 @@ rather than relying solely on an outer UI summary.
   existing API/CLI that has no MCP action adapter; `staged` and `planned`
   are **non-callable placeholders** with links to tracked work.
 
+The delivered provisional Monte Carlo execution is now discoverable as
+`monte_carlo` with exposure `python_or_cli`, not a staged placeholder.
+The rainfall and reporting API references locate saved-plan preparation,
+persisted-ledger frequency writing and actual-event representative replay.
+These are not new MCP execution actions. Follow the
+[engineering campaign recipe](ENGINEERING_WORKFLOW.md) and the
+[MC execution guide](MONTE_CARLO_EXECUTION.md). Frequency re-reporting
+is read-only with respect to the input ledger; actual-event replay computes
+the selected event again.
+
 ### Versioned agent references and saved-result inspection
 
 `get_api_reference(area)` returns an allowlisted module/function crosswalk with the
