@@ -296,7 +296,14 @@ def verify_legacy_bom_source_point(
     Deliberately strict: spatially varying IFDs need a separate reviewed mapping.
     """
     original = event.gross if isinstance(event, AreaAdjustedHyetograph) else event
-    if bom.sha256 != original.source_sha256:
+    return verify_legacy_bom_source_identity(bom, selection, original.source_sha256)
+
+
+def verify_legacy_bom_source_identity(
+    bom: BoMIFD, selection: PreburstLossSelection, rainfall_source_sha256: str
+) -> SourcePointAgreement:
+    """Bind an admitted computational rainfall source without regenerating its bins."""
+    if bom.sha256 != rainfall_source_sha256:
         msg = "Rainfall event does not originate from the supplied BoM source bytes"
         raise ARRFormatError(msg)
     if bom.latitude is None or bom.longitude is None:
