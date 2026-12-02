@@ -4,7 +4,9 @@ Assignment B, [#197](https://github.com/Chain-Frost/pyrorb/issues/197), related 
 Baseline main `a1bbe5530e758b11a8607b8ea53c433033520c98`; authenticated private evidence
 `dddd7ca72fd77717e269fcabda6f1d54ced1d570`.
 The previous 13/47 admission, 394-attempt inventory, 98 independently reviewed wet
-series and three-case dry allowance remain unchanged until new qualification.
+series and three-case dry allowance remain historical evidence. The bounded qualification
+below measures 16/47 original admissions; independent review and historical effective-input
+acceptance remain separate.
 
 ## Scope and evidence
 
@@ -34,17 +36,71 @@ Assignment C reports no presently supported original saved-PAR dependency on thi
 the relevant typed-STM F F lead is mode 3, not the existing supplied-storm mode 2.
 See [#197 coordination](https://github.com/Chain-Frost/pyrorb/issues/197#issuecomment-7332223278).
 
-## Qualification still required
+## Executed bounded qualification — 2 December 2026
 
-This is a software candidate, not a measured admission gain. Conditional target 16/47.
-Use the existing private qualification and comparator from private #95, without a second runner.
-Reclassify the original 47 CATGs and 394 attempts, retaining previous statuses and all source bytes.
-Select only materially wet, source-clock-site-compatible events from the three candidates before execution.
-Bind exact effective settings independently; a report-projected comparison is diagnostic only.
-Compare full Q, peaks/first index, physical/raw clocks, native reported and integrated physical volumes,
-absolute and reference-peak-normalised errors. Preserve all adverse and incomplete results.
-No additional dedicated dry controls, no repeat of prior dry or wet campaigns.
-Public synthetic controls cover source IDs, both print counts, coordinate records, round trips,
-positive ordinary execution and native refusals. No new public originals or private runtime dependency.
-Run existing public source/isolated-wheel quality; record exact candidate, wheel, environment and
-private per-model/per-attempt results before review. No release, native launch or issue closure implied.
+Qualified product candidate `15fde5dd13dbdaed5123bb068bfd9d62400574f4`, tree
+`6d3931b76630d77fe32ee9434f4f02f4875d3cfc`. The append-only private evidence is
+[PR #101](https://github.com/Chain-Frost/runoff-routing-investigations/pull/101), commit
+`083a2f6a7db0178cb6d810c442301b3caaee49a9`. Assignment F's independent review remains pending.
+No product numerical correction was indicated; this subsequent public receipt changes documentation only.
+
+Actual unchanged-original admission is **16/47**, with all previous 13 admissions preserving identical
+typed models and source maps. Every admitted CATG passes exact original-byte and typed-JSON round trips,
+ordered computational-value checks and source/print audits. The annotated profiles additionally pass
+an independent directed graph, source, branch-stack and physical-print walk. All 47 models and 394
+attempt records agree individually between source and an isolated source-matched wheel. Every historical
+attempt record is retained unchanged, including prior adverse, dry, clock and site outcomes.
+
+The restored 24,353,051-byte archive matches SHA-256
+`f6e17526f3c0d2847eea22ce44dba111430d44a6a72732f5937fa2c1eaefd558`;
+CRC, size/hash checks pass for all 1,940 original locators and 13,463 audit/derivative payloads.
+The pinned 13/47 baseline ledgers and original model ledger match their exact Git blob identities.
+
+Only the [five frozen wet cases](https://github.com/Chain-Frost/runoff-routing-investigations/pull/95#issuecomment-7333611222)
+ran, once per source/wheel installation. A solver-disabled preflight independently bound unchanged
+CATG/STM/report digests, declared paths, canonical report parameters, physical output labels,
+every clock interval and complete horizon before execution. All five passed, with no substitution.
+
+| Frozen case | Series | Matching printed Q | Diagnostic outcome |
+| --- | ---: | ---: | --- |
+| A-D/C022 | 2 | 402/402 | Full printed match |
+| A-D/C036 | 2 | 378/402 | 24 retained ordinate differences |
+| A-D/C208 | 1 | 201/201 | Full printed match |
+| A-D/C240 | 1 | 201/201 | Full printed match |
+| A-D/C231 | 1 | 200/201 | One retained ordinate difference |
+
+All seven reference series have positive peaks. Overall 1,382/1,407 ordinates match under the existing
+printed comparator. First-peak indices agree for all seven; reported peak/time/inclusive-volume scalar
+checks all pass. Maximum absolute ordinate errors normalised by the reference peak are 0.00373116%
+and 0.00401706% for the two A-D/C036 series, and 0.000172928% for A-D/C231. Full hydrographs,
+raw/physical clocks, reported and trapezoidal volumes, signed peak/volume errors, absolute and
+reference-peak-normalised maximum/RMS errors remain in private individual ledgers. Every compared
+metric equals its corresponding retained historical audit metric, including both adverse cases.
+
+Current attempt dispositions are 132 original-CATG blocks, 154 not run, 100 prior projected executions
+retained, three prior reference/clock/site blocks retained and five fresh diagnostics. This reclassification
+does not replay the earlier cohorts or convert unexecuted admitted attempts into passes.
+
+Local execution used Windows 11 build 26100 and Python 3.14.5. Wheel SHA-256:
+`8fb771e816de98d240348ea55a473b547917b71050a36d800f116472cb3aca22`.
+Source/wheel/archive package files match byte-for-byte; package fingerprint:
+`package-code-v1-sha256:247e7febff305f02b766d2335e58c6a7330919416e030b521b27233b7d081173`.
+Python `-I -B`, an explicit installed import origin and execution outside the source checkout establish
+isolation. A fresh external W: pip target succeeded after C:/Temp module reads failed with OSError 9.
+Exact import roots, environment, per-file hashes and the build limitation are retained privately.
+
+Existing successful [CI run 46800146555](https://github.com/Chain-Frost/pyrorb/actions/runs/46800146555)
+was audited rather than repeated: actual Windows/Python 3.11, tested merge
+`eeba04da911d0d016419954612dc921ed402e964`, strict source quality, 2,608 source tests passed/nine
+expected skips and 225 installed CLI tests passed/five optional-numba skips. Both complete 50-case
+individual source/wheel Q/scalar/status/identity reports agree and carry the same package fingerprint:
+50 printed-Q passes/19,550 ordinates; 48 scalar passes and two undefined zero-flow peak times.
+Local full-index preflight on the actual checkout verifies all 50 cases and 254 indexed files.
+Helper qualification assertions, AST parsing and artifact identity checks pass.
+
+These remain **report-projected diagnostics**, not proof of historical effective settings or saved-PAR
+replay. Exact historical executable/input digests and full-precision settings remain unverified;
+historical native-equivalence passes remain zero. No native launch, dedicated dry control, benchmark,
+original edit, tolerance relaxation, broader GE 6.52 implementation or scientific gate closure occurred.
+No raw private inputs/results were added publicly. Next action: Assignment F independently reviews
+private PR #101 and the exact public candidate; broader #3/#5/#7/#91 acceptance remains separate.
