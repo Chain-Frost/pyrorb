@@ -1373,6 +1373,7 @@ def test_engineering_float64_design_rejects_unqualified_contracts(tmp_path: Path
     with pytest.raises(DesignConfigError, match="requires float64/1"):
         run_design_batch(config)
 
+
 @pytest.mark.parametrize(
     ("preburst_mm", "basis", "expected_depth", "expected_prefix"),
     [
@@ -1400,9 +1401,7 @@ def test_engineering_float64_complete_storm(
     assert member["burst_start_seconds"] == 3600
     assert member["time_edges_seconds"] == [0, 1800, 3600, 5400, 7200]
     assert member["calculation_end_seconds"] == 14400
-    assert tuple(map(float, member["prepared_gross_increments_mm"])) == pytest.approx(
-        (expected_depth, 0.0, 1.2, 10.8)
-    )
+    assert tuple(map(float, member["prepared_gross_increments_mm"])) == pytest.approx((expected_depth, 0.0, 1.2, 10.8))
     request = tmp_path / "complete-direct.events.json"
     request.write_text(json.dumps(direct.event_request), encoding="utf-8")
     events = load_event_request(request)
@@ -1461,6 +1460,7 @@ def test_engineering_float64_complete_storm_grid_and_horizon(tmp_path: Path) -> 
     assert not refused.succeeded
     assert _audit(refused)["prepared_population"] == 0
     assert "no resampling" in _audit(refused)["cells"][0]["error"]
+
 
 def test_engineering_float64_complete_storm_source_losses(tmp_path: Path) -> None:
     config, data = _complete_config(tmp_path, preburst_mm="24")
