@@ -45,6 +45,7 @@ from .single_storm import (
     calculate_prepared_storm,
     calculate_storm,
     prepare_catchment,
+    represented_storm_rainfalls,
 )
 
 InputStatus = Literal["invalid", "unsupported"]
@@ -288,6 +289,12 @@ def _validated_solver_inputs(model: RunModel) -> tuple[Catchment, Storm, Losses,
     )
     losses = Losses(payload.initial_loss_mm, payload.continuing_loss_mm_h, payload.runoff_coefficient)
     return catchment, storm, losses, payload.kc, payload.m
+
+
+def prepare_model_gross_rainfall(model: RunModel) -> tuple[tuple[tuple[float, ...], ...], Losses]:
+    """Use the existing typed source conversion and gross-bin arithmetic without routing."""
+    catchment, storm, losses, _kc, _m = _validated_solver_inputs(model)
+    return represented_storm_rainfalls(catchment, storm), losses
 
 
 def prepare_run_model(model: RunModel) -> PreparedCatchment:

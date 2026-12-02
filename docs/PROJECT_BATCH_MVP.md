@@ -206,3 +206,38 @@ that overflows during source-event validation is retained as an `invalid_input`
 record, preserving the preceding and following computed events. Current new
 schema-2 project defaults select `python-cmd/cmd-6.44`, while explicit
 `--engine python` continues to run the independent improved engine.
+
+## Explicit spatial direct engineering rainfall (request schema 3)
+
+The selected common-pattern spatial slice accepts a validated supplied
+project with distinct ordered subarea depths, one common temporal pattern
+(or an explicitly typed combined preburst pattern), a whole-minute grid,
+pervious subareas and full storm IL/CL. Its source depths are already gross:
+no additional ARF, preburst selection or rainfall-loss adjustment is made.
+It is not a general multi-gauge, spatial IFD selection or original STM
+annotation parser.
+
+```python
+from pyrorb.engine_types import EngineSelection
+from pyrorb.project_batch import PreparedProjectEvent, run_project_events
+from pyrorb.project_json import load_project
+
+loaded = load_project(project_path)
+event = PreparedProjectEvent.from_spatial_project(loaded, "supplied-spatial")
+result = run_project_events(
+    project_path, (event,), selection=EngineSelection.for_engine("python")
+)
+event.build_tuflow_rainfall().write_csv(rainfall_csv)
+```
+
+Persist `event.to_dict()` under the existing explicit-event format with
+`schema_version: 3`. The spatial representation
+`direct-spatial-gross-bins/1` stores ordered `subarea_ids`, one
+`rainfall_by_subarea_mm` series per source and the original `preburst_bins`.
+Its model and source hashes bind the exact loaded source/project bytes.
+Replay checks the original ID order and uses the same loss kernel on each
+series once. TUFLOW export uses the same series and source IDs with the
+original physical interval edges; no averaging or uniform broadcast.
+The prior uniform direct request schema 2 and representation remain unchanged.
+Native engines and unqualified original spatial annotations are not admitted
+by this increment.

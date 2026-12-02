@@ -10,6 +10,7 @@ PreparationProfile = Literal["decimal-28/1", "float64/1"]
 DECIMAL_PREPARATION: PreparationProfile = "decimal-28/1"
 FLOAT64_PREPARATION: PreparationProfile = "float64/1"
 DIRECT_RAINFALL_REPRESENTATION = "direct-gross-bins/1"
+SPATIAL_RAINFALL_REPRESENTATION = "direct-spatial-gross-bins/1"
 
 
 def direct_clock_hours(timestep_min: int, count: int) -> tuple[str, ...]:

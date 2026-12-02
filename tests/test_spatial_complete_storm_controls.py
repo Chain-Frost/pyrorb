@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import math
 from dataclasses import replace
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, cast
 
@@ -11,7 +14,15 @@ import pytest
 
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineSelection
-from pyrorb.project_json import EmbeddedRun, Project, write_project
+from pyrorb.project_batch import (
+    REQUEST_FORMAT,
+    SPATIAL_REQUEST_VERSION,
+    BatchConfigError,
+    PreparedProjectEvent,
+    load_event_request,
+    run_project_events,
+)
+from pyrorb.project_json import EmbeddedRun, Project, load_project, write_project
 from pyrorb.rorb_codec import FormatProblem, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import LossValue, ParameterSet, RoutingValue, RunModel, StormModel
 from pyrorb.tuflow_rainfall import RainfallExportError, build_prepared_tuflow_rainfall
@@ -176,3 +187,79 @@ def test_spatial_gross_export_refuses_wrong_dimensions_and_shifted_clock() -> No
             time_edges_seconds=(1800, 3600, 5400, 7200, 9000),
             depths_mm=GROSS,
         )
+
+@pytest.mark.parametrize("combined", [False, True])
+def test_prepared_spatial_project_reuses_common_grid_and_preserves_source_order(tmp_path: Path, combined: bool) -> None:
+    model = _model()
+    if not combined:
+        model = replace(
+            model,
+            storm=replace(
+                model.storm,
+                percentages=(Decimal(40), Decimal(60)),
+                pattern_basis="percent_of_depth",
+                preburst_bins=0,
+            ),
+        )
+    project = tmp_path / "spatial-direct.json"
+    selection = EngineSelection.for_engine("python")
+    write_project(project, Project("spatial_direct", "explicit", EmbeddedRun(model), engine=selection))
+    loaded = load_project(project)
+    event = PreparedProjectEvent.from_spatial_project(loaded, "spatial")
+    assert event.subarea_ids == ("area_1", "area_2")
+    assert event.preburst_bins == (2 if combined else 0)
+    assert event.rainfall_mm == ()
+    expected = GROSS if combined else ((Decimal("4.8"), Decimal("7.2")), (Decimal("9.6"), Decimal("14.4")))
+    assert tuple(map(math.fsum, event.rainfall_by_subarea_mm)) == pytest.approx((12.0, 24.0))
+    for series, target in zip(event.rainfall_by_subarea_mm, expected, strict=True):
+        assert series == pytest.approx(tuple(map(float, target)))
+    assert sum(area.area_km2 * depth for area, depth in zip(model.catchment.subareas, model.storm.depths_mm, strict=True)) == 84
+
+    path = tmp_path / "spatial.events.json"
+    payload = {"format": REQUEST_FORMAT, "schema_version": SPATIAL_REQUEST_VERSION, "events": [event.to_dict()]}
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert load_event_request(path) == (event,)
+    direct = run_project_events(project, load_event_request(path), selection=selection)
+    assert direct.succeeded
+    actual = direct.outcomes[0]
+    represented = run_engine_project(project, selection=selection)
+    assert represented.status == "computed_unvalidated", represented.diagnostics
+    assert actual.hydrographs == represented.hydrographs
+    assert actual.physical_time_hours == represented.physical_time_hours
+    assert actual.python_diagnostics == represented.python_diagnostics
+    assert actual.python_diagnostics is not None
+    excess = cast("tuple[tuple[float, ...], ...]", actual.python_diagnostics["rainfall_excess_mm"])
+    if combined:
+        for series, target in zip(excess, ((0, 0, 3, 5), (2, 0, 7, 11)), strict=True):
+            assert series == pytest.approx(target)
+    discharge = actual.hydrographs[0].discharge_m3_s
+    volume = math.fsum((left + right) * 900 for left, right in pairwise(discharge))
+    factors = cast("tuple[float, ...]", actual.python_diagnostics["route_factors"])
+    assert factors[0] == factors[1]
+    storage = 3600 * 0.5 * factors[0] * discharge[-1]
+    expected_volume = math.fsum(
+        math.fsum(series) * float(area.area_km2) * 1000
+        for series, area in zip(excess, model.catchment.subareas, strict=True)
+    )
+    assert volume + storage == pytest.approx(expected_volume, rel=1e-9, abs=1e-6)
+
+    boundary = event.build_tuflow_rainfall()
+    assert boundary.columns == event.subarea_ids
+    assert boundary.time_edges_seconds == tuple(range(0, (event.rainfall_count + 1) * 1800, 1800))
+    assert tuple(row.depths_mm for row in boundary.rows[1 : event.rainfall_count + 1]) == tuple(
+        zip(*(tuple(Decimal(repr(value)) for value in series) for series in event.rainfall_by_subarea_mm), strict=True)
+    )
+
+    # A changed source ID/order must not silently broadcast or sort its rainfall.
+    wrong = replace(event, subarea_ids=("area_2", "area_1"))
+    refused = run_project_events(project, (wrong,), selection=selection)
+    assert refused.outcomes[0].status == "invalid_input"
+    assert refused.outcomes[0].diagnostics[0].code == "prepared_source_order"
+    with pytest.raises(BatchConfigError, match="common grid"):
+        replace(event, rainfall_by_subarea_mm=(event.rainfall_by_subarea_mm[0], (1.0,)))
+    with pytest.raises(BatchConfigError, match="common grid"):
+        replace(event, rainfall_mm=(1.0,))
+    payload["schema_version"] = 2
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(BatchConfigError, match="declared request schema"):
+        load_event_request(path)

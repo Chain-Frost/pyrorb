@@ -41,7 +41,7 @@ class Storm:
 
 @dataclass(frozen=True, slots=True)
 class PreparedRainfallStorm:
-    """Uniform, already computed gross increment depths in physical source order.
+    """Already computed gross increment depths in physical source order.
 
     The caller binds source, preparation profile and exact grid before routing.
     Unlike Storm, this forcing is not reconstructed from a depth and weights.
@@ -52,6 +52,11 @@ class PreparedRainfallStorm:
     calculation_increments: int
     rainfall_mm: tuple[float, ...]
     subarea_count: int
+    rainfall_by_subarea_mm: tuple[tuple[float, ...], ...] = ()
+
+    @property
+    def rainfall_count(self) -> int:
+        return len(self.rainfall_by_subarea_mm[0]) if self.rainfall_by_subarea_mm else len(self.rainfall_mm)
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,7 +306,7 @@ def _validate_temporal_basis(storm: Storm, total_percent: float) -> None:
 
 def _storm_rainfalls(catchment: Catchment, storm: Storm | PreparedRainfallStorm) -> tuple[tuple[float, ...], ...]:
     """Resolve forcing once; preserve the original percentage arithmetic."""
-    rainfall_count = len(storm.rainfall_mm) if isinstance(storm, PreparedRainfallStorm) else len(storm.percentages)
+    rainfall_count = storm.rainfall_count if isinstance(storm, PreparedRainfallStorm) else len(storm.percentages)
     if not math.isfinite(storm.timestep_hours) or storm.timestep_hours <= 0:
         message = "Timestep must be finite and positive."
         raise RoutingDomainError(message)
@@ -313,20 +318,36 @@ def _storm_rainfalls(catchment: Catchment, storm: Storm | PreparedRainfallStorm)
         message = "Calculation horizon must cover all rainfall bins."
         raise RoutingDomainError(message)
     if isinstance(storm, PreparedRainfallStorm):
+        return _prepared_storm_rainfalls(catchment, storm)
+    return represented_storm_rainfalls(catchment, storm)
+
+
+def _prepared_storm_rainfalls(
+    catchment: Catchment, storm: PreparedRainfallStorm
+) -> tuple[tuple[float, ...], ...]:
+    if (
+        type(storm.subarea_count) is not int
+        or storm.subarea_count != len(catchment.areas_km2)
+        or storm.rainfall_count == 0
+    ):
+        message = "Prepared rainfall must bind every subarea and at least one increment."
+        raise RoutingDomainError(message)
+    if storm.rainfall_by_subarea_mm:
         if (
-            type(storm.subarea_count) is not int
-            or storm.subarea_count != len(catchment.areas_km2)
-            or not storm.rainfall_mm
+            storm.rainfall_mm
+            or len(storm.rainfall_by_subarea_mm) != storm.subarea_count
+            or any(len(series) != storm.rainfall_count for series in storm.rainfall_by_subarea_mm)
         ):
-            message = "Prepared rainfall must bind every subarea and at least one increment."
+            message = "Spatial prepared rainfall requires exactly one series per subarea on a common grid."
             raise RoutingDomainError(message)
-        # The existing rainfall_excess kernel validates finite nonnegative
-        # depths and applies losses once. All subareas share immutable forcing.
-        return (storm.rainfall_mm,) * storm.subarea_count
-    return _represented_storm_rainfalls(catchment, storm)
+        return storm.rainfall_by_subarea_mm
+    # The existing rainfall_excess kernel validates finite nonnegative depths
+    # and applies losses once. Only the explicit uniform form broadcasts.
+    return (storm.rainfall_mm,) * storm.subarea_count
 
 
-def _represented_storm_rainfalls(catchment: Catchment, storm: Storm) -> tuple[tuple[float, ...], ...]:
+def represented_storm_rainfalls(catchment: Catchment, storm: Storm) -> tuple[tuple[float, ...], ...]:
+    """Materialise the validated common source pattern once for each ordered depth."""
     if len(storm.depths_mm) != len(catchment.areas_km2):
         message = "Each subarea must have one rainfall depth."
         raise RoutingDomainError(message)
