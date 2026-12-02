@@ -458,3 +458,68 @@ effective-input evidence remain in #197/#273. Integration is now
 coordinated by PY-A through [#306](https://github.com/Chain-Frost/pyrorb/pull/306)
 on the updated performance main. No separate merge, release or
 further native execution requested.
+
+## 2 December 2026 — Assignment C: original-project admission disposition
+
+Assignment [#144](https://github.com/Chain-Frost/pyrorb/issues/144#issuecomment-7331969935)
+reuses the integrated #289 implementation on main
+`a1bbe5530e758b11a8607b8ea53c433033520c98` (tree
+`496f0b483f0e390d8913d922ac60561778c0d2bd`). No decoder extension is
+justified by the currently verified original dependencies.
+
+Read-only rejoin of the retained 174 PAR, 47 CATG, 594 STM and 394
+sampled-attempt ledgers with the final #197 CATG admission ledger
+reproduces six joint paths among the 32 fixed-layout ensemble candidates.
+Literal historical path matches remain zero; the explicit investigation-only
+drive-prefix hypothesis preserves the remaining path components. This is
+not authority to relocate live files. All six CATGs are outside the 13
+admitted models, and only two corresponding STMs are typed.
+
+| Original model | Candidates | Saved input mode (record 2) | Retained STM status | Remaining gate |
+| --- | ---: | ---: | --- | --- |
+| M02 | 1 | 3 | Typed | GE 6.45 background flags; saved activity |
+| M27 | 1 | 3 | Typed | GE 6.52; saved activity |
+| M27 | 2 | 2 | Rejected | GE 6.52; multiple pluviographs/ISAs/bursts; selector |
+| M30 | 2 | 2 | Rejected | GE 6.52; multiple pluviographs/ISAs/bursts; selector |
+
+The six PAR objects were independently extracted from seven authenticated
+archive parts, verified against retained SHA-256, size and ZIP CRC, and
+their control records read without modifying source bytes. The central
+directory contains 15,241 entries. Exact identities, parameter tokens,
+source dependencies and ledger blob IDs are retained in the
+[private append-only receipt](https://github.com/Chain-Frost/runoff-routing-investigations/pull/95#issuecomment-7332193953)
+at the reviewed custody revision. No complete archive restoration or
+repeat extraction of all 174 originals was required.
+
+The two typed-STM leads store mode 3, not the evidenced supplied-storm
+mode 2. The M02 path pair joins a retained sampled event, but this is not
+proof of historical input identity or active saved parameters. The M27/M30
+mode-2 leads retain different record-14 selector tuples from the admitted
+profile, as well as unsupported rainfall dependencies. The broader prior
+mode-2 audit has eight joint paths across M10/M21/M27/M30; none of those
+CATGs is admitted by the current 13-model baseline. All nine previously
+audited 755-record mode-2 ensemble locators fail the selector guard.
+M23 remains the negative control: a matching path pair and saved mode-3
+MC marker do not establish the projected event's effective settings.
+
+Assignment B's ordinary asset-free GE 6.45 CATG work may help M02's source
+admission, but cannot turn its mode-3 save into a supplied-storm project.
+The four mode-2 fixed-layout joint leads would require independently
+evidenced GE 6.52 nonterminal-print admission, supported original STM
+semantics, conditional selector activity and matched native wet evidence.
+The direct-depth STM format-only qualification does not supply these.
+Do not widen a selector, remove the five-subarea binding guard, infer
+missing settings, treat candidate pairs as effective values, or substitute
+report-projected parameters to manufacture original-project admission.
+
+**Bounded Assignment C disposition complete; original supplied-storm
+execution remains evidence-blocked.** No new supported original saved
+project is demonstrated; the prior 0/174 admission baseline and all 394
+attempt identities are retained. No new full-cohort product execution,
+source/wheel replay, native run, wet hydrograph comparison, code or fixture
+change. This is a documentation-only closeout, not scientific acceptance
+or a closure of the broader #144/#197/#3/#7 issues. Keep #289's accepted
+A2/B2 result unchanged; do not repeat it. Reopen the implementation slice
+only when an unchanged original supplied-mode save has admitted
+dependencies, verified conditional settings and a matched wet reference.
+Assignment F may review and integrate this receipt independently of B.
