@@ -41,7 +41,11 @@ The six outputs are:
 
 The `.events.json` file is valid for #119 replay **when at least one event was prepared**. When no input cell could be prepared, it contains an empty `events` array for audit only; this is intentionally rejected by the #119 request parser. No invented storm or hydrograph is substituted.
 
-## Strict configuration
+## Bounded independent engineering preparation (design schema 2)
+
+On a checkout or release containing #311, copy the synthetic schema-1 configuration to a **new** file in the same directory. Set `schema_version` to `2`, `engine` to `python`, `numerical_profile` to `engineering-v1`, and `rainfall_preparation` to `direct_gross_bins` (the schema-2 default). Use `loss: {"mode": "project_il_cl"}`. Run the same `pyrorb.arr_design_batch` command against the new config and output prefix; replay its nonempty `.events.json` with `pyrorb.project_batch ... --events ... --engine python --numerical-profile engineering-v1`. This emits direct prepared-event schema 2 and `float64/1`/`direct-gross-bins/1` provenance, retaining original source and TP identities. The actual gross bins feed the existing loss/routing kernel once. The admitted deterministic domain is published ARR2019, uniform fully pervious source model, one ISA/burst and project IL/CL; other loss/preburst modes, RecIFD and unqualified combinations refuse rather than silently switching preparation. Existing design schema 1 and event schema 1 keep their Decimal/representation semantics. The default engine remains `python-cmd`. See the [qualification receipt](work/2026-12-02-issue295-direct-engineering-forcing.md); computation is not native or annual scientific acceptance.
+
+## Strict configuration (schema 1)
 
 The JSON config uses `format=python-runoff-routing-arr2019-design`, `schema_version=1`, and **exactly** the keys in [the runnable sample](../examples/arr-design-config.json). Paths resolve relative to that config. `durations_min` is an ordered axis of 1–8 exact, whole-minute BoM durations; `aep_labels` is an ordered axis of 1–6 **original BoM labels**. Only source `AEP_PERCENT` values supported by the existing ARR2019 ten-member frequency selection (50%, 20%, 10%, 5%, 2%, 1%) are admitted. There is no EY/ARI/one-in-N conversion or nearest/interpolated IFD/TP selection.
 

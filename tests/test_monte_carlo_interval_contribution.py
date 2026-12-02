@@ -228,6 +228,7 @@ def test_frequency_report_many_matches_scalar_and_exhausts_reader(
     header = SimpleNamespace(
         plan_sha256="a" * 64,
         policy_id="test-policy/1",
+        production_engineering=False,
         populations=(MCPopulation("base", 60, Decimal(1)), MCPopulation("partial", 120, Decimal("0.9"))),
         strata=(
             MCAllocation("base", 60, "h", Decimal(1), 4),

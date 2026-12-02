@@ -23,10 +23,11 @@ from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.rorb_model import RunModel, from_json
 
 
-def test_catalog_has_explicit_placeholders() -> None:
+def test_catalog_distinguishes_delivered_mc_and_placeholders() -> None:
     mc = find_capability("monte_carlo")
     assert mc is not None
-    assert mc.exposure == "staged"
+    assert mc.exposure == "python_or_cli"
+    assert mc.entrypoint == "pyrorb.monte_carlo_execution.execute_mc_request"
     special = find_capability("advanced_structures")
     assert special is not None
     assert special.exposure == "planned"
@@ -68,9 +69,9 @@ def test_in_process_mcp_discovery() -> None:
                 assert entry.annotations.read_only_hint is (entry.name in read_only)
                 if entry.name not in read_only:
                     assert not entry.annotations.destructive_hint
-            staged = await client.call_tool("list_capabilities", {"exposure": "staged"})
-            assert not staged.is_error
-            assert "monte_carlo" in str(staged.structured_content)
+            api = await client.call_tool("list_capabilities", {"exposure": "python_or_cli"})
+            assert not api.is_error
+            assert "monte_carlo" in str(api.structured_content)
             detail = await client.call_tool("describe_capability", {"name": "validate_project"})
             assert not detail.is_error
             assert "load_project" in str(detail.structured_content)

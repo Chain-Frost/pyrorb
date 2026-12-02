@@ -40,7 +40,7 @@ from pyrorb.arr_selection import TemporalPatternSelection
 from pyrorb.arr_storm import RawHyetograph
 from pyrorb.bom_ifd import BoMIFD, BoMProbability
 from pyrorb.engine_types import EngineSelection
-from pyrorb.project_batch import load_event_request, run_project_events
+from pyrorb.project_batch import PreparedProjectEvent, load_event_request, run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.rorb_model import RunModel, from_json
 
@@ -1311,3 +1311,62 @@ def test_fixed_design_cell_retains_decimal_context_behaviour(
     assert candidate.event_request == reference.event_request
     assert candidate.routed.to_json() == reference.routed.to_json()
     assert candidate_flags == reference_flags
+
+
+def test_engineering_float64_design_version_replay_and_cmd_refusal(tmp_path: Path) -> None:
+    config, data = _config(tmp_path)
+    data.update(
+        schema_version=2,
+        engine="python",
+        numerical_profile="engineering-v1",
+        durations_min=[60],
+        aep_labels=["1%"],
+    )
+    _write_config(config, data)
+    direct = run_design_batch(config)
+    assert direct.succeeded
+    assert direct.event_request["schema_version"] == 2
+    assert _audit(direct)["selection"]["preparation_profile"] == "float64/1"
+    request = tmp_path / "direct-events.json"
+    request.write_text(json.dumps(direct.event_request), encoding="utf-8")
+    events = load_event_request(request)
+    assert all(isinstance(event, PreparedProjectEvent) for event in events)
+    project = Path(str(data["project"]))
+    engineering = EngineSelection.for_engine("python")
+    replay = run_project_events(project, events, selection=engineering)
+    assert replay == direct.routed
+    summary = summarize_deterministic_results(direct.effective, json.loads(direct.routed.to_json()))
+    assert summary.data["engine"] == "python"
+    assert summary.data["preparation_profile"] == "float64/1"
+    wrong = run_project_events(project, events)
+    assert not wrong.succeeded
+    assert all(outcome.status == "unsupported_feature" for outcome in wrong.outcomes)
+    first = events[0]
+    assert isinstance(first, PreparedProjectEvent)
+    mismatch = replace(first, source_model_sha256="0" * 64)
+    failed = run_project_events(project, (mismatch,), selection=engineering)
+    assert failed.outcomes[0].status == "invalid_input"
+    exported = build_design_tuflow_rainfall(direct, first.event_id)
+    assert exported.totals_mm == (sum((Decimal(repr(value)) for value in first.rainfall_mm), Decimal(0)),)
+    data["schema_version"] = 1
+    _write_config(config, data)
+    previous = run_design_batch(config)
+    assert previous.succeeded
+    assert previous.event_request["schema_version"] == 1
+    for old, new in zip(previous.routed.outcomes, direct.routed.outcomes, strict=True):
+        assert old.physical_time_hours == new.physical_time_hours
+        assert len(old.hydrographs) == len(new.hydrographs)
+        for old_graph, new_graph in zip(old.hydrographs, new.hydrographs, strict=True):
+            assert new_graph.discharge_m3_s == pytest.approx(old_graph.discharge_m3_s, rel=1e-5, abs=1e-8)
+
+
+def test_engineering_float64_design_rejects_unqualified_contracts(tmp_path: Path) -> None:
+    config, data = _config(tmp_path)
+    data["schema_version"] = 2
+    _write_config(config, data)
+    with pytest.raises(DesignConfigError, match="requires python"):
+        run_design_batch(config)
+    data.update(engine="python", numerical_profile="engineering-v1", rainfall_preparation="published_arf_stm_2dp")
+    _write_config(config, data)
+    with pytest.raises(DesignConfigError, match="requires float64/1"):
+        run_design_batch(config)

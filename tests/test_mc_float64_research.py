@@ -11,11 +11,13 @@ from typing import cast
 
 import pytest
 
+import pyrorb.monte_carlo_effective as mc_effective
 from pyrorb.arr_design_batch import PreburstProfile
 from pyrorb.arr_import import read_arr_file
 from pyrorb.arr_losses import select_legacy_preburst_loss
 from pyrorb.arr_patterns import read_pattern_file
 from pyrorb.engine_provenance import identify_implementation
+from pyrorb.engine_types import EngineSelection
 from pyrorb.monte_carlo_effective import (
     CONDITIONAL_PREBURST_POLICY,
     EffectiveMCEvent,
@@ -30,10 +32,11 @@ from pyrorb.monte_carlo_effective import (
     validate_effective_request,
     write_effective_request,
 )
-from pyrorb.monte_carlo_execution import execute_mc_request, replay_mc_event
+from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request, iter_verified_mc_results, replay_mc_event
 from pyrorb.preparation_profile import DECIMAL_PREPARATION, FLOAT64_PREPARATION
 from pyrorb.project_json import EmbeddedRun, Project, SourceFile, write_project
 from pyrorb.rorb_model import RunModel, from_json
+from pyrorb.single_storm import PreparedRainfallStorm
 
 ROOT = Path(__file__).parents[1]
 
@@ -140,6 +143,16 @@ def test_research_roundtrip_and_default_refusal(tmp_path: Path, complete: bool, 
         assert str(actual.gross_depth_mm) == "20.000"
         assert actual.event.losses == original.event.losses
         assert actual.prepared_float64 is not None
+        direct = actual.research_engineering_event()
+        assert direct == expected.research_engineering_event()
+        assert isinstance(direct.storm, PreparedRainfallStorm)
+        assert direct.storm.rainfall_mm == (
+            *actual.prepared_float64.preburst_increments_mm,
+            *actual.prepared_float64.areal_burst_increments_mm,
+        )
+        assert direct.losses.initial_mm == float(actual.storm_initial_loss_mm)
+        with pytest.raises(MCInputError, match="requires reconstructed float64"):
+            original.research_engineering_event()
     with pytest.raises(MCInputError, match="not admitted"):
         read_header(request)
     with pytest.raises(MCInputError, match="not admitted"):
@@ -227,3 +240,79 @@ def test_research_late_failure_removes_only_new_request(tmp_path: Path, failure:
     with pytest.raises(FileExistsError):
         write_effective_request(path, header, rows, allow_research=True)
     assert path.read_bytes() == b"existing"
+
+
+def test_float64_materialisation_does_not_construct_decimal_arf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    materialiser, _, _ = _setup(tmp_path)
+
+    def reject_decimal(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Float64 preparation constructed Decimal ARF terms")
+
+    monkeypatch.setattr(mc_effective, "PreparedARR2019ARF", reject_decimal)
+    assert _draw(materialiser, 1).prepared_float64 is not None
+    assert _draw(materialiser, 2).prepared_float64 is not None
+
+
+@pytest.mark.parametrize("field", ["depth_token", "profile_clock", "prefix_token"])
+def test_cached_complete_storm_refuses_changed_source_tokens(tmp_path: Path, field: str) -> None:
+    materialiser, header, _ = _setup(tmp_path, complete=True)
+    first, second = (_draw(materialiser, ordinal) for ordinal in (1, 2))
+    row = second.to_dict()
+    cell = cast("dict[str, object]", row["preburst_cell"])
+    if field == "depth_token":
+        cell["exported_mm"] = str(cell["exported_mm"]) + "0"
+    elif field == "profile_clock":
+        cast("dict[str, object]", cell["profile"])["timestep_min"] = True
+    else:
+        event = cast("dict[str, object]", row["event"])
+        storm = cast("dict[str, object]", event["storm"])
+        cast("list[object]", storm["percentages"])[0] = "0"
+    path = tmp_path / "tampered-cell.jsonl"
+    path.write_bytes(encode_jsonl_line(header.to_dict()) + encode_jsonl_line(first.to_dict()) + encode_jsonl_line(row))
+    with pytest.raises(MCInputError):
+        validate_effective_request(path, allow_research=True)
+
+
+@pytest.mark.parametrize(("complete", "ratio"), [(False, False), (True, False), (True, True)])
+def test_production_engineering_request_checkpoint_and_replay(tmp_path: Path, complete: bool, ratio: bool) -> None:
+    research, header, project = _setup(tmp_path, complete=complete, ratio=ratio)
+    materialiser = replace(research, allow_research=False, production_engineering=True)
+    context = materialiser.float64_context
+    assert context is not None
+    production = replace(header, float64_context=context)
+    request = tmp_path / "production.jsonl"
+    events = tuple(_draw(materialiser, ordinal) for ordinal in (1, 2))
+    write_effective_request(request, production, events)
+    assert read_header(request) == production
+    assert production.to_dict()["schema_version"] == 5
+    assert all("direct_rainfall_mm" in item.to_dict() for item in events)
+    ledger = tmp_path / "production-ledger.jsonl"
+    with pytest.raises(MCRunError, match="Direct float64 MC requires python"):
+        execute_mc_request(project, request, ledger)
+    assert not ledger.exists()
+    selected = EngineSelection.for_engine("python")
+    result = execute_mc_request(project, request, ledger, selection=selected)
+    assert result.complete
+    before = ledger.read_bytes()
+    assert execute_mc_request(project, request, ledger, selection=selected, resume=True) == result
+    assert ledger.read_bytes() == before
+    rows = tuple(iter_verified_mc_results(project, request, ledger, selection=selected))
+    assert [row["sample_id"] for row in rows] == [item.sample_id for item in events]
+    for event in events:
+        report = replay_mc_event(project, request, ledger, event.sample_id, None, selection=selected)
+        assert report.succeeded
+        assert report.outcomes[0].effective_inputs["preparation_profile"] == "float64/1"
+        exported = build_mc_tuflow_rainfall(event)
+        assert event.prepared_float64 is not None
+        expected = (*event.prepared_float64.preburst_increments_mm, *event.prepared_float64.areal_burst_increments_mm)
+        assert exported.totals_mm == (sum((Decimal(repr(value)) for value in expected), Decimal(0)),)
+    row = events[1].to_dict()
+    cast("list[str]", row["direct_rainfall_mm"])[0] = "123.0"
+    bad = tmp_path / "changed-bins.jsonl"
+    bad.write_bytes(
+        encode_jsonl_line(production.to_dict()) + encode_jsonl_line(events[0].to_dict()) + encode_jsonl_line(row)
+    )
+    with pytest.raises(MCInputError):
+        validate_effective_request(bad)

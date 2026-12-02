@@ -21,6 +21,7 @@ from .arr_import import read_arr_file
 from .arr_losses import PreburstLossSelection, select_legacy_preburst_loss
 from .arr_patterns import PatternKind, read_pattern_file
 from .bom_ifd import BoMIFD, read_bom_ifd_csv
+from .engine_types import EngineSelection
 from .monte_carlo_effective import (
     CONDITIONAL_PREBURST_POLICY,
     MC_ARR_DECIMAL_CONTEXT,
@@ -313,6 +314,7 @@ def _materialised(
     preburst: _PreparedPreburst,
     preparation_profile: PreparationProfile = DECIMAL_PREPARATION,
     allow_research: bool = False,
+    production_engineering: bool = False,
 ) -> Iterator[EffectiveMCEvent]:
     if pattern_kind not in {"point", "areal"}:
         _fail("Unexpected pattern source kind")
@@ -347,6 +349,7 @@ def _materialised(
                 preburst_profile=preburst.profile,
                 preparation_profile=preparation_profile,
                 allow_research=allow_research,
+                production_engineering=production_engineering,
             )
         event = materialiser.materialise(
             pattern_source_order=record.tp_source_order,
@@ -378,11 +381,22 @@ def prepare_saved_sample_plan(
     dry_tail_min: int,
     loss_source_path: Path | None = None,
     preburst_config_path: Path | None = None,
-    preparation_profile: PreparationProfile = DECIMAL_PREPARATION,
+    preparation_profile: PreparationProfile | None = None,
     allow_research: bool = False,
+    selection: EngineSelection | None = None,
 ) -> MCRequestHeader:
-    """Validate saved draws without RNG; float64 research requires explicit opt-in."""
-    require_mc_preparation(preparation_profile, allow_research=allow_research)
+    """Validate saved draws without RNG; production follows the selected engine.
+
+    Omit the preparation profile to use the stored engine selection. An
+    explicit float64 override requires an explicit engineering selection or
+    research opt-in; the former research-only call must not become production.
+    """
+    if preparation_profile is not None:
+        require_mc_preparation(
+            preparation_profile,
+            allow_research=allow_research,
+            production_engineering=selection is not None and selection.engine == "python" and not allow_research,
+        )
     api = _sample_api()
     plan = api.read_sample_plan(plan_path)
     spec = plan.spec()
@@ -390,7 +404,15 @@ def prepare_saved_sample_plan(
         _fail("Unrecognised plan ARF or storm/burst loss preparation policy")
     # Use one source-model snapshot to check plan-fixed kc/m, derive ARF
     # and bind the prepared request to the routed computational model.
-    model = load_project(project_path).run
+    loaded = load_project(project_path)
+    model = loaded.run
+    selected = loaded.project.engine if selection is None else selection
+    production_engineering = selected.engine == "python" and not allow_research
+    expected_profile = FLOAT64_PREPARATION if production_engineering else DECIMAL_PREPARATION
+    profile = expected_profile if preparation_profile is None else preparation_profile
+    if not allow_research and (selected.engine == "rorb-cmd" or profile != expected_profile):
+        _fail("Saved-plan preparation profile is incompatible with the selected production MC engine")
+    require_mc_preparation(profile, allow_research=allow_research, production_engineering=production_engineering)
     _check_fixed(spec, model)
     bom = _check_depth_source(api, spec, ifd_path)
     original_paths: dict[str, Path] = {"ifd": ifd_path, "temporal_patterns": patterns_path}
@@ -426,8 +448,9 @@ def prepare_saved_sample_plan(
             preburst_selection=preburst.selection,
             preburst_ratio_basis=preburst.ratio_basis,
             preburst_profile=preburst.profile,
+            production_engineering=production_engineering,
         )
-        if preparation_profile == FLOAT64_PREPARATION
+        if profile == FLOAT64_PREPARATION
         else None
     )
     header = MCRequestHeader(
@@ -440,7 +463,7 @@ def prepare_saved_sample_plan(
         strata=allocations,
         sample_population_id=plan.population_id,
         parent_plan_sha256=plan.parent_plan_id,
-        preparation_profile=preparation_profile,
+        preparation_profile=profile,
         float64_context=context,
     )
     with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
@@ -458,8 +481,9 @@ def prepare_saved_sample_plan(
         arf_region=arf_region,
         dry_tail_min=dry_tail_min,
         preburst=preburst,
-        preparation_profile=preparation_profile,
+        preparation_profile=profile,
         allow_research=allow_research,
+        production_engineering=production_engineering,
     )
     write_effective_request(request_path, header, events, allow_research=allow_research)
     return header

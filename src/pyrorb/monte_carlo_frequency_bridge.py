@@ -26,6 +26,7 @@ from .monte_carlo_effective import (
     MCRequestHeader,
     read_header,
 )
+from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_json import load_project
 
 if TYPE_CHECKING:
@@ -408,6 +409,16 @@ def _report(
         "schema_version": 1,
         "plan_sha256": header.plan_sha256,
         "statistical_policy_id": header.policy_id,
+        **(
+            {
+                "preparation_profile": FLOAT64_PREPARATION,
+                "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
+                "engine": "python",
+                "numerical_profile": "engineering-v1",
+            }
+            if header.production_engineering
+            else {}
+        ),
         "source_effective_request": str(request.absolute()),
         "source_ledger": str(ledger.absolute()),
         "target_aeps_fractions": list(targets),

@@ -11,15 +11,18 @@ import csv
 import hashlib
 import io
 import json
+import math
 import sys
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, getcontext, localcontext
+from fractions import Fraction
 from pathlib import Path
 from typing import Literal, Never, cast
 
 from .arr_arf import (
+    ARF_POLICY_VERSION,
     AreaAdjustedHyetograph,
     ARFResult,
     apply_arr2019_arf_to_bom_storm,
@@ -28,6 +31,7 @@ from .arr_arf import (
     published_coefficients,
 )
 from .arr_data import ARRDocument, ARRFormatError, Baseline, IFDDataset
+from .arr_float64 import Float64Pattern
 from .arr_import import read_arr_file
 from .arr_losses import (
     MAX_EXPLICIT_PREBURST_STEPS,
@@ -40,25 +44,42 @@ from .arr_losses import (
     verify_legacy_bom_source_point,
 )
 from .arr_patterns import Pattern, PatternSet, read_pattern_file
+from .arr_preparation import PreparedFloat64ARF, prepare_float64_result
 from .arr_selection import TemporalPatternSelection, select_arr2019_ensemble, temporal_pattern_label
 from .arr_storm import storm_from_bom
 from .bom_ifd import BoMIFD, read_bom_ifd_csv
 from .engine_types import EngineSelection
 from .native_cmd import NativeConfiguration
-from .project_batch import REQUEST_FORMAT, REQUEST_VERSION, ProjectBatchReport, ProjectEvent, run_project_events
+from .preparation_profile import (
+    DECIMAL_PREPARATION,
+    DIRECT_RAINFALL_REPRESENTATION,
+    FLOAT64_PREPARATION,
+    PreparationProfile,
+)
+from .project_batch import (
+    DIRECT_REQUEST_VERSION,
+    REQUEST_FORMAT,
+    REQUEST_VERSION,
+    PreparedProjectEvent,
+    ProjectBatchReport,
+    ProjectEvent,
+    run_project_events,
+)
 from .project_json import LoadedProject, load_project
+from .rorb_model import to_json as model_to_json
 from .tuflow_rainfall import PreparedRainfallBoundary, build_prepared_tuflow_rainfall
 
 DESIGN_FORMAT = "python-runoff-routing-arr2019-design"
 EFFECTIVE_FORMAT = "python-runoff-routing-arr2019-effective-events"
 DESIGN_VERSION = 1
+ENGINEERING_DESIGN_VERSION = 2
 METHOD_PROFILE = "arr2019-bom-published-arf-burst-only-v1"
 WRITTEN_METHOD_PROFILE = "arr2019-bom-published-arf-stm-2dp-burst-only-v1"
 COMPLETE_METHOD_PROFILE = "arr2019-bom-published-arf-complete-storm-v1"
 RECIFD_DESIGN_FORMAT = "python-runoff-routing-arr2026-explicit-design"
 RECIFD_EFFECTIVE_FORMAT = "python-runoff-routing-arr2026-effective-events"
 RECIFD_METHOD_PROFILE = "arr2026-recifd-explicit-cell-published-arf-burst-only-v1"
-RainfallPreparation = Literal["published_decimal", "published_arf_stm_2dp"]
+RainfallPreparation = Literal["published_decimal", "published_arf_stm_2dp", "direct_gross_bins"]
 LossProfile = Literal[
     "project_il_cl", "legacy_source_depth_burst_only", "legacy_ratio_areal_burst_only", "legacy_complete_storm"
 ]
@@ -140,6 +161,7 @@ class DesignConfig:
     preburst_percentile: Literal[10, 25, 50, 75, 90] | None
     excess_policy: Literal["reject", "clamp_burst_il_to_zero"] | None
     rainfall_preparation: RainfallPreparation = "published_decimal"
+    preparation_profile: PreparationProfile = field(default=DECIMAL_PREPARATION, kw_only=True)
     preburst_percentile_defaulted: bool = False
     loss_mode_defaulted: bool = False
     preburst_depth_basis: PreburstDepthBasis | None = None
@@ -154,7 +176,7 @@ class DesignConfig:
             return RECIFD_METHOD_PROFILE
         if self.loss_profile == "legacy_complete_storm":
             return COMPLETE_METHOD_PROFILE
-        return METHOD_PROFILE if self.rainfall_preparation == "published_decimal" else WRITTEN_METHOD_PROFILE
+        return WRITTEN_METHOD_PROFILE if self.rainfall_preparation == "published_arf_stm_2dp" else METHOD_PROFILE
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,8 +382,10 @@ def _validate_design_fields(source: dict[str, object]) -> bool:
         _fail("Unknown design configuration format, version or fields")
     if type(source["schema_version"]) is not int:
         _fail("Unknown design configuration format, version or fields")
-    if source["schema_version"] != DESIGN_VERSION:
+    if source["schema_version"] not in (DESIGN_VERSION, ENGINEERING_DESIGN_VERSION):
         _fail("Unsupported design configuration version")
+    if recifd and source["schema_version"] != DESIGN_VERSION:
+        _fail("Explicit RecIFD does not admit the float64 design contract")
     return recifd
 
 
@@ -431,6 +455,21 @@ def _read_recifd_source(path: Path, source: dict[str, object], aep_label: str) -
     )
 
 
+def _design_preparation(
+    source: dict[str, object], loss: ARRLossConfig, selected: EngineSelection
+) -> tuple[RainfallPreparation, PreparationProfile]:
+    if source["schema_version"] == DESIGN_VERSION:
+        representation = _read_preparation(source.get("rainfall_preparation", "published_decimal"), loss.mode, selected)
+        return representation, DECIMAL_PREPARATION
+    if selected.engine != "python":
+        _fail("Version 2 engineering design requires python; CMD keeps the version 1 Decimal contract")
+    if source.get("rainfall_preparation", "direct_gross_bins") != "direct_gross_bins":
+        _fail("Version 2 engineering design requires float64/1 direct gross rainfall")
+    if loss.mode != "project_il_cl":
+        _fail("Initial float64 deterministic admission supports project_il_cl only")
+    return "direct_gross_bins", FLOAT64_PREPARATION
+
+
 def read_design_config(path: Path) -> DesignConfig:
     """Read a strict bounded text configuration; paths belong to its directory."""
     source, source_sha256 = _read_design_document(path)
@@ -455,7 +494,7 @@ def read_design_config(path: Path) -> DesignConfig:
     selected = EngineSelection.for_engine(
         _string(source["engine"], "engine"), _string(source["numerical_profile"], "numerical_profile")
     )
-    preparation = _read_preparation(source.get("rainfall_preparation", "published_decimal"), loss.mode, selected)
+    preparation, profile = _design_preparation(source, loss, selected)
     return DesignConfig(
         path=path.absolute(),
         source_sha256=source_sha256,
@@ -475,6 +514,7 @@ def read_design_config(path: Path) -> DesignConfig:
         preburst_percentile=loss.percentile,
         excess_policy=loss.excess_policy,
         rainfall_preparation=preparation,
+        preparation_profile=profile,
         preburst_percentile_defaulted=loss.percentile_defaulted,
         loss_mode_defaulted=loss.mode_defaulted,
         preburst_depth_basis=loss.depth_basis,
@@ -503,6 +543,27 @@ def _validate_project(config: DesignConfig, loaded: LoadedProject) -> None:
         _fail("Generated legacy ARR2019 storms need an explicit/legacy-rorb project, not ARR2026 mode")
 
 
+def _project_loss_audit(loaded: LoadedProject) -> dict[str, object]:
+    baseline = loaded.run.parameters.losses[0]
+    return {
+        "method": "project_il_cl",
+        "storm_initial_loss_mm": str(baseline.initial_loss_mm),
+        "burst_initial_loss_mm": str(baseline.initial_loss_mm),
+        "continuing_loss_mm_per_hour": str(baseline.continuing),
+        "preburst_applied_depth_mm": "0",
+        "preburst_source_depth_mm": None,
+        "preburst_ratio": None,
+        "preburst_depth_basis": "none",
+        "source_sha256": None,
+        "storm_loss_source": "project",
+        "loss_basis": "adopted_burst",
+        "preburst_percentile": None,
+        "preburst_percentile_defaulted": False,
+        "preburst_excess_handling": "no_preburst",
+        "operations": ["PROJECT_IL_CL_APPLIED_BY_ENGINE_ONCE"],
+    }
+
+
 def _loss_for_event(
     config: DesignConfig,
     bom: BoMIFD | None,
@@ -512,29 +573,8 @@ def _loss_for_event(
     adjusted: AreaAdjustedHyetograph,
     loaded: LoadedProject,
 ) -> tuple[dict[str, object] | None, dict[str, object], PreburstLossSelection | None]:
-    baseline = loaded.run.parameters.losses[0]
     if config.loss_profile == "project_il_cl":
-        return (
-            None,
-            {
-                "method": "project_il_cl",
-                "storm_initial_loss_mm": str(baseline.initial_loss_mm),
-                "burst_initial_loss_mm": str(baseline.initial_loss_mm),
-                "continuing_loss_mm_per_hour": str(baseline.continuing),
-                "preburst_applied_depth_mm": "0",
-                "preburst_source_depth_mm": None,
-                "preburst_ratio": None,
-                "preburst_depth_basis": "none",
-                "source_sha256": None,
-                "storm_loss_source": "project",
-                "loss_basis": "adopted_burst",
-                "preburst_percentile": None,
-                "preburst_percentile_defaulted": False,
-                "preburst_excess_handling": "no_preburst",
-                "operations": ["PROJECT_IL_CL_APPLIED_BY_ENGINE_ONCE"],
-            },
-            None,
-        )
+        return None, _project_loss_audit(loaded), None
     if bom is None or legacy is None or config.preburst_percentile is None:
         _fail("Legacy loss selection requires an explicit parsed ARR source and preburst policy")
     if config.loss_profile == "legacy_complete_storm":
@@ -1050,6 +1090,157 @@ def _select_design_ensemble(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Float64DesignCell:
+    depth: Decimal
+    factor: float
+    ifd_sha256: str
+    coefficient_origin: str
+    coefficient_tokens: tuple[str, ...]
+    source_model_sha256: str
+    initial_loss: float
+    continuing_loss: float
+
+
+def _float64_design_cell(
+    config: DesignConfig,
+    ifd: BoMIFD | _SelectedRecIFD,
+    loaded: LoadedProject,
+    selection: TemporalPatternSelection,
+    aep_label: str,
+) -> _Float64DesignCell:
+    if not isinstance(ifd, BoMIFD) or config.loss_profile != "project_il_cl":
+        _fail("Float64 design requires the admitted BoM point-depth/project-loss contract")
+    coefficients = published_coefficients(config.arf_region)
+    factor = PreparedFloat64ARF(config.catchment_area_km2, selection.duration_min, coefficients).calculate(
+        selection.aep_percent
+    )
+    depth = ifd.depth_mm_at(selection.duration_min, ifd.probability(aep_label), convert_intensity=False)
+    loss = loaded.run.parameters.losses[0]
+    initial, continuing = float(loss.initial_loss_mm), float(loss.continuing)
+    if any(
+        source != 0 and value == 0 for source, value in ((loss.initial_loss_mm, initial), (loss.continuing, continuing))
+    ):
+        _fail("Source loss underflows at the float64 boundary")
+    return _Float64DesignCell(
+        depth,
+        factor,
+        ifd.sha256,
+        coefficients.origin,
+        tuple(str(value) for value in coefficients.values),
+        hashlib.sha256(model_to_json(loaded.run).encode("utf-8")).hexdigest(),
+        initial,
+        continuing,
+    )
+
+
+def _float64_design_event(
+    config: DesignConfig,
+    patterns: PatternSet,
+    loaded: LoadedProject,
+    cell: _Float64DesignCell,
+    *,
+    selection: TemporalPatternSelection,
+    pattern: Pattern,
+    ordinal: int,
+    aep_label: str,
+    aep_index: int,
+    source_ordinal: int,
+) -> tuple[PreparedProjectEvent, dict[str, object]]:
+    """Reuse a fixed source cell; route actual binary64 gross bins."""
+    if (
+        pattern.duration_min != selection.duration_min
+        or sum((Fraction(value) for value in pattern.increments_percent), Fraction(0)) != 100
+    ):
+        _fail("Float64 design requires the original exact burst pattern")
+    rainfall = prepare_float64_result(Float64Pattern.from_admitted(pattern.increments_percent), cell.depth, cell.factor)
+    step = pattern.timestep_min
+    tail = config.dry_tail_min
+    if config.calculation_horizon_min is not None:
+        tail = config.calculation_horizon_min - pattern.duration_min
+    if not config.dry_tail_min <= tail <= 10080 or tail % step:
+        _fail("Calculation horizon must preserve the original timestep and minimum dry tail")
+    event_id = f"arr-d{selection.duration_min}-a{aep_index:02d}-tp{ordinal:02d}"
+    source: dict[str, object] = {
+        "design_config_sha256": config.source_sha256,
+        "ifd_source_sha256": cell.ifd_sha256,
+        "tp_source_sha256": patterns.source_sha256,
+        "original_tp_id": pattern.event_id,
+        "source_order": source_ordinal,
+        "source_ifd_depth_mm": str(cell.depth),
+        "raw_pattern_percent": [str(value) for value in pattern.increments_percent],
+        "aep_percent": str(selection.aep_percent),
+        "duration_min": selection.duration_min,
+        "arf_coefficient_region": config.arf_region,
+        "arf_coefficient_source": cell.coefficient_origin,
+        "arf_coefficient_values": list(cell.coefficient_tokens),
+        "loss": _project_loss_audit(loaded),
+        "preparation_profile": FLOAT64_PREPARATION,
+    }
+    source_sha = hashlib.sha256(
+        json.dumps(source, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    event = PreparedProjectEvent(
+        event_id,
+        cell.source_model_sha256,
+        source_sha,
+        step,
+        len(rainfall.areal_burst_increments_mm) + tail // step,
+        len(loaded.run.storm.subarea_ids),
+        rainfall.areal_burst_increments_mm,
+        cell.initial_loss,
+        cell.continuing_loss,
+    )
+    gross = [repr(value) for value in rainfall.gross_burst_increments_mm]
+    areal = [repr(value) for value in rainfall.areal_burst_increments_mm]
+    record: dict[str, object] = {
+        **source,
+        "event_id": event_id,
+        "status": "ready",
+        "aep_label": aep_label,
+        "ensemble_order": ordinal,
+        "tp_label": temporal_pattern_label(ordinal),
+        "pattern_kind": selection.source_kind,
+        "tp_region": pattern.region,
+        "tp_aep_band": pattern.aep_band,
+        "tp_area_bin": pattern.area_bin,
+        "timestep_min": step,
+        "raw_gross_total_mm": repr(math.fsum(rainfall.gross_burst_increments_mm)),
+        "raw_gross_increments_mm": gross,
+        "areal_total_mm": repr(rainfall.total_mm),
+        "areal_increments_mm": areal,
+        "published_areal_total_mm": repr(rainfall.total_mm),
+        "published_areal_increments_mm": areal,
+        "rainfall_preparation": config.rainfall_preparation,
+        "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
+        "preparation_source_sha256": source_sha,
+        "prepared_depth_minus_published_mm": "0.0",
+        "native_arf_arithmetic_parity": "not_assessed",
+        "arf_factor": repr(cell.factor),
+        "arf_policy_version": ARF_POLICY_VERSION,
+        "source_units": "mm",
+        "effective_rainfall_units": "mm",
+        "intended_gross_increments_mm": areal,
+        "prepared_gross_increments_mm": areal,
+        "prepared_gross_total_mm": repr(rainfall.total_mm),
+        "prepared_total_minus_declared_depth_mm": "0.0",
+        "prepared_minus_intended_increments_mm": ["0.0"] * len(areal),
+        "prepared_gross_basis": DIRECT_RAINFALL_REPRESENTATION,
+        "time_edges_seconds": list(range(0, (len(areal) + 1) * step * 60, step * 60)),
+        "preburst_bins": 0,
+        "burst_start_seconds": 0,
+        "rainfall_end_seconds": len(areal) * step * 60,
+        "calculation_end_seconds": event.calculation_increments * step * 60,
+        "engine_loss_application": "once_by_selected_engine",
+        "effective_storm": event.to_dict(),
+        "effective_losses": None,
+        "operations": ["ARR2019_PUBLISHED_ARF_ONCE", "DIRECT_FLOAT64_GROSS_BINS"],
+        "generated_input_reference_status": "not_assessed",
+        "routed_native_reference_status": "not_assessed",
+    }
+    return event, record
+
+
 def _prepare_cell(
     config: DesignConfig,
     ifd: BoMIFD | _SelectedRecIFD,
@@ -1061,30 +1252,48 @@ def _prepare_cell(
     aep_label: str,
     aep_index: int,
     source_orders: dict[Pattern, int],
-) -> tuple[dict[str, object], list[ProjectEvent], list[dict[str, object]]]:
+) -> tuple[dict[str, object], list[ProjectEvent | PreparedProjectEvent], list[dict[str, object]]]:
     ensemble: TemporalPatternSelection | None = None
     try:
         ensemble = _select_design_ensemble(config, ifd, patterns, duration, aep_label)
-        factor_for_cell = _cell_arf_evaluator(config, ensemble)
-        local: list[ProjectEvent] = []
+        local: list[ProjectEvent | PreparedProjectEvent] = []
         records: list[dict[str, object]] = []
-        for i, pattern in enumerate(ensemble.patterns, start=1):
-            event, audit = _event(
-                config,
-                ifd,
-                patterns,
-                loaded,
-                legacy,
-                selection=ensemble,
-                factor_for_cell=factor_for_cell,
-                pattern=pattern,
-                ordinal=i,
-                aep_label=aep_label,
-                aep_index=aep_index,
-                source_ordinal=source_orders[pattern],
-            )
-            local.append(event)
-            records.append(audit)
+        if config.preparation_profile == FLOAT64_PREPARATION:
+            float_cell = _float64_design_cell(config, ifd, loaded, ensemble, aep_label)
+            for i, pattern in enumerate(ensemble.patterns, start=1):
+                prepared, audit = _float64_design_event(
+                    config,
+                    patterns,
+                    loaded,
+                    float_cell,
+                    selection=ensemble,
+                    pattern=pattern,
+                    ordinal=i,
+                    aep_label=aep_label,
+                    aep_index=aep_index,
+                    source_ordinal=source_orders[pattern],
+                )
+                local.append(prepared)
+                records.append(audit)
+        else:
+            factor_for_cell = _cell_arf_evaluator(config, ensemble)
+            for i, pattern in enumerate(ensemble.patterns, start=1):
+                event, audit = _event(
+                    config,
+                    ifd,
+                    patterns,
+                    loaded,
+                    legacy,
+                    selection=ensemble,
+                    factor_for_cell=factor_for_cell,
+                    pattern=pattern,
+                    ordinal=i,
+                    aep_label=aep_label,
+                    aep_index=aep_index,
+                    source_ordinal=source_orders[pattern],
+                )
+                local.append(event)
+                records.append(audit)
     except (ARRFormatError, ValueError, ArithmeticError) as exc:
         stage = "ensemble_selection" if ensemble is None else "effective_event_preparation"
         cell, rejected = _cell_failure(duration, aep_label, stage, exc, ensemble.patterns if ensemble else ())
@@ -1241,11 +1450,27 @@ def _read_design_patterns(config: DesignConfig) -> PatternSet:
     return patterns
 
 
+def _validate_design_preparation(config: DesignConfig) -> None:
+    if config.preparation_profile == DECIMAL_PREPARATION:
+        if config.rainfall_preparation == "direct_gross_bins":
+            _fail("Direct rainfall requires the float64 preparation profile")
+        return
+    if (
+        config.preparation_profile != FLOAT64_PREPARATION
+        or config.engine.engine != "python"
+        or config.recifd is not None
+        or config.loss_profile != "project_il_cl"
+        or config.rainfall_preparation != "direct_gross_bins"
+    ):
+        _fail("Unsupported production float64 design engine, method or representation")
+
+
 def _run_design_config(config: DesignConfig, *, native_config: NativeConfiguration | None) -> DesignBatchResult:
     if config.engine.engine == "rorb-cmd" and native_config is None:
         _fail("rorb-cmd requires an explicit native configuration; no Python engine substitution")
     if config.engine.engine != "rorb-cmd" and native_config is not None:
         _fail("Native configuration is only used with rorb-cmd")
+    _validate_design_preparation(config)
     loaded = load_project(config.project)
     _validate_project(config, loaded)
     ifd = _read_design_ifd(config)
@@ -1257,7 +1482,7 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
     if len(source_orders) != len(patterns.patterns):
         _fail("Original temporal pattern identity/order is ambiguous")
     cells: list[dict[str, object]] = []
-    events: list[ProjectEvent] = []
+    events: list[ProjectEvent | PreparedProjectEvent] = []
     records: list[dict[str, object]] = []
     for duration in config.durations_min:
         for index, label in enumerate(config.aep_labels, start=1):
@@ -1281,7 +1506,9 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
             events,
             selection=config.engine,
             native_config=native_config,
-            _loaded_project=loaded if config.recifd is not None else None,
+            _loaded_project=(
+                loaded if config.recifd is not None or config.preparation_profile == FLOAT64_PREPARATION else None
+            ),
         )
         if events
         else ProjectBatchReport(())
@@ -1349,6 +1576,11 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
             "numerical_profile": config.engine.numerical_profile,
             "loss_profile": config.loss_profile,
             "rainfall_preparation": config.rainfall_preparation,
+            **(
+                {"preparation_profile": FLOAT64_PREPARATION, "representation_policy": DIRECT_RAINFALL_REPRESENTATION}
+                if config.preparation_profile == FLOAT64_PREPARATION
+                else {}
+            ),
             "preburst_percentile": config.preburst_percentile,
             "preburst_percentile_defaulted": config.preburst_percentile_defaulted,
             "loss_mode_defaulted": config.loss_mode_defaulted,
@@ -1369,9 +1601,13 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
     }
     event_request: dict[str, object] = {
         "format": REQUEST_FORMAT,
-        "schema_version": REQUEST_VERSION,
+        "schema_version": (
+            DIRECT_REQUEST_VERSION if config.preparation_profile == FLOAT64_PREPARATION else REQUEST_VERSION
+        ),
         "events": [
-            {
+            event.to_dict()
+            if isinstance(event, PreparedProjectEvent)
+            else {
                 "event_id": event.event_id,
                 "storm": dict(event.storm) if event.storm is not None else {},
                 **({"losses": dict(event.losses)} if event.losses is not None else {}),
@@ -1388,8 +1624,9 @@ def build_design_tuflow_rainfall(
     """Export one already-prepared gross event without regenerating rain or applying losses.
 
     The member audit binds storm losses, percentile, profile and burst offset.
-    TUFLOW receives decimal represented rainfall; engine binary storage and
-    TUFLOW's loss arithmetic are separate, not claimed numerically equivalent.
+    TUFLOW receives represented Decimal rainfall or round-trippable actual
+    direct float64 bins. TUFLOW loss arithmetic and numerical equivalence
+    remain separate, not assessed.
     """
     records = cast("list[dict[str, object]]", result.effective["members"])
     matches = [record for record in records if record.get("event_id") == event_id and record.get("status") == "ready"]

@@ -11,20 +11,26 @@ import csv
 import hashlib
 import json
 import os
+import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from decimal import Decimal, localcontext
 from pathlib import Path
-from typing import cast
+from shutil import copytree
+from typing import Any, cast
 
 import pytest
 
+from pyrorb import arr_design_batch
 from pyrorb import monte_carlo_execution as mc_execution
 from pyrorb.arr_data import ARRFormatError
+from pyrorb.arr_result_summary import read_deterministic_results
 from pyrorb.bom_ifd import read_bom_ifd_csv
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import MCInputError, iter_effective_events, validate_effective_request
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request, extend_mc_execution, main
+from pyrorb.monte_carlo_frequency_bridge import write_mc_frequency
 from pyrorb.monte_carlo_plan import ifd_from_bom, read_sample_plan, read_sample_records, write_sample_plan
 from pyrorb.monte_carlo_representative import write_mc_representative
 from pyrorb.project_batch import run_project_events
@@ -645,3 +651,145 @@ def test_actual_mc_representative_reports_and_replay(tmp_path: Path) -> None:
         assert set(hashes) == {path.name for path in destination.iterdir()}
         with Path(receipt_path).open("x", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(hashes, sort_keys=True, indent=2) + "\n")
+
+
+def test_public_engineering_campaign_publication_and_relocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sources = tmp_path / "sources"
+    copytree(EXAMPLES, sources)
+    before = {path.name: path.read_bytes() for path in sources.iterdir() if path.is_file()}
+    archive = tmp_path / "_archive"
+    archive.mkdir()
+    sentinel = archive / "prior-result.json"
+    sentinel.write_bytes(b"original archived result")
+    campaign = tmp_path / "campaign"
+    command = [
+        sys.executable,
+        str(EXAMPLES / "engineering_campaign.py"),
+        "--sources",
+        str(sources),
+        "--output",
+        str(campaign),
+    ]
+    # Fixed interpreter and public recipe; all arguments are local paths.
+    completed = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)  # noqa: S603
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    root = campaign / "RORB"
+    assert not (campaign / ".staging").exists()
+    assert {path.name for path in root.iterdir() if path.is_dir()} == {
+        "gis",
+        "_archive",
+        "Ensembles",
+        "CCNear",
+        "CCFar",
+        "MonteCarlo",
+    }
+    index: dict[str, Any] = json.loads((root / "publication-index.json").read_bytes())
+    assert (index["engine"], index["numerical_profile"]) == ("python-cmd", "cmd-6.44")
+    assert [row["scenario_id"] for row in index["scenarios"]] == ["base", "near", "far"]
+    assert all(row["result_kind"] == "deterministic_design" for row in index["scenarios"])
+    assert all(row["scenario_id"] == "base" for row in index["mc_cases"])
+    assert len({row["population_id"] for row in index["mc_cases"]}) == 2
+    assert not any(row["common_draws_across_cases"] for row in index["mc_cases"])
+    hashes = index["file_sha256"]
+    assert set(hashes) == {
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.is_file() and path.name != "publication-index.json"
+    }
+    assert all(hashlib.sha256((root / name).read_bytes()).hexdigest() == value for name, value in hashes.items())
+    original_index = (root / "publication-index.json").read_bytes()
+    # A second invocation must not overwrite or modify the completed campaign.
+    collision = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)  # noqa: S603
+    assert collision.returncode != 0
+    assert (root / "publication-index.json").read_bytes() == original_index
+    assert all(hashlib.sha256((root / name).read_bytes()).hexdigest() == value for name, value in hashes.items())
+    assert before == {path.name: path.read_bytes() for path in sources.iterdir() if path.is_file()}
+    assert sentinel.read_bytes() == b"original archived result"
+
+    relocated = campaign.rename(tmp_path / "relocated") / "RORB"
+
+    def no_routing(*_args: object, **_kwargs: object) -> None:
+        msg = "Persisted-only report invoked routing"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(mc_execution, "iter_project_events", no_routing)
+    monkeypatch.setattr(mc_execution, "run_project_events", no_routing)
+    monkeypatch.setattr(arr_design_batch, "run_project_events", no_routing)
+    _check_relocated_campaign(relocated, index, tmp_path)
+    assert (relocated / "publication-index.json").read_bytes() == original_index
+    assert all(hashlib.sha256((relocated / name).read_bytes()).hexdigest() == value for name, value in hashes.items())
+
+
+def _check_relocated_campaign(root: Path, index: dict[str, Any], tmp_path: Path) -> None:
+    for scenario in index["scenarios"]:
+        folder = (root / scenario["summary"]).parent
+        summary = read_deterministic_results(folder / "design.effective.json", folder / "design.json")
+        assert json.loads(summary.to_json()) == json.loads((root / scenario["summary"]).read_bytes())
+    for case in index["mc_cases"]:
+        folder = (root / case["summary"]).parent
+        events = tuple(iter_effective_events(folder / "effective.jsonl"))
+        assert len(events) == 6
+        assert all(event.storm_initial_loss_mm == Decimal(case["fixed_storm_il_mm"]) for event in events)
+        assert all(
+            event.event.losses is not None
+            and Decimal(cast("str", event.event.losses["continuing"])) == Decimal(case["continuing_loss_mm_per_hour"])
+            for event in events
+        )
+        report = write_mc_frequency(
+            folder / "project.json",
+            folder / "effective.jsonl",
+            folder / "computed.jsonl",
+            tmp_path / case["case_id"],
+            target_aeps=(0.01, 0.02),
+            read_rows=mc_execution.iter_verified_mc_results,
+        )
+        assert not report.point_results_complete
+        old = json.loads((root / case["summary"]).read_bytes())
+        new = json.loads(report.paths[0].read_bytes())
+        for name in ("source_effective_request", "source_ledger"):
+            assert old.pop(name) != new.pop(name)
+        assert old == new
+        scope = new["frequency_scopes"][0]
+        assert scope["coverage"]["valid_mass"] == pytest.approx(0.01)
+        assert scope["coverage"]["tails"]["lower_rainfall_mass"] == pytest.approx(0.98)
+        assert scope["coverage"]["tails"]["upper_rainfall_mass"] == pytest.approx(0.01)
+        assert all(target["peak_m3_s"] is None and target["status"] == "incomplete" for target in scope["targets"])
+        representative = json.loads((root / case["representatives"]).read_bytes())
+        assert representative["annual_flood_quantile"] is False
+        assert representative["adopted_sample_id"] in {event.sample_id for event in events}
+    with (root / "MonteCarlo" / "case-summary.csv").open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 4
+    assert {row["case_id"] for row in rows} == {"IL1_CL0p1", "IL3_CL0p2"}
+    assert {row["aep_percent"] for row in rows} == {"1.0", "2.0"}
+    assert all(row["quantile_status"] == "incomplete" and row["peak_m3_s"] == "" for row in rows)
+    assert all(row["sampling_status"] == "not_assessed" for row in rows)
+
+
+def test_public_engineering_campaign_retains_failed_stage_without_publication(tmp_path: Path) -> None:
+    sources = tmp_path / "sources"
+    copytree(EXAMPLES, sources)
+    invalid = sources / "synthetic-run.json"
+    invalid.write_bytes(b"not a model")
+    campaign = tmp_path / "campaign"
+    # Fixed interpreter and synthetic invalid source; arguments are local paths.
+    completed = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            str(EXAMPLES / "engineering_campaign.py"),
+            "--sources",
+            str(sources),
+            "--output",
+            str(campaign),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode != 0
+    assert (campaign / ".staging").is_dir()
+    assert not (campaign / "RORB").exists()
+    assert invalid.read_bytes() == b"not a model"
