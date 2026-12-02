@@ -42,6 +42,7 @@ from .single_storm import (
     PreparedRainfallStorm,
     Storm,
     StormResult,
+    calculate_prepared_conservative_storm,
     calculate_prepared_storm,
     calculate_storm,
     prepare_catchment,
@@ -328,6 +329,27 @@ def run_model(model: RunModel, *, prepared: PreparedCatchment | None = None) -> 
             calculate_storm(catchment, storm, losses=losses, kc=kc, m=m)
             if prepared is None
             else calculate_prepared_storm(prepared, storm, losses=losses)
+        )
+    except (RoutingNumericalError, ArithmeticError) as exc:
+        error = RunInputError("unsupported", "solver_numerical", str(exc))
+        raise error from exc
+    except (RoutingDomainError, ValueError) as exc:
+        error = RunInputError("unsupported", "solver_domain", str(exc))
+        raise error from exc
+    return _bind_result(model, numerical)
+
+
+def run_conservative_model(model: RunModel, *, routing_substeps: int) -> RunResult:
+    """Explicit candidate routing on a declared subgrid, retaining source and print identities.
+
+    This API does not change persisted engineering-v1 or CMD engine selections.
+    The returned numerical diagnostics contain actual interval volumes and storage.
+    """
+    catchment, storm, losses, kc, m = _validated_solver_inputs(model)
+    try:
+        prepared = prepare_catchment(catchment, kc=kc, m=m)
+        numerical = calculate_prepared_conservative_storm(
+            prepared, storm, losses=losses, routing_substeps=routing_substeps
         )
     except (RoutingNumericalError, ArithmeticError) as exc:
         error = RunInputError("unsupported", "solver_numerical", str(exc))
