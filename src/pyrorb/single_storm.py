@@ -40,6 +40,21 @@ class Storm:
 
 
 @dataclass(frozen=True, slots=True)
+class PreparedRainfallStorm:
+    """Uniform, already computed gross increment depths in physical source order.
+
+    The caller binds source, preparation profile and exact grid before routing.
+    Unlike Storm, this forcing is not reconstructed from a depth and weights.
+    It is an independent-engine input only, not a native STM representation.
+    """
+
+    timestep_hours: float
+    calculation_increments: int
+    rainfall_mm: tuple[float, ...]
+    subarea_count: int
+
+
+@dataclass(frozen=True, slots=True)
 class Losses:
     initial_mm: float
     continuing_mm_h: float
@@ -244,7 +259,9 @@ def prepare_catchment(catchment: Catchment, *, kc: float, m: float) -> PreparedC
     return PreparedCatchment(catchment, kc, m, dav, factors, coefficients)
 
 
-def calculate_storm(catchment: Catchment, storm: Storm, *, losses: Losses, kc: float, m: float) -> StormResult:
+def calculate_storm(
+    catchment: Catchment, storm: Storm | PreparedRainfallStorm, *, losses: Losses, kc: float, m: float
+) -> StormResult:
     """Readable single-event path; perform fresh preparation and fresh routing."""
     return calculate_prepared_storm(prepare_catchment(catchment, kc=kc, m=m), storm, losses=losses)
 
@@ -282,29 +299,34 @@ def _validate_temporal_basis(storm: Storm, total_percent: float) -> None:
         raise RoutingDomainError(message)
 
 
-def calculate_prepared_storm(  # noqa: C901 -- ordered source/control stack
-    prepared: PreparedCatchment, storm: Storm, *, losses: Losses
-) -> StormResult:
-    """Execute a supported event with immutable geometry and fresh local state.
-
-    Q[0]=0, and rainfall-bin source enters at its end sample. No rainfall,
-    loss or routing state is cached between events. This is also the readable
-    reference path for engineering-v1: no acceleration or fast-math.
-    """
-    catchment = prepared.catchment
-    m = prepared.m
-    dav, factors = prepared.average_distance_km, prepared.route_factors
-    coefficients = prepared.reach_coefficients
+def _storm_rainfalls(catchment: Catchment, storm: Storm | PreparedRainfallStorm) -> tuple[tuple[float, ...], ...]:
+    """Resolve forcing once; preserve the original percentage arithmetic."""
+    rainfall_count = len(storm.rainfall_mm) if isinstance(storm, PreparedRainfallStorm) else len(storm.percentages)
     if not math.isfinite(storm.timestep_hours) or storm.timestep_hours <= 0:
         message = "Timestep must be finite and positive."
         raise RoutingDomainError(message)
     if (
         type(storm.calculation_increments) is not int
-        or storm.calculation_increments < len(storm.percentages)
+        or storm.calculation_increments < rainfall_count
         or not 0 < storm.calculation_increments <= 1_000_000
     ):
         message = "Calculation horizon must cover all rainfall bins."
         raise RoutingDomainError(message)
+    if isinstance(storm, PreparedRainfallStorm):
+        if (
+            type(storm.subarea_count) is not int
+            or storm.subarea_count != len(catchment.areas_km2)
+            or not storm.rainfall_mm
+        ):
+            message = "Prepared rainfall must bind every subarea and at least one increment."
+            raise RoutingDomainError(message)
+        # The existing rainfall_excess kernel validates finite nonnegative
+        # depths and applies losses once. All subareas share immutable forcing.
+        return (storm.rainfall_mm,) * storm.subarea_count
+    return _represented_storm_rainfalls(catchment, storm)
+
+
+def _represented_storm_rainfalls(catchment: Catchment, storm: Storm) -> tuple[tuple[float, ...], ...]:
     if len(storm.depths_mm) != len(catchment.areas_km2):
         message = "Each subarea must have one rainfall depth."
         raise RoutingDomainError(message)
@@ -349,6 +371,23 @@ def calculate_prepared_storm(  # noqa: C901 -- ordered source/control stack
     ):
         message = "Relative storm depth contribution underflows to zero."
         raise RoutingDomainError(message)
+    return rainfalls
+
+
+def calculate_prepared_storm(  # noqa: C901 -- ordered source/control stack
+    prepared: PreparedCatchment, storm: Storm | PreparedRainfallStorm, *, losses: Losses
+) -> StormResult:
+    """Execute a supported event with immutable geometry and fresh local state.
+
+    Q[0]=0, and rainfall-bin source enters at its end sample. No rainfall,
+    loss or routing state is cached between events. This is also the readable
+    reference path for engineering-v1: no acceleration or fast-math.
+    """
+    catchment = prepared.catchment
+    m = prepared.m
+    dav, factors = prepared.average_distance_km, prepared.route_factors
+    coefficients = prepared.reach_coefficients
+    rainfalls = _storm_rainfalls(catchment, storm)
     fractions = catchment.impervious_fractions or (0.0,) * len(catchment.areas_km2)
     excesses = tuple(
         rainfall_excess(rainfall, losses=losses, timestep_hours=storm.timestep_hours, impervious_fraction=fi)

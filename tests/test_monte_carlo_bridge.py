@@ -20,6 +20,7 @@ import pytest
 from pyrorb import monte_carlo_bridge
 from pyrorb.arr_patterns import PatternKind, PatternSet, read_pattern_file
 from pyrorb.bom_ifd import BoMIFD
+from pyrorb.engine_types import EngineSelection
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import (
     MC_SAMPLE_DECIMAL_CONTEXT,
@@ -296,6 +297,28 @@ def test_stored_b_record_materialises_without_a_new_draw(
     result = execute_mc_request(project, request, ledger)
     assert result.complete
     assert json.loads(ledger.read_text().splitlines()[1])["status"] == "computed_unvalidated"
+    _check_production_saved_plan(tmp_path, prepare, project, request)
+
+
+def _check_production_saved_plan(
+    tmp_path: Path, prepare: partial[MCRequestHeader], project: Path, decimal_request: Path
+) -> None:
+    engineering = EngineSelection.for_engine("python")
+    request = tmp_path / "production-request.jsonl"
+    header = prepare(request, preparation_profile=None, selection=engineering)
+    assert header.production_engineering
+    assert header.schema_version == 5
+    original = tuple(iter_effective_events(decimal_request))
+    direct = tuple(iter_effective_events(request))
+    for before, after in zip(original, direct, strict=True):
+        assert after.sample_id == before.sample_id
+        assert after.original_tp_id == before.original_tp_id
+        assert after.original_tp_order == before.original_tp_order
+        assert after.probability_weight == before.probability_weight
+        assert after.gross_depth_mm.as_tuple() == before.gross_depth_mm.as_tuple()
+        assert after.rainfall_aep_percent.as_tuple() == before.rainfall_aep_percent.as_tuple()
+    ledger = tmp_path / "production-results.jsonl"
+    assert execute_mc_request(project, request, ledger, selection=engineering).complete
 
 
 def test_prepared_pattern_reuse_is_bound_to_model_source_and_settings(tmp_path: Path) -> None:

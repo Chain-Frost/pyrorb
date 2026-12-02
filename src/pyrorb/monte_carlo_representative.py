@@ -38,6 +38,7 @@ from .monte_carlo_execution import iter_verified_mc_results, replay_mc_event
 from .monte_carlo_frequency import ConditionalMedianBracket, conditional_median_bracket
 from .monte_carlo_frequency_bridge import read_mc_representative_curve
 from .monte_carlo_plan import SamplePlan, SampleRecord, iter_saved_sample_records, read_sample_plan, sample_tp_label
+from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_batch import ProjectBatchReport
 
 Adoption = Literal["lower", "upper"]
@@ -245,6 +246,11 @@ def _member_metadata(
     return {
         "mc_plan_id": plan.plan_id,
         "mc_population_id": plan.population_id,
+        **(
+            {"preparation_profile": FLOAT64_PREPARATION, "representation_policy": DIRECT_RAINFALL_REPRESENTATION}
+            if event.float64_context is not None and event.float64_context.production_engineering
+            else {}
+        ),
         "sample_id": sample.sample_id,
         "arr_event_id": sample.tp_event_id,
         "tp_label": tp,
@@ -385,6 +391,11 @@ def write_mc_representative(
             "scientific_acceptance": "not_assessed",
             "population": header.populations[0].to_dict(),
             "policy_id": header.policy_id,
+            **(
+                {"preparation_profile": FLOAT64_PREPARATION, "representation_policy": DIRECT_RAINFALL_REPRESENTATION}
+                if header.production_engineering
+                else {}
+            ),
             "source_files": [asdict(item) for item in header.source_files],
             "source_identities": dict(
                 zip(("project", "plan", "samples", "request", "ledger"), identities, strict=True)

@@ -11,7 +11,14 @@ from dataclasses import dataclass
 from typing import Literal
 
 from .reach_routing import RoutingDomainError, RoutingNumericalError
-from .single_storm import Losses, PreparedCatchment, Storm, StormResult, calculate_prepared_storm
+from .single_storm import (
+    Losses,
+    PreparedCatchment,
+    PreparedRainfallStorm,
+    Storm,
+    StormResult,
+    calculate_prepared_storm,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,7 +26,7 @@ class ExplicitEvent:
     """A named, already prepared DESIGN storm with independent per-event losses."""
 
     event_id: str
-    storm: Storm
+    storm: Storm | PreparedRainfallStorm
     losses: Losses
 
     def __post_init__(self) -> None:

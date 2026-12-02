@@ -25,6 +25,7 @@ from typing import Any, Literal, Never, cast
 from .arr_design_batch import RECIFD_EFFECTIVE_FORMAT, RECIFD_METHOD_PROFILE
 from .arr_import import BASELINES
 from .arr_selection import temporal_pattern_label
+from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 
 REPORT_FORMAT = "python-runoff-routing-arr2019-result-summary"
 RECIFD_REPORT_FORMAT = "python-runoff-routing-arr2026-result-summary"
@@ -696,6 +697,31 @@ def _validate_ready_members(
             _fail(f"Mixed design-loss method for {key}")
 
 
+def _validate_preparation_identity(
+    selection: Mapping[str, Any], member: Mapping[str, Any], outcome: Mapping[str, Any]
+) -> None:
+    if selection.get("preparation_profile") != FLOAT64_PREPARATION:
+        inputs = _object(outcome.get("effective_inputs"), "routed effective inputs")
+        if (
+            selection.get("preparation_profile") not in (None, "decimal-28/1")
+            or member.get("preparation_profile") is not None
+            or inputs.get("preparation_profile") is not None
+        ):
+            _fail("Unrecognised or mixed direct preparation identity")
+        return
+    inputs = _object(outcome.get("effective_inputs"), "routed effective inputs")
+    if (
+        selection.get("engine") != "python"
+        or selection.get("representation_policy") != DIRECT_RAINFALL_REPRESENTATION
+        or member.get("preparation_profile") != FLOAT64_PREPARATION
+        or member.get("representation_policy") != DIRECT_RAINFALL_REPRESENTATION
+        or inputs.get("preparation_profile") != FLOAT64_PREPARATION
+        or inputs.get("representation_policy") != DIRECT_RAINFALL_REPRESENTATION
+        or inputs.get("preparation_source_sha256") != member.get("preparation_source_sha256")
+    ):
+        _fail("Mixed direct engineering preparation or source identity")
+
+
 def _validate_population(
     effective: Mapping[str, Any],
     routed: Mapping[str, Any],
@@ -722,6 +748,7 @@ def _validate_population(
                 _fail(f"Execution status mismatch for {event_id}")
             if row.get("effective_model_sha256") != outcome.get("model_sha256"):
                 _fail(f"Effective model SHA-256 mismatch for {event_id}")
+            _validate_preparation_identity(selection, row, outcome)
     if set(outcomes) != seen or len(seen) != _int(effective.get("prepared_population"), "prepared_population"):
         _fail("Persisted routing population is not the generated design population")
     if sum(_int(cell.get("expected_count"), "expected count") for cell in cells) != _int(
@@ -892,7 +919,7 @@ def summarize_deterministic_results(
         for site in sites or (None,):
             rows = [_member_row(member, site, _bound_outcome(member, outcomes), volumes) for member in members[key]]
             summaries.append(_site_summary(cell, site, rows, _int(cell["expected_count"], "expected count")))
-    if is_recifd:
+    if is_recifd or selection.get("preparation_profile") == FLOAT64_PREPARATION:
         for site_summary in summaries:
             site_summary["representative_selection"]["candidate_native_profile"] = None
     critical = _critical_duration_records(aeps, sites, summaries)
@@ -909,6 +936,14 @@ def summarize_deterministic_results(
             "method_profile": effective.get("method_profile"),
             "engine": selection.get("engine"),
             "numerical_profile": selection.get("numerical_profile"),
+            **(
+                {
+                    "preparation_profile": FLOAT64_PREPARATION,
+                    "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
+                }
+                if selection.get("preparation_profile") == FLOAT64_PREPARATION
+                else {}
+            ),
             "duration_axis_min": durations,
             "aep_label_axis": aeps,
             "source_files": effective.get("source_files"),
@@ -922,7 +957,11 @@ def summarize_deterministic_results(
             "generated_input_reference_status": effective.get("generated_input_reference_status"),
             "routed_native_reference_status": effective.get("routed_native_reference_status"),
             "selection_qualification": "unverified",
-            "native_reference_profile_candidate": None if is_recifd else NATIVE_PROFILE_UNVERIFIED,
+            "native_reference_profile_candidate": (
+                None
+                if is_recifd or selection.get("preparation_profile") == FLOAT64_PREPARATION
+                else NATIVE_PROFILE_UNVERIFIED
+            ),
             "site_population_count": len(summaries),
             "cell_sites": summaries,
             "critical_durations": critical,

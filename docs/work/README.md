@@ -10,6 +10,8 @@
 
 - [Saved RORBwin PAR characterisation (#144)](2026-12-01-issue144-saved-par-characterisation.md) — verified original-byte inventory, inactive dependency candidates and bounded activation disposition; no saved-project admission.
 
+- [Production float64 engineering preparation (#295)](2026-12-02-issue295-direct-engineering-forcing.md) — bounded ARR2019 deterministic and saved-plan MC generation, direct-bin execution, persistence and replay; exact-head source/installed/compiled quality and 768 paired-event functional qualification complete, combined integration quality pending.
+
 - [Fixed-cell deterministic ARF reuse (#295)](2026-12-01-issue295-design-cell-reuse.md) — integrated bounded reuse preserving existing Decimal and explicit source-cell contracts; no new arithmetic profile admission.
 
 - [Explicit RecIFD design cell (#8/#63)](2026-12-01-issue8-recifd-explicit-cell.md) — bounded caller-admitted ARR Data Hub 2026v1 preparation; integrated bounded software, original-source qualification separate.

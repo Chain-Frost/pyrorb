@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import platform
 import re
 import sys
@@ -32,27 +33,36 @@ from .arr_design_batch import PreburstProfile
 from .arr_float64 import Float64Pattern
 from .arr_losses import PreburstLossSelection, combined_storm_weights, explicit_preburst_increments
 from .arr_patterns import Pattern, PatternSet, read_pattern_file
-from .arr_preparation import PreparedFloat64ARF, computed_decimal, prepare_float64_result
+from .arr_preparation import (
+    PreparedFloat64ARF,
+    computed_decimal,
+    engineering_storm_from_float64,
+    prepare_float64_result,
+)
 from .arr_selection import arr2019_area_bin
 from .arr_storm import RawHyetograph
 from .engine_provenance import identify_implementation
+from .engineering_batch import ExplicitEvent
 from .preparation_profile import (
     DECIMAL_PREPARATION,
+    DIRECT_RAINFALL_REPRESENTATION,
     FLOAT64_PREPARATION,
     PreparationProfile,
     PreparationProfileError,
     PreparedFloat64Rainfall,
     parse_preparation_profile,
 )
-from .project_batch import ProjectEvent
+from .project_batch import PreparedProjectEvent, ProjectEvent
 from .project_json import SourceFile
 from .rorb_model import RunModel
 from .rorb_model import to_json as model_to_json
+from .single_storm import Losses, PreparedRainfallStorm
 from .tuflow_rainfall import PreparedRainfallBoundary, build_prepared_tuflow_rainfall
 
 EFFECTIVE_FORMAT = "python-runoff-routing-mc-effective-events"
 EFFECTIVE_VERSION = 3
 RESEARCH_EFFECTIVE_VERSION = 4
+ENGINEERING_EFFECTIVE_VERSION = 5
 CONDITIONAL_PREBURST_POLICY = "conditional-fixed-preburst/1"
 MAX_LINE_BYTES = 64 * 1024
 MAX_EVENTS = 2_000_000
@@ -79,9 +89,15 @@ def _fail(message: str) -> Never:
     raise MCInputError(message)
 
 
-def require_mc_preparation(profile: object, *, allow_research: bool = False) -> None:
-    """Production MC admits Decimal only; explicit research may prepare/inspect v4."""
-    if profile == DECIMAL_PREPARATION or (allow_research and profile == FLOAT64_PREPARATION):
+def require_mc_preparation(
+    profile: object, *, allow_research: bool = False, production_engineering: bool = False
+) -> None:
+    """Admit float64 only for explicitly bound research or engineering requests."""
+    if profile == DECIMAL_PREPARATION and not production_engineering:
+        return
+    if profile == FLOAT64_PREPARATION and (allow_research or production_engineering):
+        if allow_research and production_engineering:
+            _fail("Research and production engineering requests are distinct")
         return
     try:
         parse_preparation_profile(profile)
@@ -384,12 +400,22 @@ class MCRequestHeader:
         if len(set(paths)) != len(paths):
             _fail("Duplicate source-file paths")
 
+    @property
+    def production_engineering(self) -> bool:
+        return self.float64_context is not None and self.float64_context.production_engineering
+
+    @property
+    def schema_version(self) -> int:
+        if self.production_engineering:
+            return ENGINEERING_EFFECTIVE_VERSION
+        return EFFECTIVE_VERSION if self.float64_context is None else RESEARCH_EFFECTIVE_VERSION
+
     def to_dict(self) -> dict[str, object]:
         # Version 3 encodes the established Decimal profile implicitly. Do not
         # add a selector to historical canonical bytes or hashes.
         return {
             "format": EFFECTIVE_FORMAT,
-            "schema_version": EFFECTIVE_VERSION if self.float64_context is None else RESEARCH_EFFECTIVE_VERSION,
+            "schema_version": self.schema_version,
             **(
                 {
                     "preparation_profile": self.preparation_profile,
@@ -514,6 +540,9 @@ class MCFloat64Context:
     dry_tail_min: int
     loss_policy: LossPolicy
     preburst_cell_sha256: str | None
+    production_engineering: bool = field(default=False, kw_only=True)
+    _validated_cell: MCPreburstCell | None = field(init=False, default=None, repr=False, compare=False)
+    _decoded_cell: tuple[bytes, MCPreburstCell] | None = field(init=False, default=None, repr=False, compare=False)
     _runtime: tuple[str, ...] = field(init=False, repr=False)
     _implementation_revision: str = field(init=False, repr=False)
     _digest: str = field(init=False, repr=False)
@@ -553,8 +582,12 @@ class MCFloat64Context:
             "scientific_method": ARF_POLICY_VERSION,
             "coefficient_origin": coefficients.origin,
             "coefficient_values": [str(value) for value in coefficients.values],
-            "representation_policy": "original-burst-percent/1",
-            "evidence_status": "research_only_not_admitted",
+            "representation_policy": (
+                DIRECT_RAINFALL_REPRESENTATION if self.production_engineering else "original-burst-percent/1"
+            ),
+            "evidence_status": (
+                "engineering_computed_unvalidated" if self.production_engineering else "research_only_not_admitted"
+            ),
             "runtime": list(self._runtime),
             "implementation_revision": self._implementation_revision,
             "area_km2": str(self.area_km2),
@@ -570,7 +603,7 @@ class MCFloat64Context:
         }
 
     @classmethod
-    def from_dict(cls, raw: object) -> MCFloat64Context:
+    def from_dict(cls, raw: object, *, production_engineering: bool = False) -> MCFloat64Context:
         data = _obj(
             raw,
             {
@@ -611,10 +644,21 @@ class MCFloat64Context:
             None
             if data["preburst_cell_sha256"] is None
             else _sha(data["preburst_cell_sha256"], "research preburst cell"),
+            production_engineering=production_engineering,
         )
         if context.to_dict() != data:
             _fail("Float64 research method, coefficient, token, code or runtime identity mismatch")
         return context
+
+    def validate_model(self, model: RunModel) -> None:
+        """Check derived context values, not merely the asserted base hash."""
+        if (
+            self.model_sha256 != preparation_model_sha256(model)
+            or self.area_km2 != _sum_precise(area.area_km2 for area in model.catchment.subareas)
+            or self.subarea_count != len(model.storm.subarea_ids)
+            or str(self.continuing_loss) != str(model.parameters.losses[0].continuing)
+        ):
+            _fail("Float64 preparation context differs from the actual source model")
 
     def validate_header(self, header: MCRequestHeader) -> None:
         if self.model_sha256 != header.preparation_model_sha256:
@@ -626,13 +670,34 @@ class MCFloat64Context:
             _fail("Float64 research requires unambiguous original BoM and TP sources")
 
     def validate_cell(self, policy: LossPolicy, cell: MCPreburstCell | None) -> None:
-        if policy != self.loss_policy or _cell_digest(cell) != self.preburst_cell_sha256:
+        if policy != self.loss_policy:
+            _fail("Float64 research preburst loss policy mismatch")
+        if cell is self._validated_cell and (cell is not None or self.preburst_cell_sha256 is None):
+            return
+        if _cell_digest(cell) != self.preburst_cell_sha256:
             _fail("Float64 research preburst source or loss policy mismatch")
+        if cell is not None and cell.profile is not None:
+            with localcontext(MC_ARR_DECIMAL_CONTEXT):
+                explicit_preburst_increments(Decimal(0), cell.profile.percentages, cell.profile.identifier)
+        object.__setattr__(self, "_validated_cell", cell)
+
+    def decode_cell(self, raw: object) -> MCPreburstCell:
+        """Reuse the fixed source cell only on exact canonical JSON token identity."""
+        encoded = encode_jsonl_line(raw)
+        cached = self._decoded_cell
+        if cached is not None and encoded == cached[0]:
+            return cached[1]
+        cell = MCPreburstCell.from_dict(raw)
+        self.validate_cell(self.loss_policy, cell)
+        object.__setattr__(self, "_decoded_cell", (encoded, cell))
+        return cell
 
     def _pattern(self, values: tuple[Decimal, ...]) -> Float64Pattern:
         key = tuple(str(value) for value in values)
         prepared = self._patterns.get(key)
         if prepared is None:
+            if not values or _sum_precise(values) != 100:
+                _fail("Research requires exact original burst percentages")
             prepared = Float64Pattern.from_admitted(values)
             if sum((Fraction(value) for value in values), Fraction(0)) != 100:
                 _fail("Float64 research source percentages do not sum exactly to 100")
@@ -658,8 +723,7 @@ class MCFloat64Context:
     ) -> PreparedFloat64Rainfall:
         """Recompute the named arithmetic from original source operands."""
         self.validate_cell(self.loss_policy, cell)
-        if not weights or _sum_precise(weights) != 100:
-            _fail("Research requires exact original burst percentages")
+        # _pattern validates exact percentage closure on a token-keyed cache miss.
         pattern = self._pattern(weights)
         factor = self._factor(duration_min, aep_percent)
         if cell is None:
@@ -667,8 +731,6 @@ class MCFloat64Context:
         timing = cell.profile
         if timing is None or timing.timestep_min * len(weights) != duration_min:
             _fail("Float64 research complete storm requires the original preburst grid")
-        with localcontext(MC_ARR_DECIMAL_CONTEXT):
-            explicit_preburst_increments(Decimal(0), timing.percentages, timing.identifier)
         return prepare_float64_result(
             pattern,
             depth,
@@ -682,7 +744,10 @@ class MCFloat64Context:
 def _require_context_profile(profile: PreparationProfile, context: MCFloat64Context | None) -> None:
     if context is not None and profile != FLOAT64_PREPARATION:
         _fail("Preparation context is inconsistent with the selected profile")
-    require_mc_preparation(profile, allow_research=context is not None)
+    production = context is not None and context.production_engineering
+    require_mc_preparation(
+        profile, allow_research=context is not None and not production, production_engineering=production
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -834,13 +899,16 @@ class EffectiveMCEvent:
             "combined_preburst_percent" if bins else "percent_of_depth"
         ):
             _fail("Invalid prepared preburst pattern basis")
+        if self.float64_context is not None:
+            # Computed prefix tokens are compared against the exact reconstructed
+            # values below; only original burst source tokens need Decimal parsing.
+            burst_weights, _ = _pattern_weights(percentages[bins:])
+            self._validate_float64_rainfall(storm, percentages, depths, burst_weights)
+            return len(burst_weights)
         weights, tokens = _pattern_weights(percentages)
         burst_weights = weights[bins:]
         if _sum_precise(burst_weights) != 100:
             _fail("Original pattern percentages must total exactly 100, without renormalisation")
-        if self.float64_context is not None:
-            self._validate_float64_rainfall(storm, percentages, depths, burst_weights)
-            return len(burst_weights)
         # Match #136's Decimal-28 increment -> ARF -> sum operation order,
         # independent of the calling application's Decimal context.
         with localcontext(MC_ARR_DECIMAL_CONTEXT):
@@ -902,6 +970,68 @@ class EffectiveMCEvent:
             _fail("Float64 research effective rainfall differs from exact method reconstruction")
         object.__setattr__(self, "prepared_float64", prepared)
 
+    def research_engineering_event(self) -> ExplicitEvent:
+        """Use verified candidate bins, not the represented STM percentages.
+
+        The caller must use the matching prepared catchment and retain the
+        verified request identity. This is not a production MC ledger or a
+        CMD-compatible execution mode.
+        """
+        context = self.float64_context
+        rainfall = self.prepared_float64
+        if context is None or rainfall is None:
+            _fail("Direct research engineering event requires reconstructed float64 rainfall")
+        timestep, remainder = divmod(self.duration_min, len(rainfall.areal_burst_increments_mm))
+        if not timestep or remainder or context.dry_tail_min % timestep:
+            _fail("Direct engineering event requires the exact original grid")
+        count = (
+            len(rainfall.preburst_increments_mm)
+            + len(rainfall.areal_burst_increments_mm)
+            + context.dry_tail_min // timestep
+        )
+        initial = float(self.storm_initial_loss_mm)
+        continuing = float(context.continuing_loss)
+        for source, value in ((self.storm_initial_loss_mm, initial), (context.continuing_loss, continuing)):
+            if not math.isfinite(value) or (source != 0 and value < sys.float_info.min):
+                _fail("Direct engineering loss outside normal finite binary64 range")
+        storm = engineering_storm_from_float64(
+            rainfall, timestep_min=timestep, calculation_increments=count, subarea_count=context.subarea_count
+        )
+        return ExplicitEvent(event_id_for_sample(self.sample_id), storm, Losses(initial, continuing))
+
+    def project_event(self) -> ProjectEvent | PreparedProjectEvent:
+        """Return only the actually admitted production representation."""
+        context = self.float64_context
+        if context is None:
+            return self.event
+        if not context.production_engineering:
+            _fail("Float64 research request is not admitted for MC execution")
+        explicit = self.research_engineering_event()
+        storm = explicit.storm
+        if not isinstance(storm, PreparedRainfallStorm):
+            _fail("Missing direct engineering rainfall")
+        rainfall = self.prepared_float64
+        if rainfall is None:
+            _fail("Missing verified float64 result")
+        timestep = self.duration_min // len(rainfall.areal_burst_increments_mm)
+        return PreparedProjectEvent(
+            explicit.event_id,
+            context.model_sha256,
+            self.computation_digest(),
+            timestep,
+            storm.calculation_increments,
+            storm.subarea_count,
+            storm.rainfall_mm,
+            explicit.losses.initial_mm,
+            explicit.losses.continuing_mm_h,
+        )
+
+    def _direct_rainfall_tokens(self) -> list[str]:
+        prepared = self.prepared_float64
+        if prepared is None:
+            _fail("Missing prepared gross rainfall")
+        return [repr(value) for value in (*prepared.preburst_increments_mm, *prepared.areal_burst_increments_mm)]
+
     def clamp_diagnostics(self) -> dict[str, object]:
         with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
             omitted = max(Decimal(0), self.preburst_depth_mm - self.storm_initial_loss_mm)
@@ -917,6 +1047,11 @@ class EffectiveMCEvent:
                     "preparation_context_sha256": self.float64_context.digest,
                 }
                 if self.float64_context is not None
+                else {}
+            ),
+            **(
+                {"direct_rainfall_mm": self._direct_rainfall_tokens()}
+                if self.float64_context is not None and self.float64_context.production_engineering
                 else {}
             ),
             "sample_id": self.sample_id,
@@ -1017,7 +1152,7 @@ def _header_data(raw: bytes, *, allow_research: bool) -> tuple[dict[str, object]
     if (
         data.get("format") != EFFECTIVE_FORMAT
         or type(version) is not int
-        or version not in {EFFECTIVE_VERSION, RESEARCH_EFFECTIVE_VERSION}
+        or version not in {EFFECTIVE_VERSION, RESEARCH_EFFECTIVE_VERSION, ENGINEERING_EFFECTIVE_VERSION}
     ):
         _fail("Unknown MC effective-event schema/format")
     keys = {
@@ -1035,13 +1170,15 @@ def _header_data(raw: bytes, *, allow_research: bool) -> tuple[dict[str, object]
     }
     if version == EFFECTIVE_VERSION:
         return _obj(data, keys, "MC header"), None
-    if not allow_research:
+    if version == RESEARCH_EFFECTIVE_VERSION and not allow_research:
         _fail("float64/1 research request is not admitted for MC execution")
     keys.update(("preparation_profile", "preparation_context"))
     data = _obj(data, keys, "MC research header")
     if data["preparation_profile"] != FLOAT64_PREPARATION:
         _fail("Unknown or mismatched research preparation profile")
-    return data, MCFloat64Context.from_dict(data["preparation_context"])
+    return data, MCFloat64Context.from_dict(
+        data["preparation_context"], production_engineering=version == ENGINEERING_EFFECTIVE_VERSION
+    )
 
 
 def _header_from_line(raw: bytes, *, allow_research: bool = False) -> MCRequestHeader:
@@ -1079,6 +1216,13 @@ def _header_from_line(raw: bytes, *, allow_research: bool = False) -> MCRequestH
     )
 
 
+def _float64_record_keys(context: MCFloat64Context) -> set[str]:
+    keys = {"preparation_profile", "preparation_context_sha256"}
+    if context.production_engineering:
+        keys.add("direct_rainfall_mm")
+    return keys
+
+
 def _event_from_dict(raw: object, context: MCFloat64Context | None = None) -> EffectiveMCEvent:
     keys = {
         "sample_id",
@@ -1106,7 +1250,7 @@ def _event_from_dict(raw: object, context: MCFloat64Context | None = None) -> Ef
     if isinstance(raw, dict):
         keys.update({"preburst_cell", "clamp"} & cast("dict[str, object]", raw).keys())
     if context is not None:
-        keys.update(("preparation_profile", "preparation_context_sha256"))
+        keys.update(_float64_record_keys(context))
     item = _obj(cast("object", raw), keys, "effective MC event")
     if context is not None and (
         item["preparation_profile"] != FLOAT64_PREPARATION or item["preparation_context_sha256"] != context.digest
@@ -1122,6 +1266,13 @@ def _event_from_dict(raw: object, context: MCFloat64Context | None = None) -> Ef
         _fail("Unknown effective event loss policy")
     if not isinstance(item["original_tp_id"], str):
         _fail("Temporal pattern source ID must be text")
+    cell = None
+    if "preburst_cell" in item:
+        cell = (
+            MCPreburstCell.from_dict(item["preburst_cell"])
+            if context is None
+            else context.decode_cell(item["preburst_cell"])
+        )
     record = EffectiveMCEvent(
         preparation_profile=DECIMAL_PREPARATION if context is None else FLOAT64_PREPARATION,
         float64_context=context,
@@ -1145,7 +1296,7 @@ def _event_from_dict(raw: object, context: MCFloat64Context | None = None) -> Ef
         storm_initial_loss_mm=_decimal(item["storm_initial_loss_mm"], "storm IL"),
         preburst_depth_mm=_decimal(item["preburst_depth_mm"], "preburst depth"),
         loss_policy=cast("LossPolicy", policy),
-        preburst_cell=MCPreburstCell.from_dict(item["preburst_cell"]) if "preburst_cell" in item else None,
+        preburst_cell=cell,
         event=ProjectEvent(
             event_id=_id(event["event_id"], "event_id"),
             storm=cast("Mapping[str, object]", storm),
@@ -1306,7 +1457,11 @@ def iter_validated_effective_events(
     allow_research: bool = False,
 ) -> Generator[EffectiveMCEvent, None, None]:
     """Stream validated records; exhaust to check every planned allocation and count."""
-    require_mc_preparation(header.preparation_profile, allow_research=allow_research)
+    require_mc_preparation(
+        header.preparation_profile,
+        allow_research=allow_research,
+        production_engineering=header.production_engineering,
+    )
     directory = path.absolute().parent
     for source in header.source_files:
         candidate = directory / source.path
@@ -1362,7 +1517,11 @@ def write_effective_request(
     path: Path, header: MCRequestHeader, records: Iterable[EffectiveMCEvent], *, allow_research: bool = False
 ) -> None:
     """Exclusive-create a streaming request; no stochastic draws occur here."""
-    require_mc_preparation(header.preparation_profile, allow_research=allow_research)
+    require_mc_preparation(
+        header.preparation_profile,
+        allow_research=allow_research,
+        production_engineering=header.production_engineering,
+    )
     created = False
     try:
         with path.open("xb") as stream:
@@ -1462,6 +1621,7 @@ def build_mc_float64_context(
     preburst_ratio_basis: bool,
     preburst_profile: PreburstProfile | None,
     preburst_depth_mm: Decimal = Decimal(0),
+    production_engineering: bool = False,
 ) -> MCFloat64Context:
     """Bind one research context before materialising any selected draw."""
     _validate_materialisation_model(model)
@@ -1488,6 +1648,7 @@ def build_mc_float64_context(
         dry_tail_min,
         preburst_policy,
         _cell_digest(cell),
+        production_engineering=production_engineering,
     )
 
 
@@ -1523,7 +1684,7 @@ class _PreparedPattern:
     end_times_min: tuple[int, ...]
     dry_tail_steps: int
     preburst_cell: MCPreburstCell | None
-    arf: PreparedARR2019ARF
+    arf: PreparedARR2019ARF | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1550,6 +1711,7 @@ class PreparedARRMaterialiser:
     preparation_profile: PreparationProfile = field(default=DECIMAL_PREPARATION, kw_only=True)
     fixed_cell: FixedARRCell | None = field(default=None, kw_only=True)
     allow_research: bool = field(default=False, kw_only=True)
+    production_engineering: bool = field(default=False, kw_only=True)
     float64_context: MCFloat64Context | None = field(init=False, default=None, repr=False, compare=False)
     _fixed_context: Context | None = field(init=False, repr=False, compare=False, default=None)
     _fixed_arf: ARFResult | None = field(init=False, repr=False, compare=False, default=None)
@@ -1560,7 +1722,11 @@ class PreparedARRMaterialiser:
     )
 
     def __post_init__(self) -> None:
-        require_mc_preparation(self.preparation_profile, allow_research=self.allow_research)
+        require_mc_preparation(
+            self.preparation_profile,
+            allow_research=self.allow_research,
+            production_engineering=self.production_engineering,
+        )
         model = self.model
         dry_tail_min = self.dry_tail_min
         bom_source_sha256 = self.bom_source_sha256
@@ -1589,6 +1755,7 @@ class PreparedARRMaterialiser:
             preburst_ratio_basis=self.preburst_ratio_basis,
             preburst_profile=self.preburst_profile,
             preburst_depth_mm=self.preburst_depth_mm,
+            production_engineering=self.production_engineering,
         )
         object.__setattr__(self, "float64_context", context)
 
@@ -1598,6 +1765,8 @@ class PreparedARRMaterialiser:
         factor = self._fixed_arf
         if factor is None:
             # Keep the original first valid source/gross admission before evaluation.
+            if prepared.arf is None:
+                _fail("Missing Decimal ARF preparation for fixed cell")
             factor = prepared.arf.calculate(aep_percent)
             object.__setattr__(self, "_fixed_arf", factor)
         return factor
@@ -1637,7 +1806,9 @@ class PreparedARRMaterialiser:
                     self.preburst_ratio_basis,
                     self.preburst_profile,
                 ),
-                PreparedARR2019ARF(self._area, pattern.duration_min, self._coefficients, MC_ARR_DECIMAL_CONTEXT),
+                PreparedARR2019ARF(self._area, pattern.duration_min, self._coefficients, MC_ARR_DECIMAL_CONTEXT)
+                if self.float64_context is None
+                else None,
             )
         if len(self._patterns) < _MAX_PREPARED_PATTERNS:
             self._patterns[source_order] = prepared
@@ -1670,6 +1841,8 @@ class PreparedARRMaterialiser:
         context = self.float64_context
         cell = prepared.preburst_cell
         if context is None:
+            if prepared.arf is None:
+                _fail("Missing Decimal ARF preparation")
             # Pin the established #136 ARR arithmetic independently of caller context.
             with localcontext(MC_ARR_DECIMAL_CONTEXT):
                 gross = RawHyetograph(
@@ -1821,7 +1994,19 @@ def materialise_arr_sample(
 
 
 def build_mc_tuflow_rainfall(event: EffectiveMCEvent, *, column: str | None = None) -> PreparedRainfallBoundary:
-    """Export the represented gross storm on its physical grid before engine losses."""
+    """Export actual production gross forcing before engine losses, without rerouting."""
+    context = event.float64_context
+    if context is not None and context.production_engineering:
+        direct = event.project_event()
+        if not isinstance(direct, PreparedProjectEvent):
+            _fail("Missing admitted direct rainfall")
+        seconds = direct.timestep_min * 60
+        return build_prepared_tuflow_rainfall(
+            kind="gross",
+            columns=(direct.event_id if column is None else column,),
+            time_edges_seconds=range(0, (len(direct.rainfall_mm) + 1) * seconds, seconds),
+            depths_mm=(tuple(Decimal(repr(value)) for value in direct.rainfall_mm),),
+        )
     require_mc_preparation(event.preparation_profile)
     storm = event.event.storm
     if storm is None:
