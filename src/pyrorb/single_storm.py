@@ -11,6 +11,7 @@ The time/phase and independently selected loss-crossing rules are not CMD parity
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
+from itertools import pairwise
 from typing import Literal, TypeVar
 
 from pyrorb.reach_routing import (
@@ -108,6 +109,16 @@ class ConservativeReachBalance:
     outflow_volume_m3: tuple[float, ...]
     storage_m3: tuple[float, ...]
     implicit_steps: int
+
+    def __post_init__(self) -> None:
+        for (previous, current), incoming, outgoing in zip(
+            pairwise(self.storage_m3), self.inflow_volume_m3, self.outflow_volume_m3, strict=True
+        ):
+            change = current - previous
+            scale = max(abs(change), incoming, outgoing, 1e-12)
+            if abs(change - (incoming - outgoing)) > 1e-9 * scale:
+                message = "Conservative reach source-interval continuity exceeds the existing relative tolerance."
+                raise RoutingNumericalError(message)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

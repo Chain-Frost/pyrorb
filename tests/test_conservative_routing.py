@@ -19,6 +19,7 @@ from pyrorb.reach_routing import (
 from pyrorb.rorb_model import RunModel, from_json
 from pyrorb.single_storm import (
     Catchment,
+    ConservativeReachBalance,
     ConservativeStormResult,
     Control,
     Losses,
@@ -119,8 +120,10 @@ def test_wet_branched_network_preserves_clock_and_conservative_flux(unprinted: b
     assert all(len(series) == 61 for series in result.outlets_m3_s)
     terminal = result.unprinted_outlet_m3_s if unprinted else result.outlets_m3_s[-1]
     volumes = result.unprinted_outlet_interval_volumes_m3 if unprinted else result.outlet_interval_volumes_m3[-1]
-    assert terminal is not None and volumes is not None
-    assert len(terminal) == 61 and len(volumes) == 60
+    assert terminal is not None
+    assert volumes is not None
+    assert len(terminal) == 61
+    assert len(volumes) == 60
     assert all(math.isfinite(q) and q >= 0 for q in terminal)
     assert terminal != result.outlets_m3_s[0]
     for balance in result.reach_balances:
@@ -169,3 +172,8 @@ def test_zero_storage_preserves_samples_and_interval_flux() -> None:
     assert result is flow
     assert switches == 0
     assert math.fsum(result.interval_means_m3_s) / 4 == 10.0
+
+
+def test_reach_balance_refuses_unqualified_continuity() -> None:
+    with pytest.raises(RoutingNumericalError, match="continuity exceeds"):
+        ConservativeReachBalance((1.0,), (0.5,), (0.0, 0.4), 0)
