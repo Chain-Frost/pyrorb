@@ -49,6 +49,57 @@ Five files totalling 1,471,481 bytes per variant instead of 256 files / 3,511,78
 - Dependency install takes ~49 s; build ~8 s. Existing pip cache, one wheel/sdist build per interpreter and one external target installation sensible. Compiled opt-in re-installs editable extras and independently cold-starts source and wheel; retain both populations. Do not share JIT or remove a cold provenance check without evidence. Main 3.11/3.14 and fail-closed aggregate unchanged.
 - Dedicated dry controls: identical-input fig67-zero/wheel-zero already share current computation; pub-zero-runoff and pub-loss-equality complete the three distinct dedicated inputs. No new dry investigation or fixture removal. Existing zero-mass/failure/undefined-percentage checks are distinct.
 
-### Remaining validation
+### Matched local timing and final coverage — 2026-12-02
 
-Authenticated existing hosted baseline available; current agent container has no project checkout or dependency environment (GitHub DNS lookup for git failed; authenticated GitHub connector works). Local matched timing and per-test baseline not yet available. Pin exact existing/new revisions, same interpreter, dependencies and public fixtures. Run one baseline and candidate with `python -m pytest -m "not native and not benchmark" --durations=20`; use focused `tests/test_regression_public_native.py` and `tests/test_project_batch.py` measurements on the same environment. Use existing external-wheel procedure if measuring installed groups locally. Confirm both tampering variants fail specifically on their changed member; retain all 50 fresh report rows and exact equality, original index and existing compiled controls. Do not attribute speedup from unmatched runners or request separate hosted benchmarks. Review the normal candidate quality run and add matched local receipt before acceptance. Coordinate final quality with L; see #316.
+Windows 10 Pro 22H2 (build 19045), CPython 3.14.6 x64, pytest 9.1.1, pluggy 1.7.0 and MCP 2.3.0. Detached baseline and branch worktrees used the same clean dependency environment, pinned PyRomb `ecd5caa45e5c9204233d9a793e4cae9656bbe778` and a shared clean public reader checkout at `4535ff86ea978666b990748d72d927695be2158c`. Each invocation installed the matching editable project first and checked its import origin. The measurements ran serially using the command below.
+
+```text
+python -m pytest -m "not native and not benchmark" --durations=20
+```
+
+| Revision | Process elapsed | Pytest elapsed | Items collected | Passed | Skipped |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Main `a7fccacf1b964a598680803f47dcac208789b1bf` | 68.65 s | 67.89 s | 2,637 | 2,624 | 14 |
+| Initial PR `56188cc26420051800583ab70050901e334520ca` | 70.83 s | 69.80 s | 2,637 | 2,624 | 14 |
+| Final patch (test blob `9e164fa4e1db4846748831f9f356cec7a1421519`) | 60.84 s | 59.95 s | 2,637 | 2,624 | 14 |
+
+Each row includes 13 runtime skips and one collection skip. Six are optional Numba controls, five require local symlink permission and three exercise POSIX paths. All pinned reader tests ran. The compiled selection was qualified separately. Process elapsed excludes editable installation and includes interpreter startup, collection and test execution. Setup attempts with the editable missing or previously created exclusive receipt paths are excluded. File caches and host load can vary between runs. Single full-suite samples do not establish a general speedup.
+
+Selected slow calls (pytest call phase in seconds). Full duration logs and the profiles are retained locally.
+
+| Call | Main | Initial PR | Final patch |
+| --- | ---: | ---: | ---: |
+| `test_curated_population_and_full_snapshot` | 7.11 | 4.76 | 2.27 |
+| `test_real_public_original_cmd_inputs_match_single_and_batch[timestep-ensemble-tp3-f4]` | 3.77 | 3.79 | 3.41 |
+| `test_original_645_all_490_batch_csv_associations_and_composite_event_ids` | 3.69 | 3.53 | 3.34 |
+| `test_original_652_all_batch_csv_associations[48hr-areal-example-480]` | 2.99 | 3.08 | 2.99 |
+| `test_native_full_index_uses_checkout_stable_attributes` | 2.33 | 2.68 | 2.23 |
+| `test_public_authored_full_set_and_explicit_gaps` | 2.35 | 2.53 | 2.06 |
+| `test_curated_named_preflight_subsets_are_complete[cmd-selected-44]` | 2.03 | 2.25 | 1.79 |
+| `test_real_public_original_cmd_inputs_match_single_and_batch[timestep-design-baseline-f2]` | 1.86 | 2.20 | 1.79 |
+| `test_curated_one_case_and_timestep_snapshot_diagnosis` | 1.66 | 1.90 | 1.66 |
+| `test_authored_mc_benchmark_frequency_smoke` | 1.04 | 1.07 | 0.99 |
+
+The same four requested files, run together with `--durations=0`, returned 155 passes and five skips on each side of the final edit. Process elapsed was 31.06 s before and 28.78 s after. The snapshot call moved from 4.96 s to 2.32 s. Before this edit, the full snapshot profile recorded 100 native-reference reads and 300 canonical report parses across the comparison and preflight. After the edit, those counts were 50 and 150. The independent dataset preflight on `all --engine python` still read 50 native references. The slowest 6.45 and 6.52 association tests performed 491 and 481 reader calls, including the batch document. The MC smoke invoked the execution API three times and spent time in Windows worker waits as well as routing. The profiler wall times are diagnostic and excluded from the matched timing table.
+
+| Coverage | Disposition |
+| --- | --- |
+| Full snapshot and `native-all` evidence | Run the existing snapshot comparison on `native-all` once. Its per-case original authentication runs before the comparison or gap classification. All 50 eligible case records were exactly equal to the former `cmd-eligible` comparison. All 21 other records were exactly equal to the former `native-all` preflight gaps, and the test now asserts their IDs and recorded reasons. Retain 19,550 ordinates, all 50 peak and reported-volume passes, both named undefined peak times, original policy and cached-provenance checks. |
+| Other regression paths | Keep the standalone exact `cmd-eligible --full-index` preflight, dedicated `native-gaps` and named subset tests, single-case/timestep snapshot selection, and authored engine selections. The dataset's `all --engine python` test still checks the independent engine's general mixed-evidence handling. |
+| CSV and series byte tampering | Both parameterised tests passed. For each variant, independent replay authenticated both pristine members and the index/policy, appended one byte to the named member and got exit 2 with the exact registered size/hash and the actual modified size/hash. Restoring that byte sequence reauthenticated both members. |
+| Real original batches and readers | The longest batch test executed the CMD kernel six times across standalone, typed batch, embedded and actual CLI paths. Preserve per-original source/time/site attribution, failure order and all three output formats for all five inputs. Retain all 490 and 640 version-specific reader associations and the 1,472-file manifest authentication. Sharing a solver result between entry points or sampling the corpora would require separate review. |
+| Monte Carlo | Keep the four-event authored comparison across three worker/checkpoint configurations and the independent cross-checks of ledger bytes and frequency reports. Spawn and restart paths, hash-chain recovery, provenance and natural zero-mass checks retain separate coverage. Profiling did not justify removing a parameter variant. |
+| Fresh CMD, dry controls and packaging | The existing source/wheel probes, both original repeat references, `pub-zero-runoff`, `pub-loss-equality` and the compiled selection are intact. All changed behavior is in the public regression test. |
+
+### Local quality and integration disposition
+
+- Repository hygiene, Ruff 0.16.6 lint and format, and strict Pyright 1.1.414 passed. Pyright returned zero errors, warnings and information diagnostics. The exact checkout's full-index preflight authenticated 254 index entries and verified all 50 eligible cases.
+- Built and checked the wheel and sdist with setuptools 84.2.1 and Twine. Wheel SHA-256 `db3927e17efaafd130a8920ad3e7a19b269356d67abe178c2b6205a38bbb60b4`. Sdist SHA-256 `8fa69b2ec3d1604613218146449359d196c026cc123d9059e6bec173876e12d9`. Canonical package-code fingerprint `package-code-v1-sha256:f39f39aba78189aa803fa118d98bb9a1d59002ded9d4fc7698904b8304c65512`. An isolated interpreter confirmed the wheel import under the external install and verified artifact identity. The sdist namespace and `py.typed` checks passed.
+- The four installed-wheel pytest groups returned 333, 2, 225 and 244 passes respectively, for 804 passes and eight skips. Source/installed MC representative and RecIFD report receipts were byte-identical.
+- Fresh source and isolated-wheel CMD reports were byte-identical across all 50 individual Q, scalar, status and identity records. Report SHA-256 `24eba54e456e8d889720d89fcd4b2e2507668d5e660e6e4b40366926736329e1`. Both reported 50 printed-Q passes across 19,550 ordinates, 48 scalar passes and two incomplete undefined peak times. The separate code-11 diagnostic passed. Elapsed 40.24 s for source and 36.64 s for installed, during other validation work. These figures describe the executions and are outside the matched pytest series.
+- The external installed CLI returned 0 for three completed events and 2 for a three-event request with one unsupported event. JSON preserved outcome order, CSV retained the failure row, and the text report was complete in both runs.
+- Compiled CI selection, locally, passed 10 source and 10 isolated-wheel cases with no skips. Numba 0.65.1, NumPy 2.4.6 and llvmlite 0.47.0 were isolated from the matched ordinary environment. Process elapsed was 65.63 s from source and 59.63 s from the wheel. This covers the two compiled CMD controls (full state/loss and original corpus), serial/spawn/resume/frequency, threaded failure order/resume and worker initialisation failure, conditional paired window, both required print-window variants, code-identity refusal and complete-storm replay.
+
+Existing candidate [quality run 46879145276](https://github.com/Chain-Frost/pyrorb/actions/runs/46879145276) passed at `56188cc26420051800583ab70050901e334520ca`, including the required aggregate and installed-wheel CMD equality. The source lane reported 2,629 passes and nine skips under Windows/Python 3.11. The five local symlink skips account for the count difference. The historical compiled run remains attributable to #315. The local compiled checks used the same nine selected nodes as CI (ten collected cases per import mode). No separate hosted timing run.
+
+#319 remains draft for Assignment L's independent review and stack qualification. The test-only change and evidence are ready for that review. The G–K implementation branches remain independently owned.

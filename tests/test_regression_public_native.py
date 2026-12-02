@@ -172,7 +172,7 @@ def test_authenticated_feature_evidence_still_fails_closed_as_gap(tmp_path: Path
         assert case["evidence_review"]["status"] == "authenticated_original_pending_admission"
 
 
-def _run(tmp_path: Path, *, group: str = "cmd-eligible", snapshot: bool = False) -> dict[str, Any]:
+def _run(tmp_path: Path, *, group: str, snapshot: bool = False) -> dict[str, Any]:
     output = tmp_path / f"{group}-{snapshot}.json"
     args = ["compare" if snapshot else "preflight", str(REGISTER), "--set", group, "--output", str(output)]
     if snapshot:
@@ -183,22 +183,34 @@ def _run(tmp_path: Path, *, group: str = "cmd-eligible", snapshot: bool = False)
 
 def test_curated_population_and_full_snapshot(tmp_path: Path) -> None:
     """Missing clocks remain incomplete even while all native ordinates and volumes pass."""
-    # The exact 50-case preflight is already covered by the full-index test.
-    result = _run(tmp_path, snapshot=True)
-    assert result["counts"] == {"pass": 48, "incomplete": 2}, result["cases"][0]["reason"]
+    # Snapshot comparison also authenticates each selected case's original evidence.
+    result = _run(tmp_path, group="native-all", snapshot=True)
+    assert result["counts"] == {"pass": 48, "incomplete": 23}
+    register = json.loads(REGISTER.read_bytes())
+    eligible = [case for case in result["cases"] if "cmd-eligible" in case["sets"]]
+    expected_ids = [case["case_id"] for case in register["cases"] if "cmd-eligible" in case["sets"]]
+    assert [case["case_id"] for case in eligible] == expected_ids
+    assert len(eligible) == 50
+    gaps = [case for case in result["cases"] if "cmd-eligible" not in case["sets"]]
+    assert len(gaps) == 21
+    assert {case["classification"] for case in gaps} == {"incomplete"}
+    assert {case["case_id"]: case["reason"] for case in gaps} == {
+        case["case_id"]: case["reason"]
+        for case in register["cases"]
+        if "native-all" in case["sets"] and case["coverage"] == "gap"
+    }
     assert result["policy_id"] == "cmd644-printed-interval-v1"
-    assert {case["policy_id"] for case in result["cases"]} == {"cmd644-printed-interval-v1"}
+    assert {case["policy_id"] for case in eligible} == {result["policy_id"]}
     assert result["scalar_policy_sha256"] == "a0be5aa27e61813b120a30aaa8527961365c88af81ea77e881585bf68703bd50"
     assert result["run_kind"] == "cached_candidate_snapshot"
     assert result["candidate_execution"].startswith("not_run")
-    assert sum(case["reference_rows"] for case in result["cases"]) == 19_550
+    assert sum(case["reference_rows"] for case in eligible) == 19_550
     for field in ("peak_magnitude", "native_reported_volume"):
-        assert Counter(case["metrics"][field]["verdict"] for case in result["cases"]) == {"pass": 50}
-    assert {case["case_id"] for case in result["cases"] if case["classification"] == "incomplete"} == {
+        assert Counter(case["metrics"][field]["verdict"] for case in eligible) == {"pass": 50}
+    assert {case["case_id"] for case in eligible if case["classification"] == "incomplete"} == {
         "fig67-zero",
         "wheel-zero",
     }
-    assert _run(tmp_path, group="native-all")["counts"] == {"verified": 50, "incomplete": 21}
     assert _run(tmp_path, group="authored")["counts"] == {"verified": 10}
 
 
