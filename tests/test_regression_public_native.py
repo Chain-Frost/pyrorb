@@ -183,7 +183,7 @@ def _run(tmp_path: Path, *, group: str = "cmd-eligible", snapshot: bool = False)
 
 def test_curated_population_and_full_snapshot(tmp_path: Path) -> None:
     """Missing clocks remain incomplete even while all native ordinates and volumes pass."""
-    assert _run(tmp_path)["counts"] == {"verified": 50}
+    # The exact 50-case preflight is already covered by the full-index test.
     result = _run(tmp_path, snapshot=True)
     assert result["counts"] == {"pass": 48, "incomplete": 2}, result["cases"][0]["reason"]
     assert result["policy_id"] == "cmd644-printed-interval-v1"
@@ -253,12 +253,32 @@ def test_public_payload_inventory_and_lossless_candidate() -> None:
 
 
 @pytest.mark.parametrize("key", ["csv", "series"])
-def test_snapshot_changed_bytes_are_rejected(tmp_path: Path, key: str) -> None:
-    shutil.copytree(DATA, tmp_path / "data")
+def test_snapshot_changed_bytes_are_rejected(
+    tmp_path: Path, key: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Snapshot authentication precedes per-case evidence reads. Copy the
+    # authenticated register, index, policy and both candidate files, not the
+    # entire immutable corpus. The specific diagnostic prevents a false pass
+    # caused by a missing prerequisite or unrelated invalid source.
     register = json.loads(REGISTER.read_bytes())
-    target = tmp_path / "data" / register["candidate_snapshot"][key]["path"]
+    root = tmp_path / "data"
+    root.mkdir()
+    shutil.copyfile(REGISTER, root / REGISTER.name)
+    for locator in (
+        register["file_index"],
+        register["scalar_policy_file"],
+        register["candidate_snapshot"]["csv"],
+        register["candidate_snapshot"]["series"],
+    ):
+        relative = Path(locator["path"])
+        destination = root / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(DATA / relative, destination)
+    damaged = register["candidate_snapshot"][key]["path"]
+    target = root / damaged
     target.write_bytes(target.read_bytes() + b" ")
-    assert rd.main(["compare", str(tmp_path / "data" / "register.json"), "--snapshot"]) == 2
+    assert rd.main(["compare", str(root / REGISTER.name), "--snapshot"]) == 2
+    assert f"changed original bytes {damaged}:" in capsys.readouterr().err
 
 
 def test_snapshot_cannot_mix_identities() -> None:
