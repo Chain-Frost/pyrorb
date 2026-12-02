@@ -76,7 +76,9 @@ def test_direct_invalid_forcing_is_not_routed(storm: PreparedRainfallStorm) -> N
         ("0.005", 10, "0.005", 0.0),
     ],
 )
-def test_prior_represented_loss_boundary_controls(depth: str, first_percent: int, initial: str, continuing: float) -> None:
+def test_prior_represented_loss_boundary_controls(
+    depth: str, first_percent: int, initial: str, continuing: float
+) -> None:
     """Reuse the #303 counterexamples; do not silently zero small flow."""
     rainfall = prepare_float64_result(
         Float64Pattern.from_admitted((Decimal(first_percent), Decimal(100 - first_percent))),

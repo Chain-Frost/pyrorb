@@ -252,3 +252,23 @@ def test_float64_materialisation_does_not_construct_decimal_arf(
     monkeypatch.setattr(mc_effective, "PreparedARR2019ARF", reject_decimal)
     assert _draw(materialiser, 1).prepared_float64 is not None
     assert _draw(materialiser, 2).prepared_float64 is not None
+
+
+@pytest.mark.parametrize("field", ["depth_token", "profile_clock", "prefix_token"])
+def test_cached_complete_storm_refuses_changed_source_tokens(tmp_path: Path, field: str) -> None:
+    materialiser, header, _ = _setup(tmp_path, complete=True)
+    first, second = (_draw(materialiser, ordinal) for ordinal in (1, 2))
+    row = second.to_dict()
+    cell = cast("dict[str, object]", row["preburst_cell"])
+    if field == "depth_token":
+        cell["exported_mm"] = str(cell["exported_mm"]) + "0"
+    elif field == "profile_clock":
+        cast("dict[str, object]", cell["profile"])["timestep_min"] = True
+    else:
+        event = cast("dict[str, object]", row["event"])
+        storm = cast("dict[str, object]", event["storm"])
+        cast("list[object]", storm["percentages"])[0] = "0"
+    path = tmp_path / "tampered-cell.jsonl"
+    path.write_bytes(encode_jsonl_line(header.to_dict()) + encode_jsonl_line(first.to_dict()) + encode_jsonl_line(row))
+    with pytest.raises(MCInputError):
+        validate_effective_request(path, allow_research=True)

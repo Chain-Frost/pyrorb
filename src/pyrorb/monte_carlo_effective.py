@@ -522,6 +522,8 @@ class MCFloat64Context:
     dry_tail_min: int
     loss_policy: LossPolicy
     preburst_cell_sha256: str | None
+    _validated_cell: MCPreburstCell | None = field(init=False, default=None, repr=False, compare=False)
+    _decoded_cell: tuple[bytes, MCPreburstCell] | None = field(init=False, default=None, repr=False, compare=False)
     _runtime: tuple[str, ...] = field(init=False, repr=False)
     _implementation_revision: str = field(init=False, repr=False)
     _digest: str = field(init=False, repr=False)
@@ -634,13 +636,34 @@ class MCFloat64Context:
             _fail("Float64 research requires unambiguous original BoM and TP sources")
 
     def validate_cell(self, policy: LossPolicy, cell: MCPreburstCell | None) -> None:
-        if policy != self.loss_policy or _cell_digest(cell) != self.preburst_cell_sha256:
+        if policy != self.loss_policy:
+            _fail("Float64 research preburst loss policy mismatch")
+        if cell is self._validated_cell and (cell is not None or self.preburst_cell_sha256 is None):
+            return
+        if _cell_digest(cell) != self.preburst_cell_sha256:
             _fail("Float64 research preburst source or loss policy mismatch")
+        if cell is not None and cell.profile is not None:
+            with localcontext(MC_ARR_DECIMAL_CONTEXT):
+                explicit_preburst_increments(Decimal(0), cell.profile.percentages, cell.profile.identifier)
+        object.__setattr__(self, "_validated_cell", cell)
+
+    def decode_cell(self, raw: object) -> MCPreburstCell:
+        """Reuse the fixed source cell only on exact canonical JSON token identity."""
+        encoded = encode_jsonl_line(raw)
+        cached = self._decoded_cell
+        if cached is not None and encoded == cached[0]:
+            return cached[1]
+        cell = MCPreburstCell.from_dict(raw)
+        self.validate_cell(self.loss_policy, cell)
+        object.__setattr__(self, "_decoded_cell", (encoded, cell))
+        return cell
 
     def _pattern(self, values: tuple[Decimal, ...]) -> Float64Pattern:
         key = tuple(str(value) for value in values)
         prepared = self._patterns.get(key)
         if prepared is None:
+            if not values or _sum_precise(values) != 100:
+                _fail("Research requires exact original burst percentages")
             prepared = Float64Pattern.from_admitted(values)
             if sum((Fraction(value) for value in values), Fraction(0)) != 100:
                 _fail("Float64 research source percentages do not sum exactly to 100")
@@ -666,8 +689,7 @@ class MCFloat64Context:
     ) -> PreparedFloat64Rainfall:
         """Recompute the named arithmetic from original source operands."""
         self.validate_cell(self.loss_policy, cell)
-        if not weights or _sum_precise(weights) != 100:
-            _fail("Research requires exact original burst percentages")
+        # _pattern validates exact percentage closure on a token-keyed cache miss.
         pattern = self._pattern(weights)
         factor = self._factor(duration_min, aep_percent)
         if cell is None:
@@ -675,8 +697,6 @@ class MCFloat64Context:
         timing = cell.profile
         if timing is None or timing.timestep_min * len(weights) != duration_min:
             _fail("Float64 research complete storm requires the original preburst grid")
-        with localcontext(MC_ARR_DECIMAL_CONTEXT):
-            explicit_preburst_increments(Decimal(0), timing.percentages, timing.identifier)
         return prepare_float64_result(
             pattern,
             depth,
@@ -842,13 +862,16 @@ class EffectiveMCEvent:
             "combined_preburst_percent" if bins else "percent_of_depth"
         ):
             _fail("Invalid prepared preburst pattern basis")
+        if self.float64_context is not None:
+            # Computed prefix tokens are compared against the exact reconstructed
+            # values below; only original burst source tokens need Decimal parsing.
+            burst_weights, _ = _pattern_weights(percentages[bins:])
+            self._validate_float64_rainfall(storm, percentages, depths, burst_weights)
+            return len(burst_weights)
         weights, tokens = _pattern_weights(percentages)
         burst_weights = weights[bins:]
         if _sum_precise(burst_weights) != 100:
             _fail("Original pattern percentages must total exactly 100, without renormalisation")
-        if self.float64_context is not None:
-            self._validate_float64_rainfall(storm, percentages, depths, burst_weights)
-            return len(burst_weights)
         # Match #136's Decimal-28 increment -> ARF -> sum operation order,
         # independent of the calling application's Decimal context.
         with localcontext(MC_ARR_DECIMAL_CONTEXT):
@@ -1159,6 +1182,13 @@ def _event_from_dict(raw: object, context: MCFloat64Context | None = None) -> Ef
         _fail("Unknown effective event loss policy")
     if not isinstance(item["original_tp_id"], str):
         _fail("Temporal pattern source ID must be text")
+    cell = None
+    if "preburst_cell" in item:
+        cell = (
+            MCPreburstCell.from_dict(item["preburst_cell"])
+            if context is None
+            else context.decode_cell(item["preburst_cell"])
+        )
     record = EffectiveMCEvent(
         preparation_profile=DECIMAL_PREPARATION if context is None else FLOAT64_PREPARATION,
         float64_context=context,
@@ -1182,7 +1212,7 @@ def _event_from_dict(raw: object, context: MCFloat64Context | None = None) -> Ef
         storm_initial_loss_mm=_decimal(item["storm_initial_loss_mm"], "storm IL"),
         preburst_depth_mm=_decimal(item["preburst_depth_mm"], "preburst depth"),
         loss_policy=cast("LossPolicy", policy),
-        preburst_cell=MCPreburstCell.from_dict(item["preburst_cell"]) if "preburst_cell" in item else None,
+        preburst_cell=cell,
         event=ProjectEvent(
             event_id=_id(event["event_id"], "event_id"),
             storm=cast("Mapping[str, object]", storm),
