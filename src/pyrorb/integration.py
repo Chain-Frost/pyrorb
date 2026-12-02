@@ -42,6 +42,7 @@ from .single_storm import (
     PreparedRainfallStorm,
     Storm,
     StormResult,
+    calculate_prepared_conservative_storm,
     calculate_prepared_storm,
     calculate_storm,
     prepare_catchment,
@@ -180,7 +181,9 @@ class RunResult:
 
     def to_json(self) -> str:
         """JSON offline report with clearly marked, unverified model time coordinates."""
-        return json.dumps(asdict(self), indent=2, sort_keys=True, allow_nan=False) + "\n"
+        data = asdict(self)
+        data["numerical"] = self.numerical.to_diagnostics()
+        return json.dumps(data, indent=2, sort_keys=True, allow_nan=False) + "\n"
 
     def to_csv(self) -> str:
         """Long-form CSV. Elapsed time is calculated, not copied from native labels."""
@@ -281,7 +284,9 @@ def _validated_solver_inputs(model: RunModel) -> tuple[Catchment, Storm, Losses,
         error = RunInputError("unsupported", "control_code", message, role="catchment")
         raise error
     controls = tuple(Control(cast("ControlCode", code), length) for code, length in payload.controls)
-    catchment = Catchment(controls, payload.areas_km2, payload.impervious_fractions)
+    catchment = Catchment(
+        controls, payload.areas_km2, payload.impervious_fractions, model.catchment.unprinted_outlet_node
+    )
     storm = Storm(
         payload.timestep_hours,
         payload.calculation_increments,
@@ -344,6 +349,27 @@ def run_model(model: RunModel, *, prepared: PreparedCatchment | None = None) -> 
     return _bind_result(model, numerical)
 
 
+def run_conservative_model(model: RunModel, *, routing_substeps: int) -> RunResult:
+    """Explicit candidate routing on a declared subgrid, retaining source and print identities.
+
+    This API does not change persisted engineering-v1 or CMD engine selections.
+    The returned numerical diagnostics contain actual interval volumes and storage.
+    """
+    catchment, storm, losses, kc, m = _validated_solver_inputs(model)
+    try:
+        prepared = prepare_catchment(catchment, kc=kc, m=m)
+        numerical = calculate_prepared_conservative_storm(
+            prepared, storm, losses=losses, routing_substeps=routing_substeps
+        )
+    except (RoutingNumericalError, ArithmeticError) as exc:
+        error = RunInputError("unsupported", "solver_numerical", str(exc))
+        raise error from exc
+    except (RoutingDomainError, ValueError) as exc:
+        error = RunInputError("unsupported", "solver_domain", str(exc))
+        raise error from exc
+    return _bind_result(model, numerical)
+
+
 def run_prepared_rainfall(
     model: RunModel, prepared: PreparedCatchment, storm: PreparedRainfallStorm, losses: Losses
 ) -> RunResult:
@@ -366,9 +392,15 @@ def run_prepared_rainfall(
 
 def _bind_result(model: RunModel, numerical: StormResult) -> RunResult:
     """Share output validation and original print identities across both inputs."""
+    terminal = numerical.unprinted_outlet_m3_s
     if any(
         not math.isfinite(value) or value < 0
-        for series in (*numerical.outlets_m3_s, *numerical.rainfall_excess_mm, *numerical.source_hydrographs_m3_s)
+        for series in (
+            *numerical.outlets_m3_s,
+            *numerical.rainfall_excess_mm,
+            *numerical.source_hydrographs_m3_s,
+            terminal or (),
+        )
         for value in series
     ):
         message = "Solver produced non-finite or negative discharge or rainfall excess"
@@ -377,6 +409,12 @@ def _bind_result(model: RunModel, numerical: StormResult) -> RunResult:
     if len(numerical.outlets_m3_s) != len(model.catchment.print_locations):
         message = "Solver output count differs from the explicit ordered S1 print locations"
         error = RunInputError("invalid", "print_count", message, role="catchment")
+        raise error
+    if model.catchment.unprinted_outlet_node is not None and (
+        terminal is None or len(terminal) != len(numerical.outlets_m3_s[0])
+    ):
+        message = "Solver did not retain the complete unprinted physical outlet"
+        error = RunInputError("invalid", "outlet_horizon", message, role="catchment")
         raise error
     prints = tuple(
         PrintedHydrograph(location.identifier, location.label, values)
