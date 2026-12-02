@@ -19,6 +19,8 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, replace
+from decimal import Decimal
+from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, TypeVar, cast
@@ -37,9 +39,14 @@ from .engine_execution import (
     execute_loaded_engine,
 )
 from .engine_types import EngineDiagnostic, EngineOutcome, EngineSelection, EngineStatus
-from .integration import RunInputError, prepare_run_model
+from .integration import RunInputError, prepare_model_gross_rainfall, prepare_run_model
 from .native_cmd import NativeConfiguration
-from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION, direct_clock_hours
+from .preparation_profile import (
+    DIRECT_RAINFALL_REPRESENTATION,
+    FLOAT64_PREPARATION,
+    SPATIAL_RAINFALL_REPRESENTATION,
+    direct_clock_hours,
+)
 from .project_json import (
     EmbeddedRun,
     LoadedProject,
@@ -59,12 +66,14 @@ from .rorb_model import (
     to_json,
 )
 from .single_storm import Losses, PreparedCatchment, PreparedRainfallStorm
+from .tuflow_rainfall import PreparedRainfallBoundary, build_prepared_tuflow_rainfall
 
 _VALIDATED_OVERRIDE_T = TypeVar("_VALIDATED_OVERRIDE_T")
 
 REQUEST_FORMAT = "python-runoff-routing-explicit-events"
 REQUEST_VERSION = 1
 DIRECT_REQUEST_VERSION = 2
+SPATIAL_REQUEST_VERSION = 3
 _INVALID_INPUT: EngineStatus = "invalid_input"
 _UNSUPPORTED_FEATURE: EngineStatus = "unsupported_feature"
 REPORT_FORMAT = "python-runoff-routing-event-results"
@@ -168,9 +177,23 @@ def _valid_direct_operand(value: float) -> bool:
     return math.isfinite(value) and (value == 0.0 or value >= sys.float_info.min)
 
 
+def _direct_bin_array(values: object) -> tuple[float, ...]:
+    if not isinstance(values, list):
+        message = "Prepared rainfall must contain an ordered bin array"
+        raise BatchConfigError(message)
+    return tuple(_direct_float(value) for value in cast("list[object]", values))
+
+
+def _direct_spatial_rows(values: object) -> tuple[tuple[float, ...], ...]:
+    if not isinstance(values, list):
+        message = "Spatial rainfall must contain ordered per-source bin arrays"
+        raise BatchConfigError(message)
+    return tuple(_direct_bin_array(value) for value in cast("list[object]", values))
+
+
 @dataclass(frozen=True, slots=True)
 class PreparedProjectEvent:
-    """Versioned uniform engineering rainfall; source identities are authoritative.
+    """Versioned prepared engineering rainfall; source identities are authoritative.
 
     This is an explicit prepared forcing, never a native STM or a request to
     regenerate rainfall. Its base hash binds ordered subareas, print sites,
@@ -186,6 +209,35 @@ class PreparedProjectEvent:
     rainfall_mm: tuple[float, ...]
     initial_loss_mm: float
     continuing_loss_mm_h: float
+    subarea_ids: tuple[str, ...] = ()
+    rainfall_by_subarea_mm: tuple[tuple[float, ...], ...] = ()
+    preburst_bins: int = 0
+
+    @property
+    def representation_policy(self) -> str:
+        return SPATIAL_RAINFALL_REPRESENTATION if self.rainfall_by_subarea_mm else DIRECT_RAINFALL_REPRESENTATION
+
+    @property
+    def rainfall_count(self) -> int:
+        return len(self.rainfall_by_subarea_mm[0]) if self.rainfall_by_subarea_mm else len(self.rainfall_mm)
+
+    def _validate_rainfall_layout(self) -> None:
+        if self.rainfall_by_subarea_mm:
+            if (
+                self.rainfall_mm
+                or len(self.subarea_ids) != self.subarea_count
+                or len(set(self.subarea_ids)) != self.subarea_count
+                or any(type(identifier) is not str or not identifier for identifier in self.subarea_ids)
+                or len(self.rainfall_by_subarea_mm) != self.subarea_count
+                or any(len(series) != self.rainfall_count for series in self.rainfall_by_subarea_mm)
+                or type(self.preburst_bins) is not int
+                or not 0 <= self.preburst_bins < self.rainfall_count
+            ):
+                message = "Spatial direct rainfall requires ordered unique source IDs and one common grid."
+                raise BatchConfigError(message)
+        elif self.subarea_ids or self.preburst_bins != 0:
+            message = "Uniform direct rainfall may not include spatial mapping or prefix metadata."
+            raise BatchConfigError(message)
 
     def __post_init__(self) -> None:
         if not _EVENT_ID.fullmatch(self.event_id) or any(
@@ -200,14 +252,16 @@ class PreparedProjectEvent:
             or type(self.subarea_count) is not int
             or self.subarea_count <= 0
             or type(self.calculation_increments) is not int
-            or not self.rainfall_mm
-            or not len(self.rainfall_mm) <= self.calculation_increments <= 1_000_000
+            or not 0 < self.rainfall_count <= self.calculation_increments <= 1_000_000
         ):
             message = "Invalid prepared rainfall grid or source population"
             raise BatchConfigError(message)
+        self._validate_rainfall_layout()
+        rows = self.rainfall_by_subarea_mm or (self.rainfall_mm,)
         if not all(
             type(value) is float and _valid_direct_operand(value)
-            for value in (*self.rainfall_mm, self.initial_loss_mm, self.continuing_loss_mm_h)
+            for series in (*rows, (self.initial_loss_mm, self.continuing_loss_mm_h))
+            for value in series
         ):
             message = "Prepared rainfall and losses require normal finite nonnegative float64 operands"
             raise BatchConfigError(message)
@@ -217,13 +271,21 @@ class PreparedProjectEvent:
         return {
             "event_id": self.event_id,
             "preparation_profile": FLOAT64_PREPARATION,
-            "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
+            "representation_policy": self.representation_policy,
             "source_model_sha256": self.source_model_sha256,
             "source_event_sha256": self.source_event_sha256,
             "timestep_min": self.timestep_min,
             "calculation_increments": self.calculation_increments,
             "subarea_count": self.subarea_count,
-            "rainfall_mm": [repr(value) for value in self.rainfall_mm],
+            **(
+                {
+                    "subarea_ids": list(self.subarea_ids),
+                    "rainfall_by_subarea_mm": [[repr(value) for value in row] for row in self.rainfall_by_subarea_mm],
+                    "preburst_bins": self.preburst_bins,
+                }
+                if self.rainfall_by_subarea_mm
+                else {"rainfall_mm": [repr(value) for value in self.rainfall_mm]}
+            ),
             "initial_loss_mm": repr(self.initial_loss_mm),
             "continuing_loss_mm_h": repr(self.continuing_loss_mm_h),
         }
@@ -235,9 +297,12 @@ class PreparedProjectEvent:
             raise BatchConfigError(message)
         data = cast("dict[str, object]", raw)
         try:
-            values = data["rainfall_mm"]
-            if not isinstance(values, list):
-                message = "Prepared rainfall must contain an ordered bin array"
+            spatial = data.get("representation_policy") == SPATIAL_RAINFALL_REPRESENTATION
+            values = () if spatial else _direct_bin_array(data["rainfall_mm"])
+            rows = _direct_spatial_rows(data["rainfall_by_subarea_mm"]) if spatial else ()
+            ids: object = data["subarea_ids"] if spatial else []
+            if not isinstance(ids, list):
+                message = "Spatial rainfall must contain an ordered source ID array"
                 raise BatchConfigError(message)
             event = cls(
                 cast("str", data["event_id"]),
@@ -246,9 +311,12 @@ class PreparedProjectEvent:
                 cast("int", data["timestep_min"]),
                 cast("int", data["calculation_increments"]),
                 cast("int", data["subarea_count"]),
-                tuple(_direct_float(value) for value in cast("list[object]", values)),
+                values,
                 _direct_float(data["initial_loss_mm"]),
                 _direct_float(data["continuing_loss_mm_h"]),
+                tuple(cast("list[str]", ids)),
+                rows,
+                cast("int", data["preburst_bins"]) if spatial else 0,
             )
         except (KeyError, TypeError) as exc:
             message = "Invalid prepared rainfall event fields"
@@ -257,6 +325,67 @@ class PreparedProjectEvent:
             message = "Prepared rainfall event has incompatible profile, representation or fields"
             raise BatchConfigError(message)
         return event
+
+    @classmethod
+    def from_spatial_project(cls, loaded: LoadedProject, event_id: str) -> PreparedProjectEvent:
+        """Materialise a supported, already supplied typed spatial storm with no ARF or loss reapplication."""
+        model = loaded.run
+        storm = model.storm
+        if (
+            loaded.project.rainfall_profile not in ("explicit", "legacy-rorb")
+            or any(asset.role != "reference" for asset in loaded.project.assets)
+            or model.parameters.num_isa != 1
+            or model.parameters.loss_model != 1
+            or model.parameters.num_bursts != 1
+            or any(area.impervious_fraction != 0 for area in model.catchment.subareas)
+            or storm.pattern_basis not in ("percent_of_depth", "combined_preburst_percent")
+            or len(set(storm.depths_mm)) < 2
+        ):
+            message = "Spatial preparation requires supplied nonuniform depths, one common pattern and pervious IL/CL."
+            raise BatchConfigError(message)
+        minutes = Fraction(storm.timestep_hours) * 60
+        if minutes.denominator != 1:
+            message = "Spatial direct rainfall requires an exact integer-minute source grid."
+            raise BatchConfigError(message)
+        rainfalls, losses = prepare_model_gross_rainfall(model)
+        model_sha = hashlib.sha256(to_json(model).encode("utf-8")).hexdigest()
+        source_sha = hashlib.sha256(
+            json.dumps(
+                {
+                    "project_sha256": hashlib.sha256(loaded.original_json_bytes).hexdigest(),
+                    "source_files": list(loaded.file_hashes),
+                    "source_model_sha256": model_sha,
+                    "representation_policy": SPATIAL_RAINFALL_REPRESENTATION,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        return cls(
+            event_id,
+            model_sha,
+            source_sha,
+            int(minutes),
+            storm.calculation_increments,
+            len(storm.subarea_ids),
+            (),
+            losses.initial_mm,
+            losses.continuing_mm_h,
+            storm.subarea_ids,
+            rainfalls,
+            storm.preburst_bins,
+        )
+
+    def build_tuflow_rainfall(self) -> PreparedRainfallBoundary:
+        """Export the actual ordered gross bins; the shared writer never reapplies ARF or losses."""
+        rows = self.rainfall_by_subarea_mm or (self.rainfall_mm,)
+        step = self.timestep_min * 60
+        return build_prepared_tuflow_rainfall(
+            kind="gross",
+            columns=self.subarea_ids or (self.event_id,),
+            time_edges_seconds=tuple(range(0, (self.rainfall_count + 1) * step, step)),
+            depths_mm=tuple(tuple(Decimal(repr(value)) for value in series) for series in rows),
+        )
 
     @property
     def effective_model_sha256(self) -> str:
@@ -324,16 +453,26 @@ def load_event_request(path: Path) -> tuple[object, ...]:
     if request["format"] != REQUEST_FORMAT or type(request["schema_version"]) is not int:
         message = "Unknown event-request format or schema version"
         raise BatchConfigError(message)
-    if request["schema_version"] not in (REQUEST_VERSION, DIRECT_REQUEST_VERSION):
+    if request["schema_version"] not in (REQUEST_VERSION, DIRECT_REQUEST_VERSION, SPATIAL_REQUEST_VERSION):
         message = "Unsupported event-request schema version"
         raise BatchConfigError(message)
     events = request["events"]
     if not isinstance(events, list) or not events:
         message = "Event request needs a nonempty events array"
         raise BatchConfigError(message)
-    if request["schema_version"] == DIRECT_REQUEST_VERSION:
-        return tuple(PreparedProjectEvent.from_dict(item) for item in cast("list[object]", events))
+    if request["schema_version"] in (DIRECT_REQUEST_VERSION, SPATIAL_REQUEST_VERSION):
+        return _load_direct_events(
+            cast("list[object]", events), spatial=request["schema_version"] == SPATIAL_REQUEST_VERSION
+        )
     return tuple(cast("list[object]", events))
+
+
+def _load_direct_events(events: list[object], *, spatial: bool) -> tuple[PreparedProjectEvent, ...]:
+    prepared = tuple(PreparedProjectEvent.from_dict(item) for item in events)
+    if any(bool(event.rainfall_by_subarea_mm) != spatial for event in prepared):
+        message = "Prepared rainfall representation differs from the declared request schema."
+        raise BatchConfigError(message)
+    return prepared
 
 
 def _request_fields(item: object) -> dict[str, object]:
@@ -622,12 +761,20 @@ class PreparedProjectEvents:
             effective_inputs={
                 **base.effective_inputs,
                 "preparation_profile": FLOAT64_PREPARATION,
-                "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
+                "representation_policy": event.representation_policy,
                 "preparation_source_sha256": event.source_event_sha256,
                 "preparation_model_sha256": event.source_model_sha256,
                 "event_overrides": "prepared_rainfall,losses",
                 "timestep_hours": direct_clock_hours(event.timestep_min, 2)[1],
                 "calculation_increments": event.calculation_increments,
+                **(
+                    {
+                        "subarea_ids_json": json.dumps(event.subarea_ids, separators=(",", ":")),
+                        "preburst_bins": event.preburst_bins,
+                    }
+                    if event.rainfall_by_subarea_mm
+                    else {}
+                ),
             },
         )
         if self.effective.engine != "python":
@@ -636,6 +783,10 @@ class PreparedProjectEvents:
             )
         if event.source_model_sha256 != self.attributed.model_sha256:
             return _event_failure(base, "invalid_input", "prepared_source", "Prepared rainfall source model differs")
+        if event.subarea_ids and event.subarea_ids != self.loaded.run.storm.subarea_ids:
+            return _event_failure(
+                base, "invalid_input", "prepared_source_order", "Spatial rainfall source IDs/order differ"
+            )
         if not self._direct_source_supported(event):
             return _event_failure(
                 base, "unsupported_feature", "prepared_subset", "Direct rainfall requires pervious single-ISA IL/CL"
@@ -644,7 +795,11 @@ class PreparedProjectEvents:
         if prepared is None:
             return _event_failure(base, "unsupported_feature", "prepared_geometry", "Unsupported prepared geometry")
         storm = PreparedRainfallStorm(
-            event.timestep_min / 60, event.calculation_increments, event.rainfall_mm, event.subarea_count
+            event.timestep_min / 60,
+            event.calculation_increments,
+            event.rainfall_mm,
+            event.subarea_count,
+            event.rainfall_by_subarea_mm,
         )
         return execute_loaded_engine(
             self.loaded,
