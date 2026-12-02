@@ -6,7 +6,8 @@ No file parsing, random draws, network traversal or process behaviour belongs he
 
 import math
 from collections.abc import Sequence
-from itertools import pairwise
+from dataclasses import dataclass
+from itertools import chain, pairwise
 
 
 class RoutingDomainError(ValueError):
@@ -214,3 +215,105 @@ def route_reach(
             )
         )
     return tuple(output)
+
+
+@dataclass(frozen=True, slots=True)
+class ConservativeFlow:
+    """Instantaneous samples and conservative interval-average fluxes on one grid."""
+
+    samples_m3_s: tuple[float, ...]
+    interval_means_m3_s: tuple[float, ...]
+
+
+def linear_source_flow(inflow: Sequence[float], *, substeps: int) -> ConservativeFlow:
+    """Explicitly subdivide linearly interpolated source ordinates without changing their integral."""
+    if type(substeps) is not int or not 1 <= substeps <= 256:
+        message = "Routing substeps must be an explicit integer in [1, 256]."
+        raise RoutingDomainError(message)
+    if len(inflow) == 0:
+        message = "At least one inflow ordinate is required."
+        raise RoutingDomainError(message)
+    if (len(inflow) - 1) * substeps > 1_000_000:
+        message = "Explicit routing grid exceeds one million increments."
+        raise RoutingDomainError(message)
+    for value in inflow:
+        _check_nonnegative_finite(value, "Inflow")
+    samples = [inflow[0]]
+    for previous, current in pairwise(inflow):
+        samples.extend(previous + (current - previous) * (index / substeps) for index in range(1, substeps))
+        samples.append(current)
+    means = tuple(0.5 * previous + 0.5 * current for previous, current in pairwise(samples))
+    return ConservativeFlow(tuple(samples), means)
+
+
+def _conservative_step(
+    previous: float, mean_inflow: float, *, k: float, m: float, step: float
+) -> tuple[float, float, bool]:
+    """Use trapezoidal flux unless its constant-forcing step crosses equilibrium.
+
+    The explicitly selected monotonic theta policy uses backward Euler in that
+    case. In both cases the actual integrated flux is transferred downstream.
+    """
+    if previous == mean_inflow:
+        return previous, previous, False
+    stored = _storage_term(previous, k, m)
+    equilibrium = _storage_term(mean_inflow, k, m)
+    half_step = 0.5 * step
+    implicit = abs(equilibrium - stored) < half_step * abs(mean_inflow - previous)
+    weight = step if implicit else half_step
+    target = stored + step * mean_inflow if implicit else stored + step * (mean_inflow - 0.5 * previous)
+    if not math.isfinite(target) or target < 0.0:
+        message = "Nonrepresentable conservative routing target."
+        raise RoutingNumericalError(message)
+    if target == 0.0:
+        outflow = 0.0
+    elif m == 1.0:
+        outflow = target / (k + weight)
+    else:
+        outflow = _nonlinear_root(
+            coefficient_k=k,
+            exponent_m=m,
+            half_step=weight,
+            target=target,
+            previous_outflow=previous,
+            previous_inflow=mean_inflow,
+            current_inflow=mean_inflow,
+        )
+    mean_outflow = outflow if implicit else 0.5 * previous + 0.5 * outflow
+    if not math.isfinite(outflow) or outflow < 0.0:
+        message = "Nonrepresentable conservative routed discharge."
+        raise RoutingNumericalError(message)
+    return outflow, mean_outflow, implicit
+
+
+def route_conservative_reach(
+    inflow: ConservativeFlow, *, coefficient_k: float, exponent_m: float, time_step_hours: float
+) -> tuple[ConservativeFlow, int]:
+    """Route interval-average forcing with a conservative monotonic theta method.
+
+    The supplied timestep is the explicit routing grid, not a rainfall grid.
+    Return the actual downstream interval means and number of implicit-Euler
+    steps. Never infer these means from output endpoint samples.
+    """
+    _check_parameters(coefficient_k, exponent_m)
+    if not math.isfinite(time_step_hours) or time_step_hours <= 0.0:
+        message = "Routing timestep must be finite and positive, in hours."
+        raise RoutingDomainError(message)
+    if not inflow.samples_m3_s or len(inflow.samples_m3_s) != len(inflow.interval_means_m3_s) + 1:
+        message = "Conservative forcing requires one interval mean between each pair of samples."
+        raise RoutingDomainError(message)
+    for value in chain(inflow.samples_m3_s, inflow.interval_means_m3_s):
+        _check_nonnegative_finite(value, "Conservative inflow")
+    if coefficient_k == 0.0:
+        return inflow, 0
+    samples = [inflow.samples_m3_s[0]]
+    means: list[float] = []
+    implicit_steps = 0
+    for mean_inflow in inflow.interval_means_m3_s:
+        discharge, mean, implicit = _conservative_step(
+            samples[-1], mean_inflow, k=coefficient_k, m=exponent_m, step=time_step_hours
+        )
+        samples.append(discharge)
+        means.append(mean)
+        implicit_steps += int(implicit)
+    return ConservativeFlow(tuple(samples), tuple(means)), implicit_steps

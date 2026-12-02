@@ -9,14 +9,24 @@ The time/phase and independently selected loss-crossing rules are not CMD parity
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
-from typing import Literal
+from itertools import pairwise
+from typing import Literal, TypeVar
 
-from pyrorb.reach_routing import RoutingDomainError, RoutingNumericalError, route_reach
+from pyrorb.reach_routing import (
+    ConservativeFlow,
+    RoutingDomainError,
+    RoutingNumericalError,
+    linear_source_flow,
+    route_conservative_reach,
+    route_reach,
+    storage_volume,
+)
 from pyrorb.rorb_model import PatternBasis
 
 ControlCode = Literal[1, 2, 3, 4, 5, 7]
+_Flow = TypeVar("_Flow")
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +99,37 @@ class StormResult:
         if self.unprinted_outlet_m3_s is None:
             del data["unprinted_outlet_m3_s"]
         return data
+
+
+@dataclass(frozen=True, slots=True)
+class ConservativeReachBalance:
+    """Actual interval flux volumes and sampled storage, in computational reach order."""
+
+    inflow_volume_m3: tuple[float, ...]
+    outflow_volume_m3: tuple[float, ...]
+    storage_m3: tuple[float, ...]
+    implicit_steps: int
+
+    def __post_init__(self) -> None:
+        for (previous, current), incoming, outgoing in zip(
+            pairwise(self.storage_m3), self.inflow_volume_m3, self.outflow_volume_m3, strict=True
+        ):
+            change = current - previous
+            scale = max(abs(change), incoming, outgoing, 1e-12)
+            if abs(change - (incoming - outgoing)) > 1e-9 * scale:
+                message = "Conservative reach source-interval continuity exceeds the existing relative tolerance."
+                raise RoutingNumericalError(message)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ConservativeStormResult(StormResult):
+    """Explicit candidate method; endpoint trapezoids are not its integrated flux."""
+
+    routing_substeps: int
+    outlet_interval_volumes_m3: tuple[tuple[float, ...], ...]
+    reach_balances: tuple[ConservativeReachBalance, ...]
+    unprinted_outlet_interval_volumes_m3: tuple[float, ...] | None = None
+    routing_method: Literal["conservative-theta/1"] = "conservative-theta/1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -399,19 +440,10 @@ def _represented_storm_rainfalls(catchment: Catchment, storm: Storm) -> tuple[tu
     return rainfalls
 
 
-def calculate_prepared_storm(  # noqa: C901 -- ordered source/control stack
-    prepared: PreparedCatchment, storm: Storm | PreparedRainfallStorm, *, losses: Losses
-) -> StormResult:
-    """Execute a supported event with immutable geometry and fresh local state.
-
-    Q[0]=0, and rainfall-bin source enters at its end sample. No rainfall,
-    loss or routing state is cached between events. This is also the readable
-    reference path for engineering-v1: no acceleration or fast-math.
-    """
+def _prepare_sources(
+    prepared: PreparedCatchment, storm: Storm | PreparedRainfallStorm, losses: Losses
+) -> tuple[tuple[tuple[float, ...], ...], tuple[tuple[float, ...], ...]]:
     catchment = prepared.catchment
-    m = prepared.m
-    dav, factors = prepared.average_distance_km, prepared.route_factors
-    coefficients = prepared.reach_coefficients
     rainfalls = _storm_rainfalls(catchment, storm)
     fractions = catchment.impervious_fractions or (0.0,) * len(catchment.areas_km2)
     excesses = tuple(
@@ -427,9 +459,124 @@ def calculate_prepared_storm(  # noqa: C901 -- ordered source/control stack
         )
         for area, excess in zip(catchment.areas_km2, excesses, strict=True)
     )
-    routed: tuple[float, ...] | None = None
-    stack: list[tuple[float, ...]] = []
-    outputs: list[tuple[float, ...]] = []
+    return excesses, sources
+
+
+def _sum_series(left: tuple[float, ...], right: tuple[float, ...], message: str) -> tuple[float, ...]:
+    summed = tuple(a + b for a, b in zip(left, right, strict=True))
+    if any(not math.isfinite(value) for value in summed):
+        raise RoutingNumericalError(message)
+    return summed
+
+
+def calculate_prepared_storm(
+    prepared: PreparedCatchment, storm: Storm | PreparedRainfallStorm, *, losses: Losses
+) -> StormResult:
+    """Execute engineering-v1 with immutable geometry and fresh local state."""
+    excesses, sources = _prepare_sources(prepared, storm, losses)
+
+    def route(incoming: tuple[float, ...], coefficient: float) -> tuple[float, ...]:
+        return route_reach(
+            incoming, coefficient_k=coefficient, exponent_m=prepared.m, time_step_hours=storm.timestep_hours
+        )
+
+    outputs, terminal = _route_network(prepared, sources, route=route, combine=_sum_series)
+    return StormResult(
+        outputs,
+        excesses,
+        sources,
+        prepared.average_distance_km,
+        prepared.route_factors,
+        storm.timestep_hours,
+        terminal if prepared.catchment.unprinted_outlet_node is not None else None,
+    )
+
+
+def _interval_volumes(flow: ConservativeFlow, substeps: int, step: float) -> tuple[float, ...]:
+    means = flow.interval_means_m3_s
+    volumes = tuple(
+        3600.0 * step * math.fsum(means[index : index + substeps]) for index in range(0, len(means), substeps)
+    )
+    if any(not math.isfinite(value) for value in volumes):
+        message = "Conservative flux volume overflowed."
+        raise RoutingNumericalError(message)
+    return volumes
+
+
+def _combine_conservative(left: ConservativeFlow, right: ConservativeFlow, message: str) -> ConservativeFlow:
+    return ConservativeFlow(
+        _sum_series(left.samples_m3_s, right.samples_m3_s, message),
+        _sum_series(left.interval_means_m3_s, right.interval_means_m3_s, message),
+    )
+
+
+def calculate_prepared_conservative_storm(
+    prepared: PreparedCatchment, storm: Storm | PreparedRainfallStorm, *, losses: Losses, routing_substeps: int
+) -> ConservativeStormResult:
+    """Explicit conservative-theta/1 candidate, with user-selected routing resolution.
+
+    Rainfall/loss and output clocks are unchanged. Linearly interpolated source
+    flux is integrated on the finer grid; actual interval means, not sampled
+    endpoint trapezoids, are passed between reaches. No automatic substitution
+    for engineering-v1 or persisted project/MC selection is made.
+    """
+    excesses, sources = _prepare_sources(prepared, storm, losses)
+    flows = tuple(linear_source_flow(source, substeps=routing_substeps) for source in sources)
+    step = storm.timestep_hours / routing_substeps
+    if step <= 0.0:
+        message = "Explicit routing subdivision underflowed."
+        raise RoutingDomainError(message)
+    balances: list[ConservativeReachBalance] = []
+
+    def route(incoming: ConservativeFlow, coefficient: float) -> ConservativeFlow:
+        outgoing, implicit_steps = route_conservative_reach(
+            incoming, coefficient_k=coefficient, exponent_m=prepared.m, time_step_hours=step
+        )
+        storage = tuple(
+            storage_volume(value, coefficient_k=coefficient, exponent_m=prepared.m)
+            for value in outgoing.samples_m3_s[::routing_substeps]
+        )
+        balances.append(
+            ConservativeReachBalance(
+                _interval_volumes(incoming, routing_substeps, step),
+                _interval_volumes(outgoing, routing_substeps, step),
+                storage,
+                implicit_steps,
+            )
+        )
+        return outgoing
+
+    outputs, terminal = _route_network(prepared, flows, route=route, combine=_combine_conservative)
+    unprinted = terminal if prepared.catchment.unprinted_outlet_node is not None else None
+    return ConservativeStormResult(
+        tuple(flow.samples_m3_s[::routing_substeps] for flow in outputs),
+        excesses,
+        sources,
+        prepared.average_distance_km,
+        prepared.route_factors,
+        storm.timestep_hours,
+        unprinted_outlet_m3_s=None if unprinted is None else unprinted.samples_m3_s[::routing_substeps],
+        routing_substeps=routing_substeps,
+        outlet_interval_volumes_m3=tuple(_interval_volumes(flow, routing_substeps, step) for flow in outputs),
+        reach_balances=tuple(balances),
+        unprinted_outlet_interval_volumes_m3=(
+            None if unprinted is None else _interval_volumes(unprinted, routing_substeps, step)
+        ),
+    )
+
+
+def _route_network(  # noqa: C901 -- ordered source/control stack
+    prepared: PreparedCatchment,
+    sources: tuple[_Flow, ...],
+    *,
+    route: Callable[[_Flow, float], _Flow],
+    combine: Callable[[_Flow, _Flow, str], _Flow],
+) -> tuple[tuple[_Flow, ...], _Flow | None]:
+    catchment = prepared.catchment
+    coefficients = prepared.reach_coefficients
+    routed: _Flow | None = None
+    stack: list[_Flow] = []
+    outputs: list[_Flow] = []
     factor_index = 0
     source_index = 0
     for command in catchment.controls:
@@ -440,16 +587,8 @@ def calculate_prepared_storm(  # noqa: C901 -- ordered source/control stack
                     raise RoutingDomainError(message)
                 incoming = sources[source_index]
                 if routed is not None:
-                    incoming = tuple(a + b for a, b in zip(routed, incoming, strict=True))
-                    if any(not math.isfinite(value) for value in incoming):
-                        message = "Source-addition discharge overflowed."
-                        raise RoutingNumericalError(message)
-                routed = route_reach(
-                    incoming,
-                    coefficient_k=coefficients[factor_index],
-                    exponent_m=m,
-                    time_step_hours=storm.timestep_hours,
-                )
+                    incoming = combine(routed, incoming, "Source-addition discharge overflowed.")
+                routed = route(incoming, coefficients[factor_index])
                 source_index += 1
                 factor_index += 1
             case 3:
@@ -463,32 +602,16 @@ def calculate_prepared_storm(  # noqa: C901 -- ordered source/control stack
                     message = "No stored hydrograph to join."
                     raise RoutingDomainError(message)
                 previous = stack.pop()
-                routed = tuple(a + b for a, b in zip(previous, routed, strict=True))
-                if any(not math.isfinite(value) for value in routed):
-                    message = "Confluence discharge overflowed."
-                    raise RoutingNumericalError(message)
+                routed = combine(previous, routed, "Confluence discharge overflowed.")
             case 5:
                 if routed is None:
                     message = "No running hydrograph to route."
                     raise RoutingDomainError(message)
-                routed = route_reach(
-                    routed,
-                    coefficient_k=coefficients[factor_index],
-                    exponent_m=m,
-                    time_step_hours=storm.timestep_hours,
-                )
+                routed = route(routed, coefficients[factor_index])
                 factor_index += 1
             case 7:
                 if routed is None:
                     message = "No running hydrograph to print."
                     raise RoutingDomainError(message)
                 outputs.append(routed)
-    return StormResult(
-        tuple(outputs),
-        excesses,
-        sources,
-        dav,
-        factors,
-        storm.timestep_hours,
-        routed if catchment.unprinted_outlet_node is not None else None,
-    )
+    return tuple(outputs), routed
