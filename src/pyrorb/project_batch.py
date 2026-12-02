@@ -300,7 +300,7 @@ class PreparedProjectEvent:
             spatial = data.get("representation_policy") == SPATIAL_RAINFALL_REPRESENTATION
             values = () if spatial else _direct_bin_array(data["rainfall_mm"])
             rows = _direct_spatial_rows(data["rainfall_by_subarea_mm"]) if spatial else ()
-            ids = data["subarea_ids"] if spatial else []
+            ids: object = data["subarea_ids"] if spatial else []
             if not isinstance(ids, list):
                 message = "Spatial rainfall must contain an ordered source ID array"
                 raise BatchConfigError(message)
@@ -768,7 +768,10 @@ class PreparedProjectEvents:
                 "timestep_hours": direct_clock_hours(event.timestep_min, 2)[1],
                 "calculation_increments": event.calculation_increments,
                 **(
-                    {"subarea_ids": list(event.subarea_ids), "preburst_bins": event.preburst_bins}
+                    {
+                        "subarea_ids_json": json.dumps(event.subarea_ids, separators=(",", ":")),
+                        "preburst_bins": event.preburst_bins,
+                    }
                     if event.rainfall_by_subarea_mm
                     else {}
                 ),

@@ -188,6 +188,7 @@ def test_spatial_gross_export_refuses_wrong_dimensions_and_shifted_clock() -> No
             depths_mm=GROSS,
         )
 
+
 @pytest.mark.parametrize("combined", [False, True])
 def test_prepared_spatial_project_reuses_common_grid_and_preserves_source_order(tmp_path: Path, combined: bool) -> None:
     model = _model()
@@ -213,10 +214,17 @@ def test_prepared_spatial_project_reuses_common_grid_and_preserves_source_order(
     assert tuple(map(math.fsum, event.rainfall_by_subarea_mm)) == pytest.approx((12.0, 24.0))
     for series, target in zip(event.rainfall_by_subarea_mm, expected, strict=True):
         assert series == pytest.approx(tuple(map(float, target)))
-    assert sum(area.area_km2 * depth for area, depth in zip(model.catchment.subareas, model.storm.depths_mm, strict=True)) == 84
+    weighted_depth = sum(
+        area.area_km2 * depth for area, depth in zip(model.catchment.subareas, model.storm.depths_mm, strict=True)
+    )
+    assert weighted_depth == 84
 
     path = tmp_path / "spatial.events.json"
-    payload = {"format": REQUEST_FORMAT, "schema_version": SPATIAL_REQUEST_VERSION, "events": [event.to_dict()]}
+    payload: dict[str, object] = {
+        "format": REQUEST_FORMAT,
+        "schema_version": SPATIAL_REQUEST_VERSION,
+        "events": [event.to_dict()],
+    }
     path.write_text(json.dumps(payload), encoding="utf-8")
     assert load_event_request(path) == (event,)
     direct = run_project_events(project, load_event_request(path), selection=selection)
@@ -246,9 +254,9 @@ def test_prepared_spatial_project_reuses_common_grid_and_preserves_source_order(
     boundary = event.build_tuflow_rainfall()
     assert boundary.columns == event.subarea_ids
     assert boundary.time_edges_seconds == tuple(range(0, (event.rainfall_count + 1) * 1800, 1800))
-    assert tuple(row.depths_mm for row in boundary.rows[1 : event.rainfall_count + 1]) == tuple(
-        zip(*(tuple(Decimal(repr(value)) for value in series) for series in event.rainfall_by_subarea_mm), strict=True)
-    )
+    decimals = tuple(tuple(Decimal(repr(value)) for value in series) for series in event.rainfall_by_subarea_mm)
+    expected_rows = tuple(zip(*decimals, strict=True))
+    assert tuple(row.depths_mm for row in boundary.rows[1 : event.rainfall_count + 1]) == expected_rows
 
     # A changed source ID/order must not silently broadcast or sort its rainfall.
     wrong = replace(event, subarea_ids=("area_2", "area_1"))
