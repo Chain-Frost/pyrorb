@@ -41,7 +41,7 @@ See [#197 coordination](https://github.com/Chain-Frost/pyrorb/issues/197#issueco
 Qualified product candidate `15fde5dd13dbdaed5123bb068bfd9d62400574f4`, tree
 `6d3931b76630d77fe32ee9434f4f02f4875d3cfc`. The append-only private evidence is
 [PR #101](https://github.com/Chain-Frost/runoff-routing-investigations/pull/101), commit
-`083a2f6a7db0178cb6d810c442301b3caaee49a9`. Assignment F's independent review remains pending.
+`d72d5c28317de11acbe52d132711d61dc9758cee`. Assignment F's independent review remains pending.
 No product numerical correction was indicated; this subsequent public receipt changes documentation only.
 
 Actual unchanged-original admission is **16/47**, with all previous 13 admissions preserving identical
@@ -74,8 +74,12 @@ printed comparator. First-peak indices agree for all seven; reported peak/time/i
 checks all pass. Maximum absolute ordinate errors normalised by the reference peak are 0.00373116%
 and 0.00401706% for the two A-D/C036 series, and 0.000172928% for A-D/C231. Full hydrographs,
 raw/physical clocks, reported and trapezoidal volumes, signed peak/volume errors, absolute and
-reference-peak-normalised maximum/RMS errors remain in private individual ledgers. Every compared
-metric equals its corresponding retained historical audit metric, including both adverse cases.
+reference-peak-normalised maximum/RMS errors remain in private individual ledgers. All 13 retained
+core comparator fields equal their corresponding historical audit metrics, including both adverse cases.
+An expanded audit records six final-bit differences in derived percentages, at most
+5.421010862427522e-20 percentage points, caused by historical numerator/denominator*100 versus
+current 100*numerator/denominator. Both exact values and hexadecimal representations are retained
+privately; all other overlapping fields agree, with no tolerance relaxation or verdict change.
 
 Current attempt dispositions are 132 original-CATG blocks, 154 not run, 100 prior projected executions
 retained, three prior reference/clock/site blocks retained and five fresh diagnostics. This reclassification
