@@ -257,7 +257,10 @@ def _validated_solver_inputs(model: RunModel) -> tuple[Catchment, Storm, Losses,
         message = "S2 storm requires a finite positive source pattern denominator"
         error = RunInputError("unsupported", "storm_precision", message, role="storm")
         raise error
-    if payload.pattern_basis == "percent_of_depth" and abs(total_weights - 100.0) > 0.01:
+    if payload.pattern_basis == "percent_of_depth" and (
+        not Decimal("99.99") <= sum(model.storm.percentages, Decimal(0)) <= Decimal("100.01")
+        or not 99.99 <= total_weights <= 100.01
+    ):
         message = "S2 requires percentages to total 100 within its 0.01 numerical tolerance"
         error = RunInputError("unsupported", "storm_precision", message, role="storm")
         raise error

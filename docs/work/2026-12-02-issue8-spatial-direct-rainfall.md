@@ -21,3 +21,35 @@ I owns the gross forcing boundary; G/H own routing/topology/output semantics.
 L to reconcile these disjoint edits and qualify the combined tree. Source-bound
 generated spatial IFD mapping and original combined parser admission are not
 inferred from the authored supplied-storm slice.
+
+## Selected real-source handoff and existing printed-precision boundary
+
+Assignment J selected its M36 nonuniform supplied-storm witness in the private
+#102 preflight. Source depth and computational area mapping, full original
+clock, print vs terminal, and already-reduced status remain distinct. No new
+native or original calculation here. The existing independent-engine inclusive
+0.01% percentage tolerance used subtraction/isclose, which can falsely refuse
+an exactly 100.01% written total in binary64. This increment compares inclusive
+endpoints directly, with an exact Decimal source boundary check at typed
+integration; 100.02% remains refused. It does not expand the tolerance or change
+existing represented arithmetic. Authored boundary tests retain leading zero
+bins and the original written weights and compare prepared gross depths and
+hydrographs. No inferred preburst or extra ARF. J verifies the selected original
+only after H admits the topology and G's routing is integrated.
+
+## ARR2026 explicit RecIFD disposition (I3 source preflight)
+
+#297 and #307 already provide the explicit, Decimal-compatible one-cell
+preparation and fixed-cell ARF reuse. The prior rights-controlled original
+TXT inventory has three baselines, 25 durations and 13 AEPs (975 finite
+nonnegative depths); the matching original TP archive and independent
+applicability have not been established. The public synthetic fixture and
+its ten-member explicit-cell replay cannot substitute for that original.
+No verified original RecIFD/TP pair or source-bound engineering example
+has been established by this assignment. Retain the existing explicit
+profile and its refusal of unqualified production float64 RecIFD; no new
+automatic policy, external package, climate adjustment, or invented source.
+Once an eligible pair is available, bind original byte hashes, named baseline,
+explicit region, exact TP IDs/order, one applicable ARF, adopted burst losses
+and actual grid before assessing the bounded engineering extension. No
+scientific or native equivalence claim.

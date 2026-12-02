@@ -14,6 +14,7 @@ import pytest
 
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineSelection
+from pyrorb.integration import RunInputError
 from pyrorb.project_batch import (
     REQUEST_FORMAT,
     SPATIAL_REQUEST_VERSION,
@@ -271,3 +272,33 @@ def test_prepared_spatial_project_reuses_common_grid_and_preserves_source_order(
     path.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(BatchConfigError, match="declared request schema"):
         load_event_request(path)
+
+
+@pytest.mark.parametrize("last_weight", ["60.01", "60.02"])
+def test_spatial_rounded_written_pattern_boundary(tmp_path: Path, last_weight: str) -> None:
+    original = _model()
+    weights = (Decimal(0), Decimal(40), Decimal(last_weight))
+    model = replace(
+        original,
+        storm=replace(original.storm, percentages=weights, pattern_basis="percent_of_depth", preburst_bins=0),
+    )
+    project = tmp_path / "rounded-spatial.json"
+    selection = EngineSelection.for_engine("python")
+    write_project(project, Project("rounded-spatial", "explicit", EmbeddedRun(model), engine=selection))
+    loaded = load_project(project)
+    assert loaded.run.storm.percentages == weights
+    if last_weight == "60.02":
+        with pytest.raises(RunInputError, match="0.01 numerical tolerance"):
+            PreparedProjectEvent.from_spatial_project(loaded, "outside")
+        return
+    event = PreparedProjectEvent.from_spatial_project(loaded, "rounded")
+    assert event.preburst_bins == 0
+    assert event.rainfall_count == 3
+    assert sum(weights) == Decimal("100.01")
+    for series, depth in zip(event.rainfall_by_subarea_mm, model.storm.depths_mm, strict=True):
+        assert series == pytest.approx(tuple(float(weight * depth / sum(weights)) for weight in weights))
+        assert math.fsum(series) == pytest.approx(float(depth))
+    actual = run_project_events(project, (event,), selection=selection)
+    assert actual.succeeded
+    assert actual.outcomes[0].hydrographs == run_engine_project(project, selection=selection).hydrographs
+    assert event.build_tuflow_rainfall().time_edges_seconds == (0, 1800, 3600, 5400)

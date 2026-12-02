@@ -224,9 +224,7 @@ from pyrorb.project_json import load_project
 
 loaded = load_project(project_path)
 event = PreparedProjectEvent.from_spatial_project(loaded, "supplied-spatial")
-result = run_project_events(
-    project_path, (event,), selection=EngineSelection.for_engine("python")
-)
+result = run_project_events(project_path, (event,), selection=EngineSelection.for_engine("python"))
 event.build_tuflow_rainfall().write_csv(rainfall_csv)
 ```
 
@@ -235,6 +233,11 @@ Persist `event.to_dict()` under the existing explicit-event format with
 `direct-spatial-gross-bins/1` stores ordered `subarea_ids`, one
 `rainfall_by_subarea_mm` series per source and the original `preburst_bins`.
 Its model and source hashes bind the exact loaded source/project bytes.
+The existing percentage-of-depth representation divides the written weights
+by their actual sum, including the admitted inclusive 99.99–100.01% range;
+original tokens stay in the source model. Compare written depth/weight totals
+against the actual prepared gross bins; do not treat rounded source weights
+as an exactly 100% source or reinterpret leading zero bins as preburst.
 Replay checks the original ID order and uses the same loss kernel on each
 series once. TUFLOW export uses the same series and source IDs with the
 original physical interval edges; no averaging or uniform broadcast.

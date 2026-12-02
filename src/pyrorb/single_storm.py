@@ -296,7 +296,9 @@ def _validate_temporal_basis(storm: Storm, total_percent: float) -> None:
         message = "Only a combined pre-burst basis may carry a pre-burst split."
         raise RoutingDomainError(message)
     if storm.pattern_basis == "percent_of_depth":
-        if not math.isclose(total_percent, 100, rel_tol=0, abs_tol=0.01):
+        # Compare the endpoints directly: subtracting 100 in binary64 can reject
+        # the existing inclusive 0.01% written-precision boundary.
+        if not 99.99 <= total_percent <= 100.01:
             message = "Temporal pattern percentages must total 100 within printed precision."
             raise RoutingDomainError(message)
     elif storm.pattern_basis != "relative_weights":
@@ -322,9 +324,7 @@ def _storm_rainfalls(catchment: Catchment, storm: Storm | PreparedRainfallStorm)
     return represented_storm_rainfalls(catchment, storm)
 
 
-def _prepared_storm_rainfalls(
-    catchment: Catchment, storm: PreparedRainfallStorm
-) -> tuple[tuple[float, ...], ...]:
+def _prepared_storm_rainfalls(catchment: Catchment, storm: PreparedRainfallStorm) -> tuple[tuple[float, ...], ...]:
     if (
         type(storm.subarea_count) is not int
         or storm.subarea_count != len(catchment.areas_km2)
