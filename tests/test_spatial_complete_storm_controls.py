@@ -288,7 +288,7 @@ def test_spatial_rounded_written_pattern_boundary(tmp_path: Path, last_weight: s
     loaded = load_project(project)
     assert loaded.run.storm.percentages == weights
     if last_weight == "60.02":
-        with pytest.raises(RunInputError, match="0.01 numerical tolerance"):
+        with pytest.raises(RunInputError, match=r"0\.01 numerical tolerance"):
             PreparedProjectEvent.from_spatial_project(loaded, "outside")
         return
     event = PreparedProjectEvent.from_spatial_project(loaded, "rounded")
