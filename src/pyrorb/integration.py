@@ -361,15 +361,13 @@ def run_prepared_rainfall(
 def _bind_result(model: RunModel, numerical: StormResult) -> RunResult:
     """Share output validation and original print identities across both inputs."""
     terminal = numerical.unprinted_outlet_m3_s
-    if model.catchment.unprinted_outlet_node is not None and (
-        terminal is None or len(terminal) != len(numerical.outlets_m3_s[0])
-    ):
-        message = "Solver did not retain the complete unprinted physical outlet"
-        raise RunInputError("invalid", "outlet_horizon", message, role="catchment")
     if any(
         not math.isfinite(value) or value < 0
         for series in (
-            *numerical.outlets_m3_s, *numerical.rainfall_excess_mm, *numerical.source_hydrographs_m3_s, terminal or ()
+            *numerical.outlets_m3_s,
+            *numerical.rainfall_excess_mm,
+            *numerical.source_hydrographs_m3_s,
+            terminal or (),
         )
         for value in series
     ):
@@ -379,6 +377,12 @@ def _bind_result(model: RunModel, numerical: StormResult) -> RunResult:
     if len(numerical.outlets_m3_s) != len(model.catchment.print_locations):
         message = "Solver output count differs from the explicit ordered S1 print locations"
         error = RunInputError("invalid", "print_count", message, role="catchment")
+        raise error
+    if model.catchment.unprinted_outlet_node is not None and (
+        terminal is None or len(terminal) != len(numerical.outlets_m3_s[0])
+    ):
+        message = "Solver did not retain the complete unprinted physical outlet"
+        error = RunInputError("invalid", "outlet_horizon", message, role="catchment")
         raise error
     prints = tuple(
         PrintedHydrograph(location.identifier, location.label, values)

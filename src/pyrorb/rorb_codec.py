@@ -716,8 +716,11 @@ def _annotated_graphical_nodes(header: tuple[str, ...], *, background_645: bool)
                 raise _problem(message, line, unsupported=True)
             points[node] = (line, following[1:].strip())
             spans.append(SourceSpan("graphical_print_label", line + 1, following[1:].strip()))
-    counts = (1, 2) if background_645 else (2,) if outlets and outlets[0] in points else (1,)
-    if len(outlets) != 1 or len(points) not in counts or len({label for _, label in points.values()}) != len(points):
+    if len(outlets) != 1:
+        message = "Annotated graphical profile requires exactly one physical terminal"
+        raise _problem(message, unsupported=True)
+    counts = (1, 2) if background_645 else ((2,) if outlets[0] in points else (1,))
+    if len(points) not in counts or len({label for _, label in points.values()}) != len(points):
         message = "Annotated graphical profile requires one outlet and distinct named ordinary prints"
         raise _problem(message, unsupported=True)
     return nodes, points, outlets[0], tuple(spans)

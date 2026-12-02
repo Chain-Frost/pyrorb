@@ -36,15 +36,17 @@ def parse_control_bytes(data: bytes) -> Catchment:
     except FormatProblem as exc:
         message = f"S1 {exc.status} catchment: {exc}"
         raise LegacyInputError(message) from exc
+    if model.unprinted_outlet_node is not None:
+        message = "Legacy S2 fixture adapter cannot represent an unprinted physical outlet"
+        raise LegacyInputError(message)
     # This legacy fixture adapter deliberately retains its older restricted
     # contract; the project/API adapter supports code 2 and source fractions.
     if (
         model.reach_mode != "implicit_natural"
-        or model.unprinted_outlet_node is not None
         or any(step.code == 2 for step in model.controls)
         or any(area.impervious_fraction != 0 for area in model.subareas)
     ):
-        message = "Legacy S2 fixture adapter cannot represent explicit reaches, control 2, fractions or unprinted outlets"
+        message = "Legacy S2 fixture adapter cannot represent explicit reaches, control 2 or impervious fractions"
         raise LegacyInputError(message)
     lengths = {reach.identifier: _float(reach.length_km) for reach in model.reaches}
     controls = tuple(

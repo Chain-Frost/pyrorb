@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import runpy
 from collections.abc import Callable
 from dataclasses import replace
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 from typing import cast
 
@@ -15,6 +17,7 @@ import pytest
 
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineSelection
+from pyrorb.integration import run_model
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
 from pyrorb.project_json import (
@@ -27,7 +30,15 @@ from pyrorb.project_json import (
     write_project,
 )
 from pyrorb.project_native_review import review_project_native_capture
-from pyrorb.rorb_codec import FormatProblem, original_bytes, parse_catg, serialize_cmd_par, serialize_design_stm
+from pyrorb.rorb_codec import (
+    CatgWriterLossError,
+    FormatProblem,
+    original_bytes,
+    parse_catg,
+    render_catg_with_graphics,
+    serialize_cmd_par,
+    serialize_design_stm,
+)
 from pyrorb.rorb_ge_profile import profile_graphical_catg
 from pyrorb.rorb_model import RunModel, from_json, to_json
 
@@ -213,6 +224,141 @@ Final observation
 -99
 0,-99,No impervious areas in system
 """
+
+
+def _intermediate_652() -> str:
+    """Authored print-selection variant, not a changed original or new native reference."""
+    return _bounded_652().replace("70 7 0\nC Final observation", "0 7 0").replace("7,PRINT\nFinal observation\n", "")
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_652_original_intermediate_only_preserves_terminal_and_print(newline: str) -> None:
+    raw = _intermediate_652().replace("\n", newline).encode()
+    parsed = parse_catg(raw)
+    model = parsed.model
+    assert parsed.dialect == "rorb_ge_652"
+    assert original_bytes(parsed) == raw
+    assert from_json(to_json(model)) == model
+    assert model.unprinted_outlet_node == 5
+    assert tuple(step.code for step in model.controls) == (1, 2, 3, 1, 4, 7, 5)
+    full = parse_catg(_bounded_652().encode()).model
+    assert full.unprinted_outlet_node is None
+    assert "unprinted_outlet_node" not in to_json(full)
+    assert model.controls == full.controls[:-1]
+    assert model.reaches == full.reaches
+    assert model.subareas == full.subareas
+    assert model.print_locations == full.print_locations[:1]
+    assert [span.source_text for span in parsed.source_map if span.field == "physical_outlet_node_id"] == ["5"]
+    assert [span.source_text for span in parsed.source_map if span.field == "graphical_excess_flag"] == ["7"]
+    assert [span.source_text for span in parsed.source_map if span.field == "print_1_graphical_node_id"] == ["4"]
+    with pytest.raises(ValueError, match="missing final complete outlet print"):
+        replace(model, unprinted_outlet_node=None)
+    with pytest.raises(CatgWriterLossError, match="intermediate-only"):
+        render_catg_with_graphics(model)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("7,PRINT\nIntermediate observation\n", ""),
+        ("0.000000 0 70 0 0\nC Intermediate observation", "0.000000 0 0 0 0"),
+        ("5,3,-99,Reach 2 Reach Final - Route running h'graph downstream\n", ""),
+        ("C 2 Final 4 5 0 1 0", "C 2 Final 4 3 0 1 0"),
+        ("C 5 3 0 1.000 0 1 0", "C 5 3 0 1.000 0 0 0"),
+        ("4,Add running h'graph to last stored h'graph\n", ""),
+        ("7,PRINT\nIntermediate observation", "7,PRINT\nOutlet"),
+    ],
+)
+def test_652_intermediate_only_refuses_incomplete_graph_or_unbound_print(before: str, after: str) -> None:
+    source = _intermediate_652()
+    assert before in source
+    with pytest.raises(FormatProblem):
+        parse_catg(source.replace(before, after).encode())
+
+
+def _wet_run(source: str) -> RunModel:
+    catchment = parse_catg(source.encode()).model
+    template = from_json((_ROOT / "examples" / "synthetic-run.json").read_text(encoding="utf-8"))
+    assert isinstance(template, RunModel)
+    storm = replace(
+        template.storm,
+        timestep_hours=Decimal("0.1"),
+        calculation_increments=120,
+        subarea_ids=tuple(area.identifier for area in catchment.subareas),
+        depths_mm=(Decimal(20),) * len(catchment.subareas),
+    )
+    return RunModel(template.parameters, catchment, storm)
+
+
+@pytest.mark.parametrize("engine", ["python-cmd", "python"])
+def test_652_intermediate_only_wet_engine_preserves_complete_routing(tmp_path: Path, engine: str) -> None:
+    full = _wet_run(_bounded_652())
+    intermediate = _wet_run(_intermediate_652())
+    results = []
+    for name, model in (("full", full), ("intermediate", intermediate)):
+        project = tmp_path / f"{name}.json"
+        write_project(project, Project(name, "explicit", EmbeddedRun(model)))
+        result = run_engine_project(project, selection=EngineSelection.for_engine(engine))
+        assert result.status == "computed_unvalidated", result.diagnostics
+        assert result.native_parity_status == "not_assessed"
+        assert len(result.physical_time_hours) == 121
+        results.append(result)
+    printed, unprinted = results
+    assert unprinted.requested_print_ids == ("print_1",)
+    assert unprinted.hydrographs == printed.hydrographs[:1]
+    assert printed.hydrographs[0].discharge_m3_s != printed.hydrographs[1].discharge_m3_s
+    assert max(unprinted.hydrographs[0].discharge_m3_s) > 0
+    assert unprinted.physical_time_hours == printed.physical_time_hours
+    assert printed.python_diagnostics is not None
+    assert unprinted.python_diagnostics is not None
+    assert "unprinted_outlet_m3_s" not in printed.python_diagnostics
+    assert unprinted.python_diagnostics["unprinted_outlet_m3_s"] == printed.hydrographs[1].discharge_m3_s
+    if engine == "python-cmd":
+        keys = ("reaches", "source_distances_km_stored", "mean_distance_km_stored", "source_inflow_m3_s_stored")
+        assert unprinted.python_diagnostics["unprinted_outlet_node"] == 5
+    else:
+        keys = ("route_factors", "average_distance_km", "source_hydrographs_m3_s")
+    for key in keys:
+        assert unprinted.python_diagnostics[key] == printed.python_diagnostics[key]
+
+
+def test_652_intermediate_only_linear_network_continuity() -> None:
+    """Independent linear recurrence and whole-network trapezoidal storage budget."""
+    model = _wet_run(_intermediate_652())
+    result = run_model(model).numerical
+    assert result.unprinted_outlet_m3_s is not None
+    # Source-to-terminal distances include the last, unprinted reach.
+    dav = (10 * 9 + 20 * 7 + 30 * 5) / 60
+    assert result.average_distance_km == pytest.approx(dav)
+    assert result.route_factors == pytest.approx(tuple(length / dav for length in (2, 4, 2, 3)))
+    dt = result.dt_hours
+    kc = float(model.parameters.routing[0].kc)
+
+    def linear(incoming: tuple[float, ...], length: int) -> tuple[float, ...]:
+        k = kc * length / dav
+        half = dt / 2
+        q = [0.0]
+        for a, b in pairwise(incoming):
+            q.append(((k - half) * q[-1] + half * (a + b)) / (k + half))
+        return tuple(q)
+
+    a, b, c = result.source_hydrographs_m3_s
+    r1 = linear(a, 2)
+    r2 = linear(tuple(x + y for x, y in zip(r1, b, strict=True)), 4)
+    r3 = linear(c, 2)
+    mid = tuple(x + y for x, y in zip(r2, r3, strict=True))
+    terminal = linear(mid, 3)
+    assert result.outlets_m3_s[0] == pytest.approx(mid, rel=1e-10, abs=1e-10)
+    assert result.unprinted_outlet_m3_s == pytest.approx(terminal, rel=1e-10, abs=1e-10)
+
+    def volume(q: tuple[float, ...]) -> float:
+        return 3600 * dt * math.fsum((x + y) / 2 for x, y in pairwise(q))
+
+    source_volume = math.fsum(volume(q) for q in (a, b, c))
+    storage = 3600 * kc / dav * math.fsum(
+        length * q[-1] for length, q in zip((2, 4, 2, 3), (r1, r2, r3, result.unprinted_outlet_m3_s), strict=True)
+    )
+    assert volume(result.unprinted_outlet_m3_s) + storage == pytest.approx(source_volume, rel=1e-10)
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
@@ -450,6 +596,7 @@ def test_annotated_ordinary_output_bridge_uses_exact_computational_order(tmp_pat
     ("source", "dialect", "code", "version"),
     [
         (_bounded_652(), "rorb_ge_652", "native_ge652_source", r"GE 6\.52"),
+        (_intermediate_652(), "rorb_ge_652", "native_ge652_source", r"GE 6\.52"),
         (_bounded_645_background(), "rorb_ge_645_ff", "native_ge645_ff_source", r"GE 6\.45 F F"),
     ],
 )
@@ -493,7 +640,7 @@ def test_annotated_import_does_not_expand_native_cmd_execution_export_or_review(
         "synthetic test banner",
         "cmd-6.44",
         tmp_path / "native-output",
-        (("print_1", "Hyd001"), ("print_2", "Hyd002")),
+        tuple((point.identifier, f"Hyd{index:03}") for index, point in enumerate(catchment.print_locations, 1)),
     )
     refused = run_engine_project(project, selection=EngineSelection.for_engine("rorb-cmd"), native_config=config)
     assert refused.status == "unsupported_feature"

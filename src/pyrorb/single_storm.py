@@ -113,6 +113,24 @@ def _check_finite_nonnegative(value: float, label: str) -> None:
         raise RoutingDomainError(message)
 
 
+def _check_outlet(catchment: Catchment) -> None:
+    """Require a final print unless an explicit intermediate-only terminal is declared."""
+    if not catchment.controls or (catchment.unprinted_outlet_node is None and catchment.controls[-1].code != 7):
+        message = "The model must terminate at a printed outlet or declare an unprinted terminal."
+        raise RoutingDomainError(message)
+    node = catchment.unprinted_outlet_node
+    if node is not None and (
+        type(node) is not int
+        or node <= 0
+        or catchment.controls[-1].code == 7
+        or sum(command.code == 7 for command in catchment.controls) != 1
+        or any(command.reach_length_km <= 0 for command in catchment.controls if command.code in (1, 2, 5))
+        or any(catchment.impervious_fractions)
+    ):
+        message = "Unprinted outlet requires one intermediate print and positive natural reaches."
+        raise RoutingDomainError(message)
+
+
 def _check_catchment(catchment: Catchment) -> None:
     if not catchment.areas_km2:
         message = "At least one subarea is required."
@@ -128,20 +146,7 @@ def _check_catchment(catchment: Catchment) -> None:
     if any(not math.isfinite(fi) or not 0 <= fi <= 1 for fi in catchment.impervious_fractions):
         message = "Impervious fractions must be finite values in [0, 1]."
         raise RoutingDomainError(message)
-    if not catchment.controls or (catchment.unprinted_outlet_node is None and catchment.controls[-1].code != 7):
-        message = "The model must terminate at a printed outlet or declare an unprinted terminal."
-        raise RoutingDomainError(message)
-    node = catchment.unprinted_outlet_node
-    if node is not None and (
-        type(node) is not int
-        or node <= 0
-        or catchment.controls[-1].code == 7
-        or sum(command.code == 7 for command in catchment.controls) != 1
-        or any(command.reach_length_km <= 0 for command in catchment.controls if command.code in (1, 2, 5))
-        or any(catchment.impervious_fractions)
-    ):
-        message = "Unprinted outlet requires one intermediate print and positive natural reaches."
-        raise RoutingDomainError(message)
+    _check_outlet(catchment)
     for command in catchment.controls:
         if command.code not in {1, 2, 3, 4, 5, 7}:
             message = f"Unsupported control code: {command.code}."
@@ -479,6 +484,11 @@ def calculate_prepared_storm(  # noqa: C901 -- ordered source/control stack
                     raise RoutingDomainError(message)
                 outputs.append(routed)
     return StormResult(
-        tuple(outputs), excesses, sources, dav, factors, storm.timestep_hours,
+        tuple(outputs),
+        excesses,
+        sources,
+        dav,
+        factors,
+        storm.timestep_hours,
         routed if catchment.unprinted_outlet_node is not None else None,
     )
