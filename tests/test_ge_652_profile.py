@@ -310,7 +310,7 @@ C 2 1 0 1 1 0 4 Beta 20.000000 0 0 0 0
 C 3 0 1 1 1 0 4 Gamma 30.000000 0 0 0 0
 C 4 2 0 1 0 0 5 0.000000 0 70 0 0
 C Mid observation
-C 5 3 0 1 0 1 0 0.000000 0 70 0 0
+C 5 3 0 1 0 1 0 9.876543 0 70 0 0
 C Final observation
 C #REACHES
 C 4
@@ -368,6 +368,8 @@ def test_645_background_original_order_and_bindings(newline: str, multiple: bool
         Decimal("20.00000"),
         Decimal("30.00000"),
     )
+    # A non-source graphical area remains in the source map only.
+    assert "9.876543" in [span.source_text for span in parsed.source_map if span.field == "graphical_non_source_area"]
     expected_codes = (1, 2, 3, 1, 4, 7, 5, 7) if multiple else (1, 2, 3, 1, 4, 5, 7)
     assert tuple(step.code for step in parsed.model.controls) == expected_codes
     expected = {

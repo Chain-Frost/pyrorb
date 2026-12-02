@@ -14,7 +14,10 @@ Read-only inspection of the retained CATG bytes confirms mode 1, explicit reach/
 blank reach display fields, one point written as two scalar coordinate records or two points written
 as two coordinate pairs, and zero excess/impervious fields. The computation vector and source table
 remain authoritative; drawing metadata is checked against explicit IDs, directed endpoints,
-source names and written area precision. The fourth ordinary F F source lacks the qualified
+source names and written area precision. Two of the three originals retain a positive area
+on a non-source graphical node; preserve it as an explicit source span, never a runoff source.
+The independently read original bytes establish the non-source flag and separate computational
+source table; no extra area or source is inferred. The fourth ordinary F F source lacks the qualified
 annotation form and has no retained attempts. Four code-8 sources (three overlapping fractional
 controls) remain out of scope. Do not edit originals, delete controls, or fabricate print records.
 

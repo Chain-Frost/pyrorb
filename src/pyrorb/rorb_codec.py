@@ -380,6 +380,13 @@ def _graphical_node_records(header: tuple[str, ...], start: int, end: int) -> tu
     return tuple(records)
 
 
+def _coordinate_component_count(tokens: tuple[str, ...], line: int) -> int:
+    """Validate numerical coordinate continuations without creating reach records."""
+    for token in tokens[1:]:
+        _number(token, line)
+    return len(tokens) - 1
+
+
 def _graphic_entity_rows(
     header: tuple[str, ...], section: str, *, columns: int, paired_coordinates: bool = False
 ) -> tuple[tuple[int, tuple[str, ...]], ...]:
@@ -411,9 +418,7 @@ def _graphic_entity_rows(
             if not rows:
                 message = "Graphical reach coordinate precedes its reach record"
                 raise _problem(message, i + 1)
-            for token in tokens[1:]:
-                _number(token, i + 1)
-            reach_coordinate_components += len(tokens) - 1
+            reach_coordinate_components += _coordinate_component_count(tokens, i + 1)
             continue
         if len(tokens) < columns or tokens[0] != "C":
             message = f"Uncharacterised {section} graphical record"
@@ -668,7 +673,11 @@ def _validate_annotated_node(line: int, tokens: tuple[str, ...], count: int, *, 
     fi = _number(tokens[-4], line)
     native_print = _integer(tokens[-3], line, maximum=999)
     excess = _integer(tokens[-2], line, maximum=999)
-    if (area > 0) != bool(source) or area < 0 or fi != 0 or _integer(tokens[-1], line) != 0:
+    # Some original F F non-source nodes retain a positive graphical area.
+    # Only source-flagged nodes consume the ordered computational area table.
+    # Preserve the non-source field as metadata; never add it to the runoff area.
+    area_valid = area > 0 if source else area >= 0 if background_645 else area == 0
+    if not area_valid or fi != 0 or _integer(tokens[-1], line) != 0:
         message = "Annotated graphical source area, impervious fraction or comment field is uncharacterised"
         raise _problem(message, line, unsupported=True)
     if (end == 1) != (downstream == 0) or (end == 1 and (source != 0 or native_print != 70)):
@@ -693,6 +702,8 @@ def _annotated_graphical_nodes(
         node = _integer(tokens[1], line, minimum=1)
         nodes[node] = (line, tokens)
         spans.append(SourceSpan("graphical_node_id", line, tokens[1]))
+        if background_645 and _integer(tokens[5], line) == 0:
+            spans.append(SourceSpan("graphical_non_source_area", line, tokens[-5]))
         if _integer(tokens[6], line) == 1:
             outlets.append(node)
             # No extra ordinary print is inferred from this graphical flag.
