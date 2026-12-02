@@ -701,7 +701,12 @@ def _validate_preparation_identity(
     selection: Mapping[str, Any], member: Mapping[str, Any], outcome: Mapping[str, Any]
 ) -> None:
     if selection.get("preparation_profile") != FLOAT64_PREPARATION:
-        if selection.get("preparation_profile") not in (None, "decimal-28/1") or member.get("preparation_profile") is not None:
+        inputs = _object(outcome.get("effective_inputs"), "routed effective inputs")
+        if (
+            selection.get("preparation_profile") not in (None, "decimal-28/1")
+            or member.get("preparation_profile") is not None
+            or inputs.get("preparation_profile") is not None
+        ):
             _fail("Unrecognised or mixed direct preparation identity")
         return
     inputs = _object(outcome.get("effective_inputs"), "routed effective inputs")
@@ -914,7 +919,7 @@ def summarize_deterministic_results(
         for site in sites or (None,):
             rows = [_member_row(member, site, _bound_outcome(member, outcomes), volumes) for member in members[key]]
             summaries.append(_site_summary(cell, site, rows, _int(cell["expected_count"], "expected count")))
-    if is_recifd:
+    if is_recifd or selection.get("preparation_profile") == FLOAT64_PREPARATION:
         for site_summary in summaries:
             site_summary["representative_selection"]["candidate_native_profile"] = None
     critical = _critical_duration_records(aeps, sites, summaries)
@@ -931,6 +936,14 @@ def summarize_deterministic_results(
             "method_profile": effective.get("method_profile"),
             "engine": selection.get("engine"),
             "numerical_profile": selection.get("numerical_profile"),
+            **(
+                {
+                    "preparation_profile": FLOAT64_PREPARATION,
+                    "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
+                }
+                if selection.get("preparation_profile") == FLOAT64_PREPARATION
+                else {}
+            ),
             "duration_axis_min": durations,
             "aep_label_axis": aeps,
             "source_files": effective.get("source_files"),
@@ -944,7 +957,11 @@ def summarize_deterministic_results(
             "generated_input_reference_status": effective.get("generated_input_reference_status"),
             "routed_native_reference_status": effective.get("routed_native_reference_status"),
             "selection_qualification": "unverified",
-            "native_reference_profile_candidate": None if is_recifd else NATIVE_PROFILE_UNVERIFIED,
+            "native_reference_profile_candidate": (
+                None
+                if is_recifd or selection.get("preparation_profile") == FLOAT64_PREPARATION
+                else NATIVE_PROFILE_UNVERIFIED
+            ),
             "site_population_count": len(summaries),
             "cell_sites": summaries,
             "critical_durations": critical,

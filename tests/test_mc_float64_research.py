@@ -304,9 +304,15 @@ def test_production_engineering_request_checkpoint_and_replay(tmp_path: Path, co
         report = replay_mc_event(project, request, ledger, event.sample_id, None, selection=selected)
         assert report.succeeded
         assert report.outcomes[0].effective_inputs["preparation_profile"] == "float64/1"
+        exported = build_mc_tuflow_rainfall(event)
+        assert event.prepared_float64 is not None
+        expected = (*event.prepared_float64.preburst_increments_mm, *event.prepared_float64.areal_burst_increments_mm)
+        assert exported.totals_mm == (sum((Decimal(repr(value)) for value in expected), Decimal(0)),)
     row = events[1].to_dict()
     cast("list[str]", row["direct_rainfall_mm"])[0] = "123.0"
     bad = tmp_path / "changed-bins.jsonl"
-    bad.write_bytes(encode_jsonl_line(production.to_dict()) + encode_jsonl_line(events[0].to_dict()) + encode_jsonl_line(row))
+    bad.write_bytes(
+        encode_jsonl_line(production.to_dict()) + encode_jsonl_line(events[0].to_dict()) + encode_jsonl_line(row)
+    )
     with pytest.raises(MCInputError):
         validate_effective_request(bad)

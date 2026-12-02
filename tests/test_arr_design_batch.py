@@ -1336,7 +1336,8 @@ def test_engineering_float64_design_version_replay_and_cmd_refusal(tmp_path: Pat
     replay = run_project_events(project, events, selection=engineering)
     assert replay == direct.routed
     summary = summarize_deterministic_results(direct.effective, json.loads(direct.routed.to_json()))
-    assert summary.data["selection"]["engine"] == "python"
+    assert summary.data["engine"] == "python"
+    assert summary.data["preparation_profile"] == "float64/1"
     wrong = run_project_events(project, events)
     assert not wrong.succeeded
     assert all(outcome.status == "unsupported_feature" for outcome in wrong.outcomes)
@@ -1345,8 +1346,8 @@ def test_engineering_float64_design_version_replay_and_cmd_refusal(tmp_path: Pat
     mismatch = replace(first, source_model_sha256="0" * 64)
     failed = run_project_events(project, (mismatch,), selection=engineering)
     assert failed.outcomes[0].status == "invalid_input"
-    with pytest.raises(DesignConfigError, match="no qualified Decimal TUFLOW"):
-        build_design_tuflow_rainfall(direct, direct.routed.outcomes[0].event_id)
+    exported = build_design_tuflow_rainfall(direct, first.event_id)
+    assert exported.totals_mm == (sum((Decimal(repr(value)) for value in first.rainfall_mm), Decimal(0)),)
     data["schema_version"] = 1
     _write_config(config, data)
     previous = run_design_batch(config)

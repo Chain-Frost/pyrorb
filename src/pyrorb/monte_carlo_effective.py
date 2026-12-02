@@ -1994,7 +1994,19 @@ def materialise_arr_sample(
 
 
 def build_mc_tuflow_rainfall(event: EffectiveMCEvent, *, column: str | None = None) -> PreparedRainfallBoundary:
-    """Export the represented gross storm on its physical grid before engine losses."""
+    """Export actual production gross forcing before engine losses, without rerouting."""
+    context = event.float64_context
+    if context is not None and context.production_engineering:
+        direct = event.project_event()
+        if not isinstance(direct, PreparedProjectEvent):
+            _fail("Missing admitted direct rainfall")
+        seconds = direct.timestep_min * 60
+        return build_prepared_tuflow_rainfall(
+            kind="gross",
+            columns=(direct.event_id if column is None else column,),
+            time_edges_seconds=range(0, (len(direct.rainfall_mm) + 1) * seconds, seconds),
+            depths_mm=(tuple(Decimal(repr(value)) for value in direct.rainfall_mm),),
+        )
     require_mc_preparation(event.preparation_profile)
     storm = event.event.storm
     if storm is None:

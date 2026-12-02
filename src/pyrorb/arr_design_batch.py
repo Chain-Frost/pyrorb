@@ -1118,7 +1118,9 @@ def _float64_design_cell(
     depth = ifd.depth_mm_at(selection.duration_min, ifd.probability(aep_label), convert_intensity=False)
     loss = loaded.run.parameters.losses[0]
     initial, continuing = float(loss.initial_loss_mm), float(loss.continuing)
-    if any(source != 0 and value == 0 for source, value in ((loss.initial_loss_mm, initial), (loss.continuing, continuing))):
+    if any(
+        source != 0 and value == 0 for source, value in ((loss.initial_loss_mm, initial), (loss.continuing, continuing))
+    ):
         _fail("Source loss underflows at the float64 boundary")
     return _Float64DesignCell(
         depth,
@@ -1146,9 +1148,10 @@ def _float64_design_event(
     source_ordinal: int,
 ) -> tuple[PreparedProjectEvent, dict[str, object]]:
     """Reuse a fixed source cell; route actual binary64 gross bins."""
-    if pattern.duration_min != selection.duration_min or sum(
-        (Fraction(value) for value in pattern.increments_percent), Fraction(0)
-    ) != 100:
+    if (
+        pattern.duration_min != selection.duration_min
+        or sum((Fraction(value) for value in pattern.increments_percent), Fraction(0)) != 100
+    ):
         _fail("Float64 design requires the original exact burst pattern")
     rainfall = prepare_float64_result(Float64Pattern.from_admitted(pattern.increments_percent), cell.depth, cell.factor)
     step = pattern.timestep_min
@@ -1621,16 +1624,15 @@ def build_design_tuflow_rainfall(
     """Export one already-prepared gross event without regenerating rain or applying losses.
 
     The member audit binds storm losses, percentile, profile and burst offset.
-    TUFLOW receives decimal represented rainfall; engine binary storage and
-    TUFLOW's loss arithmetic are separate, not claimed numerically equivalent.
+    TUFLOW receives represented Decimal rainfall or round-trippable actual
+    direct float64 bins. TUFLOW loss arithmetic and numerical equivalence
+    remain separate, not assessed.
     """
     records = cast("list[dict[str, object]]", result.effective["members"])
     matches = [record for record in records if record.get("event_id") == event_id and record.get("status") == "ready"]
     if len(matches) != 1:
         _fail("TUFLOW export requires exactly one prepared event_id")
     record = matches[0]
-    if record.get("preparation_profile") == FLOAT64_PREPARATION:
-        _fail("Direct engineering float64 rainfall has no qualified Decimal TUFLOW export contract")
     edges = record["time_edges_seconds"]
     increments = record["prepared_gross_increments_mm"]
     if not isinstance(edges, list) or any(type(value) is not int for value in cast("list[object]", edges)):
