@@ -1523,7 +1523,7 @@ class _PreparedPattern:
     end_times_min: tuple[int, ...]
     dry_tail_steps: int
     preburst_cell: MCPreburstCell | None
-    arf: PreparedARR2019ARF
+    arf: PreparedARR2019ARF | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1598,6 +1598,8 @@ class PreparedARRMaterialiser:
         factor = self._fixed_arf
         if factor is None:
             # Keep the original first valid source/gross admission before evaluation.
+            if prepared.arf is None:
+                _fail("Missing Decimal ARF preparation for fixed cell")
             factor = prepared.arf.calculate(aep_percent)
             object.__setattr__(self, "_fixed_arf", factor)
         return factor
@@ -1637,7 +1639,9 @@ class PreparedARRMaterialiser:
                     self.preburst_ratio_basis,
                     self.preburst_profile,
                 ),
-                PreparedARR2019ARF(self._area, pattern.duration_min, self._coefficients, MC_ARR_DECIMAL_CONTEXT),
+                PreparedARR2019ARF(self._area, pattern.duration_min, self._coefficients, MC_ARR_DECIMAL_CONTEXT)
+                if self.float64_context is None
+                else None,
             )
         if len(self._patterns) < _MAX_PREPARED_PATTERNS:
             self._patterns[source_order] = prepared
@@ -1670,6 +1674,8 @@ class PreparedARRMaterialiser:
         context = self.float64_context
         cell = prepared.preburst_cell
         if context is None:
+            if prepared.arf is None:
+                _fail("Missing Decimal ARF preparation")
             # Pin the established #136 ARR arithmetic independently of caller context.
             with localcontext(MC_ARR_DECIMAL_CONTEXT):
                 gross = RawHyetograph(

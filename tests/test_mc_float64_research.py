@@ -11,6 +11,8 @@ from typing import cast
 
 import pytest
 
+import pyrorb.monte_carlo_effective as mc_effective
+
 from pyrorb.arr_design_batch import PreburstProfile
 from pyrorb.arr_import import read_arr_file
 from pyrorb.arr_losses import select_legacy_preburst_loss
@@ -227,3 +229,14 @@ def test_research_late_failure_removes_only_new_request(tmp_path: Path, failure:
     with pytest.raises(FileExistsError):
         write_effective_request(path, header, rows, allow_research=True)
     assert path.read_bytes() == b"existing"
+
+
+def test_float64_materialisation_does_not_construct_decimal_arf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    materialiser, _, _ = _setup(tmp_path)
+
+    def reject_decimal(*args: object, **kwargs: object) -> None:
+        pytest.fail("Float64 preparation constructed Decimal ARF terms")
+
+    monkeypatch.setattr(mc_effective, "PreparedARR2019ARF", reject_decimal)
+    assert _draw(materialiser, 1).prepared_float64 is not None
+    assert _draw(materialiser, 2).prepared_float64 is not None

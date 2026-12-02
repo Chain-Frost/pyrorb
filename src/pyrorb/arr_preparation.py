@@ -31,6 +31,7 @@ from .arr_float64 import (
     small_area_arf_term,
 )
 from .preparation_profile import PreparedFloat64Rainfall
+from .single_storm import PreparedRainfallStorm
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,3 +145,25 @@ def prepare_float64_result(
 def computed_decimal(value: float) -> Decimal:
     """Round-trip only a computational binary64 value, never a source token."""
     return Decimal(repr(value))
+
+def engineering_storm_from_float64(
+    rainfall: PreparedFloat64Rainfall,
+    *,
+    timestep_min: int,
+    calculation_increments: int,
+    subarea_count: int,
+) -> PreparedRainfallStorm:
+    """Pass computed complete-storm bins to engineering routing without STM encoding.
+
+    This in-memory bridge does not admit a persisted production request.
+    Upstream must bind the original source grid, profile and full losses.
+    """
+    if type(timestep_min) is not int or timestep_min <= 0:
+        msg = "Float64 engineering storm requires a positive integer-minute timestep"
+        raise ARRFormatError(msg)
+    return PreparedRainfallStorm(
+        timestep_min / 60,
+        calculation_increments,
+        (*rainfall.preburst_increments_mm, *rainfall.areal_burst_increments_mm),
+        subarea_count,
+    )
