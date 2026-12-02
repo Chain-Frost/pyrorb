@@ -299,9 +299,7 @@ def _validate_temporal_basis(storm: Storm, total_percent: float) -> None:
         raise RoutingDomainError(message)
 
 
-def _storm_rainfalls(
-    catchment: Catchment, storm: Storm | PreparedRainfallStorm
-) -> tuple[tuple[float, ...], ...]:
+def _storm_rainfalls(catchment: Catchment, storm: Storm | PreparedRainfallStorm) -> tuple[tuple[float, ...], ...]:
     """Resolve forcing once; preserve the original percentage arithmetic."""
     rainfall_count = len(storm.rainfall_mm) if isinstance(storm, PreparedRainfallStorm) else len(storm.percentages)
     if not math.isfinite(storm.timestep_hours) or storm.timestep_hours <= 0:
@@ -325,6 +323,10 @@ def _storm_rainfalls(
         # The existing rainfall_excess kernel validates finite nonnegative
         # depths and applies losses once. All subareas share immutable forcing.
         return (storm.rainfall_mm,) * storm.subarea_count
+    return _represented_storm_rainfalls(catchment, storm)
+
+
+def _represented_storm_rainfalls(catchment: Catchment, storm: Storm) -> tuple[tuple[float, ...], ...]:
     if len(storm.depths_mm) != len(catchment.areas_km2):
         message = "Each subarea must have one rainfall depth."
         raise RoutingDomainError(message)

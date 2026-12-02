@@ -24,3 +24,10 @@ saved-plan selection/replay, near-threshold disposition, matched timing
 and independent review before enabling generated production events.
 No 800k rerun, native launch, release, or main merge. Source/installed
 validation and measured end-to-end performance are pending.
+
+The existing effective-record adapter now exposes an explicitly research-only
+direct engineering event from its reconstructed binary64 result and original
+full IL, fixed CL, grid and dry tail. The caller must bind matching prepared
+geometry. Tests require reconstruction equality after serialization. Three
+prior represented boundary examples are reused as regression controls for
+the direct-bin path; no general threshold-admission claim is made.

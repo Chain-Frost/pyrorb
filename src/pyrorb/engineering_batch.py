@@ -11,7 +11,14 @@ from dataclasses import dataclass
 from typing import Literal
 
 from .reach_routing import RoutingDomainError, RoutingNumericalError
-from .single_storm import Losses, PreparedCatchment, PreparedRainfallStorm, Storm, StormResult, calculate_prepared_storm
+from .single_storm import (
+    Losses,
+    PreparedCatchment,
+    PreparedRainfallStorm,
+    Storm,
+    StormResult,
+    calculate_prepared_storm,
+)
 
 
 @dataclass(frozen=True, slots=True)

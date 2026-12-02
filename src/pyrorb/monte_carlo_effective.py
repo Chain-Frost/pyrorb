@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import platform
 import re
 import sys
@@ -32,10 +33,11 @@ from .arr_design_batch import PreburstProfile
 from .arr_float64 import Float64Pattern
 from .arr_losses import PreburstLossSelection, combined_storm_weights, explicit_preburst_increments
 from .arr_patterns import Pattern, PatternSet, read_pattern_file
-from .arr_preparation import PreparedFloat64ARF, computed_decimal, prepare_float64_result
+from .arr_preparation import PreparedFloat64ARF, computed_decimal, engineering_storm_from_float64, prepare_float64_result
 from .arr_selection import arr2019_area_bin
 from .arr_storm import RawHyetograph
 from .engine_provenance import identify_implementation
+from .engineering_batch import ExplicitEvent
 from .preparation_profile import (
     DECIMAL_PREPARATION,
     FLOAT64_PREPARATION,
@@ -48,6 +50,7 @@ from .project_batch import ProjectEvent
 from .project_json import SourceFile
 from .rorb_model import RunModel
 from .rorb_model import to_json as model_to_json
+from .single_storm import Losses
 from .tuflow_rainfall import PreparedRainfallBoundary, build_prepared_tuflow_rainfall
 
 EFFECTIVE_FORMAT = "python-runoff-routing-mc-effective-events"
@@ -901,6 +904,35 @@ class EffectiveMCEvent:
         ):
             _fail("Float64 research effective rainfall differs from exact method reconstruction")
         object.__setattr__(self, "prepared_float64", prepared)
+
+    def research_engineering_event(self) -> ExplicitEvent:
+        """Use verified candidate bins, not the represented STM percentages.
+
+        The caller must use the matching prepared catchment and retain the
+        verified request identity. This is not a production MC ledger or a
+        CMD-compatible execution mode.
+        """
+        context = self.float64_context
+        rainfall = self.prepared_float64
+        if context is None or rainfall is None:
+            _fail("Direct research engineering event requires reconstructed float64 rainfall")
+        timestep, remainder = divmod(self.duration_min, len(rainfall.areal_burst_increments_mm))
+        if not timestep or remainder or context.dry_tail_min % timestep:
+            _fail("Direct engineering event requires the exact original grid")
+        count = (
+            len(rainfall.preburst_increments_mm)
+            + len(rainfall.areal_burst_increments_mm)
+            + context.dry_tail_min // timestep
+        )
+        initial = float(self.storm_initial_loss_mm)
+        continuing = float(context.continuing_loss)
+        for source, value in ((self.storm_initial_loss_mm, initial), (context.continuing_loss, continuing)):
+            if not math.isfinite(value) or (source != 0 and value < sys.float_info.min):
+                _fail("Direct engineering loss outside normal finite binary64 range")
+        storm = engineering_storm_from_float64(
+            rainfall, timestep_min=timestep, calculation_increments=count, subarea_count=context.subarea_count
+        )
+        return ExplicitEvent(event_id_for_sample(self.sample_id), storm, Losses(initial, continuing))
 
     def clamp_diagnostics(self) -> dict[str, object]:
         with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):

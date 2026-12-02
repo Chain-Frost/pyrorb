@@ -21,9 +21,7 @@ def test_prepared_complete_storm_preserves_bins_and_continuity() -> None:
         preburst_pattern=Float64Pattern.from_admitted((Decimal(100), Decimal(0))),
         preburst_depth_mm=Decimal(2),
     )
-    storm = engineering_storm_from_float64(
-        rainfall, timestep_min=30, calculation_increments=32, subarea_count=1
-    )
+    storm = engineering_storm_from_float64(rainfall, timestep_min=30, calculation_increments=32, subarea_count=1)
     assert storm.rainfall_mm == (2.0, 0.0, 1.0, 3.0)
     catchment = prepare_catchment(Catchment((Control(1, 2.0), Control(7)), (1.0,)), kc=0.5, m=1.0)
     losses = Losses(2.5, 0.2)
@@ -67,3 +65,34 @@ def test_direct_invalid_forcing_is_not_routed(storm: PreparedRainfallStorm) -> N
     result = run_explicit_batch(catchment, (ExplicitEvent("invalid", storm, Losses(0.5, 0.2)),))[0]
     assert result.status == "invalid_input"
     assert result.result is None
+
+
+@pytest.mark.parametrize(
+    ("depth", "first_percent", "initial", "continuing", "expected_first"),
+    [
+        ("0.003", 7, "0.00021", 0.0, 0.0),
+        ("0.003", 7, "0", 0.00042, 0.0),
+        ("0.005", 10, "0.005", 0.0, 0.0),
+    ],
+)
+def test_prior_represented_loss_boundary_controls(
+    depth: str, first_percent: int, initial: str, continuing: float, expected_first: float
+) -> None:
+    """Reuse the #303 counterexamples; do not silently zero small flow."""
+    rainfall = prepare_float64_result(
+        Float64Pattern.from_admitted((Decimal(first_percent), Decimal(100 - first_percent))),
+        Decimal(depth),
+        1.0,
+    )
+    storm = engineering_storm_from_float64(rainfall, timestep_min=30, calculation_increments=5, subarea_count=1)
+    catchment = prepare_catchment(Catchment((Control(1, 2.0), Control(7)), (1.0,)), kc=0.5, m=1.0)
+    event = ExplicitEvent("prior-boundary", storm, Losses(float(initial), continuing))
+    result = run_explicit_batch(catchment, (event,))[0]
+    assert result.status == "computed_unvalidated"
+    assert result.result is not None
+    excess = result.result.rainfall_excess_mm[0]
+    assert excess[0] == expected_first
+    if initial == depth:
+        assert excess[1] == 0.0
+    else:
+        assert excess[1] > 0.0

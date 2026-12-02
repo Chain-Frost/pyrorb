@@ -36,6 +36,7 @@ from pyrorb.monte_carlo_execution import execute_mc_request, replay_mc_event
 from pyrorb.preparation_profile import DECIMAL_PREPARATION, FLOAT64_PREPARATION
 from pyrorb.project_json import EmbeddedRun, Project, SourceFile, write_project
 from pyrorb.rorb_model import RunModel, from_json
+from pyrorb.single_storm import PreparedRainfallStorm
 
 ROOT = Path(__file__).parents[1]
 
@@ -142,6 +143,16 @@ def test_research_roundtrip_and_default_refusal(tmp_path: Path, complete: bool, 
         assert str(actual.gross_depth_mm) == "20.000"
         assert actual.event.losses == original.event.losses
         assert actual.prepared_float64 is not None
+        direct = actual.research_engineering_event()
+        assert direct == expected.research_engineering_event()
+        assert isinstance(direct.storm, PreparedRainfallStorm)
+        assert direct.storm.rainfall_mm == (
+            *actual.prepared_float64.preburst_increments_mm,
+            *actual.prepared_float64.areal_burst_increments_mm,
+        )
+        assert direct.losses.initial_mm == float(actual.storm_initial_loss_mm)
+        with pytest.raises(MCInputError, match="requires reconstructed float64"):
+            original.research_engineering_event()
     with pytest.raises(MCInputError, match="not admitted"):
         read_header(request)
     with pytest.raises(MCInputError, match="not admitted"):
@@ -234,7 +245,7 @@ def test_research_late_failure_removes_only_new_request(tmp_path: Path, failure:
 def test_float64_materialisation_does_not_construct_decimal_arf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     materialiser, _, _ = _setup(tmp_path)
 
-    def reject_decimal(*args: object, **kwargs: object) -> None:
+    def reject_decimal(*_args: object, **_kwargs: object) -> None:
         pytest.fail("Float64 preparation constructed Decimal ARF terms")
 
     monkeypatch.setattr(mc_effective, "PreparedARR2019ARF", reject_decimal)

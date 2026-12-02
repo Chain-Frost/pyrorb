@@ -146,6 +146,7 @@ def computed_decimal(value: float) -> Decimal:
     """Round-trip only a computational binary64 value, never a source token."""
     return Decimal(repr(value))
 
+
 def engineering_storm_from_float64(
     rainfall: PreparedFloat64Rainfall,
     *,
