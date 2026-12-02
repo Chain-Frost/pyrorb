@@ -152,13 +152,16 @@ class ProjectEvent:
 def _direct_float(value: object) -> float:
     """Accept only canonical round-trippable finite binary64 operand tokens."""
     if not isinstance(value, str):
-        raise BatchConfigError("Direct rainfall operands must be binary64 text tokens")
+        message = "Direct rainfall operands must be binary64 text tokens"
+        raise BatchConfigError(message)
     try:
         result = float(value)
     except ValueError as exc:
-        raise BatchConfigError("Invalid direct rainfall operand") from exc
+        message = "Invalid direct rainfall operand"
+        raise BatchConfigError(message) from exc
     if repr(result) != value or not _valid_direct_operand(result):
-        raise BatchConfigError("Invalid or noncanonical direct rainfall operand")
+        message = "Invalid or noncanonical direct rainfall operand"
+        raise BatchConfigError(message)
     return result
 
 
@@ -190,7 +193,8 @@ class PreparedProjectEvent:
             re.fullmatch(r"[0-9a-f]{64}", value) is None
             for value in (self.source_model_sha256, self.source_event_sha256)
         ):
-            raise BatchConfigError("Invalid prepared event or source identity")
+            message = "Invalid prepared event or source identity"
+            raise BatchConfigError(message)
         if (
             type(self.timestep_min) is not int
             or not 0 < self.timestep_min <= 10080
@@ -200,12 +204,14 @@ class PreparedProjectEvent:
             or not self.rainfall_mm
             or not len(self.rainfall_mm) <= self.calculation_increments <= 1_000_000
         ):
-            raise BatchConfigError("Invalid prepared rainfall grid or source population")
+            message = "Invalid prepared rainfall grid or source population"
+            raise BatchConfigError(message)
         if not all(
             type(value) is float and _valid_direct_operand(value)
             for value in (*self.rainfall_mm, self.initial_loss_mm, self.continuing_loss_mm_h)
         ):
-            raise BatchConfigError("Prepared rainfall and losses require normal finite nonnegative float64 operands")
+            message = "Prepared rainfall and losses require normal finite nonnegative float64 operands"
+            raise BatchConfigError(message)
 
     def to_dict(self) -> dict[str, object]:
         """Persist round-trippable actual computational values, not STM weights."""
@@ -226,12 +232,14 @@ class PreparedProjectEvent:
     @classmethod
     def from_dict(cls, raw: object) -> PreparedProjectEvent:
         if not isinstance(raw, dict):
-            raise BatchConfigError("Prepared rainfall event must be an object")
+            message = "Prepared rainfall event must be an object"
+            raise BatchConfigError(message)
         data = cast("dict[str, object]", raw)
         try:
             values = data["rainfall_mm"]
             if not isinstance(values, list):
-                raise BatchConfigError("Prepared rainfall must contain an ordered bin array")
+                message = "Prepared rainfall must contain an ordered bin array"
+                raise BatchConfigError(message)
             event = cls(
                 cast("str", data["event_id"]),
                 cast("str", data["source_model_sha256"]),
@@ -244,9 +252,11 @@ class PreparedProjectEvent:
                 _direct_float(data["continuing_loss_mm_h"]),
             )
         except (KeyError, TypeError) as exc:
-            raise BatchConfigError("Invalid prepared rainfall event fields") from exc
+            message = "Invalid prepared rainfall event fields"
+            raise BatchConfigError(message) from exc
         if event.to_dict() != data:
-            raise BatchConfigError("Prepared rainfall event has incompatible profile, representation or fields")
+            message = "Prepared rainfall event has incompatible profile, representation or fields"
+            raise BatchConfigError(message)
         return event
 
     @property
@@ -593,24 +603,27 @@ class PreparedProjectEvents:
     python_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCatchment]
     cmd_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCmdModel]
 
+    def _direct_source_supported(self, event: PreparedProjectEvent) -> bool:
+        run = self.loaded.run
+        return (
+            run.parameters.num_isa == 1
+            and run.parameters.loss_model == 1
+            and len(run.parameters.losses) == 1
+            and run.parameters.num_bursts == 1
+            and not any(area.impervious_fraction != 0 for area in run.catchment.subareas)
+            and event.subarea_count == len(run.catchment.subareas)
+            and self.loaded.project.rainfall_profile in ("explicit", "legacy-rorb")
+        )
+
     def _route_direct(self, event: PreparedProjectEvent, base: EngineOutcome) -> EngineOutcome:
         """Bind prepared forcing to the loaded project, never to a CMD engine."""
-        run = self.loaded.run
         if self.effective.engine != "python":
             return _event_failure(
                 base, "unsupported_feature", "preparation_profile", "Direct float64 rainfall requires python"
             )
         if event.source_model_sha256 != self.attributed.model_sha256:
             return _event_failure(base, "invalid_input", "prepared_source", "Prepared rainfall source model differs")
-        if (
-            run.parameters.num_isa != 1
-            or run.parameters.loss_model != 1
-            or len(run.parameters.losses) != 1
-            or run.parameters.num_bursts != 1
-            or any(area.impervious_fraction != 0 for area in run.catchment.subareas)
-            or event.subarea_count != len(run.catchment.subareas)
-            or self.loaded.project.rainfall_profile not in ("explicit", "legacy-rorb")
-        ):
+        if not self._direct_source_supported(event):
             return _event_failure(
                 base, "unsupported_feature", "prepared_subset", "Direct rainfall requires pervious single-ISA IL/CL"
             )

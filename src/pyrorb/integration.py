@@ -346,9 +346,11 @@ def run_prepared_rainfall(
     try:
         numerical = calculate_prepared_storm(prepared, storm, losses=losses)
     except (RoutingNumericalError, ArithmeticError) as exc:
-        raise RunInputError("unsupported", "solver_numerical", str(exc)) from exc
+        error = RunInputError("unsupported", "solver_numerical", str(exc))
+        raise error from exc
     except (RoutingDomainError, ValueError) as exc:
-        raise RunInputError("unsupported", "solver_domain", str(exc)) from exc
+        error = RunInputError("unsupported", "solver_domain", str(exc))
+        raise error from exc
     return _bind_result(model, numerical)
 
 
