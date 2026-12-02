@@ -43,7 +43,25 @@ The `.events.json` file is valid for #119 replay **when at least one event was p
 
 ## Bounded independent engineering preparation (design schema 2)
 
-On a checkout or release containing #311, copy the synthetic schema-1 configuration to a **new** file in the same directory. Set `schema_version` to `2`, `engine` to `python`, `numerical_profile` to `engineering-v1`, and `rainfall_preparation` to `direct_gross_bins` (the schema-2 default). Use `loss: {"mode": "project_il_cl"}`. Run the same `pyrorb.arr_design_batch` command against the new config and output prefix; replay its nonempty `.events.json` with `pyrorb.project_batch ... --events ... --engine python --numerical-profile engineering-v1`. This emits direct prepared-event schema 2 and `float64/1`/`direct-gross-bins/1` provenance, retaining original source and TP identities. The actual gross bins feed the existing loss/routing kernel once. The admitted deterministic domain is published ARR2019, uniform fully pervious source model, one ISA/burst and project IL/CL; other loss/preburst modes, RecIFD and unqualified combinations refuse rather than silently switching preparation. Existing design schema 1 and event schema 1 keep their Decimal/representation semantics. The default engine remains `python-cmd`. See the [qualification receipt](work/2026-12-02-issue295-direct-engineering-forcing.md); computation is not native or annual scientific acceptance.
+On a checkout or release containing #311, copy the synthetic schema-1 configuration to a **new** file in the same directory. Set `schema_version` to `2`, `engine` to `python`, `numerical_profile` to `engineering-v1`, and `rainfall_preparation` to `direct_gross_bins` (the schema-2 default). Use `loss: {"mode": "project_il_cl"}`. Run the same `pyrorb.arr_design_batch` command against the new config and output prefix; replay its nonempty `.events.json` with `pyrorb.project_batch ... --events ... --engine python --numerical-profile engineering-v1`. This emits direct prepared-event schema 2 and `float64/1`/`direct-gross-bins/1` provenance, retaining original source and TP identities. The actual gross bins feed the existing loss/routing kernel once. The admitted deterministic domain is published ARR2019, uniform fully pervious source model, one ISA/burst and either project IL/CL or the complete-storm method below. Burst-only legacy IL adjustments, RecIFD and unqualified combinations refuse rather than silently switching preparation. Existing design schema 1 and event schema 1 keep their Decimal/representation semantics. The default engine remains `python-cmd`. See the [qualification receipt](work/2026-12-02-issue295-direct-engineering-forcing.md); computation is not native or annual scientific acceptance.
+
+### Engineering float64 complete storm (Assignment I, increment 1)
+
+For the explicitly selected `python/engineering-v1` engine, use ARR2019
+design schema version 2 with `direct_gross_bins` (the version 2 default)
+and the same complete-storm loss object as the version 1 example.
+The existing median default, explicit source-point match, exported-depth
+or ratio-times-once-adjusted-burst basis and identified preburst grid apply.
+The full adopted project or ARR storm IL/CL is passed to the existing
+engineering routing loss kernel once. A positive prefix, including any
+declared dry bins, advances the physical burst start; a zero preburst adds
+no artificial prefix. The minimum dry tail and optional common elapsed
+horizon must cover the entire storm. Replay uses the existing version 2
+direct-bin request, and gross TUFLOW export uses the same prepared bins.
+
+This is a uniform, pervious, single-ISA IL/CL engineering increment.
+It does not admit native generated-input parity, multiple gauges or
+spatial depth mappings, or change the existing Decimal/CMD contract.
 
 ## Strict configuration (schema 1)
 
@@ -265,21 +283,3 @@ implied. See [engineering result selection](ARR_DETERMINISTIC_RESULTS.md).
 New effective records and design CSV rows include the TP01–TP10 presentation
 alias and source-order/context fields. The stable internal event ID already
 contains its duration/AEP-axis/TP ordinal; retain it for exact replay and joins.
-
-### Engineering float64 complete storm (Assignment I, increment 1)
-
-For the explicitly selected `python/engineering-v1` engine, use ARR2019
-design schema version 2 with `direct_gross_bins` (the version 2 default)
-and the same complete-storm loss object as the version 1 example.
-The existing median default, explicit source-point match, exported-depth
-or ratio-times-once-adjusted-burst basis and identified preburst grid apply.
-The full adopted project or ARR storm IL/CL is passed to the existing
-engineering routing loss kernel once. A positive prefix, including any
-declared dry bins, advances the physical burst start; a zero preburst adds
-no artificial prefix. The minimum dry tail and optional common elapsed
-horizon must cover the entire storm. Replay uses the existing version 2
-direct-bin request, and gross TUFLOW export uses the same prepared bins.
-
-This is a uniform, pervious, single-ISA IL/CL engineering increment.
-It does not admit native generated-input parity, multiple gauges or
-spatial depth mappings, or change the existing Decimal/CMD contract.

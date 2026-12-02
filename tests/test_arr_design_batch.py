@@ -6,12 +6,14 @@ import csv
 import hashlib
 import io
 import json
+import math
 import os
 import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import replace
 from decimal import Decimal, Inexact, getcontext, localcontext
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, cast
 
@@ -1430,9 +1432,18 @@ def test_engineering_float64_complete_storm(
         assert len(new.hydrographs) == len(old.hydrographs)
         for old_graph, new_graph in zip(old.hydrographs, new.hydrographs, strict=True):
             assert new_graph.discharge_m3_s == pytest.approx(old_graph.discharge_m3_s, rel=1e-5, abs=1e-8)
-    # The prefix either yields runoff or consumes the full/remaining storm IL.
-    discharge = direct.routed.outcomes[0].hydrographs[0].discharge_m3_s
-    assert (discharge[1] > 0) == (expected_prefix > 0)
+    # Independent full-bin CL calculation for this one-km2, one-reach control.
+    outcome = direct.routed.outcomes[0]
+    diagnostics = outcome.python_diagnostics
+    assert diagnostics is not None
+    excess = cast("tuple[tuple[float, ...], ...]", diagnostics["rainfall_excess_mm"])[0]
+    expected_first_burst = 0.0 if expected_depth < 3 else 0.2
+    assert excess == pytest.approx((expected_prefix, 0.0, expected_first_burst, 9.8), abs=1e-12)
+    discharge = outcome.hydrographs[0].discharge_m3_s
+    volume = math.fsum((left + right) * 900 for left, right in pairwise(discharge))
+    route_factor = cast("tuple[float, ...]", diagnostics["route_factors"])[0]
+    terminal_storage = 3600 * 0.5 * route_factor * discharge[-1]
+    assert volume + terminal_storage == pytest.approx(math.fsum(excess) * 1000, rel=1e-9, abs=1e-7)
 
 
 def test_engineering_float64_complete_storm_grid_and_horizon(tmp_path: Path) -> None:
@@ -1450,3 +1461,19 @@ def test_engineering_float64_complete_storm_grid_and_horizon(tmp_path: Path) -> 
     assert not refused.succeeded
     assert _audit(refused)["prepared_population"] == 0
     assert "no resampling" in _audit(refused)["cells"][0]["error"]
+
+def test_engineering_float64_complete_storm_source_losses(tmp_path: Path) -> None:
+    config, data = _complete_config(tmp_path, preburst_mm="24")
+    data.update(schema_version=2, engine="python", numerical_profile="engineering-v1")
+    cast("dict[str, object]", data["loss"])["storm_loss_source"] = "arr"
+    _write_config(config, data)
+    result = run_design_batch(config)
+    assert result.succeeded
+    member = _audit(result)["members"][0]
+    assert member["loss"]["storm_loss_source"] == "arr"
+    assert member["effective_storm"]["initial_loss_mm"] == "21.0"
+    assert member["effective_storm"]["continuing_loss_mm_h"] == "2.0"
+    diagnostics = result.routed.outcomes[0].python_diagnostics
+    assert diagnostics is not None
+    excess = cast("tuple[tuple[float, ...], ...]", diagnostics["rainfall_excess_mm"])[0]
+    assert excess == pytest.approx((2.0, 0.0, 0.2, 9.8), abs=1e-12)

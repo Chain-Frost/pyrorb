@@ -14,7 +14,8 @@ engine, routing solver or topology interface.
 
 Focused controls cover fixed below/equal/above IL, ratio preburst, nonzero CL,
 gross export, direct replay, full hydrograph comparison against the existing
-engineering represented-event pathway, and grid/horizon refusals. Tests are
+engineering represented-event pathway, hand-calculated excess and reach volume
+continuity, explicitly selected ARR losses, and grid/horizon refusals. Tests are
 authored, not yet executed. This is not native or scientific acceptance.
 
 Remaining: exact-head quality and independent review; bounded nonuniform
