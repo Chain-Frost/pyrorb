@@ -253,9 +253,7 @@ def test_public_payload_inventory_and_lossless_candidate() -> None:
 
 
 @pytest.mark.parametrize("key", ["csv", "series"])
-def test_snapshot_changed_bytes_are_rejected(
-    tmp_path: Path, key: str, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_snapshot_changed_bytes_are_rejected(tmp_path: Path, key: str, capsys: pytest.CaptureFixture[str]) -> None:
     # Snapshot authentication precedes per-case evidence reads. Copy the
     # authenticated register, index, policy and both candidate files, not the
     # entire immutable corpus. The specific diagnostic prevents a false pass
