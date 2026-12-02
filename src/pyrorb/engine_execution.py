@@ -11,7 +11,6 @@ import hashlib
 import json
 import sys
 from dataclasses import asdict, replace
-from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -27,6 +26,7 @@ from .engine_provenance import identify_implementation, verify_installed_wheel
 from .engine_types import EngineDiagnostic, EngineHydrograph, EngineOutcome, EngineSelection, EngineStatus
 from .integration import RunInputError, run_model, run_prepared_rainfall
 from .native_cmd import NativeBoundaryError, NativeConfiguration, run_native_cmd, run_native_event
+from .preparation_profile import direct_clock_hours
 from .project_json import LoadedProject, load_project
 from .rorb_model import to_json
 from .single_storm import Losses, PreparedCatchment, PreparedRainfallStorm
@@ -120,14 +120,16 @@ def _python(
         if direct_rainfall is None:
             result = run_model(loaded.run, prepared=prepared)
             horizon = loaded.run.storm.calculation_increments + 1
-            step = loaded.run.storm.timestep_hours
+            clock = tuple(str(index * loaded.run.storm.timestep_hours) for index in range(horizon))
         else:
             if prepared is None:
-                return _failure(base, "invalid_input", "prepared_required", "Direct rainfall requires prepared geometry")
+                return _failure(
+                    base, "invalid_input", "prepared_required", "Direct rainfall requires prepared geometry"
+                )
             storm, losses, timestep_min = direct_rainfall
             result = run_prepared_rainfall(loaded.run, prepared, storm, losses)
             horizon = storm.calculation_increments + 1
-            step = Decimal(timestep_min) / 60
+            clock = direct_clock_hours(timestep_min, horizon)
     except RunInputError as exc:
         state: EngineStatus = (
             "invalid_input"
@@ -145,7 +147,7 @@ def _python(
         hydrographs=tuple(
             EngineHydrograph(point.print_id, point.label, point.discharge_m3_s) for point in result.prints
         ),
-        physical_time_hours=tuple(str(index * step) for index in range(horizon)),
+        physical_time_hours=clock,
         internal_quantities="python_available",
         python_diagnostics=asdict(result.numerical),
     )

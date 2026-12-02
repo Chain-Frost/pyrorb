@@ -15,8 +15,9 @@ import math
 import sys
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, getcontext, localcontext
+from fractions import Fraction
 from pathlib import Path
 from typing import Literal, Never, cast
 
@@ -78,7 +79,7 @@ COMPLETE_METHOD_PROFILE = "arr2019-bom-published-arf-complete-storm-v1"
 RECIFD_DESIGN_FORMAT = "python-runoff-routing-arr2026-explicit-design"
 RECIFD_EFFECTIVE_FORMAT = "python-runoff-routing-arr2026-effective-events"
 RECIFD_METHOD_PROFILE = "arr2026-recifd-explicit-cell-published-arf-burst-only-v1"
-RainfallPreparation = Literal["published_decimal", "published_arf_stm_2dp"]
+RainfallPreparation = Literal["published_decimal", "published_arf_stm_2dp", "direct_gross_bins"]
 LossProfile = Literal[
     "project_il_cl", "legacy_source_depth_burst_only", "legacy_ratio_areal_burst_only", "legacy_complete_storm"
 ]
@@ -160,7 +161,7 @@ class DesignConfig:
     preburst_percentile: Literal[10, 25, 50, 75, 90] | None
     excess_policy: Literal["reject", "clamp_burst_il_to_zero"] | None
     rainfall_preparation: RainfallPreparation = "published_decimal"
-    preparation_profile: PreparationProfile = DECIMAL_PREPARATION
+    preparation_profile: PreparationProfile = field(default=DECIMAL_PREPARATION, kw_only=True)
     preburst_percentile_defaulted: bool = False
     loss_mode_defaulted: bool = False
     preburst_depth_basis: PreburstDepthBasis | None = None
@@ -175,7 +176,7 @@ class DesignConfig:
             return RECIFD_METHOD_PROFILE
         if self.loss_profile == "legacy_complete_storm":
             return COMPLETE_METHOD_PROFILE
-        return METHOD_PROFILE if self.rainfall_preparation == "published_decimal" else WRITTEN_METHOD_PROFILE
+        return WRITTEN_METHOD_PROFILE if self.rainfall_preparation == "published_arf_stm_2dp" else METHOD_PROFILE
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,7 +384,7 @@ def _validate_design_fields(source: dict[str, object]) -> bool:
         _fail("Unknown design configuration format, version or fields")
     if source["schema_version"] not in (DESIGN_VERSION, ENGINEERING_DESIGN_VERSION):
         _fail("Unsupported design configuration version")
-    if is_recifd and source["schema_version"] != DESIGN_VERSION:
+    if recifd and source["schema_version"] != DESIGN_VERSION:
         _fail("Explicit RecIFD does not admit the float64 design contract")
     return recifd
 
@@ -462,11 +463,11 @@ def _design_preparation(
         return representation, DECIMAL_PREPARATION
     if selected.engine != "python":
         _fail("Version 2 engineering design requires python; CMD keeps the version 1 Decimal contract")
-    if source.get("rainfall_preparation", FLOAT64_PREPARATION) != FLOAT64_PREPARATION:
+    if source.get("rainfall_preparation", "direct_gross_bins") != "direct_gross_bins":
         _fail("Version 2 engineering design requires float64/1 direct gross rainfall")
     if loss.mode != "project_il_cl":
         _fail("Initial float64 deterministic admission supports project_il_cl only")
-    return "published_decimal", FLOAT64_PREPARATION
+    return "direct_gross_bins", FLOAT64_PREPARATION
 
 
 def read_design_config(path: Path) -> DesignConfig:
@@ -1094,29 +1095,40 @@ class _Float64DesignCell:
     depth: Decimal
     factor: float
     ifd_sha256: str
+    coefficient_origin: str
+    coefficient_tokens: tuple[str, ...]
     source_model_sha256: str
     initial_loss: float
     continuing_loss: float
 
 
 def _float64_design_cell(
-    config: DesignConfig, ifd: BoMIFD | _SelectedRecIFD, loaded: LoadedProject, selection: TemporalPatternSelection,
+    config: DesignConfig,
+    ifd: BoMIFD | _SelectedRecIFD,
+    loaded: LoadedProject,
+    selection: TemporalPatternSelection,
     aep_label: str,
 ) -> _Float64DesignCell:
     if not isinstance(ifd, BoMIFD) or config.loss_profile != "project_il_cl":
         _fail("Float64 design requires the admitted BoM point-depth/project-loss contract")
     coefficients = published_coefficients(config.arf_region)
-    factor = PreparedFloat64ARF(
-        config.catchment_area_km2, selection.duration_min, coefficients
-    ).calculate(selection.aep_percent)
+    factor = PreparedFloat64ARF(config.catchment_area_km2, selection.duration_min, coefficients).calculate(
+        selection.aep_percent
+    )
     depth = ifd.depth_mm_at(selection.duration_min, ifd.probability(aep_label), convert_intensity=False)
     loss = loaded.run.parameters.losses[0]
     initial, continuing = float(loss.initial_loss_mm), float(loss.continuing)
     if any(source != 0 and value == 0 for source, value in ((loss.initial_loss_mm, initial), (loss.continuing, continuing))):
         _fail("Source loss underflows at the float64 boundary")
     return _Float64DesignCell(
-        depth, factor, ifd.sha256, hashlib.sha256(model_to_json(loaded.run).encode("utf-8")).hexdigest(),
-        initial, continuing,
+        depth,
+        factor,
+        ifd.sha256,
+        coefficients.origin,
+        tuple(str(value) for value in coefficients.values),
+        hashlib.sha256(model_to_json(loaded.run).encode("utf-8")).hexdigest(),
+        initial,
+        continuing,
     )
 
 
@@ -1134,7 +1146,9 @@ def _float64_design_event(
     source_ordinal: int,
 ) -> tuple[PreparedProjectEvent, dict[str, object]]:
     """Reuse a fixed source cell; route actual binary64 gross bins."""
-    if pattern.duration_min != selection.duration_min or sum(pattern.increments_percent, Decimal(0)) != 100:
+    if pattern.duration_min != selection.duration_min or sum(
+        (Fraction(value) for value in pattern.increments_percent), Fraction(0)
+    ) != 100:
         _fail("Float64 design requires the original exact burst pattern")
     rainfall = prepare_float64_result(Float64Pattern.from_admitted(pattern.increments_percent), cell.depth, cell.factor)
     step = pattern.timestep_min
@@ -1155,6 +1169,8 @@ def _float64_design_event(
         "aep_percent": str(selection.aep_percent),
         "duration_min": selection.duration_min,
         "arf_coefficient_region": config.arf_region,
+        "arf_coefficient_source": cell.coefficient_origin,
+        "arf_coefficient_values": list(cell.coefficient_tokens),
         "loss": _project_loss_audit(loaded),
         "preparation_profile": FLOAT64_PREPARATION,
     }
@@ -1162,10 +1178,15 @@ def _float64_design_event(
         json.dumps(source, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     ).hexdigest()
     event = PreparedProjectEvent(
-        event_id, cell.source_model_sha256, source_sha, step,
+        event_id,
+        cell.source_model_sha256,
+        source_sha,
+        step,
         len(rainfall.areal_burst_increments_mm) + tail // step,
-        len(loaded.run.storm.subarea_ids), rainfall.areal_burst_increments_mm,
-        cell.initial_loss, cell.continuing_loss,
+        len(loaded.run.storm.subarea_ids),
+        rainfall.areal_burst_increments_mm,
+        cell.initial_loss,
+        cell.continuing_loss,
     )
     gross = [repr(value) for value in rainfall.gross_burst_increments_mm]
     areal = [repr(value) for value in rainfall.areal_burst_increments_mm]
@@ -1187,14 +1208,13 @@ def _float64_design_event(
         "areal_increments_mm": areal,
         "published_areal_total_mm": repr(rainfall.total_mm),
         "published_areal_increments_mm": areal,
-        "rainfall_preparation": FLOAT64_PREPARATION,
+        "rainfall_preparation": config.rainfall_preparation,
         "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
         "preparation_source_sha256": source_sha,
         "prepared_depth_minus_published_mm": "0.0",
         "native_arf_arithmetic_parity": "not_assessed",
         "arf_factor": repr(cell.factor),
         "arf_policy_version": ARF_POLICY_VERSION,
-        "arf_coefficient_source": published_coefficients(config.arf_region).origin,
         "source_units": "mm",
         "effective_rainfall_units": "mm",
         "intended_gross_increments_mm": areal,
@@ -1239,9 +1259,16 @@ def _prepare_cell(
             float_cell = _float64_design_cell(config, ifd, loaded, ensemble, aep_label)
             for i, pattern in enumerate(ensemble.patterns, start=1):
                 prepared, audit = _float64_design_event(
-                    config, patterns, loaded, float_cell,
-                    selection=ensemble, pattern=pattern, ordinal=i, aep_label=aep_label,
-                    aep_index=aep_index, source_ordinal=source_orders[pattern],
+                    config,
+                    patterns,
+                    loaded,
+                    float_cell,
+                    selection=ensemble,
+                    pattern=pattern,
+                    ordinal=i,
+                    aep_label=aep_label,
+                    aep_index=aep_index,
+                    source_ordinal=source_orders[pattern],
                 )
                 local.append(prepared)
                 records.append(audit)
@@ -1422,13 +1449,15 @@ def _read_design_patterns(config: DesignConfig) -> PatternSet:
 
 def _validate_design_preparation(config: DesignConfig) -> None:
     if config.preparation_profile == DECIMAL_PREPARATION:
+        if config.rainfall_preparation == "direct_gross_bins":
+            _fail("Direct rainfall requires the float64 preparation profile")
         return
     if (
         config.preparation_profile != FLOAT64_PREPARATION
         or config.engine.engine != "python"
         or config.recifd is not None
         or config.loss_profile != "project_il_cl"
-        or config.rainfall_preparation != "published_decimal"
+        or config.rainfall_preparation != "direct_gross_bins"
     ):
         _fail("Unsupported production float64 design engine, method or representation")
 
@@ -1474,9 +1503,9 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
             events,
             selection=config.engine,
             native_config=native_config,
-            _loaded_project=loaded
-            if config.recifd is not None or config.preparation_profile == FLOAT64_PREPARATION
-            else None,
+            _loaded_project=(
+                loaded if config.recifd is not None or config.preparation_profile == FLOAT64_PREPARATION else None
+            ),
         )
         if events
         else ProjectBatchReport(())
@@ -1543,12 +1572,11 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
             "engine": config.engine.engine,
             "numerical_profile": config.engine.numerical_profile,
             "loss_profile": config.loss_profile,
-            "rainfall_preparation": (
-                FLOAT64_PREPARATION if config.preparation_profile == FLOAT64_PREPARATION else config.rainfall_preparation
-            ),
+            "rainfall_preparation": config.rainfall_preparation,
             **(
                 {"preparation_profile": FLOAT64_PREPARATION, "representation_policy": DIRECT_RAINFALL_REPRESENTATION}
-                if config.preparation_profile == FLOAT64_PREPARATION else {}
+                if config.preparation_profile == FLOAT64_PREPARATION
+                else {}
             ),
             "preburst_percentile": config.preburst_percentile,
             "preburst_percentile_defaulted": config.preburst_percentile_defaulted,
@@ -1570,7 +1598,9 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
     }
     event_request: dict[str, object] = {
         "format": REQUEST_FORMAT,
-        "schema_version": DIRECT_REQUEST_VERSION if config.preparation_profile == FLOAT64_PREPARATION else REQUEST_VERSION,
+        "schema_version": (
+            DIRECT_REQUEST_VERSION if config.preparation_profile == FLOAT64_PREPARATION else REQUEST_VERSION
+        ),
         "events": [
             event.to_dict()
             if isinstance(event, PreparedProjectEvent)

@@ -1316,8 +1316,11 @@ def test_fixed_design_cell_retains_decimal_context_behaviour(
 def test_engineering_float64_design_version_replay_and_cmd_refusal(tmp_path: Path) -> None:
     config, data = _config(tmp_path)
     data.update(
-        schema_version=2, engine="python", numerical_profile="engineering-v1",
-        durations_min=[60], aep_labels=["1%"],
+        schema_version=2,
+        engine="python",
+        numerical_profile="engineering-v1",
+        durations_min=[60],
+        aep_labels=["1%"],
     )
     _write_config(config, data)
     direct = run_design_batch(config)
@@ -1332,8 +1335,16 @@ def test_engineering_float64_design_version_replay_and_cmd_refusal(tmp_path: Pat
     engineering = EngineSelection.for_engine("python")
     replay = run_project_events(project, events, selection=engineering)
     assert replay == direct.routed
-    assert not run_project_events(project, events).succeeded
-    assert all(outcome.status == "unsupported_feature" for outcome in run_project_events(project, events).outcomes)
+    summary = summarize_deterministic_results(direct.effective, json.loads(direct.routed.to_json()))
+    assert summary.data["selection"]["engine"] == "python"
+    wrong = run_project_events(project, events)
+    assert not wrong.succeeded
+    assert all(outcome.status == "unsupported_feature" for outcome in wrong.outcomes)
+    first = events[0]
+    assert isinstance(first, PreparedProjectEvent)
+    mismatch = replace(first, source_model_sha256="0" * 64)
+    failed = run_project_events(project, (mismatch,), selection=engineering)
+    assert failed.outcomes[0].status == "invalid_input"
     with pytest.raises(DesignConfigError, match="no qualified Decimal TUFLOW"):
         build_design_tuflow_rainfall(direct, direct.routed.outcomes[0].event_id)
     data["schema_version"] = 1

@@ -19,7 +19,6 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, replace
-from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, TypeVar, cast
@@ -40,7 +39,7 @@ from .engine_execution import (
 from .engine_types import EngineDiagnostic, EngineOutcome, EngineSelection, EngineStatus
 from .integration import RunInputError, prepare_run_model
 from .native_cmd import NativeConfiguration
-from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
+from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION, direct_clock_hours
 from .project_json import (
     EmbeddedRun,
     LoadedProject,
@@ -617,6 +616,20 @@ class PreparedProjectEvents:
 
     def _route_direct(self, event: PreparedProjectEvent, base: EngineOutcome) -> EngineOutcome:
         """Bind prepared forcing to the loaded project, never to a CMD engine."""
+        base = replace(
+            base,
+            model_sha256=event.effective_model_sha256,
+            effective_inputs={
+                **base.effective_inputs,
+                "preparation_profile": FLOAT64_PREPARATION,
+                "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
+                "preparation_source_sha256": event.source_event_sha256,
+                "preparation_model_sha256": event.source_model_sha256,
+                "event_overrides": "prepared_rainfall,losses",
+                "timestep_hours": direct_clock_hours(event.timestep_min, 2)[1],
+                "calculation_increments": event.calculation_increments,
+            },
+        )
         if self.effective.engine != "python":
             return _event_failure(
                 base, "unsupported_feature", "preparation_profile", "Direct float64 rainfall requires python"
@@ -632,20 +645,6 @@ class PreparedProjectEvents:
             return _event_failure(base, "unsupported_feature", "prepared_geometry", "Unsupported prepared geometry")
         storm = PreparedRainfallStorm(
             event.timestep_min / 60, event.calculation_increments, event.rainfall_mm, event.subarea_count
-        )
-        base = replace(
-            base,
-            model_sha256=event.effective_model_sha256,
-            effective_inputs={
-                **base.effective_inputs,
-                "preparation_profile": FLOAT64_PREPARATION,
-                "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
-                "preparation_source_sha256": event.source_event_sha256,
-                "preparation_model_sha256": event.source_model_sha256,
-                "event_overrides": "prepared_rainfall,losses",
-                "timestep_hours": str(Decimal(event.timestep_min) / 60),
-                "calculation_increments": event.calculation_increments,
-            },
         )
         return execute_loaded_engine(
             self.loaded,

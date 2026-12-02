@@ -701,8 +701,8 @@ def _validate_preparation_identity(
     selection: Mapping[str, Any], member: Mapping[str, Any], outcome: Mapping[str, Any]
 ) -> None:
     if selection.get("preparation_profile") != FLOAT64_PREPARATION:
-        if member.get("preparation_profile") == FLOAT64_PREPARATION:
-            _fail("Direct float64 member cannot be interpreted as a Decimal design")
+        if selection.get("preparation_profile") not in (None, "decimal-28/1") or member.get("preparation_profile") is not None:
+            _fail("Unrecognised or mixed direct preparation identity")
         return
     inputs = _object(outcome.get("effective_inputs"), "routed effective inputs")
     if (

@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Context, Decimal, localcontext
 from typing import Literal
 
 PreparationProfile = Literal["decimal-28/1", "float64/1"]
 DECIMAL_PREPARATION: PreparationProfile = "decimal-28/1"
 FLOAT64_PREPARATION: PreparationProfile = "float64/1"
 DIRECT_RAINFALL_REPRESENTATION = "direct-gross-bins/1"
+
+
+def direct_clock_hours(timestep_min: int, count: int) -> tuple[str, ...]:
+    """Deterministic reporting clock, isolated from a caller's Decimal context."""
+    with localcontext(Context(prec=28)):
+        step = Decimal(timestep_min) / 60
+        return tuple(str(index * step) for index in range(count))
 
 
 class PreparationProfileError(ValueError):

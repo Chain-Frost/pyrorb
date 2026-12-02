@@ -650,6 +650,16 @@ class MCFloat64Context:
             _fail("Float64 research method, coefficient, token, code or runtime identity mismatch")
         return context
 
+    def validate_model(self, model: RunModel) -> None:
+        """Check derived context values, not merely the asserted base hash."""
+        if (
+            self.model_sha256 != preparation_model_sha256(model)
+            or self.area_km2 != _sum_precise(area.area_km2 for area in model.catchment.subareas)
+            or self.subarea_count != len(model.storm.subarea_ids)
+            or str(self.continuing_loss) != str(model.parameters.losses[0].continuing)
+        ):
+            _fail("Float64 preparation context differs from the actual source model")
+
     def validate_header(self, header: MCRequestHeader) -> None:
         if self.model_sha256 != header.preparation_model_sha256:
             _fail("Float64 research model identity differs from request")
@@ -1206,6 +1216,13 @@ def _header_from_line(raw: bytes, *, allow_research: bool = False) -> MCRequestH
     )
 
 
+def _float64_record_keys(context: MCFloat64Context) -> set[str]:
+    keys = {"preparation_profile", "preparation_context_sha256"}
+    if context.production_engineering:
+        keys.add("direct_rainfall_mm")
+    return keys
+
+
 def _event_from_dict(raw: object, context: MCFloat64Context | None = None) -> EffectiveMCEvent:
     keys = {
         "sample_id",
@@ -1233,9 +1250,7 @@ def _event_from_dict(raw: object, context: MCFloat64Context | None = None) -> Ef
     if isinstance(raw, dict):
         keys.update({"preburst_cell", "clamp"} & cast("dict[str, object]", raw).keys())
     if context is not None:
-        keys.update(("preparation_profile", "preparation_context_sha256"))
-        if context.production_engineering:
-            keys.add("direct_rainfall_mm")
+        keys.update(_float64_record_keys(context))
     item = _obj(cast("object", raw), keys, "effective MC event")
     if context is not None and (
         item["preparation_profile"] != FLOAT64_PREPARATION or item["preparation_context_sha256"] != context.digest

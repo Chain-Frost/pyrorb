@@ -193,6 +193,8 @@ def _header(
     if header.preparation_model_sha256 != preparation_model_sha256(project.run):
         message = "MC effective request was prepared for a different source model; reprepare before routing"
         raise MCRunError(message)
+    if header.float64_context is not None:
+        header.float64_context.validate_model(project.run)
     clamp_report = {}
     if not header.production_engineering and header.policy_id == CONDITIONAL_PREBURST_POLICY:
         with closing(iter_effective_events(request_path)) as events:
@@ -204,7 +206,8 @@ def _header(
         "schema_version": ENGINEERING_LEDGER_VERSION if header.production_engineering else LEDGER_VERSION,
         **(
             {"preparation_profile": FLOAT64_PREPARATION, "representation_policy": DIRECT_RAINFALL_REPRESENTATION}
-            if header.production_engineering else {}
+            if header.production_engineering
+            else {}
         ),
         "request_sha256": input_sha256,
         "plan_sha256": header.plan_sha256,
