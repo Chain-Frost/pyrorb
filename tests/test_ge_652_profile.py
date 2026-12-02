@@ -1,4 +1,4 @@
-"""Read-only GE profiling and bounded original GE 6.52 admission controls."""
+"""Read-only GE profiling and bounded original annotated GE 6.45/6.52 admission controls."""
 
 from __future__ import annotations
 
@@ -291,8 +291,138 @@ def test_652_uncharacterised_variants_fail_closed(before: str, after: str) -> No
         parse_catg(source.replace(before, after).encode())
 
 
-def test_652_ordinary_output_bridge_uses_exact_computational_order(tmp_path: Path) -> None:
-    catchment = parse_catg(_bounded_652().encode()).model
+def _bounded_645_background() -> str:
+    # Independent synthetic geometry, not a private source or native reference.
+    return """Synthetic GE 6.45 background source binding
+C RORB_GE 6.45
+C #FILE COMMENTS
+C 0
+C #SUB-AREA AREA COMMENTS
+C 0
+C #IMPERVIOUS FRACTION COMMENTS
+C 0
+C #BACKGROUND IMAGE
+C F F
+C #NODES
+C 5
+C 1 0 0 1 1 0 2 Alpha 10.000004 0 0 0 0
+C 2 1 0 1 1 0 4 Beta 20.000000 0 0 0 0
+C 3 0 1 1 1 0 4 Gamma 30.000000 0 0 0 0
+C 4 2 0 1 0 0 5 0.000000 0 70 0 0
+C Mid observation
+C 5 3 0 1 0 1 0 0.000000 0 70 0 0
+C Final observation
+C #REACHES
+C 4
+C 1 3 4 0 1 0 2 0 1 0
+C 1.5
+C 0.5
+C 2 4 5 0 1 0 3 0 1 0
+C 2.5
+C 0
+C 3 1 2 0 1 0 2 0 2 0
+C 0.25 0
+C 0.75 0
+C 4 2 4 0 1 0 4 0 1 0
+C 1.5
+C 0
+C #STORAGES
+C 0
+C #INFLOW/OUTFLOW
+C 0
+C END RORB_GE
+1
+1,2,-99,Reach 3 node 1 Sub-area Alpha, Reach  - Generate rainfall excess and route
+2,4,-99,Reach 4 node 2 Sub-area Beta, Reach  - Add source and route
+3,Store running hydrograph
+1,2,-99,Reach 1 node 3 Sub-area Gamma, Reach  - Generate rainfall excess and route
+4,Add stored hydrograph
+7,PRINT
+Mid observation
+5,3,-99,Reach 2 Reach  - Route running hydrograph
+7,PRINT
+Final observation
+0
+10.00000,20.00000,30.00000,
+-99
+0,-99,No impervious areas in system
+"""
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("multiple", [True, False])
+def test_645_background_original_order_and_bindings(newline: str, multiple: bool) -> None:
+    source = _bounded_645_background()
+    if not multiple:
+        source = source.replace("0.000000 0 70 0 0\nC Mid observation", "0.000000 0 0 0 0")
+        source = source.replace("7,PRINT\nMid observation\n", "")
+    raw = source.replace("\n", newline).encode()
+    parsed = parse_catg(raw)
+    assert parsed.dialect == "rorb_ge_645_ff"
+    assert original_bytes(parsed) == raw
+    assert from_json(to_json(parsed.model)) == parsed.model
+    assert parsed.model.reach_mode == "implicit_natural"
+    assert tuple(area.label for area in parsed.model.subareas) == ("Alpha", "Beta", "Gamma")
+    assert tuple(area.area_km2 for area in parsed.model.subareas) == (
+        Decimal("10.00000"),
+        Decimal("20.00000"),
+        Decimal("30.00000"),
+    )
+    expected_codes = (1, 2, 3, 1, 4, 7, 5, 7) if multiple else (1, 2, 3, 1, 4, 5, 7)
+    assert tuple(step.code for step in parsed.model.controls) == expected_codes
+    expected = {
+        "area_1_graphical_node_id": "1",
+        "area_2_graphical_node_id": "2",
+        "area_3_graphical_node_id": "3",
+        "reach_1_graphical_reach_id": "3",
+        "reach_2_graphical_reach_id": "4",
+        "reach_3_graphical_reach_id": "1",
+        "reach_4_graphical_reach_id": "2",
+        "print_1_graphical_node_id": "4" if multiple else "5",
+    }
+    if multiple:
+        expected["print_2_graphical_node_id"] = "5"
+    bindings = {span.field: span.source_text for span in parsed.source_map if "_graphical_" in span.field}
+    assert bindings == expected
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("C F F\n", "C T T\n"),
+        ("C F F\n", "C F F\nC unqualified.wmf\n"),
+        ("C #STORAGES\nC 0", "C #STORAGES\nC 1"),
+        ("C #STORAGES\nC 0", "C #STORAGES\nC 0\nC unexpected payload"),
+        ("C END RORB_GE\n1", "C END RORB_GE\n0"),
+        ("C 3 1 2 0 1 0 2 0 2 0", "C 3 1 2 0 1 0 2 0 1 0"),
+        ("C 0.25 0\nC 0.75 0", "C 0.25 0"),
+        ("C 0.25 0\nC 0.75 0", "C 0.25\nC 0\nC 0.75\nC 0"),
+        ("C 1 3 4 0 1 0", "C 1 3 5 0 1 0"),
+        ("C 1 3 4 0 1 0", "C 1 3 4 0 2 0"),
+        ("Reach 3 node 1 Sub-area Alpha,", "Reach 1 node 1 Sub-area Alpha,"),
+        ("Reach 3 node 1 Sub-area Alpha,", "Reach 3 node 2 Sub-area Alpha,"),
+        ("Reach 3 node 1 Sub-area Alpha,", "Reach 3 node 1 Sub-area Wrong,"),
+        ("10.000004 0 0 0 0", "10.000006 0 0 0 0"),
+        ("10.000004 0 0 0 0", "10.000004 0.1 0 0 0"),
+        ("2,4,-99,Reach 4", "8,4,-99,Reach 4"),
+        ("7,PRINT\nMid observation", "7.1,PRINT\nMid observation"),
+        ("7,PRINT\nMid observation", "7,PRINT\nWrong observation"),
+        ("7,PRINT\nFinal observation\n", ""),
+        ("70 0 0\nC Final observation", "70 7 0\nC Final observation"),
+        ("0,-99,No impervious areas in system", "1,-99,No impervious areas in system"),
+        ("C RORB_GE 6.45", "C RORB_GE 6.52"),
+    ],
+)
+def test_645_background_uncharacterised_variants_fail_closed(before: str, after: str) -> None:
+    source = _bounded_645_background()
+    assert before in source
+    with pytest.raises(FormatProblem):
+        parse_catg(source.replace(before, after).encode())
+
+
+@pytest.mark.parametrize("source", [_bounded_652(), _bounded_645_background()])
+def test_annotated_ordinary_output_bridge_uses_exact_computational_order(tmp_path: Path, source: str) -> None:
+    catchment = parse_catg(source.encode()).model
     template = from_json((_ROOT / "examples" / "synthetic-run.json").read_text(encoding="utf-8"))
     assert isinstance(template, RunModel)
     storm = replace(
@@ -314,11 +444,18 @@ def test_652_ordinary_output_bridge_uses_exact_computational_order(tmp_path: Pat
     assert all(max(item.discharge_m3_s) > 0 for item in result.hydrographs)
 
 
-def test_652_import_does_not_expand_native_cmd_execution_export_or_review(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("source", "dialect", "code", "version"),
+    [
+        (_bounded_652(), "rorb_ge_652", "native_ge652_source", r"GE 6\.52"),
+        (_bounded_645_background(), "rorb_ge_645_ff", "native_ge645_ff_source", r"GE 6\.45 F F"),
+    ],
+)
+def test_annotated_import_does_not_expand_native_cmd_execution_export_or_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str, dialect: str, code: str, version: str
 ) -> None:
-    """Retain the original CATG dialect without persisting a new project schema or launching native CMD."""
-    catg = _bounded_652().encode()
+    """Retain the source profile without persisting a new project schema or launching native CMD."""
+    catg = source.encode()
     catchment = parse_catg(catg).model
     template = from_json((_ROOT / "examples" / "synthetic-run.json").read_text(encoding="utf-8"))
     assert isinstance(template, RunModel)
@@ -339,12 +476,12 @@ def test_652_import_does_not_expand_native_cmd_execution_export_or_review(
     project = tmp_path / "original.json"
     write_project(project, Project("ge652_original", "legacy-rorb", LegacyRunFiles(sources[0], sources[1], sources[2])))
     loaded = load_project(project)
-    assert loaded.catchment_source_dialect == "rorb_ge_652"
+    assert loaded.catchment_source_dialect == dialect
     assert loaded.run.catchment == catchment
     assert loaded.run.storm == storm
 
     def must_not_launch(*_args: object, **_kwargs: object) -> None:
-        pytest.fail("Unqualified GE 6.52 source must not launch native CMD")
+        pytest.fail("Unqualified annotated source must not launch native CMD")
 
     monkeypatch.setattr("pyrorb.native_cmd.capture_cmd", must_not_launch)
     config = NativeConfiguration(
@@ -358,12 +495,12 @@ def test_652_import_does_not_expand_native_cmd_execution_export_or_review(
     )
     refused = run_engine_project(project, selection=EngineSelection.for_engine("rorb-cmd"), native_config=config)
     assert refused.status == "unsupported_feature"
-    assert refused.diagnostics[0].code == "native_ge652_source"
+    assert refused.diagnostics[0].code == code
     destination = tmp_path / "native-package"
-    with pytest.raises(NativeExportError, match=r"GE 6\.52"):
+    with pytest.raises(NativeExportError, match=version):
         export_cmd_package(project, destination, target=NativeCmdExportTarget("cmd-6.44"))
     assert not destination.exists()
-    with pytest.raises(ProjectError, match=r"GE 6\.52"):
+    with pytest.raises(ProjectError, match=version):
         review_project_native_capture(
             project,
             tmp_path / "unavailable-manifest.json",

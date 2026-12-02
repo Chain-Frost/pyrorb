@@ -141,6 +141,9 @@ def _original_inputs(loaded: LoadedProject, project_path: Path) -> _OriginalInpu
     if loaded.catchment_source_dialect == "rorb_ge_652":
         message = "Native CMD 6.44 export of GE 6.52 CATG sources has not been qualified"
         raise NativeExportError(message)
+    if loaded.catchment_source_dialect == "rorb_ge_645_ff":
+        message = "Native CMD 6.44 export of GE 6.45 F F CATG sources has not been qualified"
+        raise NativeExportError(message)
     directory = project_path.absolute().parent
     parameters = _read_pinned(directory, files.parameters)
     catchment = _read_pinned(directory, files.catchment)

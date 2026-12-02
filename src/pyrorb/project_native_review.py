@@ -267,6 +267,9 @@ def review_project_native_capture(
     if loaded.catchment_source_dialect == "rorb_ge_652":
         message = "Recorded CMD review of GE 6.52 CATG sources has not been qualified"
         raise ProjectError(message)
+    if loaded.catchment_source_dialect == "rorb_ge_645_ff":
+        message = "Recorded CMD review of GE 6.45 F F CATG sources has not been qualified"
+        raise ProjectError(message)
     if not loaded.original_inputs_match_effective():
         message = (
             "Recorded native CATG/STM source evidence does not represent the edited effective "
