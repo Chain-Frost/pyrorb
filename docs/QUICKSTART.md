@@ -86,6 +86,13 @@ python -m pyrorb.project_batch cmd-example-project.json .local/arr-replayed --ev
 
 Its synthetic source CSVs are **not** real design rainfall. Six generated artifacts preserve original source/effective precipitation, ten-member event IDs, statuses and complete routing reports. The [actual 60-event #137 receipt](work/2026-11-15-issue137-actual-execution.md) demonstrates source/wheel execution, **not** accepted native-effective storm/routed parity; the later explicit written-depth profile #175/#177 resolves the reconstructed written-input difference while native internal precision/routed decisions remain under #8. Persisted deterministic summaries are delivered, and native representative/critical-duration rules remain tracked by [#152](https://github.com/Chain-Frost/pyrorb/issues/152). The separate [engineering explicit prepared-batch API](ENGINEERING_BATCHES.md) from completed #6/#99 remains available, but does not establish Monte Carlo or complete CMD physical acceptance.
 
+## Organise a practical engineering campaign
+
+Use the [synthetic engineering workflow](ENGINEERING_WORKFLOW.md) to keep base,
+near/far design scenarios and base-only Monte Carlo loss cases separate. It
+demonstrates staged publication, explicit roots, a relative file hash index,
+and persisted-result reporting without introducing a new project format.
+
 ## 5. Public cached regression and mathematical controls
 
 The source-controlled register is `tests/fixtures/regression-v1/register.json`. Create `.local` first (ignored by Git), and use unused output names:
