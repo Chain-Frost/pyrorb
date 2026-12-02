@@ -8,6 +8,7 @@ from typing import Literal
 PreparationProfile = Literal["decimal-28/1", "float64/1"]
 DECIMAL_PREPARATION: PreparationProfile = "decimal-28/1"
 FLOAT64_PREPARATION: PreparationProfile = "float64/1"
+DIRECT_RAINFALL_REPRESENTATION = "direct-gross-bins/1"
 
 
 class PreparationProfileError(ValueError):

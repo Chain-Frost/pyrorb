@@ -19,6 +19,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, replace
+from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, TypeVar, cast
@@ -39,6 +40,7 @@ from .engine_execution import (
 from .engine_types import EngineDiagnostic, EngineOutcome, EngineSelection, EngineStatus
 from .integration import RunInputError, prepare_run_model
 from .native_cmd import NativeConfiguration
+from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_json import (
     EmbeddedRun,
     LoadedProject,
@@ -57,12 +59,13 @@ from .rorb_model import (
     to_dict,
     to_json,
 )
-from .single_storm import PreparedCatchment
+from .single_storm import Losses, PreparedCatchment, PreparedRainfallStorm
 
 _VALIDATED_OVERRIDE_T = TypeVar("_VALIDATED_OVERRIDE_T")
 
 REQUEST_FORMAT = "python-runoff-routing-explicit-events"
 REQUEST_VERSION = 1
+DIRECT_REQUEST_VERSION = 2
 _INVALID_INPUT: EngineStatus = "invalid_input"
 _UNSUPPORTED_FEATURE: EngineStatus = "unsupported_feature"
 REPORT_FORMAT = "python-runoff-routing-event-results"
@@ -146,6 +149,114 @@ class ProjectEvent:
     routing: Mapping[str, object] | None = None
 
 
+def _direct_float(value: object) -> float:
+    """Accept only canonical round-trippable finite binary64 operand tokens."""
+    if not isinstance(value, str):
+        raise BatchConfigError("Direct rainfall operands must be binary64 text tokens")
+    try:
+        result = float(value)
+    except ValueError as exc:
+        raise BatchConfigError("Invalid direct rainfall operand") from exc
+    if repr(result) != value or not _valid_direct_operand(result):
+        raise BatchConfigError("Invalid or noncanonical direct rainfall operand")
+    return result
+
+
+def _valid_direct_operand(value: float) -> bool:
+    return math.isfinite(value) and (value == 0.0 or value >= sys.float_info.min)
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedProjectEvent:
+    """Versioned uniform engineering rainfall; source identities are authoritative.
+
+    This is an explicit prepared forcing, never a native STM or a request to
+    regenerate rainfall. Its base hash binds ordered subareas, print sites,
+    routing and source model. The producer separately binds its source audit.
+    """
+
+    event_id: str
+    source_model_sha256: str
+    source_event_sha256: str
+    timestep_min: int
+    calculation_increments: int
+    subarea_count: int
+    rainfall_mm: tuple[float, ...]
+    initial_loss_mm: float
+    continuing_loss_mm_h: float
+
+    def __post_init__(self) -> None:
+        if not _EVENT_ID.fullmatch(self.event_id) or any(
+            re.fullmatch(r"[0-9a-f]{64}", value) is None
+            for value in (self.source_model_sha256, self.source_event_sha256)
+        ):
+            raise BatchConfigError("Invalid prepared event or source identity")
+        if (
+            type(self.timestep_min) is not int
+            or not 0 < self.timestep_min <= 10080
+            or type(self.subarea_count) is not int
+            or self.subarea_count <= 0
+            or type(self.calculation_increments) is not int
+            or not self.rainfall_mm
+            or not len(self.rainfall_mm) <= self.calculation_increments <= 1_000_000
+        ):
+            raise BatchConfigError("Invalid prepared rainfall grid or source population")
+        if not all(
+            type(value) is float and _valid_direct_operand(value)
+            for value in (*self.rainfall_mm, self.initial_loss_mm, self.continuing_loss_mm_h)
+        ):
+            raise BatchConfigError("Prepared rainfall and losses require normal finite nonnegative float64 operands")
+
+    def to_dict(self) -> dict[str, object]:
+        """Persist round-trippable actual computational values, not STM weights."""
+        return {
+            "event_id": self.event_id,
+            "preparation_profile": FLOAT64_PREPARATION,
+            "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
+            "source_model_sha256": self.source_model_sha256,
+            "source_event_sha256": self.source_event_sha256,
+            "timestep_min": self.timestep_min,
+            "calculation_increments": self.calculation_increments,
+            "subarea_count": self.subarea_count,
+            "rainfall_mm": [repr(value) for value in self.rainfall_mm],
+            "initial_loss_mm": repr(self.initial_loss_mm),
+            "continuing_loss_mm_h": repr(self.continuing_loss_mm_h),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: object) -> PreparedProjectEvent:
+        if not isinstance(raw, dict):
+            raise BatchConfigError("Prepared rainfall event must be an object")
+        data = cast("dict[str, object]", raw)
+        try:
+            values = data["rainfall_mm"]
+            if not isinstance(values, list):
+                raise BatchConfigError("Prepared rainfall must contain an ordered bin array")
+            event = cls(
+                cast("str", data["event_id"]),
+                cast("str", data["source_model_sha256"]),
+                cast("str", data["source_event_sha256"]),
+                cast("int", data["timestep_min"]),
+                cast("int", data["calculation_increments"]),
+                cast("int", data["subarea_count"]),
+                tuple(_direct_float(value) for value in cast("list[object]", values)),
+                _direct_float(data["initial_loss_mm"]),
+                _direct_float(data["continuing_loss_mm_h"]),
+            )
+        except (KeyError, TypeError) as exc:
+            raise BatchConfigError("Invalid prepared rainfall event fields") from exc
+        if event.to_dict() != data:
+            raise BatchConfigError("Prepared rainfall event has incompatible profile, representation or fields")
+        return event
+
+    @property
+    def effective_model_sha256(self) -> str:
+        """Bind the actual complete forcing and source identity to every outcome."""
+        return hashlib.sha256(
+            json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
+
+
 @dataclass(frozen=True, slots=True)
 class EffectiveModel:
     """Shared run/save/export event settings; source documents remain separate."""
@@ -204,13 +315,15 @@ def load_event_request(path: Path) -> tuple[object, ...]:
     if request["format"] != REQUEST_FORMAT or type(request["schema_version"]) is not int:
         message = "Unknown event-request format or schema version"
         raise BatchConfigError(message)
-    if request["schema_version"] != REQUEST_VERSION:
+    if request["schema_version"] not in (REQUEST_VERSION, DIRECT_REQUEST_VERSION):
         message = "Unsupported event-request schema version"
         raise BatchConfigError(message)
     events = request["events"]
     if not isinstance(events, list) or not events:
         message = "Event request needs a nonempty events array"
         raise BatchConfigError(message)
+    if request["schema_version"] == DIRECT_REQUEST_VERSION:
+        return tuple(PreparedProjectEvent.from_dict(item) for item in cast("list[object]", events))
     return tuple(cast("list[object]", events))
 
 
@@ -235,7 +348,7 @@ def _request_fields(item: object) -> dict[str, object]:
 
 
 def _identifier(item: object, ordinal: int) -> str:
-    if isinstance(item, ProjectEvent):
+    if isinstance(item, (ProjectEvent, PreparedProjectEvent)):
         value: object = item.event_id
     elif isinstance(item, dict):
         value = cast("dict[str, object]", item).get("event_id")
@@ -480,6 +593,57 @@ class PreparedProjectEvents:
     python_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCatchment]
     cmd_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCmdModel]
 
+    def _route_direct(self, event: PreparedProjectEvent, base: EngineOutcome) -> EngineOutcome:
+        """Bind prepared forcing to the loaded project, never to a CMD engine."""
+        run = self.loaded.run
+        if self.effective.engine != "python":
+            return _event_failure(
+                base, "unsupported_feature", "preparation_profile", "Direct float64 rainfall requires python"
+            )
+        if event.source_model_sha256 != self.attributed.model_sha256:
+            return _event_failure(base, "invalid_input", "prepared_source", "Prepared rainfall source model differs")
+        if (
+            run.parameters.num_isa != 1
+            or run.parameters.loss_model != 1
+            or len(run.parameters.losses) != 1
+            or run.parameters.num_bursts != 1
+            or any(area.impervious_fraction != 0 for area in run.catchment.subareas)
+            or event.subarea_count != len(run.catchment.subareas)
+            or self.loaded.project.rainfall_profile not in ("explicit", "legacy-rorb")
+        ):
+            return _event_failure(
+                base, "unsupported_feature", "prepared_subset", "Direct rainfall requires pervious single-ISA IL/CL"
+            )
+        prepared, _ = _event_preparation(self.loaded, self.effective, self.python_cache, self.cmd_cache)
+        if prepared is None:
+            return _event_failure(base, "unsupported_feature", "prepared_geometry", "Unsupported prepared geometry")
+        storm = PreparedRainfallStorm(
+            event.timestep_min / 60, event.calculation_increments, event.rainfall_mm, event.subarea_count
+        )
+        base = replace(
+            base,
+            model_sha256=event.effective_model_sha256,
+            effective_inputs={
+                **base.effective_inputs,
+                "preparation_profile": FLOAT64_PREPARATION,
+                "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
+                "preparation_source_sha256": event.source_event_sha256,
+                "preparation_model_sha256": event.source_model_sha256,
+                "event_overrides": "prepared_rainfall,losses",
+                "timestep_hours": str(Decimal(event.timestep_min) / 60),
+                "calculation_increments": event.calculation_increments,
+            },
+        )
+        return execute_loaded_engine(
+            self.loaded,
+            base,
+            project_path=self.project_path,
+            native_config=self.native_config,
+            prepared_python=prepared,
+            direct_rainfall=(storm, Losses(event.initial_loss_mm, event.continuing_loss_mm_h), event.timestep_min),
+            cmd_implementation=self.cmd_implementation,
+        )
+
     def iter_events(
         self, events: Iterable[object], *, routing_timing: RoutingTiming | None = None
     ) -> Iterator[EngineOutcome]:
@@ -510,6 +674,13 @@ class PreparedProjectEvents:
                 yield _event_failure(event_base, "invalid_input", "duplicate_event_id", "Duplicate event ID")
                 continue
             seen.add(identifier)
+            if isinstance(item, PreparedProjectEvent):
+                started = time.perf_counter() if routing_timing is not None else 0.0
+                outcome = self._route_direct(item, event_base)
+                if routing_timing is not None:
+                    routing_timing.seconds += time.perf_counter() - started
+                yield outcome
+                continue
             try:
                 resolved = resolve_effective_model(loaded.run, cast("ProjectEvent | dict[str, object]", item))
                 model, override = resolved.run, resolved.override_label

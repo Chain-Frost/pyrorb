@@ -11,6 +11,7 @@ import hashlib
 import json
 import sys
 from dataclasses import asdict, replace
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -24,11 +25,11 @@ from .cmd_engine import (
 )
 from .engine_provenance import identify_implementation, verify_installed_wheel
 from .engine_types import EngineDiagnostic, EngineHydrograph, EngineOutcome, EngineSelection, EngineStatus
-from .integration import RunInputError, run_model
+from .integration import RunInputError, run_model, run_prepared_rainfall
 from .native_cmd import NativeBoundaryError, NativeConfiguration, run_native_cmd, run_native_event
 from .project_json import LoadedProject, load_project
 from .rorb_model import to_json
-from .single_storm import PreparedCatchment
+from .single_storm import Losses, PreparedCatchment, PreparedRainfallStorm
 
 SelectionSource = Literal["project", "api_override", "cli_override"]
 
@@ -94,7 +95,13 @@ def attribute_engine_outcome(base: EngineOutcome, wheel_artifact: Path | None) -
     return replace(attributed, verified_wheel_sha256=wheel_hash)
 
 
-def _python(loaded: LoadedProject, base: EngineOutcome, *, prepared: PreparedCatchment | None = None) -> EngineOutcome:
+def _python(
+    loaded: LoadedProject,
+    base: EngineOutcome,
+    *,
+    prepared: PreparedCatchment | None = None,
+    direct_rainfall: tuple[PreparedRainfallStorm, Losses, int] | None = None,
+) -> EngineOutcome:
     if loaded.project.rainfall_profile == "arr-2026v1":
         return _failure(
             base,
@@ -110,7 +117,17 @@ def _python(loaded: LoadedProject, base: EngineOutcome, *, prepared: PreparedCat
             "External rainfall, temporal pattern and curve assets are unprocessed",
         )
     try:
-        result = run_model(loaded.run, prepared=prepared)
+        if direct_rainfall is None:
+            result = run_model(loaded.run, prepared=prepared)
+            horizon = loaded.run.storm.calculation_increments + 1
+            step = loaded.run.storm.timestep_hours
+        else:
+            if prepared is None:
+                return _failure(base, "invalid_input", "prepared_required", "Direct rainfall requires prepared geometry")
+            storm, losses, timestep_min = direct_rainfall
+            result = run_prepared_rainfall(loaded.run, prepared, storm, losses)
+            horizon = storm.calculation_increments + 1
+            step = Decimal(timestep_min) / 60
     except RunInputError as exc:
         state: EngineStatus = (
             "invalid_input"
@@ -120,7 +137,6 @@ def _python(loaded: LoadedProject, base: EngineOutcome, *, prepared: PreparedCat
             else "unsupported_feature"
         )
         return _failure(base, state, exc.code, str(exc))
-    horizon = loaded.run.storm.calculation_increments + 1
     if any(len(point.discharge_m3_s) != horizon for point in result.prints):
         return _failure(base, "incomplete_output", "python_horizon", "Computed hydrograph did not cover full horizon")
     return replace(
@@ -129,7 +145,7 @@ def _python(loaded: LoadedProject, base: EngineOutcome, *, prepared: PreparedCat
         hydrographs=tuple(
             EngineHydrograph(point.print_id, point.label, point.discharge_m3_s) for point in result.prints
         ),
-        physical_time_hours=tuple(str(index * loaded.run.storm.timestep_hours) for index in range(horizon)),
+        physical_time_hours=tuple(str(index * step) for index in range(horizon)),
         internal_quantities="python_available",
         python_diagnostics=asdict(result.numerical),
     )
@@ -193,6 +209,7 @@ def execute_loaded_engine(
     prepared_python: PreparedCatchment | None = None,
     prepared_cmd: PreparedCmdModel | None = None,
     materialize_native_event: bool = False,
+    direct_rainfall: tuple[PreparedRainfallStorm, Losses, int] | None = None,
     detailed_cmd_diagnostics: bool = True,
     cmd_implementation: CmdImplementation = "reference",
 ) -> EngineOutcome:
@@ -206,10 +223,12 @@ def execute_loaded_engine(
     if base.diagnostics:
         return base
     effective = base.effective_selection
+    if direct_rainfall is not None and effective.engine != "python":
+        return _failure(base, "unsupported_feature", "preparation_profile", "Direct float64 rainfall requires python")
     if effective.engine == "python":
         if native_config is not None:
             return _failure(base, "invalid_input", "unused_native_config", "Native configuration requires rorb-cmd")
-        return _python(loaded, base, prepared=prepared_python)
+        return _python(loaded, base, prepared=prepared_python, direct_rainfall=direct_rainfall)
     if effective.engine == "python-cmd":
         return _python_cmd(
             loaded,

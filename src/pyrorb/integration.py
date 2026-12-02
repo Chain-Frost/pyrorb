@@ -39,6 +39,7 @@ from .single_storm import (
     ControlCode,
     Losses,
     PreparedCatchment,
+    PreparedRainfallStorm,
     Storm,
     StormResult,
     calculate_prepared_storm,
@@ -330,6 +331,29 @@ def run_model(model: RunModel, *, prepared: PreparedCatchment | None = None) -> 
     except (RoutingDomainError, ValueError) as exc:
         error = RunInputError("unsupported", "solver_domain", str(exc))
         raise error from exc
+    return _bind_result(model, numerical)
+
+
+def run_prepared_rainfall(
+    model: RunModel, prepared: PreparedCatchment, storm: PreparedRainfallStorm, losses: Losses
+) -> RunResult:
+    """Route admitted direct forcing against its verified prepared source geometry.
+
+    The project-event boundary verifies the model identity and supported source
+    subset before constructing the prepared catchment. Do not rebuild an STM
+    or revalidate the original supplied storm for each generated event.
+    """
+    try:
+        numerical = calculate_prepared_storm(prepared, storm, losses=losses)
+    except (RoutingNumericalError, ArithmeticError) as exc:
+        raise RunInputError("unsupported", "solver_numerical", str(exc)) from exc
+    except (RoutingDomainError, ValueError) as exc:
+        raise RunInputError("unsupported", "solver_domain", str(exc)) from exc
+    return _bind_result(model, numerical)
+
+
+def _bind_result(model: RunModel, numerical: StormResult) -> RunResult:
+    """Share output validation and original print identities across both inputs."""
     if any(
         not math.isfinite(value) or value < 0
         for series in (*numerical.outlets_m3_s, *numerical.rainfall_excess_mm, *numerical.source_hydrographs_m3_s)
