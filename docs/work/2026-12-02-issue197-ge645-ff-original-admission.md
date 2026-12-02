@@ -41,7 +41,7 @@ See [#197 coordination](https://github.com/Chain-Frost/pyrorb/issues/197#issueco
 Qualified product candidate `15fde5dd13dbdaed5123bb068bfd9d62400574f4`, tree
 `6d3931b76630d77fe32ee9434f4f02f4875d3cfc`. The append-only private evidence is
 [PR #101](https://github.com/Chain-Frost/runoff-routing-investigations/pull/101), commit
-`d72d5c28317de11acbe52d132711d61dc9758cee`. Assignment F's independent review remains pending.
+`d72d5c28317de11acbe52d132711d61dc9758cee`. [Assignment F's bounded independent review](https://github.com/Chain-Frost/pyrorb/pull/314#issuecomment-7336850552) is complete; source/wheel compressed ledgers decoded and compared record-for-record. Final combined integration quality remains pending.
 No product numerical correction was indicated; this subsequent public receipt changes documentation only.
 
 Actual unchanged-original admission is **16/47**, with all previous 13 admissions preserving identical
@@ -108,3 +108,7 @@ historical native-equivalence passes remain zero. No native launch, dedicated dr
 original edit, tolerance relaxation, broader GE 6.52 implementation or scientific gate closure occurred.
 No raw private inputs/results were added publicly. Next action: Assignment F independently reviews
 private PR #101 and the exact public candidate; broader #3/#5/#7/#91 acceptance remains separate.
+
+## Integrated component disposition
+
+#314 was formally squash-merged into #315 at `a6ef50cee3ed290b979201a6049316e0461dd3a7`. Exact-head code review and quality 46819558500 passed. Independent ledger and scope review preserves all refusals and adverse wet diagnostics without promoting the report-projected comparisons to historical native equivalence. Private custody acceptance and broader #197 remain separate. No new native, dry or performance campaign.

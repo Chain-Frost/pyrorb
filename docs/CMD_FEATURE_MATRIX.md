@@ -1,5 +1,7 @@
 # CMD 6.44 capability and acceptance matrix — single maintained inventory
 
+**Held #314 unchanged-original GE 6.45 F F admission (#197), through #315:** measured **16/47** on the qualified component, preserving all 13 previous admissions and source maps. All 47 model and 394 attempt records are equal across source and installed wheel. Three ordinary annotated F F originals added; five frozen wet report-projected executions, seven positive-flow series/1,407 printed Q, 1,382 matches and 25 historical adverse ordinates retained. All 21 report-local peak/time/volume checks pass. The new dialect explicitly refuses native CMD 6.44 execution/export/review. These are diagnostic projected settings, not authenticated historical effective-input or native-equivalence passes. Broader source/physical gates remain open; #144's original saved-PAR cohort still has no new admission. [Work record](work/2026-12-02-issue197-ge645-ff-original-admission.md), [independent review](https://github.com/Chain-Frost/pyrorb/pull/314#issuecomment-7336850552). Final combined quality and owner approval pending; main remains the prior 13/47 baseline.
+
 **Integrated #298 unchanged-original GE 6.52 evidence (#197), through #306/#301:** source and isolated wheel agree
 that **13/47 original CATGs admit**, retaining all nine #287 admissions and adding four asset-free,
 storage-free mode-1 originals with two named physical prints, including the terminal. All 394
@@ -14,7 +16,7 @@ fractional controls and GE 6.49 remain excluded. See the
 [Public quality run 46544532682](https://github.com/Chain-Frost/pyrorb/actions/runs/46544532682)
 passes for exact software `f496cf2a42b12bf124114216fb6df8aef9c519cc` (2,163 source tests, 683
 isolated-wheel tests and identical complete fresh public 50-case CMD reports). The separate GE 6.45
-background cohort is the next bounded B/#197 scope. All eight have the asset-free `F F` signature. Four contain code 8
+background cohort was the next bounded B/#197 scope, now measured in the held #314 receipt above. All eight have the asset-free `F F` signature. Four contain code 8
 or fractional controls, and three ordinary-control originals contain all 158 retained attempts.
 
 **Integrated original multiple-print receipt #287, 1 December 2026 (#197/#91):** source

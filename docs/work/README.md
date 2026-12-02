@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Bounded GE 6.45 F F original admission (#197)](2026-12-02-issue197-ge645-ff-original-admission.md) — 16/47 original CATGs; source/wheel full-record agreement, five wet projected cases and both adverse cases preserved; reviewed, integrated in held #315, combined quality pending.
+
 - [Practical engineering workflow closeout (#241)](2026-12-02-issue241-engineering-workflow.md) — original findings disposition, staged scenario recipe, relocation/reporting and corrected MCP discovery; exact-head source/installed quality and independent scope review complete; integrated via #310, combined qualification pending.
 
 - [Integrated bounded GE 6.52 original CATG (#197)](2026-12-01-issue197-ge652-original-admission.md) — source-verified grammar and directed ID/print binding; 13/47 original admissions and source/wheel qualification recorded; historical effective-state and wet native acceptance remain open.
@@ -8,7 +10,7 @@
 
 - [Independent material-project discrepancies (#197/#5/#8)](2026-12-01-issue197-independent-project-errors.md) - C064 saved-precision diagnostic matches 402/402 printed Q; retained N01/N02 scalar and timing audit, unchanged-original and scientific limits, bounded independent review complete; historical and physical limits remain.
 
-- [Saved RORBwin PAR characterisation (#144)](2026-12-01-issue144-saved-par-characterisation.md) — verified original-byte inventory, inactive dependency candidates and bounded activation disposition; no saved-project admission.
+- [Saved RORBwin PAR characterisation (#144)](2026-12-01-issue144-saved-par-characterisation.md) — verified original-byte inventory and #312 bounded dependency disposition; no eligible supplied-storm original project admitted, wider #144 evidence-dependent.
 
 - [Production float64 engineering preparation (#295)](2026-12-02-issue295-direct-engineering-forcing.md) — bounded ARR2019 deterministic and saved-plan MC generation, direct-bin execution, persistence and replay; exact-head source/installed/compiled quality and 768 paired-event functional qualification complete, combined integration quality pending.
 

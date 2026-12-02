@@ -18,9 +18,9 @@ ARF domain.
 The public API in monte_carlo_execution provides execute_mc_request,
 summarise_ledger and replay_mc_event. These call the established prepared
 iter_project_events and the standard report/export layer, not a second
-numerical engine. Native file-backed rorb-cmd and independent python are
-explicitly **unsupported** by this first adapter. The only supported
-execution choice is python-cmd/cmd-6.44, without silent fallback.
+numerical engine. The original Decimal request schema v3 executes only `python-cmd/cmd-6.44`. On a checkout or release containing #311, the bounded production independent pathway uses effective schema v5 and ledger schema v4 with `python/engineering-v1`; native file-backed `rorb-cmd` remains unsupported by this MC executor. Research schema v4 remains non-production. Incompatible requests/engines refuse without fallback.
+
+For generated engineering MC, store the explicit `python/engineering-v1` selection in the project before `prepare`, or call `prepare_saved_sample_plan(..., selection=EngineSelection.for_engine("python", "engineering-v1"))` in Python. The CLI `prepare` honours the stored project engine. Prepare a **new** effective request from the existing exact plan and sample files; `run`, `inspect`, `replay`, `frequency` and `extend` use the same explicit independent engine (or stored choice) and reference implementation, not the optional CMD Numba backend. The admitted ARR2019 domain is uniform, fully pervious, one-ISA/burst IL/CL, with no preburst or supported fixed/ratio complete-storm prefix. Schema v5 binds direct gross bins, source/model/grid, original draw/weight tokens and full losses; ledger v4 binds its profile. Existing requests/ledgers remain as stored. No silent migration, new draw, clipping or reapplication of losses. See [#311's bounded production evidence](work/2026-12-02-issue295-direct-engineering-forcing.md).
 
 CLI, with one existing project and a fully materialised request:
 
@@ -327,8 +327,7 @@ The common event runner consumes the exact validated `LoadedProject`
 snapshot through an internal-only keyword rather than independently
 reopening the project after checking the digest. This protects against
 a source change in the window between opening a checkpoint and routing.
-Native `rorb-cmd` does not accept this in-memory snapshot mechanism;
-the bounded MC executor supports only `python-cmd/cmd-6.44`.
+Native `rorb-cmd` does not accept this in-memory snapshot mechanism. The bounded executor binds Decimal schema v3 to `python-cmd/cmd-6.44` and production direct schema v5 to `python/engineering-v1`; incompatible engines and replay identities refuse.
 Resume accepts **only a verified
 unchanged prefix** of the same request and engine implementation. It
 rejects changed plan/policy/source/engine code, mixed samples/weights,
