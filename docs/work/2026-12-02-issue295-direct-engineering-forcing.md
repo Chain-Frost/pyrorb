@@ -162,9 +162,9 @@ adaptation is approximately 7–10 times faster; reconstruction and
 validation remain dominant. No claim of designated-hardware MC
 throughput or replacement of the completed #265 benchmark.
 
-## Disposition
+## Historical first-tranche disposition (superseded by production qualification below)
 
-Assignment A is partially complete. This is a reviewable staged
+Assignment A was partially complete. This is a reviewable staged
 engineering forcing increment, NOT production rainfall admission.
 Do not merge #311 as the completed #295 assignment.
 
@@ -178,3 +178,9 @@ RecIFD/other methods rather than silently using the CMD preparation.
 Preserve the current CMD default, #148 frozen workloads, existing
 native evidence and the completed 800k benchmark. No release or
 main merge.
+
+## Final bounded production disposition — 2 December 2026
+
+The subsequent implementation at `0a52fc49d6b81b84464608a807a8d38dd7f87ea6` (tree `7643d934902c0d81e69c418a966b67f916928055`) completes the admitted production ARR2019 deterministic and saved-plan MC float64 pathway. See the [full production qualification receipt](https://github.com/Chain-Frost/pyrorb/pull/311#issuecomment-7336110172) and [independent bounded review](https://github.com/Chain-Frost/pyrorb/pull/311#issuecomment-7336869919). Design v2 and prepared-event v2, MC effective v5 and ledger v4 bind actual direct gross bins and supported source/model/engine identity. Existing Decimal v1/v3 and research v4 semantics remain. Deterministic project IL/CL and supported no-PB/fixed/ratio MC complete-storm policies are admitted only within the evidenced domain. Unqualified configurations explicitly refuse.
+
+Quality 46801923775 passed: 2,599 source and 777 ordinary installed tests, 10+10 compiled checks. The retained 768 completed production/Decimal pairs per runtime show maximum Q difference 3.553e-15 m³/s and continuity residual 1.149e-11 m³. Exact same-profile source/wheel outcomes, requests and ledgers; 128-event prefix recovery with two workers and representative outputs verified. All 15 conditional inverse selections preserved; annual probability tails remain unresolved. The first-tranche timings above are historical, not production timings. No additional optimisation or benchmark gate under the owner direction, no default switch, native acceptance, or claim that all engineering refusals are resolved. Final combined qualification remains required.

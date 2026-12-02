@@ -132,6 +132,13 @@ API_AREAS: dict[ApiArea, tuple[ApiEntry, ...]] = {
     ),
     "rainfall": (
         ApiEntry(
+            "pyrorb.monte_carlo_bridge.prepare_saved_sample_plan",
+            "docs/MONTE_CARLO_EXECUTION.md",
+            "tests/test_monte_carlo_integration.py",
+            "Materialise original saved draws into effective event requests without drawing again.",
+            "Source and project identities must match; use admitted preparation profiles only.",
+        ),
+        ApiEntry(
             "pyrorb.arr_design_batch.read_design_config",
             "docs/ARR_DESIGN_BATCH.md",
             "tests/test_arr_design_batch.py",
@@ -147,6 +154,20 @@ API_AREAS: dict[ApiArea, tuple[ApiEntry, ...]] = {
         ),
     ),
     "reporting": (
+        ApiEntry(
+            "pyrorb.monte_carlo_frequency_bridge.write_mc_frequency",
+            "docs/MONTE_CARLO_EXECUTION.md",
+            "tests/test_monte_carlo_integration.py",
+            "Write verified persisted-ledger weighted frequency reports without routing.",
+            "Retain unresolved mass and nullable points; not annual flood qualification.",
+        ),
+        ApiEntry(
+            "pyrorb.monte_carlo_representative.write_mc_representative",
+            "docs/MONTE_CARLO_EXECUTION.md",
+            "tests/test_monte_carlo_integration.py",
+            "Verify and replay actual conditional weighted-median bracket events.",
+            "Selected-event replay executes routing; not a read-only frequency operation or native rule.",
+        ),
         ApiEntry(
             "pyrorb.rorb_report_views.inspect_report",
             "docs/S5_INTEROPERABILITY.md",
