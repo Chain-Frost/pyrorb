@@ -16,7 +16,7 @@ from typing import cast
 import pytest
 
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import EngineSelection
+from pyrorb.engine_types import EngineOutcome, EngineSelection
 from pyrorb.integration import run_model
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
@@ -294,7 +294,7 @@ def _wet_run(source: str) -> RunModel:
 def test_652_intermediate_only_wet_engine_preserves_complete_routing(tmp_path: Path, engine: str) -> None:
     full = _wet_run(_bounded_652())
     intermediate = _wet_run(_intermediate_652())
-    results = []
+    results: list[EngineOutcome] = []
     for name, model in (("full", full), ("intermediate", intermediate)):
         project = tmp_path / f"{name}.json"
         write_project(project, Project(name, "explicit", EmbeddedRun(model)))
@@ -313,9 +313,9 @@ def test_652_intermediate_only_wet_engine_preserves_complete_routing(tmp_path: P
     assert unprinted.python_diagnostics is not None
     assert "unprinted_outlet_m3_s" not in printed.python_diagnostics
     assert unprinted.python_diagnostics["unprinted_outlet_m3_s"] == printed.hydrographs[1].discharge_m3_s
+    assert unprinted.python_diagnostics["unprinted_outlet_node"] == 5
     if engine == "python-cmd":
         keys = ("reaches", "source_distances_km_stored", "mean_distance_km_stored", "source_inflow_m3_s_stored")
-        assert unprinted.python_diagnostics["unprinted_outlet_node"] == 5
     else:
         keys = ("route_factors", "average_distance_km", "source_hydrographs_m3_s")
     for key in keys:

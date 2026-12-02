@@ -141,6 +141,9 @@ def _python(
         return _failure(base, state, exc.code, str(exc))
     if any(len(point.discharge_m3_s) != horizon for point in result.prints):
         return _failure(base, "incomplete_output", "python_horizon", "Computed hydrograph did not cover full horizon")
+    diagnostics = result.numerical.to_diagnostics()
+    if loaded.run.catchment.unprinted_outlet_node is not None:
+        diagnostics["unprinted_outlet_node"] = loaded.run.catchment.unprinted_outlet_node
     return replace(
         base,
         status="computed_unvalidated",
@@ -149,7 +152,7 @@ def _python(
         ),
         physical_time_hours=clock,
         internal_quantities="python_available",
-        python_diagnostics=result.numerical.to_diagnostics(),
+        python_diagnostics=diagnostics,
     )
 
 
