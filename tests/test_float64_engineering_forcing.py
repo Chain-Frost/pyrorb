@@ -68,16 +68,14 @@ def test_direct_invalid_forcing_is_not_routed(storm: PreparedRainfallStorm) -> N
 
 
 @pytest.mark.parametrize(
-    ("depth", "first_percent", "initial", "continuing", "expected_first"),
+    ("depth", "first_percent", "initial", "continuing"),
     [
-        ("0.003", 7, "0.00021", 0.0, 0.0),
-        ("0.003", 7, "0", 0.00042, 0.0),
-        ("0.005", 10, "0.005", 0.0, 0.0),
+        ("0.003", 7, "0.00021", 0.0),
+        ("0.003", 7, "0", 0.00042),
+        ("0.005", 10, "0.005", 0.0),
     ],
 )
-def test_prior_represented_loss_boundary_controls(
-    depth: str, first_percent: int, initial: str, continuing: float, expected_first: float
-) -> None:
+def test_prior_represented_loss_boundary_controls(depth: str, first_percent: int, initial: str, continuing: float) -> None:
     """Reuse the #303 counterexamples; do not silently zero small flow."""
     rainfall = prepare_float64_result(
         Float64Pattern.from_admitted((Decimal(first_percent), Decimal(100 - first_percent))),
@@ -91,7 +89,7 @@ def test_prior_represented_loss_boundary_controls(
     assert result.status == "computed_unvalidated"
     assert result.result is not None
     excess = result.result.rainfall_excess_mm[0]
-    assert excess[0] == expected_first
+    assert excess[0] == 0.0
     if initial == depth:
         assert excess[1] == 0.0
     else:

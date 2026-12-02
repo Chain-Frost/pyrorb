@@ -33,7 +33,12 @@ from .arr_design_batch import PreburstProfile
 from .arr_float64 import Float64Pattern
 from .arr_losses import PreburstLossSelection, combined_storm_weights, explicit_preburst_increments
 from .arr_patterns import Pattern, PatternSet, read_pattern_file
-from .arr_preparation import PreparedFloat64ARF, computed_decimal, engineering_storm_from_float64, prepare_float64_result
+from .arr_preparation import (
+    PreparedFloat64ARF,
+    computed_decimal,
+    engineering_storm_from_float64,
+    prepare_float64_result,
+)
 from .arr_selection import arr2019_area_bin
 from .arr_storm import RawHyetograph
 from .engine_provenance import identify_implementation
