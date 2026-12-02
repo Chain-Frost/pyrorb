@@ -17,6 +17,7 @@ from pyrorb.arr_import import read_arr_file
 from pyrorb.arr_losses import select_legacy_preburst_loss
 from pyrorb.arr_patterns import read_pattern_file
 from pyrorb.engine_provenance import identify_implementation
+from pyrorb.engine_types import EngineSelection
 from pyrorb.monte_carlo_effective import (
     CONDITIONAL_PREBURST_POLICY,
     EffectiveMCEvent,
@@ -31,7 +32,7 @@ from pyrorb.monte_carlo_effective import (
     validate_effective_request,
     write_effective_request,
 )
-from pyrorb.monte_carlo_execution import execute_mc_request, replay_mc_event
+from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request, iter_verified_mc_results, replay_mc_event
 from pyrorb.preparation_profile import DECIMAL_PREPARATION, FLOAT64_PREPARATION
 from pyrorb.project_json import EmbeddedRun, Project, SourceFile, write_project
 from pyrorb.rorb_model import RunModel, from_json
@@ -272,3 +273,40 @@ def test_cached_complete_storm_refuses_changed_source_tokens(tmp_path: Path, fie
     path.write_bytes(encode_jsonl_line(header.to_dict()) + encode_jsonl_line(first.to_dict()) + encode_jsonl_line(row))
     with pytest.raises(MCInputError):
         validate_effective_request(path, allow_research=True)
+
+
+@pytest.mark.parametrize(("complete", "ratio"), [(False, False), (True, False), (True, True)])
+def test_production_engineering_request_checkpoint_and_replay(tmp_path: Path, complete: bool, ratio: bool) -> None:
+    research, header, project = _setup(tmp_path, complete=complete, ratio=ratio)
+    materialiser = replace(research, allow_research=False, production_engineering=True)
+    context = materialiser.float64_context
+    assert context is not None
+    production = replace(header, float64_context=context)
+    request = tmp_path / "production.jsonl"
+    events = tuple(_draw(materialiser, ordinal) for ordinal in (1, 2))
+    write_effective_request(request, production, events)
+    assert read_header(request) == production
+    assert production.to_dict()["schema_version"] == 5
+    assert all("direct_rainfall_mm" in item.to_dict() for item in events)
+    ledger = tmp_path / "production-ledger.jsonl"
+    with pytest.raises(MCRunError, match="Direct float64 MC requires python"):
+        execute_mc_request(project, request, ledger)
+    assert not ledger.exists()
+    selected = EngineSelection.for_engine("python")
+    result = execute_mc_request(project, request, ledger, selection=selected)
+    assert result.complete
+    before = ledger.read_bytes()
+    assert execute_mc_request(project, request, ledger, selection=selected, resume=True) == result
+    assert ledger.read_bytes() == before
+    rows = tuple(iter_verified_mc_results(project, request, ledger, selection=selected))
+    assert [row["sample_id"] for row in rows] == [item.sample_id for item in events]
+    for event in events:
+        report = replay_mc_event(project, request, ledger, event.sample_id, None, selection=selected)
+        assert report.succeeded
+        assert report.outcomes[0].effective_inputs["preparation_profile"] == "float64/1"
+    row = events[1].to_dict()
+    cast("list[str]", row["direct_rainfall_mm"])[0] = "123.0"
+    bad = tmp_path / "changed-bins.jsonl"
+    bad.write_bytes(encode_jsonl_line(production.to_dict()) + encode_jsonl_line(events[0].to_dict()) + encode_jsonl_line(row))
+    with pytest.raises(MCInputError):
+        validate_effective_request(bad)

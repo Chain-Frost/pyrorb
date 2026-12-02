@@ -50,7 +50,9 @@ from .monte_carlo_effective import (
     validate_effective_request,
 )
 from .monte_carlo_frequency_bridge import write_mc_frequency
+from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_batch import (
+    PreparedProjectEvent,
     PreparedProjectEvents,
     ProjectBatchReport,
     ProjectEvent,
@@ -64,6 +66,7 @@ from .project_json import LoadedProject, load_project
 
 LEDGER_FORMAT = "python-runoff-routing-mc-event-ledger"
 LEDGER_VERSION = 3
+ENGINEERING_LEDGER_VERSION = 4
 MCWorkerMode = Literal["process", "thread"]
 _STATUS_OK = "computed_unvalidated"
 _LEDGER_ROW_KEYS = {
@@ -176,25 +179,33 @@ def _header(
     request_header: MCRequestHeader | None = None,
     cmd_implementation: CmdImplementation = "reference",
 ) -> dict[str, object]:
-    if selection.engine != "python-cmd" or selection.numerical_profile != "cmd-6.44":
-        message = "Current MC routing supports only explicitly selected python-cmd/cmd-6.44"
+    header = read_header(request_path) if request_header is None else request_header
+    if header.production_engineering:
+        if selection.engine != "python" or cmd_implementation != "reference":
+            message = "Direct float64 MC requires python/engineering-v1 without a CMD implementation"
+            raise MCRunError(message)
+    elif selection.engine != "python-cmd" or selection.numerical_profile != "cmd-6.44":
+        message = "Current MC routing supports only explicitly selected python-cmd/cmd-6.44 for Decimal requests"
         raise MCRunError(message)
     runtime = mc_cmd_runtime_identity(cmd_implementation)
     identity = identify_implementation()
     wheel_sha256 = verify_installed_wheel(wheel_artifact) if wheel_artifact is not None else None
-    header = read_header(request_path) if request_header is None else request_header
     if header.preparation_model_sha256 != preparation_model_sha256(project.run):
         message = "MC effective request was prepared for a different source model; reprepare before routing"
         raise MCRunError(message)
     clamp_report = {}
-    if header.policy_id == CONDITIONAL_PREBURST_POLICY:
+    if not header.production_engineering and header.policy_id == CONDITIONAL_PREBURST_POLICY:
         with closing(iter_effective_events(request_path)) as events:
             if next(events).loss_policy == "subtract_clamp":
                 clamp_report = summarise_preburst_clamp(request_path)
     return {
         **({"clamp_summary": clamp_report} if clamp_report else {}),
         "format": LEDGER_FORMAT,
-        "schema_version": LEDGER_VERSION,
+        "schema_version": ENGINEERING_LEDGER_VERSION if header.production_engineering else LEDGER_VERSION,
+        **(
+            {"preparation_profile": FLOAT64_PREPARATION, "representation_policy": DIRECT_RAINFALL_REPRESENTATION}
+            if header.production_engineering else {}
+        ),
         "request_sha256": input_sha256,
         "plan_sha256": header.plan_sha256,
         "preparation_model_sha256": header.preparation_model_sha256,
@@ -592,7 +603,7 @@ def _route_chunk(
     rows: list[dict[str, object]] = []
     for record in chunk:
         _fixed_parameters(record, prepared.loaded)
-    outcomes = prepared.iter_events((record.event for record in chunk), routing_timing=routing)
+    outcomes = prepared.iter_events((record.project_event() for record in chunk), routing_timing=routing)
     print_ids = tuple(item.identifier for item in prepared.loaded.run.catchment.print_locations)
     for record, outcome in zip(chunk, outcomes, strict=True):
         if outcome.event_id != record.event.event_id:
@@ -993,7 +1004,7 @@ def replay_mc_event(
     _fixed_parameters(match, loaded)
     report = run_project_events(
         project_path,
-        (match.event,),
+        (match.project_event(),),
         selection=selected,
         wheel_artifact=wheel_artifact,
         _loaded_project=loaded,
@@ -1018,6 +1029,8 @@ def _check_extended_plan(old: MCRequestHeader, new: MCRequestHeader) -> None:
         or new.parent_plan_sha256 != old.plan_sha256
         or old.plan_sha256 == new.plan_sha256
         or old.policy_id != new.policy_id
+        or old.preparation_profile != new.preparation_profile
+        or old.float64_context != new.float64_context
         or old.preparation_model_sha256 != new.preparation_model_sha256
         or old.source_files != new.source_files
         or old.populations != new.populations
@@ -1080,10 +1093,10 @@ def _verify_reusable_samples(db: sqlite3.Connection, request: Path) -> None:
         raise MCRunError(message)
 
 
-def _uncached_events(db: sqlite3.Connection, request: Path) -> Iterator[ProjectEvent]:
+def _uncached_events(db: sqlite3.Connection, request: Path) -> Iterator[ProjectEvent | PreparedProjectEvent]:
     for sample in iter_effective_events(request):
         if db.execute("SELECT 1 FROM cached WHERE sample_id = ?", (sample.sample_id,)).fetchone() is None:
-            yield sample.event
+            yield sample.project_event()
 
 
 def _reweight_cached_record(raw_json: str, new: EffectiveMCEvent) -> dict[str, object]:
