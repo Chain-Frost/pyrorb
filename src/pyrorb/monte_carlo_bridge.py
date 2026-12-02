@@ -385,7 +385,18 @@ def prepare_saved_sample_plan(
     allow_research: bool = False,
     selection: EngineSelection | None = None,
 ) -> MCRequestHeader:
-    """Validate saved draws without RNG; production follows the selected engine."""
+    """Validate saved draws without RNG; production follows the selected engine.
+
+    Omit the preparation profile to use the stored engine selection. An
+    explicit float64 override requires an explicit engineering selection or
+    research opt-in; the former research-only call must not become production.
+    """
+    if preparation_profile is not None:
+        require_mc_preparation(
+            preparation_profile,
+            allow_research=allow_research,
+            production_engineering=selection is not None and selection.engine == "python" and not allow_research,
+        )
     api = _sample_api()
     plan = api.read_sample_plan(plan_path)
     spec = plan.spec()
