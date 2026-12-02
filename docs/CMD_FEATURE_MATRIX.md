@@ -1,6 +1,6 @@
 # CMD 6.44 capability and acceptance matrix — single maintained inventory
 
-**PY-I #298 unchanged-original GE 6.52 candidate (#197):** source and isolated wheel agree
+**Integrated #298 unchanged-original GE 6.52 evidence (#197), through #306/#301:** source and isolated wheel agree
 that **13/47 original CATGs admit**, retaining all nine #287 admissions and adding four asset-free,
 storage-free mode-1 originals with two named physical prints, including the terminal. All 394
 attempts were individually reclassified. Three GE 6.52 report-projected diagnostic executions
@@ -14,10 +14,10 @@ fractional controls and GE 6.49 remain excluded. See the
 [Public quality run 46544532682](https://github.com/Chain-Frost/pyrorb/actions/runs/46544532682)
 passes for exact software `f496cf2a42b12bf124114216fb6df8aef9c519cc` (2,163 source tests, 683
 isolated-wheel tests and identical complete fresh public 50-case CMD reports). The separate GE 6.45
-background cohort stays with PY-D. All eight have the asset-free `F F` signature. Four contain code 8
+background cohort is the next bounded B/#197 scope. All eight have the asset-free `F F` signature. Four contain code 8
 or fractional controls, and three ordinary-control originals contain all 158 retained attempts.
 
-**Original multiple-print candidate #287, 1 December 2026 (#197/#91):** source
+**Integrated original multiple-print receipt #287, 1 December 2026 (#197/#91):** source
 `06bf2467abe7b68ef01eaa80bd05134a39c0b3a3` and isolated wheel freshly admit **9/47 unchanged CATGs**,
 preserving the preceding eight. All 394 retained attempts are classified: 296 original-CATG exclusions,
 97 new executions with original STMs and explicitly report-projected settings, one prior diagnostic not rerun.
@@ -27,8 +27,8 @@ inputs remain unverified, so there are **zero historical native-equivalence acce
 (native `4.96E-22 m3`, candidate zero, signed -100%). Physical trapezoidal volumes are separately retained.
 M03 print-count mismatch and M06 implicit code 2 stay excluded. This is RORBwin-reported 6.45 evidence,
 not an extension of authenticated CMD 6.44 numerical acceptance. Source/wheel complete results agree;
-public 50-case source/wheel checks and candidate CI pass. Independent science/implementation review and
-coordinated integration remain outstanding; #5/#7/#91/#197 stay open. See the
+public 50-case source/wheel checks and candidate CI pass. Independent retained review covers 98 wet
+series / 19,698 Q; #287 is integrated through #306/#301. #5/#7/#91/#197 stay open for residual acceptance. See the
 [exact qualification and limitations](work/2026-12-01-issue197-original-multiple-prints.md).
 
 **Integrated #197 baseline (#282 via #284; v26.12.1.1):** unchanged-original CATG admission advances from
@@ -50,7 +50,7 @@ GE 6.49. Do not sum or conflate these denominators. PY-D first owns the three mu
 competing shared-reader changes. PY-J's read-only [saved-PAR characterisation](work/2026-12-01-issue144-saved-par-characterisation.md)
 confirms 172 recognised / 32 fixed-position ensemble signatures / 0 admitted out of 174;
 the sole admitted-dependency candidate is MC-labelled with conflicting candidate/event settings.
-#144 candidate implements two bounded 755-record supplied DESIGN control profiles (one ISA/burst,
+#144/#289, integrated through #306/#301, implements two bounded 755-record supplied DESIGN control profiles (one ISA/burst,
 lumped kc, IL/CL, five subareas), legacy and the witnessed populated ARR2016 ensemble marker.
 The prior audit identifies 50 mode-2 ARR2016 saved locators without then-admitted CATG/STM closure;
 canonical read-only inspection retains exact candidate tokens across eleven observed layouts.
@@ -58,12 +58,12 @@ The completed A2/B2 native pair at the persisted tuple matches all 301 printed Q
 effective rainfall/loss echoes; B2's populated save is unchanged through calculation. The initial
 refused transition remains historical. The native raw clocks are 0–300 / 0–150 h, not the shifted
 manifest labels. An existing public-input `python-cmd` source/wheel prediction matches all 301
-RORBwin printed rounding intervals for the persisted tuple; independent scientific review remains
-open. The extension requires observed controls, consistent repeated losses and characterised numeric
+RORBwin printed rounding intervals for the persisted tuple; [independent retained numerical review](https://github.com/Chain-Frost/pyrorb/issues/144#issuecomment-7306425576)
+confirms the bounded result, not an exact private installed-triplet replay or broader scientific acceptance. The extension requires observed controls, consistent repeated losses and characterised numeric
 data/sentinel slots; unproved other layouts remain partial or refused. The public CMD `fig67-ilcl-confirmed`
 case also matches A's native printed Q by sample index with distinct raw clocks. No new original
 174/394 cohort admission or general native-equivalence claim; no native CMD conversion.
-See the linked work record and coordinate with PY-K/PY-C and PY-A's #306 integration.
+See the linked work record. C/#144 owns the next bounded original saved-project work, consuming B/#197 typed admission; F coordinates review and integration.
 The [sole live workpack register](https://github.com/Chain-Frost/pyrorb/issues/1) controls sequencing.
 Preserve source recognition, admission, effective parameters, execution, physical output binding, and
 numerical/scientific acceptance separately; no new reference, tolerance or engine-default change.
