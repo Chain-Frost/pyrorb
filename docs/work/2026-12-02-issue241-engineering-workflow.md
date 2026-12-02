@@ -36,7 +36,14 @@ excluded from relocated MC report comparison. Existing MCP tests verify the
 corrected exposure and allowlisted signatures. The bounded recipe uses a
 fresh single-writer root, not hostile/shared filesystem transaction semantics.
 
-Candidate CI and independent review pending. No native, scientific or
-physical acceptance, code-profile change, new hosted workflow or release.
+Exact candidate `dc741142b8d981f856f2e5076d8ac7c99f9de79b` passed
+[Windows Python 3.11 quality 46790820521](https://github.com/Chain-Frost/pyrorb/actions/runs/46790820521)
+(2,582 source and 777 installed passes) and bounded independent review.
+[#310](https://github.com/Chain-Frost/pyrorb/pull/310) was formally
+squash-merged at `0c06a72c5d53465ade4469e61a9b9e319d523b15` on the
+held coordination branch. Common-draw sensitivity is deferred in #313;
+combined candidate qualification and owner approval remain required.
+No native, scientific or physical acceptance, code-profile change, new
+hosted workflow or release.
 No new source-derived design-climate policy is asserted. The existing
 `#1` coordinator owns integration and main merge approval.

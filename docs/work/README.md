@@ -70,7 +70,7 @@
 
 **Live work is tracked in the [public backlog](../BACKLOG.md) and [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1)**. This directory contains dated receipts, not a second active-owner table, capability matrix, command runner or acceptance policy. Recheck exact GitHub heads and current source before treating an older record as a proposed next action. The current [quickstart](../QUICKSTART.md) and [public regression guide](../REGRESSION_DATASET.md) are the normal user entry points.
 
-**Current navigation:** [STATUS.md](../STATUS.md), [BACKLOG.md](../BACKLOG.md) and [#1](https://github.com/Chain-Frost/pyrorb/issues/1#issuecomment-7331986606) for current disposition. #301/#306 are integrated; #265/#274 closed alongside the earlier bounded issues. A–F scopes are in #1; #148 fixed-cohort comparison remains distinct from stopped confirmation (203/1/96) and #9/#228 science. #150 parked, #189/#190 evidence-dependent. Older counts, blocked dependencies and proposed next actions apply to their recorded revisions only.
+**Current navigation:** [STATUS.md](../STATUS.md), [BACKLOG.md](../BACKLOG.md) and [#1](https://github.com/Chain-Frost/pyrorb/issues/1#issuecomment-7331986606) for current disposition. #301/#306 are integrated; #265/#274 closed alongside the earlier bounded issues. A–F scopes are in #1; #148 fixed-cohort comparison completed six runs with adverse elapsed performance and incomplete full-state qualification; remains distinct from stopped confirmation (203/1/96) and #9/#228 science. #150 parked, #189/#190 evidence-dependent. Older counts, blocked dependencies and proposed next actions apply to their recorded revisions only.
 
 ## Delivered implementation and regression receipts
 
