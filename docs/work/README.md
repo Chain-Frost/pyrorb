@@ -1,6 +1,6 @@
 # Current work and evidence index
 
-- [Bounded GE 6.52 original CATG candidate (#197)](2026-12-01-issue197-ge652-original-admission.md) — source-verified grammar and directed ID/print binding; 13/47 original admissions and source/wheel qualification recorded; historical effective-state and wet native acceptance remain open.
+- [Integrated bounded GE 6.52 original CATG (#197)](2026-12-01-issue197-ge652-original-admission.md) — source-verified grammar and directed ID/print binding; 13/47 original admissions and source/wheel qualification recorded; historical effective-state and wet native acceptance remain open.
 
 - [Original multiple-print CATG qualification (#197/#91)](2026-12-01-issue197-original-multiple-prints.md) — 9/47 original admissions; 97 projected-settings executions and 38,994 printed Q matches; native-effective/scalar limits and independent review retained.
 
@@ -8,11 +8,11 @@
 
 - [Saved RORBwin PAR characterisation (#144)](2026-12-01-issue144-saved-par-characterisation.md) — verified original-byte inventory, inactive dependency candidates and bounded activation disposition; no saved-project admission.
 
-- [Fixed-cell deterministic ARF reuse (#295)](2026-12-01-issue295-design-cell-reuse.md) — scoped candidate preserving existing Decimal and explicit source-cell contracts; no new arithmetic profile admission.
+- [Fixed-cell deterministic ARF reuse (#295)](2026-12-01-issue295-design-cell-reuse.md) — integrated bounded reuse preserving existing Decimal and explicit source-cell contracts; no new arithmetic profile admission.
 
-- [Explicit RecIFD design cell (#8/#63)](2026-12-01-issue8-recifd-explicit-cell.md) — bounded caller-admitted ARR Data Hub 2026v1 preparation; software candidate, original-source qualification separate.
+- [Explicit RecIFD design cell (#8/#63)](2026-12-01-issue8-recifd-explicit-cell.md) — bounded caller-admitted ARR Data Hub 2026v1 preparation; integrated bounded software, original-source qualification separate.
 
-- [Conditional MC actual-event reporting (#274/#241)](2026-12-01-issue274-mc-representative-reporting.md) — candidate weighted representative policy and reporting; validation and independent review pending.
+- [Conditional MC actual-event reporting (#274/#241)](2026-12-01-issue274-mc-representative-reporting.md) — integrated #286/#301 weighted representative policy and reporting; #274 closed, #152 native selection and #241 wider workflow remain separate.
 
 - [Current original-project compatibility (#197)](2026-11-30-issue197-current-project-compatibility.md) — fresh source reassessment and bounded GE 6.45 display/reach-mode reader fix; source and installed-wheel qualification recorded separately.
 
@@ -26,7 +26,7 @@
 
 - [Canonical import migration and protected release (#266/#213)](2026-11-29-issue266-namespace-migration.md) — #270/#276 merged. [v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1) published and independently verified from PyPI. #266 closed. Downstream cutover remains independently tracked.
 
-- [Combined CMD Monte Carlo acceleration (#258 C)](2026-11-29-issue258-integration.md) — accepted bounded delivery, #264 merged and #258 closed; [post-merge quality](https://github.com/Chain-Frost/pyrorb/actions/runs/46260571118) passed. [Measured 966.069 s](https://github.com/Chain-Frost/pyrorb/issues/258#issuecomment-7255332519) on `846390cd5f9f7dfc59fe28455b1d9454183222fd`, original 600 s target missed and superseded by owner; #265 deferred. No later frequency timing or scientific acceptance.
+- [Combined CMD Monte Carlo acceleration (#258 C)](2026-11-29-issue258-integration.md) — accepted bounded delivery, #264 merged and #258 closed; [post-merge quality](https://github.com/Chain-Frost/pyrorb/actions/runs/46260571118) passed. [Measured 966.069 s](https://github.com/Chain-Frost/pyrorb/issues/258#issuecomment-7255332519) on `846390cd5f9f7dfc59fe28455b1d9454183222fd`, original 600 s target missed and superseded by owner; #265 subsequently closed on the distinct #290 800,000-event/504.871343 s measurement; no #301 800k measurement or scientific acceptance.
 
 - [Opt-in compiled CMD numerical backend (#258 A)](2026-11-29-issue258-compiled-cmd.md) — compiled arithmetic and reference controls.
 
@@ -68,7 +68,7 @@
 
 **Live work is tracked in the [public backlog](../BACKLOG.md) and [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1)**. This directory contains dated receipts, not a second active-owner table, capability matrix, command runner or acceptance policy. Recheck exact GitHub heads and current source before treating an older record as a proposed next action. The current [quickstart](../QUICKSTART.md) and [public regression guide](../REGRESSION_DATASET.md) are the normal user entry points.
 
-**Current navigation:** [STATUS.md](../STATUS.md) for delivery, [BACKLOG.md](../BACKLOG.md) and [#1](https://github.com/Chain-Frost/pyrorb/issues/1) for remaining scope/ownership. #191/#192/#232/#258 are closed within their bounded scopes. #148 constructed freeze/intake complete; #9/#148/#228 and #5 remain open for separate scientific/feature acceptance; #150 parked, #189/#190 evidence-dependent. Older counts, blocked dependencies and proposed next actions apply to their recorded revisions only.
+**Current navigation:** [STATUS.md](../STATUS.md), [BACKLOG.md](../BACKLOG.md) and [#1](https://github.com/Chain-Frost/pyrorb/issues/1#issuecomment-7331986606) for current disposition. #301/#306 are integrated; #265/#274 closed alongside the earlier bounded issues. A–F scopes are in #1; #148 fixed-cohort comparison remains distinct from stopped confirmation (203/1/96) and #9/#228 science. #150 parked, #189/#190 evidence-dependent. Older counts, blocked dependencies and proposed next actions apply to their recorded revisions only.
 
 ## Delivered implementation and regression receipts
 
