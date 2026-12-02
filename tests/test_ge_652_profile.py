@@ -355,8 +355,13 @@ def test_652_intermediate_only_linear_network_continuity() -> None:
         return 3600 * dt * math.fsum((x + y) / 2 for x, y in pairwise(q))
 
     source_volume = math.fsum(volume(q) for q in (a, b, c))
-    storage = 3600 * kc / dav * math.fsum(
-        length * q[-1] for length, q in zip((2, 4, 2, 3), (r1, r2, r3, result.unprinted_outlet_m3_s), strict=True)
+    storage = (
+        3600
+        * kc
+        / dav
+        * math.fsum(
+            length * q[-1] for length, q in zip((2, 4, 2, 3), (r1, r2, r3, result.unprinted_outlet_m3_s), strict=True)
+        )
     )
     assert volume(result.unprinted_outlet_m3_s) + storage == pytest.approx(source_volume, rel=1e-10)
 
