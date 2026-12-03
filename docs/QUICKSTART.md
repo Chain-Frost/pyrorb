@@ -96,10 +96,26 @@ Its synthetic source CSVs are **not** real design rainfall. Six generated artifa
 
 ## Organise a practical engineering campaign
 
-Use the [synthetic engineering workflow](ENGINEERING_WORKFLOW.md) to keep base,
+Run the [deterministic design example](../examples/deterministic_design_workflow.py) for a synthetic selection and reporting recipe. Use the [synthetic engineering workflow](ENGINEERING_WORKFLOW.md) to keep base,
 near/far design scenarios and base-only Monte Carlo loss cases separate. It
 demonstrates staged publication, explicit roots, a relative file hash index,
 and persisted-result reporting without introducing a new project format.
+
+## Monte Carlo: in-memory and saved execution
+
+The released bounded CLI/API/text workflow includes source-backed sampling, effective-event materialisation, checkpoint/resume, revised-plan reweighting and per-site weighted results. #322 also delivers explicit native-style areal sampling and imported-IFD reporting for their supported domains. These do not establish general native statistical or annual flood-frequency acceptance. No silent engine substitution.
+
+For routine `python-cmd` and `python` Monte Carlo jobs, use the
+[in-memory simulation command](MONTE_CARLO_EXECUTION.md#run-a-python-simulation-in-memory).
+It generates draws, routes them in chunks and returns frequency results. The saved workflow is required when durable restart is needed. For an existing supported project, spec and source CSVs:
+
+```sh
+python -m pyrorb.monte_carlo_execution simulate project.json spec.json --ifd ifd.csv --patterns patterns.csv --arf-region "South-West Western Australia" --dry-tail-min 120 --aep 0.01 --workers 4
+```
+
+Use the adopted region and actual source inputs, not the illustrative values above. Saved execution uses `plan`, `prepare`, `validate`, `run`, `run --resume`, `frequency` and `replay` as appropriate; retain the original request and ledger and use the same selected runtime. The explicit [native frequency convention](MONTE_CARLO_EXECUTION.md#opt-in-imported-ifd-rorbwin-frequency-convention) uses its bound metadata instead of ordinary weighted targets.
+
+Follow the [versioned Monte Carlo method](MONTE_CARLO.md) and [complete CLI plan → prepare → validate → run → frequency → replay sequence](MONTE_CARLO_EXECUTION.md). Unknown rainfall tails, missed/failed samples, invalid sources and unsupported profiles remain visibly incomplete; there is no automatic full-design-flood AEP when probability support is partial. [Native rules and statistical convergence remain open under #9](https://github.com/Chain-Frost/pyrorb/issues/9). The released software retains the normal routing defaults.
 
 ## 5. Public cached regression and mathematical controls
 
@@ -153,22 +169,6 @@ original native ordinates. [#142 PR #165](https://github.com/Chain-Frost/pyrorb/
 is merged and its bounded reader software acceptance is evidenced by the owner-authorised authentic 490-event 6.45 population; the historical distinct 420-event population remains unlocated.
 The five reader states remain `partial`; physical site identities
 and numerical equivalence are not accepted. Keep #5 open.
-
-## Monte Carlo: in-memory and saved execution
-
-The released bounded CLI/API/text workflow includes source-backed sampling, effective-event materialisation, checkpoint/resume, revised-plan reweighting and per-site weighted results. #322 also delivers explicit native-style areal sampling and imported-IFD reporting for their supported domains. These do not establish general native statistical or annual flood-frequency acceptance. No silent engine substitution.
-
-For routine `python-cmd` and `python` Monte Carlo jobs, use the
-[in-memory simulation command](MONTE_CARLO_EXECUTION.md#run-a-python-simulation-in-memory).
-It generates draws, routes them in chunks and returns frequency results. The saved workflow is required when durable restart is needed. For an existing supported project, spec and source CSVs:
-
-```sh
-python -m pyrorb.monte_carlo_execution simulate project.json spec.json --ifd ifd.csv --patterns patterns.csv --arf-region "South-West Western Australia" --dry-tail-min 120 --aep 0.01 --workers 4
-```
-
-Use the adopted region and actual source inputs, not the illustrative values above. Saved execution uses `plan`, `prepare`, `validate`, `run`, `run --resume`, `frequency` and `replay` as appropriate; retain the original request and ledger and use the same selected runtime. The explicit [native frequency convention](MONTE_CARLO_EXECUTION.md#opt-in-imported-ifd-rorbwin-frequency-convention) uses its bound metadata instead of ordinary weighted targets.
-
-Follow the [versioned Monte Carlo method](MONTE_CARLO.md) and [complete CLI plan → prepare → validate → run → frequency → replay sequence](MONTE_CARLO_EXECUTION.md). Unknown rainfall tails, missed/failed samples, invalid sources and unsupported profiles remain visibly incomplete; there is no automatic full-design-flood AEP when probability support is partial. [Native rules and statistical convergence remain open under #9](https://github.com/Chain-Frost/pyrorb/issues/9). The released software retains the normal routing defaults.
 
 ## Development installation and checks
 

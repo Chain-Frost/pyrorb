@@ -23,6 +23,19 @@ python -m pyrorb.project_json run project.json result.json
 
 New schema-2 projects select `python-cmd/cmd-6.44` by default; stored selections and historical schema-1 semantics are preserved. Choose a new output filename. The normal CMD-compatible calculation requires no native executable. See the [quickstart](docs/QUICKSTART.md) for explicit alternatives, including the optional local native CMD adapter.
 
+The equivalent Python API honours the stored engine selection and returns the result object, including its status and complete report:
+
+```python
+from pathlib import Path
+
+from pyrorb.engine_execution import run_engine_project
+
+result = run_engine_project(Path("project.json"))
+print(result.to_json())
+```
+
+A successful computation is not a native-equivalence verdict. See [engine selection](docs/ENGINES.md) for explicit API overrides.
+
 ## Practical workflows
 
 - **Design events:** use the [ARR design preparation and batch workflow](docs/ARR_DESIGN_BATCH.md) and [deterministic results guide](docs/ARR_DETERMINISTIC_RESULTS.md). The [synthetic engineering recipe](examples/deterministic_design_workflow.py) demonstrates explicit design cells, event routing and engineering selection.
