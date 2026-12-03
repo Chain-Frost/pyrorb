@@ -422,12 +422,29 @@ def test_truncated_or_duplicate_input_fails_closed(
         read_deterministic_results(effective_path, routed_path)
 
 
-def test_engineering_selection_rejects_different_duration_grids(sample: tuple[dict[str, Any], dict[str, Any]]) -> None:
+def test_engineering_selection_rejects_different_duration_horizons(sample: tuple[dict[str, Any], dict[str, Any]]) -> None:
     effective, routed = _copy(sample)
     report = summarize_deterministic_results(effective, routed, engineering_representative="upper_middle")
     assert all(row["status"] == "ineligible_population" for row in report.data["engineering_selection"])
     assert all(row["adopted_event_id"] is None for row in report.data["engineering_selection"])
     assert all(row["selected_duration_min"] is None for row in report.data["critical_durations"])
+
+
+def test_engineering_selection_rejects_short_declared_common_horizon(
+    sample: tuple[dict[str, Any], dict[str, Any]],
+) -> None:
+    effective, routed = _copy(sample)
+    # A self-consistent one-increment reporting population cannot cover even
+    # the shortest declared design duration. This is not a routing experiment.
+    for outcome in routed["outcomes"]:
+        outcome["effective_inputs"]["calculation_increments"] = 1
+        outcome["physical_time_hours"] = outcome["physical_time_hours"][:2]
+        for graph in outcome["hydrographs"]:
+            graph["discharge_m3_s"] = graph["discharge_m3_s"][:2]
+    report = summarize_deterministic_results(effective, routed, engineering_representative="upper_middle")
+    assert all(row["comparable_across_durations"] for row in report.data["critical_durations"])
+    assert all(row["status"] == "ineligible_population" for row in report.data["engineering_selection"])
+    assert all(row["adopted_event_id"] is None for row in report.data["engineering_selection"])
 
 
 @pytest.mark.parametrize(
