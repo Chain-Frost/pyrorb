@@ -15,7 +15,7 @@ import re
 import sys
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
 from fractions import Fraction
 from pathlib import Path
@@ -23,10 +23,12 @@ from typing import Literal, Never, cast
 
 from .arr_arf import (
     ARF_POLICY_VERSION,
+    EXTENDED_MC_ARF_POLICY,
     ARFCoefficients,
     ARFResult,
     PreparedARR2019ARF,
     apply_arr2019_arf_to_bom_storm,
+    extended_mc_arf_evaluation_aep,
     published_coefficients,
 )
 from .arr_design_batch import PreburstProfile
@@ -541,6 +543,7 @@ class MCFloat64Context:
     loss_policy: LossPolicy
     preburst_cell_sha256: str | None
     production_engineering: bool = field(default=False, kw_only=True)
+    extended_arf: bool = field(default=False, kw_only=True)
     _validated_cell: MCPreburstCell | None = field(init=False, default=None, repr=False, compare=False)
     _decoded_cell: tuple[bytes, MCPreburstCell] | None = field(init=False, default=None, repr=False, compare=False)
     _runtime: tuple[str, ...] = field(init=False, repr=False)
@@ -558,6 +561,8 @@ class MCFloat64Context:
             _sha(value, "research source identity")
         if self.preburst_cell_sha256 is not None:
             _sha(self.preburst_cell_sha256, "research preburst identity")
+        if self.extended_arf and self.loss_policy != "none":
+            _fail("Extended MC ARF currently requires the explicit no-preburst case")
         if self.loss_policy not in {"none", "complete_storm"} or (self.loss_policy == "complete_storm") != (
             self.preburst_cell_sha256 is not None
         ):
@@ -579,7 +584,7 @@ class MCFloat64Context:
     def to_dict(self) -> dict[str, object]:
         coefficients = published_coefficients(self.arf_region)
         return {
-            "scientific_method": ARF_POLICY_VERSION,
+            "scientific_method": EXTENDED_MC_ARF_POLICY if self.extended_arf else ARF_POLICY_VERSION,
             "coefficient_origin": coefficients.origin,
             "coefficient_values": [str(value) for value in coefficients.values],
             "representation_policy": (
@@ -645,6 +650,7 @@ class MCFloat64Context:
             if data["preburst_cell_sha256"] is None
             else _sha(data["preburst_cell_sha256"], "research preburst cell"),
             production_engineering=production_engineering,
+            extended_arf=data["scientific_method"] == EXTENDED_MC_ARF_POLICY,
         )
         if context.to_dict() != data:
             _fail("Float64 research method, coefficient, token, code or runtime identity mismatch")
@@ -661,6 +667,8 @@ class MCFloat64Context:
             _fail("Float64 preparation context differs from the actual source model")
 
     def validate_header(self, header: MCRequestHeader) -> None:
+        if self.extended_arf != (header.policy_id == EXTENDED_MC_ARF_POLICY):
+            _fail("Float64 preparation ARF policy differs from its request")
         if self.model_sha256 != header.preparation_model_sha256:
             _fail("Float64 research model identity differs from request")
         hashes = [source.sha256 for source in header.source_files]
@@ -711,7 +719,8 @@ class MCFloat64Context:
             prepared = PreparedFloat64ARF(self.area_km2, duration_min, published_coefficients(self.arf_region))
             if len(self._arf) < 128:
                 self._arf[duration_min] = prepared
-        return prepared.calculate(aep_percent)
+        evaluation_aep = extended_mc_arf_evaluation_aep(aep_percent) if self.extended_arf else aep_percent
+        return prepared.calculate(evaluation_aep, allow_rare_aep_extension=self.extended_arf)
 
     def prepare(
         self,
@@ -778,10 +787,15 @@ class EffectiveMCEvent:
     preburst_cell: MCPreburstCell | None = None
     preparation_profile: PreparationProfile = field(default=DECIMAL_PREPARATION, kw_only=True)
     float64_context: MCFloat64Context | None = field(default=None, kw_only=True)
+    extended_arf: bool = field(default=False, kw_only=True)
     prepared_float64: PreparedFloat64Rainfall | None = field(init=False, default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         _require_context_profile(self.preparation_profile, self.float64_context)
+        if self.float64_context is not None and self.extended_arf != self.float64_context.extended_arf:
+            _fail("Effective MC event ARF policy differs from its float64 context")
+        if self.extended_arf and self.loss_policy != "none":
+            _fail("Extended MC ARF currently requires the explicit no-preburst case")
         self._validate_identity()
         self._validate_probabilities()
         self._validate_preburst()
@@ -830,13 +844,18 @@ class EffectiveMCEvent:
             or not 0 < self.stratum_mass <= 1
             or not 0 < self.probability_weight <= 1
             or self.probability_weight != _event_weight(self.stratum_mass, self.stratum_size)
-            or not 1 <= self.rainfall_aep_percent <= 50
+            or not self._rainfall_aep_admitted()
             or self.gross_depth_mm < 0
             or not 0 <= self.arf_factor <= 1
             or self.storm_initial_loss_mm < 0
             or self.preburst_depth_mm < 0
         ):
             _fail("Invalid MC probability, rainfall/ARF or storm-loss values")
+
+    def _rainfall_aep_admitted(self) -> bool:
+        if self.extended_arf:
+            return Decimal("0.05") <= self.rainfall_aep_percent < 100
+        return 1 <= self.rainfall_aep_percent <= 50
 
     def _validate_preburst(self) -> None:
         if self.loss_policy not in {"none", "subtract_reject", "subtract_clamp", "complete_storm"}:
@@ -1054,6 +1073,7 @@ class EffectiveMCEvent:
                 if self.float64_context is not None and self.float64_context.production_engineering
                 else {}
             ),
+            **({"arf_policy": EXTENDED_MC_ARF_POLICY} if self.extended_arf else {}),
             "sample_id": self.sample_id,
             "scenario_id": self.scenario_id,
             "duration_min": self.duration_min,
@@ -1223,7 +1243,9 @@ def _float64_record_keys(context: MCFloat64Context) -> set[str]:
     return keys
 
 
-def _event_from_dict(raw: object, context: MCFloat64Context | None = None) -> EffectiveMCEvent:
+def _event_from_dict(
+    raw: object, context: MCFloat64Context | None = None, *, extended_arf: bool = False
+) -> EffectiveMCEvent:
     keys = {
         "sample_id",
         "scenario_id",
@@ -1251,7 +1273,11 @@ def _event_from_dict(raw: object, context: MCFloat64Context | None = None) -> Ef
         keys.update({"preburst_cell", "clamp"} & cast("dict[str, object]", raw).keys())
     if context is not None:
         keys.update(_float64_record_keys(context))
+    if extended_arf:
+        keys.add("arf_policy")
     item = _obj(cast("object", raw), keys, "effective MC event")
+    if extended_arf and item["arf_policy"] != EXTENDED_MC_ARF_POLICY:
+        _fail("Extended effective event requires the exact ARF policy identity")
     if context is not None and (
         item["preparation_profile"] != FLOAT64_PREPARATION or item["preparation_context_sha256"] != context.digest
     ):
@@ -1276,6 +1302,7 @@ def _event_from_dict(raw: object, context: MCFloat64Context | None = None) -> Ef
     record = EffectiveMCEvent(
         preparation_profile=DECIMAL_PREPARATION if context is None else FLOAT64_PREPARATION,
         float64_context=context,
+        extended_arf=extended_arf,
         sample_id=_name(item["sample_id"], "sample_id"),
         scenario_id=_name(item["scenario_id"], "scenario_id"),
         duration_min=_int(item["duration_min"], "duration_min", max_value=10080),
@@ -1334,7 +1361,11 @@ def iter_effective_events(
                 _fail(f"Effective record {ordinal} exceeds 64 KiB")
             if update_digest is not None:
                 update_digest(raw)
-            yield _event_from_dict(parse_jsonl_line(raw), actual_header.float64_context)
+            yield _event_from_dict(
+                parse_jsonl_line(raw),
+                actual_header.float64_context,
+                extended_arf=actual_header.policy_id == EXTENDED_MC_ARF_POLICY,
+            )
 
 
 def sha256_file(path: Path) -> str:
@@ -1359,6 +1390,8 @@ def _validate_effective_policy(header: MCRequestHeader, record: EffectiveMCEvent
     """Bind the arithmetic and prevent an unreviewed clamp using the adopted v1 policy."""
     if record.preparation_profile != header.preparation_profile:
         _fail("MC effective event preparation profile differs from its request")
+    if record.extended_arf != (header.policy_id == EXTENDED_MC_ARF_POLICY):
+        _fail("MC effective event ARF policy differs from its request")
     if record.float64_context != header.float64_context:
         _fail("Float64 research context differs from its request")
     if (record.preburst_cell is not None) != (header.policy_id == CONDITIONAL_PREBURST_POLICY):
@@ -1622,6 +1655,7 @@ def build_mc_float64_context(
     preburst_profile: PreburstProfile | None,
     preburst_depth_mm: Decimal = Decimal(0),
     production_engineering: bool = False,
+    extended_arf: bool = False,
 ) -> MCFloat64Context:
     """Bind one research context before materialising any selected draw."""
     _validate_materialisation_model(model)
@@ -1649,6 +1683,7 @@ def build_mc_float64_context(
         preburst_policy,
         _cell_digest(cell),
         production_engineering=production_engineering,
+        extended_arf=extended_arf,
     )
 
 
@@ -1712,6 +1747,7 @@ class PreparedARRMaterialiser:
     fixed_cell: FixedARRCell | None = field(default=None, kw_only=True)
     allow_research: bool = field(default=False, kw_only=True)
     production_engineering: bool = field(default=False, kw_only=True)
+    extended_arf: bool = field(default=False, kw_only=True)
     float64_context: MCFloat64Context | None = field(init=False, default=None, repr=False, compare=False)
     _fixed_context: Context | None = field(init=False, repr=False, compare=False, default=None)
     _fixed_arf: ARFResult | None = field(init=False, repr=False, compare=False, default=None)
@@ -1731,6 +1767,8 @@ class PreparedARRMaterialiser:
         dry_tail_min = self.dry_tail_min
         bom_source_sha256 = self.bom_source_sha256
         _validate_materialisation_model(model)
+        if self.extended_arf and (self.preburst_policy != "none" or self.fixed_cell is not None):
+            _fail("Extended MC ARF requires no preburst and varying rainfall probabilities")
         if type(dry_tail_min) is not int or dry_tail_min < 0:
             _fail("dry_tail_min must be a nonnegative whole number")
         _sha(bom_source_sha256, "BoM input SHA-256")
@@ -1756,6 +1794,7 @@ class PreparedARRMaterialiser:
             preburst_profile=self.preburst_profile,
             preburst_depth_mm=self.preburst_depth_mm,
             production_engineering=self.production_engineering,
+            extended_arf=self.extended_arf,
         )
         object.__setattr__(self, "float64_context", context)
 
@@ -1814,6 +1853,22 @@ class PreparedARRMaterialiser:
             self._patterns[source_order] = prepared
         return prepared
 
+    def _decimal_arf(self, prepared: _PreparedPattern, aep_percent: Decimal) -> ARFResult:
+        if prepared.arf is None:
+            _fail("Missing Decimal ARF preparation")
+        if self.fixed_cell is not None:
+            return self._fixed_factor(prepared, aep_percent, self.fixed_cell)
+        evaluation_aep = extended_mc_arf_evaluation_aep(aep_percent) if self.extended_arf else aep_percent
+        result = prepared.arf.calculate(evaluation_aep, allow_rare_aep_extension=self.extended_arf)
+        if evaluation_aep != aep_percent:
+            # Bind the true rainfall AEP for once-only gross-storm application.
+            return replace(
+                result,
+                aep_percent=aep_percent,
+                method_steps=(*result.method_steps, "MC_FREQUENT_50_PERCENT_BOUNDARY_HOLD_APPROXIMATION"),
+            )
+        return result
+
     def materialise(
         self,
         *,
@@ -1841,8 +1896,6 @@ class PreparedARRMaterialiser:
         context = self.float64_context
         cell = prepared.preburst_cell
         if context is None:
-            if prepared.arf is None:
-                _fail("Missing Decimal ARF preparation")
             # Pin the established #136 ARR arithmetic independently of caller context.
             with localcontext(MC_ARR_DECIMAL_CONTEXT):
                 gross = RawHyetograph(
@@ -1862,11 +1915,7 @@ class PreparedARRMaterialiser:
                     total_mm=gross_depth_mm,
                     operations=("B_EXPLICIT_GROSS_DEPTH_MM", "SOURCE_TP_PERCENT_ONLY", "NO_ARF_OR_LOSS_YET"),
                 )
-                factor = (
-                    prepared.arf.calculate(rainfall_aep_percent)
-                    if self.fixed_cell is None
-                    else self._fixed_factor(prepared, rainfall_aep_percent, self.fixed_cell)
-                )
+                factor = self._decimal_arf(prepared, rainfall_aep_percent)
                 areal = apply_arr2019_arf_to_bom_storm(gross, factor)
                 arf_factor = factor.factor
                 weights = pattern.increments_percent
@@ -1902,6 +1951,7 @@ class PreparedARRMaterialiser:
         return EffectiveMCEvent(
             preparation_profile=self.preparation_profile,
             float64_context=context,
+            extended_arf=self.extended_arf,
             preburst_cell=cell,
             sample_id=sample_id,
             scenario_id=scenario_id,

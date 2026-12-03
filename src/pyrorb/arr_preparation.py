@@ -39,7 +39,8 @@ class PreparedFloat64ARF:
     """Strict published ARR2019 domain, with request-local binary64 fixed terms.
 
     Validate original Decimal operands before conversion. Do not use legacy
-    coefficient sources, rare-AEP/short-duration opt-ins or implicit fallback.
+    coefficient sources, short-duration extrapolation or implicit fallback.
+    The published rare-AEP extension requires an explicit opt-in.
     """
 
     area_km2: Decimal
@@ -50,14 +51,14 @@ class PreparedFloat64ARF:
     _long: Float64ARFTerms | None = field(init=False, repr=False)
     _area_term: float | None = field(init=False, repr=False)
 
-    def _validate(self, aep_percent: Decimal) -> None:
+    def _validate(self, aep_percent: Decimal, *, allow_rare_aep_extension: bool = False) -> None:
         validate_arr2019_arf_inputs(
             self.area_km2,
             self.duration_min,
             aep_percent,
             self.coefficients,
             allow_short_extrapolation=False,
-            allow_rare_aep_extension=False,
+            allow_rare_aep_extension=allow_rare_aep_extension,
             negative_policy="reject",
         )
 
@@ -87,9 +88,9 @@ class PreparedFloat64ARF:
             small_area_arf_term(self.area_km2) if 1 < self.area_km2 < 10 else None,
         )
 
-    def calculate(self, aep_percent: Decimal) -> float:
-        """Evaluate the actual admitted AEP, retaining endpoint bound decisions."""
-        self._validate(aep_percent)
+    def calculate(self, aep_percent: Decimal, *, allow_rare_aep_extension: bool = False) -> float:
+        """Evaluate the admitted AEP, retaining endpoint bound decisions."""
+        self._validate(aep_percent, allow_rare_aep_extension=allow_rare_aep_extension)
         if self._branch == "unity":
             return 1.0
         probability = arf_probability_term(aep_percent)

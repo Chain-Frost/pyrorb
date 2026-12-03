@@ -22,10 +22,33 @@ depths are refused. Use a single source label per anchor; do not mix rounded ali
 
 New plans bind the profile and original source bytes, with the existing explicit stratum masses and
 TP/loss assumptions. Saved-plan source verification recomputes the selected conversion.
-**Wider rainfall-coordinate planning is not wider routed event admission.** Effective MC materialisation
-still requires 1%–50% AEP. Wider ARF, applicable TP and complete loss/antecedent rules require a
-separately qualified effective-input extension; no extrapolation or substitute factor is selected.
-No frozen plan, draw, engine default or annual-frequency policy is changed.
+The ordinary ARF selection still admits only 1%–50% AEP. To explicitly materialise the wider
+coordinate as a **provisional sensitivity case**, use the separate policy:
+
+```json
+{
+  "policy": {"id": "monte-carlo-extended-arr-boundary-arf", "version": "1", "status": "provisional"},
+  "arf_policy": "monte-carlo-extended-arr-boundary-arf/1"
+}
+```
+
+The extended IFD profile must also be selected. [ARR Book 2 v4.2](https://www.arr-software.org/pdfs/ARR_190514_Book2_V4.2.pdf),
+Table 2.4.1 and equations 2.4.1–2.4.2, printed pp. 62–64, specify the rare extension to 0.05% AEP
+and the upper equation limit of 50%. The new policy evaluates the published rare extension
+where required; for rainfall more frequent than 50% it holds the factor calculated at 50%,
+an explicit **unvalidated engineering approximation**, not a native RORB rule or a published
+frequent-event ARF equation. Small areas with unity ARF retain unity. The actual sampled
+rainfall AEP, IFD depth, TP and weight do not change, and the factor is applied once.
+The policy identity is retained in the effective request and records and the float64
+preparation context. Existing Decimal and float64 kernels are reused.
+
+This slice is restricted to the existing fully pervious IL/CL model with explicit TP bins,
+sampled storm IL, fixed CL and **no preburst**. A bin reaching the frequent extension must
+explicitly select frequent patterns; the rare extension requires rare or very rare patterns.
+Source identity, duration, area and pattern guards remain active; the chosen TP, loss and
+ARF approximations still require project-specific qualification. No ordinary v1 execution,
+frozen plan, draw, engine default or annual-frequency policy is changed. Wider input support
+does not close remaining rainfall tails or establish annual flood-frequency acceptance.
 
 This document retains the adopted `monte-carlo-statistics/1` method and its source/decision distinctions. A verified native-compatible profile will have a separate identity; it must not reinterpret existing saved plans. Measured convergence and comparison results belong in linked dated research reports.
 

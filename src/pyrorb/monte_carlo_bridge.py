@@ -16,6 +16,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Never, Protocol, cast
 
+from .arr_arf import EXTENDED_MC_ARF_POLICY
 from .arr_design_batch import PreburstProfile, read_arr_loss_config
 from .arr_import import read_arr_file
 from .arr_losses import PreburstLossSelection, select_legacy_preburst_loss
@@ -325,6 +326,7 @@ def _materialised(
     preparation_profile: PreparationProfile = DECIMAL_PREPARATION,
     allow_research: bool = False,
     production_engineering: bool = False,
+    extended_arf: bool = False,
 ) -> Iterator[EffectiveMCEvent]:
     if pattern_kind not in {"point", "areal"}:
         _fail("Unexpected pattern source kind")
@@ -360,6 +362,7 @@ def _materialised(
                 preparation_profile=preparation_profile,
                 allow_research=allow_research,
                 production_engineering=production_engineering,
+                extended_arf=extended_arf,
             )
         event = materialiser.materialise(
             pattern_source_order=record.tp_source_order,
@@ -410,8 +413,13 @@ def prepare_saved_sample_plan(
     api = _sample_api()
     plan = api.read_sample_plan(plan_path)
     spec = plan.spec()
-    if spec["arf_policy"] != _ADOPTED_ARF or spec["preburst_policy"] != _ADOPTED_PREBURST:
+    if spec["arf_policy"] not in (_ADOPTED_ARF, EXTENDED_MC_ARF_POLICY) or spec["preburst_policy"] != _ADOPTED_PREBURST:
         _fail("Unrecognised plan ARF or storm/burst loss preparation policy")
+    extended_arf = spec["arf_policy"] == EXTENDED_MC_ARF_POLICY
+    if extended_arf != (_policy_id(spec) == EXTENDED_MC_ARF_POLICY):
+        _fail("Extended MC ARF requires the matching distinct policy ID")
+    if extended_arf and preburst_config_path is not None:
+        _fail("Extended MC ARF currently requires the explicit no-preburst case")
     # Use one source-model snapshot to check plan-fixed kc/m, derive ARF
     # and bind the prepared request to the routed computational model.
     loaded = load_project(project_path)
@@ -434,10 +442,10 @@ def prepare_saved_sample_plan(
     modelled = _decimal(manifest["modelled_mass"], "modelled mass")
     lower = _decimal(manifest["lower_unmodelled_mass"], "rare unmodelled mass")
     upper = _decimal(manifest["upper_unmodelled_mass"], "frequent unmodelled mass")
-    if _obj(spec["ifd"], "IFD").get("interpolation") != "z_linear_depth_v1" and (
+    if not extended_arf and _obj(spec["ifd"], "IFD").get("interpolation") != "z_linear_depth_v1" and (
         lower < Decimal("0.01") or upper < Decimal("0.5")
     ):
-        _fail("Extended BoM source anchors are admitted for planning; wider effective ARF/TP/loss preparation is not")
+        _fail("Wider rainfall routing requires the explicit extended ARF preparation policy")
     scenario = _text(spec["scenario_id"], "scenario")
     duration = cast("int", spec["duration_min"])
     preburst = (
@@ -463,6 +471,7 @@ def prepare_saved_sample_plan(
             preburst_ratio_basis=preburst.ratio_basis,
             preburst_profile=preburst.profile,
             production_engineering=production_engineering,
+            extended_arf=extended_arf,
         )
         if profile == FLOAT64_PREPARATION
         else None
@@ -498,6 +507,7 @@ def prepare_saved_sample_plan(
         preparation_profile=profile,
         allow_research=allow_research,
         production_engineering=production_engineering,
+        extended_arf=extended_arf,
     )
     write_effective_request(request_path, header, events, allow_research=allow_research)
     return header

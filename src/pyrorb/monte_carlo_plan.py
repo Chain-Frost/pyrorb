@@ -19,6 +19,7 @@ from pathlib import Path
 from statistics import NormalDist
 from typing import TYPE_CHECKING, Never, cast
 
+from pyrorb.arr_arf import EXTENDED_MC_ARF_POLICY
 from pyrorb.arr_selection import temporal_pattern_label
 
 PLAN_FORMAT = "python-runoff-routing-mc-sample-plan"
@@ -209,10 +210,20 @@ def _check_spec(spec: dict[str, object]) -> _PreparedIFD:
     sources = _check_sources_and_rng(spec)
     strata = _check_strata(spec)
     prepared_ifd = _check_ifd(spec, strata)
+    _check_extended_arf_policy(spec, policy)
     _check_temporal_patterns(spec, strata)
     _check_loss(spec, sources)
     _check_fixed_parameters(spec)
     return prepared_ifd
+
+
+def _check_extended_arf_policy(spec: dict[str, object], policy: dict[str, object]) -> None:
+    selected = spec["arf_policy"] == EXTENDED_MC_ARF_POLICY
+    identified = (policy["id"], policy["version"]) == tuple(EXTENDED_MC_ARF_POLICY.rsplit("/", 1))
+    if selected != identified:
+        _fail("Extended ARF selection requires the matching distinct Monte Carlo policy ID")
+    if selected and _obj(spec["ifd"], "IFD")["interpolation"] != BOM2016_EXTENDED_IFD_PROFILE:
+        _fail("Extended ARF requires the explicit extended BoM source profile")
 
 
 def _check_sources_and_rng(spec: dict[str, object]) -> dict[str, object]:
@@ -285,6 +296,10 @@ def _check_ifd(spec: dict[str, object], strata: list[object]) -> _PreparedIFD:
             _fail("IFD AEP must increase strictly and stay inside (0,1)")
         if previous_depth is not None and depth > previous_depth:
             _fail("IFD rainfall depth must not increase with AEP")
+        if ifd["interpolation"] == BOM2016_EXTENDED_IFD_PROFILE:
+            with localcontext(_SAMPLER_CONTEXT):
+                if not Decimal("0.0005") <= p <= 1 - Decimal(-12).exp():
+                    _fail("Extended BoM anchor outside 0.05% AEP to 12 EY")
         anchors.append((p, depth, _normal_z(p)))
         previous_p, previous_depth = p, depth
     if _prob(_obj(strata[0], "stratum")["aep_lower"], "stratum.aep_lower") < _prob(
@@ -338,9 +353,19 @@ def _check_temporal_patterns(spec: dict[str, object], strata: list[object]) -> N
         if lo != expected_lo or hi <= lo:
             _fail("TP conditional bins must cover all modelled rainfall AEP values without gaps/overlap")
         expected_lo = hi
+        _check_extended_tp_band(spec, bin_id, lo, hi)
         _check_tp_choices(_list(band["choices"], "tp choices"))
     if expected_lo != _prob(_obj(strata[-1], "stratum")["aep_upper"], "stratum.aep_upper"):
         _fail("TP bins do not cover the entire rainfall probability domain")
+
+
+def _check_extended_tp_band(spec: dict[str, object], bin_id: str, lo: Decimal, hi: Decimal) -> None:
+    if spec["arf_policy"] != EXTENDED_MC_ARF_POLICY:
+        return
+    if hi > Decimal("0.5") and bin_id != "frequent":
+        _fail("Extended frequent rainfall requires an explicit frequent TP bin")
+    if lo < Decimal("0.01") and bin_id not in {"rare", "very rare"}:
+        _fail("Extended rare rainfall requires an explicit rare or very rare TP bin")
 
 
 def _check_loss(spec: dict[str, object], sources: dict[str, object]) -> None:

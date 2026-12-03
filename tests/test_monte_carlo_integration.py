@@ -24,14 +24,28 @@ import pytest
 
 from pyrorb import arr_design_batch
 from pyrorb import monte_carlo_execution as mc_execution
+from pyrorb.arr_arf import EXTENDED_MC_ARF_POLICY, calculate_arr2019_arf, published_coefficients
 from pyrorb.arr_data import ARRFormatError
 from pyrorb.arr_result_summary import read_deterministic_results
 from pyrorb.bom_ifd import read_bom_ifd_csv
+from pyrorb.engine_types import EngineSelection
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
-from pyrorb.monte_carlo_effective import MCInputError, iter_effective_events, validate_effective_request
+from pyrorb.monte_carlo_effective import (
+    MC_ARR_DECIMAL_CONTEXT,
+    MCInputError,
+    iter_effective_events,
+    validate_effective_request,
+)
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request, extend_mc_execution, main
 from pyrorb.monte_carlo_frequency_bridge import write_mc_frequency
-from pyrorb.monte_carlo_plan import ifd_from_bom, read_sample_plan, read_sample_records, write_sample_plan
+from pyrorb.monte_carlo_plan import (
+    SamplePlan,
+    SamplePlanError,
+    ifd_from_bom,
+    read_sample_plan,
+    read_sample_records,
+    write_sample_plan,
+)
 from pyrorb.monte_carlo_representative import write_mc_representative
 from pyrorb.project_batch import run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, load_project, write_project
@@ -793,3 +807,130 @@ def test_public_engineering_campaign_retains_failed_stage_without_publication(tm
     assert (campaign / ".staging").is_dir()
     assert not (campaign / "RORB").exists()
     assert invalid.read_bytes() == b"not a model"
+
+
+def _extended_rainfall_spec(root: Path) -> tuple[Path, dict[str, Any], Path, Path]:
+    project, config, ifd, patterns = _fixture(root)
+    ifd.write_bytes(
+        b"All Design Rainfall Depth (mm)\nDuration,Duration in min,4EY,50%,1%,1 in 2000\n"
+        b"1 hour,60,3,6,12,40\n"
+    )
+    patterns.write_bytes(
+        b"EventID,Duration,TimeStep,Region,AEP,Increments\n"
+        b"0001,60,30,SyntheticPoint,rare,10,90\n"
+        b"0002,60,30,SyntheticPoint,intermediate,40,60\n"
+        b"0003,60,30,SyntheticPoint,frequent,60,40\n"
+    )
+    spec: dict[str, Any] = json.loads(config.read_bytes())
+    spec["policy"] = {
+        "id": EXTENDED_MC_ARF_POLICY.rsplit("/", 1)[0],
+        "version": "1",
+        "status": "provisional",
+    }
+    spec["arf_policy"] = EXTENDED_MC_ARF_POLICY
+    spec["sources"]["ifd"] = hashlib.sha256(ifd.read_bytes()).hexdigest()
+    spec["sources"]["temporal_patterns"] = hashlib.sha256(patterns.read_bytes()).hexdigest()
+    spec["ifd"] = ifd_from_bom(read_bom_ifd_csv(ifd), 60, extended_probabilities=True)
+    spec["strata"] = [
+        {"id": "rare-tail", "aep_lower": "0.0005", "aep_upper": "0.01", "probability_mass": "0.0095", "count": 1},
+        {"id": "interior", "aep_lower": "0.01", "aep_upper": "0.5", "probability_mass": "0.49", "count": 1},
+        {"id": "frequent-tail", "aep_lower": "0.5", "aep_upper": "0.98", "probability_mass": "0.48", "count": 1},
+    ]
+    spec["tp_bins"] = [
+        {
+            "id": band,
+            "aep_lower": lower,
+            "aep_upper": upper,
+            "choices": [{"event_id": f"{order:04}", "source_order": order, "probability": "1"}],
+        }
+        for order, (band, lower, upper) in enumerate(
+            (("rare", "0.0005", "0.032"), ("intermediate", "0.032", "0.144"), ("frequent", "0.144", "0.98")),
+            start=1,
+        )
+    ]
+    return project, spec, ifd, patterns
+
+
+@pytest.mark.parametrize("engine", ["python-cmd", "python"])
+def test_extended_rainfall_policy_routes_rare_and_frequent_events(tmp_path: Path, engine: str) -> None:
+    project, spec, ifd, patterns = _extended_rainfall_spec(tmp_path)
+    plan = SamplePlan.create(spec)
+    plan_path, samples_path = write_sample_plan(tmp_path / "wide", plan)
+    request = tmp_path / "wide-effective.jsonl"
+    ledger = tmp_path / "wide-computed.jsonl"
+    selection = EngineSelection.for_engine(engine)
+    region = "South-West Western Australia"
+    prepare_saved_sample_plan(
+        project,
+        plan_path,
+        samples_path,
+        request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region=region,
+        dry_tail_min=120,
+        selection=selection,
+    )
+    header, _ = validate_effective_request(request)
+    assert header.policy_id == EXTENDED_MC_ARF_POLICY
+    assert header.populations[0].rare_unmodelled_mass == Decimal("0.0005")
+    assert header.populations[0].frequent_unmodelled_mass == Decimal("0.02")
+    assert header.populations[0].modelled_mass == Decimal("0.9795")
+    events = tuple(iter_effective_events(request))
+    assert len(events) == 3
+    assert 0 < events[0].rainfall_aep_percent < 1
+    assert 50 < events[-1].rainfall_aep_percent < 98
+    assert events[-1].tp_aep_band == "frequent"
+    assert all(event.extended_arf for event in events)
+    for event in events:
+        with localcontext(MC_ARR_DECIMAL_CONTEXT):
+            expected = calculate_arr2019_arf(
+                catchment_area_km2=Decimal(2),
+                duration_min=60,
+                aep_percent=min(event.rainfall_aep_percent, Decimal(50)),
+                coefficients=published_coefficients(region),
+                allow_rare_aep_extension=True,
+            ).factor
+        assert float(event.arf_factor) == pytest.approx(float(expected))
+        assert event.to_dict()["arf_policy"] == EXTENDED_MC_ARF_POLICY
+        assert event.preburst_depth_mm == 0
+    assert execute_mc_request(project, request, ledger, selection=selection).complete
+    assert execute_mc_request(project, request, ledger, selection=selection, resume=True).complete
+    rows = tuple(mc_execution.iter_verified_mc_results(project, request, ledger, selection=selection))
+    assert len(rows) == 3
+    result = write_mc_frequency(
+        project,
+        request,
+        ledger,
+        tmp_path / "wide-frequency",
+        target_aeps=(0.01, 0.20, 0.50),
+        selection=selection,
+        read_rows=mc_execution.iter_verified_mc_results,
+    )
+    assert not result.point_results_complete
+
+
+def test_extended_rainfall_requires_explicit_policy_and_eligible_tail_patterns(tmp_path: Path) -> None:
+    project, spec, ifd, patterns = _extended_rainfall_spec(tmp_path)
+    spec["tp_bins"][-1]["id"] = "wrong"
+    with pytest.raises(SamplePlanError, match="frequent TP bin"):
+        SamplePlan.create(spec)
+    spec["tp_bins"][-1]["id"] = "frequent"
+    spec["policy"] = {"id": "monte-carlo-statistics", "version": "1", "status": "provisional"}
+    with pytest.raises(SamplePlanError, match="matching distinct"):
+        SamplePlan.create(spec)
+    spec["arf_policy"] = "catchment-wide-once-after-sampling-by-event-owner"
+    plan_path, samples_path = write_sample_plan(tmp_path / "wide-no-arf", SamplePlan.create(spec))
+    request = tmp_path / "refused.jsonl"
+    with pytest.raises(MCInputError, match="explicit extended ARF"):
+        prepare_saved_sample_plan(
+            project,
+            plan_path,
+            samples_path,
+            request,
+            ifd_path=ifd,
+            patterns_path=patterns,
+            arf_region="South-West Western Australia",
+            dry_tail_min=120,
+        )
+    assert not request.exists()
