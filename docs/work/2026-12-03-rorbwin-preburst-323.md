@@ -1,6 +1,6 @@
 # Issue 323 automatic preburst, first implementation increment
 
-The explicit `rorbwin-652-default-preburst/1` policy prepares four admitted
+The explicit `rorbwin-652-default-preburst/1` policy prepares 11 admitted
 RORBwin 6.52 pattern rows through deterministic design and saved-plan
 conditional Monte Carlo. The branch starts at held PR #322
 `65868e3a7937d308d16210f52d85a3f3e10fc4f0`, tree
@@ -103,13 +103,87 @@ has SHA-256 `76a8f5e73c4fa52e4973eacfd9edde99134d3dca736225804d8d4994edb775a2`.
 The CSV represents flow to 0.001 m³/s. The comparisons do not increase
 numerical tolerances or replace the original references.
 
+## Editor census and additional previews
+
+The isolated RORBwin editor showed all 13 interval columns and the timestep
+for each row. Its last row was 72 h. Of the native burst selector's listed
+durations, the editor showed no default at any sub-hour duration or at
+1.5, 4.5, 18 or 30 h. The 96, 120, 144 and 168 h burst choices sit outside
+the preburst table. The two zones use the same displayed Jordan data at
+1, 2, 3, 6 and 9 h. The original near-boundary captures separately establish
+the 12 h Jordan override. The observed support is duration-specific.
+
+| Family and duration | Editor step min | Non-leading intervals | Check |
+| --- | ---: | ---: | --- |
+| Jordan 1 h | 15 | 10 | 5 min preview, 30 prefix bins |
+| Jordan 2 h | 30 | 7 | 5 min preview, 42 prefix bins |
+| Jordan 3 h | 15 | 12 | 15 min preview, 12 prefix bins |
+| Jordan 6 h | 60 | 4 | 15 min retained run, 16 prefix bins |
+| Jordan 9 h | 60 | 4 | 30 min preview, 8 prefix bins |
+| Jordan 12 h | 60 | 5 | 30 min retained runs, 10 prefix bins |
+| Inland 12 h | 180 | 8 | Matches all tokens in BoM HRS6 when reordered chronologically |
+| Inland 24 h | 180 | 7 | Matches all BoM HRS6 tokens in published order |
+| Inland 36 h | 120 | 9 | Preview and wet run, 9 bins at 120 min. BoM HRS6 has 6 bins at 180 min with different values |
+| Inland 48 h | 120 | 5 | Preview, 5 bins at 120 min. All BoM increments match in order on its 180 min grid |
+| Inland 72 h | 180 | 2 | Preview, 2 bins at 180 min. Both BoM increments match, with the separate 0.17% cumulative token |
+| Coastal 12 h | 180 | 13 | Editor values match BoM HRS6 in order |
+| Coastal 24 h | 180 | 11 | BoM HRS6 otherwise matches in order. The final editor token is 2.21% instead of 2.24% |
+| Coastal 36 h | 180 | 13 | BoM HRS6 has 9 different cells |
+| Coastal 48 h | 120 | 7 | All BoM increments match in order on its 180 min grid |
+| Coastal 72 h | 180 | 5 | All BoM increments match in order and spacing |
+| Coastal 96 and 120 h | | | Present in BoM HRS6, absent from the 6.52 editor table |
+
+The seven new usable row/grid previews applied the controlled 5.4% manual
+ratio. Each written prefix matched all its predicted bins. The preview
+generated at the design dialog can show the first listed AEP and zero area
+before the computational run establishes the effective AEP and area. These
+previews qualify the row and equal subdivision rule on the observed grids.
+They do not qualify the Data Hub frequency mapping or once-ARF arithmetic.
+
+## New wet Inland 36 h witness
+
+One RORBwin 6.52 solver launch used the effective 36 h and 1% event at
+75.1 km², with manual ratio 0.054, full storm IL 0.20 mm and CL 0.25 mm/h.
+All 27 written weights match the selector, including nine 2 h prefix bins.
+With the original native combined depth of 145.22 mm, all 27 reconstructed
+gross intervals match its catchment rainfall listing to 0.1 mm display
+precision. The prefix contains 7.440114 mm rainfall and 3.058313 mm native
+excess. The candidate loss function has 10/27 passing intervals at the
+existing 0.0000018 mm allowance, with a maximum difference of 0.000004158 mm.
+The excess labels retain their original one-bin offset.
+
+On the original written rainfall, the explicit computational projection
+matches the first native peak at 28 h. Across 201 points, `python-cmd`
+maximum absolute Q difference is 0.00004983 m³/s, peak difference
++0.00003412%, and physical volume difference +6.76 m³ (+0.00006828%).
+For `python`, those differences are 0.046489 m³/s, +0.028931% and
+−4,769.86 m³ (−0.048152%). The original CSV peak is
+97.6116 m³/s, its trapezoidal volume 9,905,814 m³, and the original
+reported volume is 9.91e6 m³.
+
+The normal published ARF preparation on the 144 mm point burst produces
+137.331639 mm areal burst and 144.75 mm written total. Native reported
+137.78 mm areal burst and wrote 145.22 mm. With the published-ARF depth
+and the same weights, `python-cmd` peak difference becomes −0.356988%
+and volume difference −0.354123%, both relative to native. Retain the
+input-matched routing comparison alongside this preparation mismatch. No
+ARF formula, fallback, tolerance or native reference was changed.
+
+The full private comparison across the six solver cases has SHA-256
+`f72c2655f7ace1aa4817cb9b30b4fa2dc4f92fac2f0e1b3fa40faf70dc44aebf`.
+
 ## Outstanding
 
-A new isolated editor/preview attempt selected Coastal in the editor and
-emitted the Inland 12 h weight vector after acceptance of the parent design
-dialog. No new solver run was made. Coastal persistence and the remaining
-row and grid census are open. Publication of source tables alone does not
-establish native default availability, temporal gaps or effective behaviour.
+Coastal persistence still fails. Direct window captures confirm the editor
+shows distinct GSAM tables with default patterns enabled. Accepting Coastal and
+reopening the editor reset the control to Inland. In a separate 12 h preview
+and Save As, the persisted PAR contained the Inland row and the preview wrote
+the same Inland prefix. The native saved PAR SHA-256 was
+`2477f210654be66ac99e364a3cc484eaeb965734ca93d82e372fc5d92e7d952e` and the
+preview SHA-256 was
+`848e6080e4f92c464ae19c273e86fc558dc89d129848d8a0003f805d2d0d1d97`.
+There was no Coastal solver launch. A Coastal editor selection alone is
+insufficient evidence of effective Coastal timing.
 
 The installed release notes document a 1%/50% Data Hub endpoint cap and
 zero Data Hub preburst for durations longer than 72 h. The current increment
@@ -119,5 +193,6 @@ mapping. The MC integration is deliberately conditional on a fixed source
 ratio cell, with the event's own sampled gross rainfall and storm IL. Its
 native joint-state and annual-law acceptance remain open.
 
-Broader and low-IL native comparisons, tie and off-grid resampling behaviour,
-the full native census and independent final review remain open under #323.
+Exact tie rounding, off-grid resampling, the remaining Coastal effective
+settings, native IL at exact preburst equality, and independent final review
+remain open under #323.

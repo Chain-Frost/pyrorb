@@ -150,12 +150,14 @@ configuration, which also requires its explicit `table_aep_percent`.
 The full storm IL/CL apply from the first rainfall interval under the selected
 routing engine. The default percentile is 50.
 
-This increment supports Jordan 6 h at 15 min, Jordan 12 h at 30 min at areas
-up to and including 75 km², Inland 12 h at 30 min above 75 km², and Inland
-24 h at 60 min. Other rows and timesteps refuse. The zone choice has no effect
-on selection of those Jordan rows. In the GSAM duration range the Coastal
-rows remain unadmitted. A positive prefix that rounds entirely to zero
-also refuses. Explicit user profiles remain selectable. [Native comparisons and limitations](work/2026-12-03-rorbwin-preburst-323.md)
+The supported Jordan burst durations and effective timesteps are 1 h (5 min),
+2 h (5 min), 3 h (15 min), 6 h (15 min), 9 h (30 min), and 12 h (30 min,
+up to and including 75 km²). Inland supports 12 h (30 min above 75 km²),
+24 h (60 min), 36 h (120 min), 48 h (120 min), and 72 h (180 min). The zone
+choice has no effect on these Jordan rows. Unsupported combinations refuse,
+including Coastal GSAM rows and positive prefixes that round entirely to zero.
+Explicit user profiles remain selectable.
+[Native comparisons and limitations](work/2026-12-03-rorbwin-preburst-323.md)
 Do not supply `excess_policy` in complete-storm mode: it is rejected. Preburst greater
 than storm IL is legitimate; all its rainfall remains in the sequence and may generate
 excess before the burst. The audit records `retained_in_complete_storm`. No IL
