@@ -1,5 +1,6 @@
 # Current work and evidence index
 
+- [Fixed storage source admission (#337)](2026-12-04-fixed-storage-source.md) — bounded code-6/16 source round trips and adverse wet CMD evidence for unresolved timestep treatment.
 - [Native areal sampling (#189)](2026-12-03-issue189-native-areal-sampling.md) — bounded finite division geometry and explicit ARF/loss/TP context; separate annual qualification.
 - [CMD division-edge ARF and MC workflows (#324)](2026-12-03-issue324-division-arf.md) — shared CMD preparation, saved native execution and Python in-memory simulation; exact component evidence retained.
 - [Automatic RORBwin preburst (issue #323)](2026-12-03-rorbwin-preburst-323.md) — bounded written-storm implementation and retained native comparisons.

@@ -151,6 +151,9 @@ def _original_inputs(loaded: LoadedProject, project_path: Path) -> _OriginalInpu
     except (FormatProblem, TypeError, ValueError) as exc:
         message = f"Native CMD sources are not the characterised three-file model: {exc}"
         raise NativeExportError(message) from exc
+    if run.catchment.storages:
+        message = "Native special-storage package export has not been qualified"
+        raise NativeExportError(message)
     return _OriginalInputs(files, parameters, catchment, storm, run)
 
 

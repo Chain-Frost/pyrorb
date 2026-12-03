@@ -29,8 +29,10 @@ class ControlCode(IntEnum):
     STORE_BRANCH = 3
     JOIN_BRANCH = 4
     ROUTE_REACH = 5
+    ROUTE_STORAGE = 6
     PRINT = 7
     SOURCE_DIAGNOSTICS = 11
+    ROUTE_STORAGE_DIAGNOSTICS = 16
 
 
 class ReachMode(StrEnum):
@@ -250,14 +252,29 @@ class Reach:
 
 @dataclass(frozen=True, slots=True)
 class Storage:
-    """Reserved explicit identity; nonempty storage sets are not in the initial writer."""
+    """Source storage identity and ordered volume (m³), discharge (m³/s) pairs."""
 
     identifier: str
     kind: str
+    label: str = ""
+    storage_discharge: tuple[tuple[Decimal, Decimal], ...] = ()
 
     def __post_init__(self) -> None:
         _identity(self.identifier, "Storage")
         _identity(self.kind, "Storage kind")
+        if self.kind == "tabulated":
+            _identity(self.label, "Storage label")
+            if len(self.label) > 28 or len(self.storage_discharge) < 2 or self.storage_discharge[0][1] != 0:
+                message = "Tabulated storage needs a label up to 28 characters and two or more pairs starting at Q=0"
+                raise ValueError(message)
+            previous_s = previous_q = Decimal(-1)
+            for volume, discharge in self.storage_discharge:
+                _finite(volume, "Storage volume in m³")
+                _finite(discharge, "Storage discharge in m³/s")
+                if volume < previous_s or discharge <= previous_q:
+                    message = "Storage table needs nondecreasing volume and strictly increasing discharge"
+                    raise ValueError(message)
+                previous_s, previous_q = volume, discharge
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,15 +288,19 @@ class PrintLocation:
 
 @dataclass(frozen=True, slots=True)
 class ControlStep:
-    code: ControlCode | Literal[1, 2, 3, 4, 5, 7, 11]
+    code: ControlCode | Literal[1, 2, 3, 4, 5, 6, 7, 11, 16]
     subarea_id: str | None = None
     reach_id: str | None = None
     print_id: str | None = None
     label: str = ""
+    storage_id: str | None = None
 
     def __post_init__(self) -> None:
         code = _native_code(self.code, ControlCode, f"Unsupported control code {self.code}")
         object.__setattr__(self, "code", code)
+        if (code in (6, 16)) != (self.storage_id is not None):
+            message = "Only storage control code 6 or 16 requires a storage ID"
+            raise ValueError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -349,9 +370,6 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     if not model.title.strip() or not model.subareas or not model.reaches or not model.controls:
         message = "Catchment requires a title, subareas, reaches and controls"
         raise ValueError(message)
-    if model.storages:
-        message = "Special storages are not supported by the characterised catchment subset"
-        raise ValueError(message)
     if model.reach_mode not in ("implicit_natural", "explicit_reach_types"):
         message = "Unknown reach encoding mode"
         raise ValueError(message)
@@ -372,10 +390,14 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     _distinct(tuple(area.identifier for area in model.subareas), "subarea")
     _distinct(tuple(reach.identifier for reach in model.reaches), "reach")
     _distinct(tuple(point.identifier for point in model.print_locations), "print")
+    _distinct(tuple(storage.identifier for storage in model.storages), "storage")
+    if any(storage.kind != "tabulated" for storage in model.storages):
+        message = "Only the tabulated fixed storage source relationship is characterised"
+        raise ValueError(message)
     areas = tuple(area.identifier for area in model.subareas)
     reaches = tuple(reach.identifier for reach in model.reaches)
     prints = tuple(point.identifier for point in model.print_locations)
-    area_cursor = reach_cursor = print_cursor = 0
+    area_cursor = reach_cursor = print_cursor = storage_cursor = 0
     running: set[str] | None = None
     stack: list[set[str]] = []
     for step in model.controls:
@@ -415,6 +437,16 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
                 message = "Code 5 requires a running hydrograph and the next reach"
                 raise ValueError(message)
             reach_cursor += 1
+        elif step.code in (6, 16):
+            if (
+                running is None
+                or storage_cursor >= len(model.storages)
+                or step.storage_id != model.storages[storage_cursor].identifier
+                or any(value is not None for value in (step.reach_id, step.subarea_id, step.print_id))
+            ):
+                message = f"Code {step.code} requires a running hydrograph and the next storage"
+                raise ValueError(message)
+            storage_cursor += 1
         elif step.code == 3:
             if running is None or step.reach_id is not None or step.subarea_id is not None or step.print_id is not None:
                 message = "Code 3 requires a running hydrograph without additional operands"
@@ -454,6 +486,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
         or area_cursor != len(areas)
         or reach_cursor != len(reaches)
         or print_cursor != len(prints)
+        or storage_cursor != len(model.storages)
         or not prints
         or (model.unprinted_outlet_node is None and model.controls[-1].code != 7)
     ):
@@ -700,11 +733,20 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
                 "reach_id": item.reach_id,
                 "print_id": item.print_id,
                 "label": item.label,
+                **({"storage_id": item.storage_id} if item.storage_id is not None else {}),
             }
             for item in model.controls
         ],
         "print_locations": [{"identifier": item.identifier, "label": item.label} for item in model.print_locations],
-        "storages": [{"identifier": item.identifier, "kind": item.kind} for item in model.storages],
+        "storages": [
+            {
+                "identifier": item.identifier,
+                "kind": item.kind,
+                "label": item.label,
+                "storage_discharge": [[str(volume), str(discharge)] for volume, discharge in item.storage_discharge],
+            }
+            for item in model.storages
+        ],
         **({"reach_mode": str(model.reach_mode)} if model.reach_mode != "implicit_natural" else {}),
         **({"unprinted_outlet_node": model.unprinted_outlet_node} if model.unprinted_outlet_node is not None else {}),
     }
@@ -890,17 +932,18 @@ def _reach(raw: object) -> Reach:
 
 
 def _control(raw: object) -> ControlStep:
-    record = _object(raw, {"code", "subarea_id", "reach_id", "print_id", "label"})
+    fields = {"code", "subarea_id", "reach_id", "print_id", "label"}
+    if isinstance(raw, dict) and "storage_id" in raw:
+        fields.add("storage_id")
+    record = _object(cast("object", raw), fields)
     code = _integer_field(record, "code")
-    if code not in (1, 2, 3, 4, 5, 7, 11):
-        message = "Unrecognised RORB computational control code"
-        raise ValueError(message)
     return ControlStep(
         ControlCode(code),
         _optional_str(record, "subarea_id"),
         _optional_str(record, "reach_id"),
         _optional_str(record, "print_id"),
         _field_str(record, "label"),
+        _field_str(record, "storage_id") if "storage_id" in record else None,
     )
 
 
@@ -910,8 +953,17 @@ def _print_location(raw: object) -> PrintLocation:
 
 
 def _storage(raw: object) -> Storage:
-    record = _object(raw, {"identifier", "kind"})
-    return Storage(_field_str(record, "identifier"), _field_str(record, "kind"))
+    record = _object(raw, {"identifier", "kind", "label", "storage_discharge"})
+    pairs: list[tuple[Decimal, Decimal]] = []
+    for item in _items(record["storage_discharge"]):
+        pair = _items(item)
+        if len(pair) != 2:
+            message = "Storage table entries need exactly one volume and one discharge"
+            raise ValueError(message)
+        pairs.append((_decimal(pair[0]), _decimal(pair[1])))
+    return Storage(
+        _field_str(record, "identifier"), _field_str(record, "kind"), _field_str(record, "label"), tuple(pairs)
+    )
 
 
 def _catchment(raw: object) -> CatchmentModel:

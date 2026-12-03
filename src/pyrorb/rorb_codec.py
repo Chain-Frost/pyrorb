@@ -31,6 +31,7 @@ from .rorb_model import (
     Reach,
     RoutingValue,
     RunModel,
+    Storage,
     StormModel,
     SubArea,
 )
@@ -191,14 +192,14 @@ def _csv(line: str, location: int) -> list[str]:
 
 
 def _terminated(
-    records: list[tuple[int, str]], start: int, category: str
+    records: list[tuple[int, str]], start: int, category: str, *, storage_table: bool = False
 ) -> tuple[tuple[Decimal, ...], int, tuple[SourceSpan, ...]]:
     """Read a complete sentinel-delimited sequence without absorbing following records."""
     values: list[Decimal] = []
     spans: list[SourceSpan] = []
     for index in range(start, len(records)):
         line, raw = records[index]
-        tokens = _csv(raw, line)
+        tokens = _storage_fields(raw) if storage_table else _csv(raw, line)
         for token_index, token in enumerate(tokens):
             value = _number(token, line)
             if value == -99:
@@ -216,6 +217,52 @@ def _terminated(
             spans.append(SourceSpan(category, line, token))
     message = f"Missing -99 terminator in {category}"
     raise _problem(message)
+
+
+def _storage_fields(raw: str) -> list[str]:
+    # Table 5-2 permits whitespace separators and a comma annotation after -99.
+    data = re.split(r"(?<![^,\s])-99\s*,", raw, maxsplit=1)
+    record = data[0] if len(data) == 1 else f"{data[0]}-99"
+    return re.split(r"\s*,\s*|\s+", record.removesuffix(",").strip())
+
+
+def _tabulated_storage(
+    records: list[tuple[int, str]], start: int, identifier: str
+) -> tuple[Storage, int, tuple[SourceSpan, ...]]:
+    control_line = records[start][0]
+    if start + 3 >= len(records) or records[start + 1][0] != control_line + 1:
+        message = "Storage needs its name on the next physical record and a relationship definition"
+        raise _problem(message, control_line)
+    name_line, name = records[start + 1]
+    flag_line, raw = records[start + 2]
+    fields = _storage_fields(raw)
+    if _integer(fields[0], flag_line) != 1:
+        message = "Only discharge flag 1 is characterised for fixed storage source import"
+        raise _problem(message, flag_line, unsupported=True)
+    if len(fields) != 3:
+        message = "Storage flag 1 needs drawdown and a table pair count"
+        raise _problem(message, flag_line)
+    if _number(fields[1], flag_line) != 0:
+        message = "Fixed storage initial drawdown is uncharacterised"
+        raise _problem(message, flag_line, unsupported=True)
+    count = _integer(fields[2], flag_line, minimum=2, maximum=50_000)
+    values, stop, table_spans = _terminated(records, start + 3, "storage_discharge", storage_table=True)
+    if len(values) != 2 * count or stop >= len(records):
+        message = "Storage table pair count differs or the elevation-relationship flag is missing"
+        raise _problem(message, flag_line)
+    elevation_line, raw = records[stop]
+    elevation = _storage_fields(raw)
+    if _integer(elevation[0], elevation_line) != 0:
+        message = "Fixed storage elevation-storage relationship is uncharacterised"
+        raise _problem(message, elevation_line, unsupported=True)
+    if len(elevation) != 2 or _number(elevation[1], elevation_line) != -99:
+        message = "Storage elevation flag 0 must be followed by -99"
+        raise _problem(message, elevation_line)
+    try:
+        storage = Storage(identifier, "tabulated", name, tuple(zip(values[::2], values[1::2], strict=True)))
+    except ValueError as exc:
+        raise _problem(str(exc), flag_line) from exc
+    return storage, stop + 1, (SourceSpan("storage_name", name_line, name), *table_spans)
 
 
 def parse_cmd_par(data: bytes) -> ParsedDocument[ParameterSet]:
@@ -859,10 +906,13 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     explicit_types = records[0][1] == "0"
     ordinary_codes = (1, 2, 3, 4, 5, 7)
     allowed_codes = ordinary_codes if explicit_types or annotated_graphics else (1, 3, 4, 5, 7, 11)
+    if not graphical_645 and not graphical_652:
+        allowed_codes = (*allowed_codes, 6, 16)
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
     names: list[str] = []
     prints: list[PrintLocation] = []
+    storages: list[Storage] = []
     spans: list[SourceSpan] = []
     end_index: int | None = None
     cursor = 1
@@ -931,6 +981,13 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             else:
                 controls.append(ControlStep(5, None, reach_id, None, label))
             spans.append(SourceSpan(f"reach_{len(reaches)}", line_no, length_token))
+        elif code in (6, 16):
+            identifier = f"storage_{len(storages) + 1}"
+            storage, stop, storage_spans = _tabulated_storage(records, cursor, identifier)
+            storages.append(storage)
+            spans.extend(storage_spans)
+            controls.append(ControlStep(code, label=raw.partition(",")[2].strip(), storage_id=identifier))
+            cursor = stop - 1
         else:
             if len(parts) > 2:
                 message = "Stack/print controls accept no numeric operands"
@@ -1017,6 +1074,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             tuple(reaches),
             tuple(controls),
             tuple(prints),
+            tuple(storages),
             reach_mode="explicit_reach_types" if explicit_types else "implicit_natural",
             unprinted_outlet_node=unprinted_outlet,
         )
@@ -1357,6 +1415,9 @@ def render_catg_with_graphics(
     if any(step.code == 11 for step in model.controls):
         message = "Edited code-11 CATG export is unsupported by the pinned PyRomb renderer"
         raise CatgWriterLossError(message)
+    if model.storages:
+        message = "Edited storage CATG export is unsupported by the pinned PyRomb renderer"
+        raise CatgWriterLossError(message)
     _canonical_ids(model)
     try:
         writer = importlib.import_module("pyromb.models.rorb")
@@ -1494,6 +1555,9 @@ def _as_float(value: Decimal) -> float:
 def to_s2_payload(model: RunModel) -> S2Payload:
     """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
     parameters, catchment, storm = model.parameters, model.catchment, model.storm
+    if catchment.storages:
+        message = "The independent Python engine does not implement special-storage routing"
+        raise ValueError(message)
     if any(step.code == 11 for step in catchment.controls):
         message = "The independent Python engine does not implement code-11 diagnostic output"
         raise ValueError(message)
