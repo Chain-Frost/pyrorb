@@ -1294,7 +1294,6 @@ def test_streamed_storm_writer_overlaps_routing_and_propagates_failure(
         run()
 
 
-
 def test_paired_plan_cli_and_saved_worker_resume(tmp_path: Path) -> None:
     project, config, ifd, patterns = _fixture(tmp_path)
     cases = tmp_path / "cases.json"
@@ -1314,6 +1313,7 @@ def test_paired_plan_cli_and_saved_worker_resume(tmp_path: Path) -> None:
     assert index[0]["draw_population_id"] == index[1]["draw_population_id"]
     assert index[0]["population_id"] != index[1]["population_id"]
     assert main(["plan", str(config), str(directory), "--loss-cases", str(cases)]) == 2
+    _check_reordered_case_plans(config, cases, directory, index, tmp_path)
     request = tmp_path / "effective.jsonl"
     plan = directory / index[0]["plan"]
     samples = directory / index[0]["samples"]
@@ -1327,13 +1327,52 @@ def test_paired_plan_cli_and_saved_worker_resume(tmp_path: Path) -> None:
         arf_region="South-West Western Australia",
         dry_tail_min=120,
     )
+    reordered_request = tmp_path / "reordered-effective.jsonl"
+    prepare_saved_sample_plan(
+        project,
+        tmp_path / "reordered" / plan.name,
+        tmp_path / "reordered" / samples.name,
+        reordered_request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+    )
+    assert reordered_request.read_bytes() == request.read_bytes()
     serial, parallel = tmp_path / "serial.jsonl", tmp_path / "parallel.jsonl"
     assert execute_mc_request(project, request, serial, workers=1, chunk_size=1).complete
-    assert execute_mc_request(project, request, parallel, workers=2, chunk_size=2).complete
+    assert execute_mc_request(project, reordered_request, parallel, workers=2, chunk_size=2).complete
     assert parallel.read_bytes() == serial.read_bytes()
     lines = serial.read_bytes().splitlines(keepends=True)
     parallel.write_bytes(b"".join(lines[:2]))
+    partial = write_mc_frequency(
+        project,
+        request,
+        parallel,
+        tmp_path / "partial",
+        target_aeps=(0.01,),
+        read_rows=mc_execution.iter_verified_mc_results,
+    )
+    assert not partial.point_results_complete
+    report = json.loads(partial.paths[0].read_bytes())
+    assert report["frequency_scopes"][0]["coverage"]["missing_mass"] == pytest.approx(0.005)
     assert execute_mc_request(project, request, parallel, resume=True, workers=2, chunk_size=1).complete
     assert parallel.read_bytes() == serial.read_bytes()
     sample_id = next(iter_effective_events(request)).sample_id
     assert mc_execution.replay_mc_event(project, request, parallel, sample_id, None).succeeded
+
+
+def _check_reordered_case_plans(
+    config: Path, cases: Path, directory: Path, index: list[dict[str, str]], root: Path
+) -> None:
+    records: list[dict[str, str]] = json.loads(cases.read_text(encoding="utf-8"))
+    records = [records[1], {"case_id": "added", "initial_loss_mm": "20", "continuing_loss_mm_h": "2.5"}, records[0]]
+    cases.write_text(json.dumps(records), encoding="utf-8")
+    reordered = root / "reordered"
+    assert main(["plan", str(config), str(reordered), "--loss-cases", str(cases)]) == 0
+    second_index: list[dict[str, str]] = json.loads((reordered / "index.json").read_bytes())
+    assert [row["case_id"] for row in second_index] == ["second", "added", "first"]
+    assert [second_index[2], second_index[0]] == index
+    for row in index:
+        for key in ("plan", "samples"):
+            assert (directory / row[key]).read_bytes() == (reordered / row[key]).read_bytes()

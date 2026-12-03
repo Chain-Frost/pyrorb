@@ -515,6 +515,21 @@ case plans, projects, effective requests or checkpoints. Correspondence
 is through common draw ID/stratum/index in the saved plans, not a common
 routed event ID. Reordering or adding other cases retains existing plans.
 
+For example, after creating the project for case `a` with IL 10 mm and
+CL 1 mm/h (and the same routing parameters), prepare and route using the
+ordinary saved workflow. Here the request is in the parent directory of
+the rainfall sources, so their relative paths remain valid:
+
+```sh
+python -m pyrorb.monte_carlo_execution prepare project-a.json new-cases/case-a.plan.json new-cases/case-a.samples.jsonl effective-a.jsonl --ifd ifd.csv --patterns patterns.csv --arf-region "South-West Western Australia"
+python -m pyrorb.monte_carlo_execution run project-a.json effective-a.jsonl ledger-a.jsonl
+python -m pyrorb.monte_carlo_execution frequency project-a.json effective-a.jsonl ledger-a.jsonl frequency-a --aep 0.01
+```
+
+Repeat with each record's own project and filenames; no case is added
+implicitly. The same plan also works with the maintained resume and replay
+commands.
+
 The [engineering campaign example](ENGINEERING_WORKFLOW.md) demonstrates
 the full composition including separate case projects, reports and actual
 representative replays. Cases route through the existing executor with

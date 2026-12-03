@@ -45,8 +45,8 @@ SCENARIOS = (
     ("far", "CCFar", "engineering-synthetic-far-ifd.csv"),
 )
 LOSSES = (
-    LossCase("IL1_CL0p1", Decimal("1"), Decimal("0.1")),
-    LossCase("IL3_CL0p2", Decimal("3"), Decimal("0.2")),
+    LossCase("IL1_CL0p1", Decimal(1), Decimal("0.1")),
+    LossCase("IL3_CL0p2", Decimal(3), Decimal("0.2")),
 )
 PATTERNS = "arr-design-synthetic-patterns.csv"
 
@@ -299,9 +299,7 @@ def _frequency_table(stage: Path, cases: list[dict[str, object]]) -> None:
                     )
 
 
-def run_campaign(
-    sources: Path, output: Path, loss_cases: Sequence[LossCase | LossPair] = LOSSES
-) -> Path:
+def run_campaign(sources: Path, output: Path, loss_cases: Sequence[LossCase | LossPair] = LOSSES) -> Path:
     """Reserve a fresh root; publish only this completed synthetic campaign."""
     sources, output = sources.absolute(), output.absolute()
     names = ("synthetic-run.json", PATTERNS, *(scenario[2] for scenario in SCENARIOS))

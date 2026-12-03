@@ -811,10 +811,7 @@ def _loss_case(raw: object) -> LossCase:
 
 
 def _fixed_cl_for_pairing(spec: dict[str, object]) -> dict[str, object]:
-    if (
-        spec["within_stratum"] != "uniform_aep_mass_v1"
-        or _obj(spec["loss"], "loss")["mode"] != "fixed_storm_il"
-    ):
+    if spec["within_stratum"] != "uniform_aep_mass_v1" or _obj(spec["loss"], "loss")["mode"] != "fixed_storm_il":
         _fail("Paired fixed losses require an ordinary weighted fixed-storm-IL plan spec")
     for row in _list(spec["fixed_parameters"], "fixed_parameters"):
         parameter = _obj(row, "fixed parameter")
@@ -978,9 +975,7 @@ def read_loss_cases(path: Path) -> tuple[LossCase, ...]:
     return tuple(result)
 
 
-def write_paired_loss_plans(
-    directory: Path, spec: dict[str, object], cases: Sequence[LossCase | LossPair]
-) -> Path:
+def write_paired_loss_plans(directory: Path, spec: dict[str, object], cases: Sequence[LossCase | LossPair]) -> Path:
     """Write a new directory of ordinary immutable plans/ledgers and an ordered index."""
     plans = create_paired_loss_plans(spec, cases)
     directory.mkdir()

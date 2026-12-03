@@ -552,7 +552,6 @@ def test_extended_bom_plan_retains_distinct_identity_and_original_mass() -> None
         SamplePlan.create(spec)
 
 
-
 def _fixed_pair_spec() -> dict[str, Any]:
     spec = _spec(loss="fixed_storm_il")
     spec["fixed_parameters"].append({"name": "continuing", "value": "1", "unit": "mm/h"})
@@ -609,13 +608,15 @@ def test_explicit_paired_loss_list_preserves_shared_and_case_identities(tmp_path
 
 def test_paired_loss_case_validation_and_named_duplicate_values() -> None:
     spec = _fixed_pair_spec()
-    a = LossCase("a", Decimal("10"), Decimal("1"))
-    b = LossCase("b", Decimal("10"), Decimal("1"))
+    a = LossCase("a", Decimal(10), Decimal(1))
+    b = LossCase("b", Decimal(10), Decimal(1))
     plans = create_paired_loss_plans(spec, [a, b])
     assert plans[0][1].population_id != plans[1][1].population_id
     assert _common_draws(plans[0][1]) == _common_draws(plans[1][1])
-    for cases in ([], [a, a], [a, replace(a, case_id="A")]):
-        with pytest.raises(SamplePlanError):
+    with pytest.raises(SamplePlanError, match="At least one explicit loss case"):
+        create_paired_loss_plans(spec, [])
+    for cases in ([a, a], [a, replace(a, case_id="A")]):
+        with pytest.raises(SamplePlanError, match="Duplicate loss case ID"):
             create_paired_loss_plans(spec, cases)
     with pytest.raises(SamplePlanError, match="Duplicate loss case ID"):
         create_paired_loss_plans(spec, [(10.0, 1.0), (10.0, 1.0)])
