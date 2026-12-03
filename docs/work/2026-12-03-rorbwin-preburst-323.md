@@ -216,3 +216,65 @@ provenance and the unchanged shared MC rainfall/identity checks. This tests
 reporting and representation, not an additional native qualification or
 change to the accepted pattern data. Focused regression authored; exact-head
 validation is required.
+
+## Follow-up — 36 h grids, Coastal persistence and AEP order
+
+The resumed work started at `38fbb21738535f2bcac9556702e7d88d4ad87842`.
+The Windows quality run passed at that head. The held base of #326 was still
+`65868e3a7937d308d16210f52d85a3f3e10fc4f0`. [Starting quality run](https://github.com/Chain-Frost/pyrorb/actions/runs/47009441366)
+
+- **36 h Inland grid.** Synthetic 36 h areal burst patterns put all burst
+  weight in the final bin and kept the accepted 5.4% manual preburst ratio.
+  The 60 min preview split each 120 min source interval equally, with 18
+  prefix bins. The 180 min preview matched duration-weighted overlaps across
+  the same 1,080 min active prefix. Its six written weights were
+  `0.75 1.44 0.45 0.75 1.02 1.00`. Both previews retained the original burst
+  weights and used the same two-decimal written format. Their SHA-256 values
+  were `108a218297583ca8afe7fb5feb23ad1230d0b2ac96dce3b51ae903d90263686c`
+  and `97206c8ca88d9b1a5d200d119988f546bf8e481dedfa59b5fb76d00fab9d1082`
+  for 60 and 180 min respectively. The 240 min grid divides the burst but
+  cannot divide the prefix into whole intervals. Native refused before
+  routing with a whole-increment warning. Deterministic and conditional MC
+  now share the two additional admitted grids and validate the prefix against
+  the event's actual burst grid. Exact tie handling remains unqualified.
+- **Coastal persistence.** Selecting the Coastal item by clicking the open
+  native dropdown with defaults enabled generated a 48-bin Inland prefix at
+  12 h and 30 min. Preview SHA-256 was
+  `0c2d64f3b91f6403ec8b160a6bd7c7655f4f1806938ae333fafadae1932555e3`.
+  Another attempt toggled defaults off and on after selecting Coastal. The
+  reopened editor again showed Inland. Save As retained the Inland row.
+  Disabling defaults without supplying user-entered weights refused the 12 h
+  event for lack of a pattern. None of these controls established an effective
+  Coastal row, so they stopped before solver execution. The five Coastal
+  editor rows remain evidence of displayed defaults only.
+- **12 h Data Hub AEP order.** The synthetic IFD axis contained 63.2, 50, 20,
+  10, 5, 3, 2 and 1%. The reloaded native Data Hub ratio row contained 50, 20,
+  10, 5, 2 and 1%. The 3% storm was run first in one fresh RORBwin session and
+  after a 5% solve in another. Both used 75.10 km², an 88.10 mm point burst,
+  an 82.16 mm areal burst and 0.64 mm nominal preburst. The preceding 5%
+  storm used 81.20 mm point burst, 75.97 mm areal burst and 0.76 mm nominal
+  preburst. The corresponding 3% STM hashes were
+  `d0ffe9fea06fec05e78ad00c18ab8a02a3b38651b318b6f7225c593d7c1393d1`
+  and `42d7e33d65a8f7a544537e565239c520cd7c8b89511c5e3f241ca9ee51cdc482`.
+  Their generated rainfall tokens, all 201 printed Q ordinates and all 202
+  CSV excess rows were identical. The 3% result matches the first-column
+  preview's nominal depth in both
+  sessions and excludes carryover of the immediately preceding 5% depth for
+  this setup. A general absent-cell rule still needs a control that changes
+  the first IFD column.
+- **36 h ARF provenance.** The original output reports a computational
+  catchment area of 75.10 km². The effective storm header confirms 36 h, 1%
+  AEP and a 144.00 mm point burst. The replay dialog had the area override
+  off and file coefficients on. The saved PAR identifies the synthetic
+  South-West Western Australia `[LONGARF]` source, SHA-256
+  `dcb5633328cc2c2aa2674c79df9644696408c505b0251cf822530159dcccb0da`.
+  Its nine coefficients a–i are `0.183 0.259 0.271 0.33 0.00000385 0.41
+  0.55 0.00817 -0.00045`. The saved PAR serializes `0.1830 0.2590 0.2710
+  0.3300 0.0000 0.4100 0.5500 0.0082 -0.0004`. The native coefficient
+  editor, opened after unchecking the file setting, shows `0.183 0.259
+  0.271 0.330 0.00000 0.410 0.550 0.008 0.000`. These are separate source,
+  saved and displayed values. The published equation produces areal bursts
+  of 137.33163895, 137.67956299 and 137.53069082 mm respectively. The
+  effective native 137.78 mm is 0.44836105 mm higher than the full-source
+  prediction (+0.32648% relative to that prediction). The native arithmetic
+  and its in-memory coefficient precision remain unresolved.

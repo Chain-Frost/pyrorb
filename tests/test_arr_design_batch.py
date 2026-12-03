@@ -1637,7 +1637,9 @@ def test_automatic_default_deterministic_and_mc_use_same_written_storm(tmp_path:
         (120, 24, 6, "0.06 0.01 0.12 0.03 0.02 0.10 0.55"),
         (180, 12, 1, "0.02 0.03 0.19 0.19 0.14 0.66 0.12 0.05 0.12 0.36 1.04 2.47"),
         (540, 18, 2, "0.19 0.32 0.25 1.94"),
+        (2160, 36, 2, "0.19 0.37 0.54 0.12 0.20 0.27 0.34 0.34 0.33"),
         (2160, 18, 1, "0.39 0.73 1.07 0.25 0.40 0.55 0.68 0.67 0.66"),
+        (2160, 12, 1, "0.75 1.44 0.45 0.75 1.02 1.00"),
         (2880, 24, 1, "0.11 0.70 1.09 1.86 1.63"),
         (4320, 24, 1, "0.60 4.80"),
     ],
@@ -1647,3 +1649,11 @@ def test_rorbwin_default_preview(duration: int, burst_bins: int, repeat: int, ex
     burst = (Decimal(0),) * (burst_bins - 1) + (Decimal(100),)
     _, weights, _ = selected.written_storm(duration, Decimal(100), Decimal("0.054"), burst)
     assert weights[:-burst_bins] == tuple(Decimal(token) for token in expected.split() for _ in range(repeat))
+    assert selected.steps_for_burst_bins(duration, burst_bins) == len(weights) - burst_bins
+
+
+def test_rorbwin_default_rejects_incomplete_prefix_grid() -> None:
+    selected = select_rorbwin_preburst_pattern(2160, Decimal("75.1"), "inland")
+    burst = (Decimal(0),) * 8 + (Decimal(100),)
+    with pytest.raises(ARRFormatError, match=r"No admitted .* grid"):
+        selected.written_storm(2160, Decimal(100), Decimal("0.054"), burst)

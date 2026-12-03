@@ -28,6 +28,30 @@ _ROWS: dict[str, tuple[int, int, int, str]] = {
     "inland-2880": (2880, 120, 120, "0.05 0.31 0.48 0.82 0.72"),
     "inland-4320": (4320, 180, 180, "0.02 0.16"),
 }
+_ADDITIONAL_EVENT_STEPS = {"inland-2160": (60, 180)}
+
+
+def _grid_weights(
+    increments: tuple[Decimal, ...], source_step: int, event_step: int
+) -> tuple[tuple[Decimal, ...], Decimal]:
+    """Integrate the source bins and retain a common denominator for rounding."""
+    source_total = sum(increments, Decimal(0))
+    if source_step % event_step == 0:
+        repeats = source_step // event_step
+        return tuple(increment for increment in increments for _ in range(repeats)), source_total * repeats
+
+    event_increments: list[Decimal] = []
+    for start in range(0, len(increments) * source_step, event_step):
+        stop = start + event_step
+        weighted = sum(
+            (
+                increments[index] * (min(stop, (index + 1) * source_step) - max(start, index * source_step))
+                for index in range(start // source_step, (stop - 1) // source_step + 1)
+            ),
+            Decimal(0),
+        )
+        event_increments.append(weighted)
+    return tuple(event_increments), source_total * source_step
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,17 +67,31 @@ class RORBwinPreburstPattern:
 
     @property
     def steps(self) -> int:
+        """Prefix length on the originally admitted event grid."""
         _, source_step, event_step, tokens = _ROWS[self.row_id]
-        return len(tokens.split()) * (source_step // event_step)
+        return len(tokens.split()) * source_step // event_step
+
+    def _event_step(self, duration_min: int, burst_bins: int) -> int:
+        duration, _, original_step, _ = _ROWS[self.row_id]
+        steps = (original_step, *_ADDITIONAL_EVENT_STEPS.get(self.row_id, ()))
+        if duration == duration_min:
+            for step in steps:
+                if step * burst_bins == duration:
+                    return step
+        msg = f"No admitted {POLICY} grid for {duration_min} min and {burst_bins} burst bins"
+        raise ARRFormatError(msg)
+
+    def steps_for_burst_bins(self, duration_min: int, burst_bins: int) -> int:
+        """Return the complete prefix length for an admitted burst grid."""
+        _, source_step, _, tokens = _ROWS[self.row_id]
+        return len(tokens.split()) * source_step // self._event_step(duration_min, burst_bins)
 
     def written_storm(
         self, duration_min: int, burst_mm: Decimal, ratio: Decimal, burst_weights: tuple[Decimal, ...]
     ) -> tuple[Decimal, tuple[Decimal, ...], Decimal]:
         """Return effective prefix depth, written weights and written combined depth."""
-        duration, source_step, event_step, tokens = _ROWS[self.row_id]
-        if duration != duration_min or event_step * len(burst_weights) != duration_min:
-            msg = f"No admitted {POLICY} grid for {duration_min} min and {len(burst_weights)} burst bins"
-            raise ARRFormatError(msg)
+        _, source_step, _, tokens = _ROWS[self.row_id]
+        event_step = self._event_step(duration_min, len(burst_weights))
         if not burst_mm.is_finite() or burst_mm < 0 or not ratio.is_finite() or ratio < 0:
             msg = "RORBwin preburst requires finite nonnegative burst depth and depth ratio"
             raise ARRFormatError(msg)
@@ -70,12 +108,10 @@ class RORBwinPreburstPattern:
         if not ratio or not burst_mm:
             return Decimal(0), burst_weights, total_mm
         increments = tuple(Decimal(token) for token in tokens.split())
-        repeats = source_step // event_step
-        denominator = sum(increments, Decimal(0)) * repeats
+        resampled, denominator = _grid_weights(increments, source_step, event_step)
         prefix = tuple(
             (increment * ratio * 100 / denominator).quantize(_HUNDREDTH, rounding=ROUND_HALF_EVEN)
-            for increment in increments
-            for _ in range(repeats)
+            for increment in resampled
         )
         prefix_total = sum(prefix, Decimal(0))
         if not prefix_total or not total_mm:

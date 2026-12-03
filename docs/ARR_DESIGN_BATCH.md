@@ -155,7 +155,7 @@ routing engine. The default percentile is 50.
 The supported Jordan burst durations and effective timesteps are 1 h (5 min),
 2 h (5 min), 3 h (15 min), 6 h (15 min), 9 h (30 min), and 12 h (30 min,
 up to and including 75 km²). Inland supports 12 h (30 min above 75 km²),
-24 h (60 min), 36 h (120 min), 48 h (120 min), and 72 h (180 min). The zone
+24 h (60 min), 36 h (60, 120, or 180 min), 48 h (120 min), and 72 h (180 min). The zone
 choice has no effect on these Jordan rows. Unsupported combinations refuse,
 including Coastal GSAM rows and positive prefixes that round entirely to zero.
 Explicit user profiles remain selectable.

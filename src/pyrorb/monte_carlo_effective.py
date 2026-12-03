@@ -465,6 +465,12 @@ class MCPreburstCell:
             return self.native_pattern.steps
         return len(self.profile.percentages) if self.profile else 0
 
+    def prefix_steps_for_grid(self, duration: int, burst_bins: int) -> int:
+        """Resolve prefix length using the sampled event's burst grid."""
+        if self.native_pattern is not None:
+            return self.native_pattern.steps_for_burst_bins(duration, burst_bins)
+        return self.prefix_steps
+
     def prepare(
         self, duration: int, burst: Decimal, weights: tuple[Decimal, ...]
     ) -> tuple[Decimal, tuple[Decimal, ...], Decimal]:
@@ -917,7 +923,12 @@ class EffectiveMCEvent:
         bins = storm.get("preburst_bins", 0)
         if type(bins) is not int or not 0 <= bins < len(percentages):
             _fail("Invalid preburst prefix length")
-        if bins != (self.preburst_cell.prefix_steps if self.preburst_cell and self.preburst_depth_mm > 0 else 0):
+        expected_bins = (
+            self.preburst_cell.prefix_steps_for_grid(self.duration_min, len(percentages) - bins)
+            if self.preburst_cell and self.preburst_depth_mm > 0
+            else 0
+        )
+        if bins != expected_bins:
             _fail("Prepared preburst prefix length differs from the selected profile")
         if storm.get("pattern_basis", "percent_of_depth") != (
             "combined_preburst_percent" if bins else "percent_of_depth"
