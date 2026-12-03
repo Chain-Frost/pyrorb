@@ -336,9 +336,7 @@ def _validate_report_options(confidence_level: float, relative_aep_screen: float
         _fail("A frequency output needs at least one physical site in the existing model")
 
 
-def _require_native_anchors(
-    metadata: NativeFrequencyMetadata, anchors: tuple[tuple[str, ...], ...]
-) -> None:
+def _require_native_anchors(metadata: NativeFrequencyMetadata, anchors: tuple[tuple[str, ...], ...]) -> None:
     expected = tuple(sorted((float(anchor[3]), anchor[0]) for anchor in anchors))
     reported = tuple(sorted((anchor.aep, anchor.source_label) for anchor in metadata.anchors))
     if reported != expected:
@@ -366,6 +364,18 @@ def native_frequency_source_binding(
     return "caller_supplied"
 
 
+def _validate_native_sampling_binding(header: MCRequestHeader, metadata: NativeFrequencyMetadata) -> None:
+    native = header.native_sampling
+    if native is not None:
+        if native.ifd_source_sha256 != metadata.ifd_sha256:
+            _fail("Native frequency IFD must match the native sampling source")
+        _require_native_anchors(metadata, native.ifd_anchors)
+        if tuple(division.stratum_id for division in metadata.divisions) != tuple(
+            allocation.stratum_id for allocation in reversed(header.strata)
+        ):
+            _fail("Native frequency divisions must follow the verified sampling order")
+
+
 def _validate_native_binding(
     header: MCRequestHeader, sites: tuple[str, ...], metadata: NativeFrequencyMetadata
 ) -> MCPopulation:
@@ -382,15 +392,7 @@ def _validate_native_binding(
         header.float64_context is not None and header.float64_context.bom_source_sha256 != metadata.ifd_sha256
     ):
         _fail("Native frequency IFD must match an original request source")
-    native = header.native_sampling
-    if native is not None:
-        if native.ifd_source_sha256 != metadata.ifd_sha256:
-            _fail("Native frequency IFD must match the native sampling source")
-        _require_native_anchors(metadata, native.ifd_anchors)
-        if tuple(division.stratum_id for division in metadata.divisions) != tuple(
-            allocation.stratum_id for allocation in reversed(header.strata)
-        ):
-            _fail("Native frequency divisions must follow the verified sampling order")
+    _validate_native_sampling_binding(header, metadata)
     allocations = {item.stratum_id: item for item in header.strata}
     if allocations.keys() != {division.stratum_id for division in metadata.divisions}:
         _fail("Native frequency divisions must match the full original allocation")
