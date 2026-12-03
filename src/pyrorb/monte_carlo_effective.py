@@ -23,6 +23,7 @@ from typing import Literal, Never, cast
 
 from .arr_arf import (
     ARF_POLICY_VERSION,
+    CMD_DIVISION_ARF_POLICY,
     EXTENDED_MC_ARF_POLICY,
     ARFCoefficients,
     ARFResult,
@@ -789,6 +790,7 @@ class EffectiveMCEvent:
     preparation_profile: PreparationProfile = field(default=DECIMAL_PREPARATION, kw_only=True)
     float64_context: MCFloat64Context | None = field(default=None, kw_only=True)
     extended_arf: bool = field(default=False, kw_only=True)
+    division_aep_percent: Decimal | None = field(default=None, kw_only=True)
     prepared_float64: PreparedFloat64Rainfall | None = field(init=False, default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -799,6 +801,16 @@ class EffectiveMCEvent:
             _fail("Extended MC ARF currently requires the explicit no-preburst case")
         self._validate_identity()
         self._validate_probabilities()
+        if self.division_aep_percent is not None:
+            with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
+                upper = self.division_aep_percent
+                if (
+                    not self.extended_arf
+                    or self.float64_context is not None
+                    or not upper.is_finite()
+                    or not upper - self.stratum_mass * 100 < self.rainfall_aep_percent < upper < 100
+                ):
+                    _fail("Invalid division ARF boundary or preparation profile")
         self._validate_preburst()
         self._validate_overrides()
 
@@ -852,6 +864,13 @@ class EffectiveMCEvent:
             or self.preburst_depth_mm < 0
         ):
             _fail("Invalid MC probability, rainfall/ARF or storm-loss values")
+
+    @property
+    def arf_policy(self) -> str:
+        """Identify the rainfall arithmetic recorded for this event."""
+        if not self.extended_arf:
+            return ARF_POLICY_VERSION
+        return CMD_DIVISION_ARF_POLICY if self.division_aep_percent is not None else EXTENDED_MC_ARF_POLICY
 
     def _rainfall_aep_admitted(self) -> bool:
         if self.extended_arf:
@@ -1074,7 +1093,12 @@ class EffectiveMCEvent:
                 if self.float64_context is not None and self.float64_context.production_engineering
                 else {}
             ),
-            **({"arf_policy": EXTENDED_MC_ARF_POLICY} if self.extended_arf else {}),
+            **({"arf_policy": self.arf_policy} if self.extended_arf else {}),
+            **(
+                {"division_aep_percent": str(self.division_aep_percent)}
+                if self.division_aep_percent is not None
+                else {}
+            ),
             "sample_id": self.sample_id,
             "scenario_id": self.scenario_id,
             "duration_min": self.duration_min,
@@ -1244,7 +1268,9 @@ def _float64_record_keys(context: MCFloat64Context) -> set[str]:
     return keys
 
 
-def _effective_record_data(raw: object, context: MCFloat64Context | None, *, extended_arf: bool) -> dict[str, object]:
+def _effective_record_data(
+    raw: object, context: MCFloat64Context | None, *, extended_arf: bool, division: bool
+) -> dict[str, object]:
     keys = {
         "sample_id",
         "scenario_id",
@@ -1274,16 +1300,18 @@ def _effective_record_data(raw: object, context: MCFloat64Context | None, *, ext
         keys.update(_float64_record_keys(context))
     if extended_arf:
         keys.add("arf_policy")
+    if division:
+        keys.add("division_aep_percent")
     item = _obj(cast("object", raw), keys, "effective MC event")
-    if extended_arf and item["arf_policy"] != EXTENDED_MC_ARF_POLICY:
+    if extended_arf and item["arf_policy"] != (CMD_DIVISION_ARF_POLICY if division else EXTENDED_MC_ARF_POLICY):
         _fail("Extended effective event requires the exact ARF policy identity")
     return item
 
 
 def _event_from_dict(
-    raw: object, context: MCFloat64Context | None = None, *, extended_arf: bool = False
+    raw: object, context: MCFloat64Context | None = None, *, extended_arf: bool = False, division: bool = False
 ) -> EffectiveMCEvent:
-    item = _effective_record_data(raw, context, extended_arf=extended_arf)
+    item = _effective_record_data(raw, context, extended_arf=extended_arf, division=division)
     if context is not None and (
         item["preparation_profile"] != FLOAT64_PREPARATION or item["preparation_context_sha256"] != context.digest
     ):
@@ -1309,6 +1337,7 @@ def _event_from_dict(
         preparation_profile=DECIMAL_PREPARATION if context is None else FLOAT64_PREPARATION,
         float64_context=context,
         extended_arf=extended_arf,
+        division_aep_percent=_decimal(item["division_aep_percent"], "division boundary") if division else None,
         sample_id=_name(item["sample_id"], "sample_id"),
         scenario_id=_name(item["scenario_id"], "scenario_id"),
         duration_min=_int(item["duration_min"], "duration_min", max_value=10080),
@@ -1370,7 +1399,8 @@ def iter_effective_events(
             yield _event_from_dict(
                 parse_jsonl_line(raw),
                 actual_header.float64_context,
-                extended_arf=actual_header.policy_id == EXTENDED_MC_ARF_POLICY,
+                extended_arf=actual_header.policy_id in (CMD_DIVISION_ARF_POLICY, EXTENDED_MC_ARF_POLICY),
+                division=actual_header.policy_id == CMD_DIVISION_ARF_POLICY,
             )
 
 
@@ -1392,11 +1422,17 @@ def is_contained_mc_source(candidate: Path, directory: Path) -> bool:
         return False
 
 
-def _validate_effective_policy(header: MCRequestHeader, record: EffectiveMCEvent) -> None:
+def _validate_effective_policy(
+    header: MCRequestHeader, record: EffectiveMCEvent, division_edge: Decimal | None
+) -> None:
     """Bind the arithmetic and prevent an unreviewed clamp using the adopted v1 policy."""
+    if record.division_aep_percent != division_edge:
+        _fail("Recorded division ARF boundary differs from the declared allocation")
     if record.preparation_profile != header.preparation_profile:
         _fail("MC effective event preparation profile differs from its request")
-    if record.extended_arf != (header.policy_id == EXTENDED_MC_ARF_POLICY):
+    if record.extended_arf != (header.policy_id in (EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY)) or (
+        record.extended_arf and record.arf_policy != header.policy_id
+    ):
         _fail("MC effective event ARF policy differs from its request")
     if record.float64_context != header.float64_context:
         _fail("Float64 research context differs from its request")
@@ -1487,6 +1523,23 @@ def _validate_research_pattern(patterns: PatternSet | None, record: EffectiveMCE
         _fail("Float64 research original TP clock mismatch")
 
 
+def _declared_division_edges(header: MCRequestHeader) -> dict[tuple[str, int, str], Decimal]:
+    """Reconstruct ordered division edges from the original allocation, including unsampled cells."""
+    edges: dict[tuple[str, int, str], Decimal] = {}
+    if header.policy_id == CMD_DIVISION_ARF_POLICY:
+        probabilities = {(p.scenario_id, p.duration_min): p.rare_unmodelled_mass for p in header.populations}
+        with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
+            for cell in header.strata:
+                key = (cell.scenario_id, cell.duration_min)
+                lower = probabilities.get(key)
+                if lower is None:
+                    _fail("Division ARF requires the declared rare probability boundary")
+                upper = lower + cell.probability_mass
+                probabilities[key] = upper
+                edges[(*key, cell.stratum_id)] = upper * 100
+    return edges
+
+
 def iter_validated_effective_events(
     path: Path,
     header: MCRequestHeader,
@@ -1506,6 +1559,7 @@ def iter_validated_effective_events(
         candidate = directory / source.path
         if not is_contained_mc_source(candidate, directory) or sha256_file(candidate) != source.sha256:
             _fail(f"MC source is missing, modified, a symlink or outside request directory: {source.path}")
+    division_edges = _declared_division_edges(header)
     patterns = _research_patterns(path, header)
     target = {(p.scenario_id, p.duration_min): p.modelled_mass for p in header.populations}
     strata: dict[tuple[str, int, str], tuple[Decimal, int, int]] = {}
@@ -1517,7 +1571,7 @@ def iter_validated_effective_events(
     ):
         count += 1
         key = (record.scenario_id, record.duration_min, record.stratum_id)
-        _validate_effective_policy(header, record)
+        _validate_effective_policy(header, record, division_edges.get(key))
         _validate_research_pattern(patterns, record)
         if record.preburst_cell is not None:
             specification = (record.preburst_cell, record.loss_policy)
@@ -1859,13 +1913,20 @@ class PreparedARRMaterialiser:
             self._patterns[source_order] = prepared
         return prepared
 
-    def _decimal_arf(self, prepared: _PreparedPattern, aep_percent: Decimal) -> ARFResult:
+    def _decimal_arf(
+        self, prepared: _PreparedPattern, aep_percent: Decimal, division_aep_percent: Decimal | None
+    ) -> ARFResult:
         if prepared.arf is None:
             _fail("Missing Decimal ARF preparation")
         if self.fixed_cell is not None:
             return self._fixed_factor(prepared, aep_percent, self.fixed_cell)
         if not self.extended_arf:
             return prepared.arf.calculate(aep_percent)
+        if division_aep_percent is not None:
+            result = prepared.arf.calculate(division_aep_percent, allow_rare_aep_extension=True, division_boundary=True)
+            return replace(
+                result, aep_percent=aep_percent, method_steps=(*result.method_steps, "MC_DIVISION_BOUNDARY_ARF")
+            )
         evaluation_aep = extended_mc_arf_evaluation_aep(aep_percent)
         result = prepared.arf.calculate(evaluation_aep, allow_rare_aep_extension=True)
         if evaluation_aep != aep_percent:
@@ -1889,6 +1950,7 @@ class PreparedARRMaterialiser:
         rainfall_aep_percent: Decimal,
         gross_depth_mm: Decimal,
         storm_initial_loss_mm: Decimal,
+        division_aep_percent: Decimal | None = None,
         expected_original_tp_id: str | None = None,
         tp_bin_id: str | None = None,
     ) -> EffectiveMCEvent:
@@ -1923,7 +1985,7 @@ class PreparedARRMaterialiser:
                     total_mm=gross_depth_mm,
                     operations=("B_EXPLICIT_GROSS_DEPTH_MM", "SOURCE_TP_PERCENT_ONLY", "NO_ARF_OR_LOSS_YET"),
                 )
-                factor = self._decimal_arf(prepared, rainfall_aep_percent)
+                factor = self._decimal_arf(prepared, rainfall_aep_percent, division_aep_percent)
                 areal = apply_arr2019_arf_to_bom_storm(gross, factor)
                 arf_factor = factor.factor
                 weights = pattern.increments_percent
@@ -1960,6 +2022,7 @@ class PreparedARRMaterialiser:
             preparation_profile=self.preparation_profile,
             float64_context=context,
             extended_arf=self.extended_arf,
+            division_aep_percent=division_aep_percent,
             preburst_cell=cell,
             sample_id=sample_id,
             scenario_id=scenario_id,

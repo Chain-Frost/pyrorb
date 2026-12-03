@@ -19,7 +19,7 @@ from pathlib import Path
 from statistics import NormalDist
 from typing import TYPE_CHECKING, Never, cast
 
-from pyrorb.arr_arf import EXTENDED_MC_ARF_POLICY
+from pyrorb.arr_arf import CMD_DIVISION_ARF_POLICY, EXTENDED_MC_ARF_POLICY
 from pyrorb.arr_selection import temporal_pattern_label
 
 PLAN_FORMAT = "python-runoff-routing-mc-sample-plan"
@@ -218,9 +218,10 @@ def _check_spec(spec: dict[str, object]) -> _PreparedIFD:
 
 
 def _check_extended_arf_policy(spec: dict[str, object], policy: dict[str, object]) -> None:
-    selected = spec["arf_policy"] == EXTENDED_MC_ARF_POLICY
-    identified = (policy["id"], policy["version"]) == tuple(EXTENDED_MC_ARF_POLICY.rsplit("/", 1))
-    if selected != identified:
+    policies = (EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY)
+    selected = spec["arf_policy"] in policies
+    identity = f"{policy['id']}/{policy['version']}"
+    if (selected or identity in policies) and spec["arf_policy"] != identity:
         _fail("Extended ARF selection requires the matching distinct Monte Carlo policy ID")
     if selected and _obj(spec["ifd"], "IFD")["interpolation"] != BOM2016_EXTENDED_IFD_PROFILE:
         _fail("Extended ARF requires the explicit extended BoM source profile")
@@ -360,7 +361,7 @@ def _check_temporal_patterns(spec: dict[str, object], strata: list[object]) -> N
 
 
 def _check_extended_tp_band(spec: dict[str, object], bin_id: str, lo: Decimal, hi: Decimal) -> None:
-    if spec["arf_policy"] != EXTENDED_MC_ARF_POLICY:
+    if spec["arf_policy"] not in (EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY):
         return
     if hi > Decimal("0.5") and bin_id != "frequent":
         _fail("Extended frequent rainfall requires an explicit frequent TP bin")
@@ -872,6 +873,7 @@ def iter_stratum_samples(
     ifd = _obj(spec["ifd"], "IFD")
     loss = _obj(spec["loss"], "loss")
     seed = _int(_obj(spec["rng"], "rng")["root_seed"], "root seed", 0, 2**64 - 1)
+    prepared_ifd = _division_ifd(plan, spec, row)
     for index in range(start, end):
         sample_id = _sample_id(plan, stratum_id, index)
         with localcontext(_SAMPLER_CONTEXT):
@@ -889,7 +891,7 @@ def iter_stratum_samples(
             duration_min=_int(spec["duration_min"], "duration", 1, 10080),
             aep_fraction=aep,
             event_probability_weight=weight,
-            gross_ifd_depth_mm=_ifd_depth(aep, ifd, plan.prepared_ifd),
+            gross_ifd_depth_mm=_ifd_depth(aep, ifd, prepared_ifd),
             tp_bin_id=tp_bin_id,
             tp_event_id=event_id,
             tp_source_order=source_order,
@@ -906,8 +908,21 @@ def iter_plan_samples(plan: SamplePlan) -> Iterator[SampleRecord]:
         yield from iter_stratum_samples(plan, cast("str", _obj(row, "stratum")["id"]))
 
 
+def _division_ifd(plan: SamplePlan, spec: dict[str, object], row: dict[str, object]) -> _PreparedIFD | None:
+    if spec["arf_policy"] != CMD_DIVISION_ARF_POLICY:
+        return plan.prepared_ifd
+    bounds = (_prob(row[key], key) for key in ("aep_lower", "aep_upper"))
+    anchors = tuple((p, interpolate_ifd_depth(plan, p), _normal_z(p)) for p in bounds)
+    return _PreparedIFD(anchors, tuple(pairwise(anchors)))
+
+
 def _validate_sample_identity(
-    plan: SamplePlan, spec: dict[str, object], sample: SampleRecord, row: dict[str, object], count: int
+    plan: SamplePlan,
+    spec: dict[str, object],
+    sample: SampleRecord,
+    row: dict[str, object],
+    count: int,
+    prepared_ifd: _PreparedIFD | None,
 ) -> None:
     with localcontext(_SAMPLER_CONTEXT):
         expected_weight = _prob(row["probability_mass"], "mass") / count
@@ -922,7 +937,7 @@ def _validate_sample_identity(
         or not lo < sample.aep_fraction < hi
     ):
         _fail("Sample provenance, identity, AEP or plan-revision weight mismatch")
-    if sample.gross_ifd_depth_mm != _ifd_depth(sample.aep_fraction, _obj(spec["ifd"], "IFD"), plan.prepared_ifd):
+    if sample.gross_ifd_depth_mm != _ifd_depth(sample.aep_fraction, _obj(spec["ifd"], "IFD"), prepared_ifd):
         _fail("Sample source-interpolated depth changed")
 
 
@@ -953,6 +968,7 @@ def iter_validated_samples(
     """Validate unordered explicit samples without invoking the RNG."""
     spec = plan.spec()
     strata = {_name(r["id"], "stratum ID"): r for r in (_obj(x, "stratum") for x in _list(spec["strata"], "strata"))}
+    divisions = {key: _division_ifd(plan, spec, row) for key, row in strata.items()}
     seen: set[tuple[str, int]] = set()
     for sample in records:
         row = strata.get(sample.stratum_id)
@@ -962,7 +978,7 @@ def iter_validated_samples(
         if not 0 <= sample.index < count or (sample.stratum_id, sample.index) in seen:
             _fail("Duplicate or out-of-allocation sample index")
         seen.add((sample.stratum_id, sample.index))
-        _validate_sample_identity(plan, spec, sample, row, count)
+        _validate_sample_identity(plan, spec, sample, row, count, divisions[sample.stratum_id])
         _validate_sample_tp_and_loss(spec, sample)
         yield sample
     if require_complete and len(seen) != sum(_int(r["count"], "count", 0, MAX_SAMPLES) for r in strata.values()):

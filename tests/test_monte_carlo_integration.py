@@ -18,13 +18,20 @@ from dataclasses import replace
 from decimal import Decimal, localcontext
 from pathlib import Path
 from shutil import copytree
+from statistics import NormalDist
 from typing import Any, cast
 
 import pytest
 
 from pyrorb import arr_design_batch
 from pyrorb import monte_carlo_execution as mc_execution
-from pyrorb.arr_arf import EXTENDED_MC_ARF_POLICY, calculate_arr2019_arf, published_coefficients
+from pyrorb.arr_arf import (
+    CMD_DIVISION_ARF_POLICY,
+    EXTENDED_MC_ARF_POLICY,
+    PreparedARR2019ARF,
+    calculate_arr2019_arf,
+    published_coefficients,
+)
 from pyrorb.arr_data import ARRFormatError
 from pyrorb.arr_result_summary import read_deterministic_results
 from pyrorb.bom_ifd import read_bom_ifd_csv
@@ -42,6 +49,7 @@ from pyrorb.monte_carlo_plan import (
     SamplePlan,
     SamplePlanError,
     ifd_from_bom,
+    interpolate_ifd_depth,
     read_sample_plan,
     read_sample_records,
     write_sample_plan,
@@ -933,3 +941,67 @@ def test_extended_rainfall_requires_explicit_policy_and_eligible_tail_patterns(t
             dry_tail_min=120,
         )
     assert not request.exists()
+
+
+def test_cmd_division_arf_native_cell_and_engine_selection(tmp_path: Path) -> None:
+    region = "South-West Western Australia"
+    arf = PreparedARR2019ARF(Decimal(158), 1440, published_coefficients(region), MC_ARR_DECIMAL_CONTEXT)
+    boundary = Decimal("98.16843611112658")
+    factor = arf.calculate(boundary, division_boundary=True, allow_rare_aep_extension=True).factor
+    assert float(factor) == pytest.approx(0.95511623, abs=1e-8)
+    assert [(factor * depth).quantize(Decimal(".1")) for depth in (Decimal(100), Decimal("100.1"))] == [
+        Decimal("95.5"),
+        Decimal("95.6"),
+    ]
+    assert (factor * Decimal("37.2")).quantize(Decimal(".01")) == Decimal("35.53")
+    project, spec, ifd, patterns = _extended_rainfall_spec(tmp_path)
+    spec["policy"]["id"] = CMD_DIVISION_ARF_POLICY.rsplit("/", 1)[0]
+    spec["arf_policy"] = CMD_DIVISION_ARF_POLICY
+    # Include a non-collinear interior source anchor to distinguish division interpolation.
+    ifd.write_bytes(ifd.read_bytes().replace(b"4EY,50%", b"4EY,63.2%,50%").replace(b"60,3,6", b"60,3,3.1,6"))
+    spec["sources"]["ifd"] = hashlib.sha256(ifd.read_bytes()).hexdigest()
+    spec["ifd"] = ifd_from_bom(read_bom_ifd_csv(ifd), 60, extended_probabilities=True)
+    spec["strata"][-1]["count"] = 3
+    plan_path, samples_path = write_sample_plan(tmp_path / "division", SamplePlan.create(spec))
+    request = tmp_path / "request.jsonl"
+
+    def prepare(engine: str) -> None:
+        prepare_saved_sample_plan(
+            project,
+            plan_path,
+            samples_path,
+            request,
+            ifd_path=ifd,
+            patterns_path=patterns,
+            arf_region=region,
+            dry_tail_min=120,
+            selection=EngineSelection.for_engine(engine),
+        )
+
+    with pytest.raises(MCInputError, match="requires python-cmd"):
+        prepare("python")
+    prepare("python-cmd")
+    assert validate_effective_request(request)[0].policy_id == CMD_DIVISION_ARF_POLICY
+    events = list(iter_effective_events(request))[-3:]
+    assert {e.division_aep_percent for e in events} == {Decimal(98)}
+    assert len({e.rainfall_aep_percent for e in events}) == 3
+    assert len({e.arf_factor for e in events}) == 1
+    plan = SamplePlan.create(spec)
+    depth_at_98 = float(interpolate_ifd_depth(plan, Decimal("0.98")))
+    normal = NormalDist()
+    for event in events:
+        p = event.rainfall_aep_percent / 100
+        fraction = normal.inv_cdf(1 - float(p)) / normal.inv_cdf(0.02)
+        assert float(event.gross_depth_mm) == pytest.approx(6 + fraction * (depth_at_98 - 6))
+        assert event.gross_depth_mm != interpolate_ifd_depth(plan, p)
+    assert execute_mc_request(
+        project, request, tmp_path / "ledger.jsonl", selection=EngineSelection.for_engine("python-cmd")
+    ).complete
+
+    lines = request.read_bytes().splitlines()
+    last = json.loads(lines[-1])
+    last["division_aep_percent"] = "99"
+    lines[-1] = json.dumps(last).encode()
+    request.write_bytes(b"\n".join(lines) + b"\n")
+    with pytest.raises(MCInputError, match="differs from the declared allocation"):
+        validate_effective_request(request)

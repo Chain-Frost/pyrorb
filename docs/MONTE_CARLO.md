@@ -6,6 +6,31 @@
 
 The [#228 rainfall-tail applicability assessment](work/2026-11-25-issue228-rainfall-tail-applicability.md) separates restricted-domain research from full annual flood-frequency claims; its scientific disposition remains open pending independent review and physical evidence. It does not alter v1.
 
+### Rainfall preparation for each Python engine
+
+For a new extended BoM plan routed with `python-cmd`, select the RORBwin 6.52 division rule:
+
+```json
+{
+  "policy": {"id": "monte-carlo-rorbwin-division-arf", "version": "1", "status": "provisional"},
+  "arf_policy": "monte-carlo-rorbwin-division-arf/1"
+}
+```
+
+Use the extended IFD settings below and the existing saved-plan preparation and execution commands.
+Each declared stratum supplies one rainfall division. Its first boundary in increasing normal
+nonexceedance coordinate is its **upper rainfall AEP**. The workflow obtains gross IFD depths
+at both edges and interpolates between them in normal coordinates. One ARF from the upper AEP
+scales this entire line, including when the division crosses a source IFD anchor.
+Each effective event records both its sampled rainfall AEP and `division_aep_percent`.
+The rainfall convention comes from RORBwin 6.52. Routing uses the CMD 6.44 profile.
+The plan supplies the divisions, sampling law and weights.
+[Native Monte Carlo comparison](https://github.com/Chain-Frost/pyrorb/issues/228#issuecomment-7371186721).
+
+For the independent `python` workflow, select the per-event engineering policy below.
+It uses the original source IFD brackets and holds the ARF at 50% for more frequent events.
+Both policies are provisional. Previously saved plans retain their policy.
+
 ### Extended BoM rainfall input planning (#324)
 
 The existing `ifd_from_bom(source, duration_min)` retains percentage AEP anchors and its original identity.

@@ -16,7 +16,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Never, Protocol, cast
 
-from .arr_arf import EXTENDED_MC_ARF_POLICY
+from .arr_arf import CMD_DIVISION_ARF_POLICY, EXTENDED_MC_ARF_POLICY
 from .arr_design_batch import PreburstProfile, read_arr_loss_config
 from .arr_import import read_arr_file
 from .arr_losses import PreburstLossSelection, select_legacy_preburst_loss
@@ -327,6 +327,7 @@ def _materialised(
     allow_research: bool = False,
     production_engineering: bool = False,
     extended_arf: bool = False,
+    division_edges: dict[str, Decimal] | None = None,
 ) -> Iterator[EffectiveMCEvent]:
     if pattern_kind not in {"point", "areal"}:
         _fail("Unexpected pattern source kind")
@@ -373,6 +374,7 @@ def _materialised(
             stratum_id=record.stratum_id,
             stratum_mass=planned.probability_mass,
             stratum_size=planned.planned_samples,
+            division_aep_percent=None if division_edges is None else division_edges[record.stratum_id],
             rainfall_aep_percent=aep_percent,
             gross_depth_mm=record.gross_ifd_depth_mm,
             storm_initial_loss_mm=record.storm_initial_loss_mm,
@@ -380,6 +382,21 @@ def _materialised(
         if event.probability_weight != record.event_probability_weight:
             _fail("The submitted B sample has a stale weight from a different plan revision")
         yield event
+
+
+def _division_edges(
+    spec: dict[str, object], selection: EngineSelection, profile: PreparationProfile
+) -> dict[str, Decimal] | None:
+    if spec["arf_policy"] != CMD_DIVISION_ARF_POLICY:
+        return None
+    if selection.engine != "python-cmd" or profile != DECIMAL_PREPARATION:
+        _fail("Division ARF preparation requires python-cmd")
+    edges: dict[str, Decimal] = {}
+    with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
+        for item in _list(spec["strata"], "strata"):
+            row = _obj(item, "stratum")
+            edges[_text(row["id"], "stratum ID")] = _decimal(row["aep_upper"], "frequent division edge") * 100
+    return edges
 
 
 def prepare_saved_sample_plan(
@@ -413,10 +430,13 @@ def prepare_saved_sample_plan(
     api = _sample_api()
     plan = api.read_sample_plan(plan_path)
     spec = plan.spec()
-    if spec["arf_policy"] not in (_ADOPTED_ARF, EXTENDED_MC_ARF_POLICY) or spec["preburst_policy"] != _ADOPTED_PREBURST:
+    if (
+        spec["arf_policy"] not in (_ADOPTED_ARF, EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY)
+        or spec["preburst_policy"] != _ADOPTED_PREBURST
+    ):
         _fail("Unrecognised plan ARF or storm/burst loss preparation policy")
-    extended_arf = spec["arf_policy"] == EXTENDED_MC_ARF_POLICY
-    if extended_arf != (_policy_id(spec) == EXTENDED_MC_ARF_POLICY):
+    extended_arf = spec["arf_policy"] in (EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY)
+    if extended_arf and spec["arf_policy"] != _policy_id(spec):
         _fail("Extended MC ARF requires the matching distinct policy ID")
     if extended_arf and preburst_config_path is not None:
         _fail("Extended MC ARF currently requires the explicit no-preburst case")
@@ -431,6 +451,7 @@ def prepare_saved_sample_plan(
     if not allow_research and (selected.engine == "rorb-cmd" or profile != expected_profile):
         _fail("Saved-plan preparation profile is incompatible with the selected production MC engine")
     require_mc_preparation(profile, allow_research=allow_research, production_engineering=production_engineering)
+    division_edges = _division_edges(spec, selected, profile)
     _check_fixed(spec, model)
     bom = _check_depth_source(api, spec, ifd_path)
     original_paths: dict[str, Path] = {"ifd": ifd_path, "temporal_patterns": patterns_path}
@@ -510,6 +531,7 @@ def prepare_saved_sample_plan(
         allow_research=allow_research,
         production_engineering=production_engineering,
         extended_arf=extended_arf,
+        division_edges=division_edges,
     )
     write_effective_request(request_path, header, events, allow_research=allow_research)
     return header
