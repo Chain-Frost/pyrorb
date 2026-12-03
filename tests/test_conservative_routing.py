@@ -1,12 +1,22 @@
 """Independent analytic and wet network controls for the explicit conservative method."""
 
+import json
 import math
+from dataclasses import replace
+from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
 
 import pytest
 
+from pyrorb.arr_design_batch import run_design_batch
+from pyrorb.arr_result_summary import summarize_deterministic_results
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import CONSERVATIVE_THETA_PROFILE, EngineSelection
 from pyrorb.integration import run_conservative_model
+from pyrorb.project_batch import load_event_request, run_project_events
+from pyrorb.project_execution import run_project
+from pyrorb.project_json import EmbeddedRun, Project, ProjectError, write_project
 from pyrorb.reach_routing import (
     ConservativeFlow,
     RoutingDomainError,
@@ -16,7 +26,7 @@ from pyrorb.reach_routing import (
     route_reach,
     storage_volume,
 )
-from pyrorb.rorb_model import RunModel, from_json
+from pyrorb.rorb_model import CatchmentModel, ControlStep, PrintLocation, Reach, RunModel, SubArea, from_json
 from pyrorb.single_storm import (
     Catchment,
     ConservativeReachBalance,
@@ -177,3 +187,110 @@ def test_zero_storage_preserves_samples_and_interval_flux() -> None:
 def test_reach_balance_refuses_unqualified_continuity() -> None:
     with pytest.raises(RoutingNumericalError, match="continuity exceeds"):
         ConservativeReachBalance((1.0,), (0.5,), (0.0, 0.4), 0)
+
+
+def test_explicit_workflow_profile_does_not_fallback_on_wet_refusal(tmp_path: Path) -> None:
+    example = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
+    template = from_json(example.read_text(encoding="utf-8"))
+    assert isinstance(template, RunModel)
+    catchment = CatchmentModel(
+        "Authored wet branched network",
+        (SubArea("area_1", Decimal(1)), SubArea("area_2", Decimal(3))),
+        (Reach("reach_1", Decimal("0.1")), Reach("reach_2", Decimal("0.2")), Reach("reach_3", Decimal(3))),
+        (
+            ControlStep(1, subarea_id="area_1", reach_id="reach_1"),
+            ControlStep(7, print_id="print_1"),
+            ControlStep(3),
+            ControlStep(1, subarea_id="area_2", reach_id="reach_2"),
+            ControlStep(4),
+            ControlStep(5, reach_id="reach_3"),
+            ControlStep(7, print_id="print_2"),
+        ),
+        (PrintLocation("print_1"), PrintLocation("print_2")),
+    )
+    parameters = replace(
+        template.parameters,
+        routing=(replace(template.parameters.routing[0], kc=Decimal("0.5"), m=Decimal("0.8")),),
+        losses=(replace(template.parameters.losses[0], initial_loss_mm=Decimal(0), continuing=Decimal(0)),),
+    )
+    storm = replace(
+        template.storm,
+        timestep_hours=Decimal(1),
+        calculation_increments=60,
+        percentages=(Decimal(50), Decimal(50)),
+        depths_mm=(Decimal(20), Decimal(20)),
+        subarea_ids=("area_1", "area_2"),
+    )
+    model = RunModel(parameters, catchment, storm)
+    selected = EngineSelection.for_engine("python", CONSERVATIVE_THETA_PROFILE)
+    project = tmp_path / "candidate.json"
+    write_project(project, Project("candidate", "explicit", EmbeddedRun(model), engine=selected))
+    legacy = run_engine_project(project, selection=EngineSelection.for_engine("python"))
+    assert legacy.status == "numerical_error"
+    assert legacy.diagnostics[0].code == "solver_numerical"
+    assert not legacy.hydrographs
+    actual = run_engine_project(project)
+    assert actual.status == "computed_unvalidated", actual.diagnostics
+    assert actual.stored_selection == actual.effective_selection == selected
+    assert actual.effective_inputs["routing_substeps"] == 64
+    assert actual.effective_inputs["routing_method"] == "conservative-theta/1"
+    expected = run_conservative_model(model, routing_substeps=64)
+    assert tuple(graph.discharge_m3_s for graph in actual.hydrographs) == tuple(
+        graph.discharge_m3_s for graph in expected.prints
+    )
+    assert actual.python_diagnostics == expected.numerical.to_diagnostics()
+    assert actual.physical_time_hours == tuple(str(index) for index in range(61))
+    with pytest.raises(ProjectError, match="Legacy run_project requires engineering-v1"):
+        run_project(project)
+    assert EngineSelection.for_engine("python").numerical_profile == "engineering-v1"
+    assert EngineSelection().engine == "python-cmd"
+
+
+def test_conservative_design_dispatch_and_prepared_event_replay(tmp_path: Path) -> None:
+    examples = Path(__file__).parents[1] / "examples"
+    model = from_json((examples / "synthetic-run.json").read_text(encoding="utf-8"))
+    assert isinstance(model, RunModel)
+    selected = EngineSelection.for_engine("python", CONSERVATIVE_THETA_PROFILE)
+    project = tmp_path / "project.json"
+    write_project(project, Project("design_candidate", "explicit", EmbeddedRun(model), engine=selected))
+    config = tmp_path / "design.json"
+    config.write_text(
+        json.dumps(
+            {
+                "format": "python-runoff-routing-arr2019-design",
+                "schema_version": 2,
+                "project": str(project),
+                "bom_ifd": str(examples / "arr-design-synthetic-ifd.csv"),
+                "temporal_patterns": str(examples / "arr-design-synthetic-patterns.csv"),
+                "pattern_kind": "point",
+                "temporal_region": "SyntheticPoint",
+                "arf_region": "South-West Western Australia",
+                "catchment_area_km2": "2",
+                "durations_min": [60],
+                "aep_labels": ["1%"],
+                "dry_tail_min": 120,
+                "engine": "python",
+                "numerical_profile": CONSERVATIVE_THETA_PROFILE,
+                "loss": {"mode": "project_il_cl"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = run_design_batch(config)
+    assert result.succeeded
+    assert len(result.routed.outcomes) == 10
+    for outcome in result.routed.outcomes:
+        assert outcome.status == "computed_unvalidated"
+        assert outcome.effective_selection == selected
+        assert outcome.effective_inputs["routing_substeps"] == 64
+        assert outcome.python_diagnostics is not None
+        assert outcome.python_diagnostics["routing_method"] == "conservative-theta/1"
+    request = tmp_path / "events.json"
+    request.write_text(json.dumps(result.event_request), encoding="utf-8")
+    events = load_event_request(request)
+    replay = run_project_events(project, events[:1], selection=selected)
+    assert replay.succeeded
+    assert replay.outcomes[0] == result.routed.outcomes[0]
+    summary = summarize_deterministic_results(result.effective, json.loads(result.routed.to_json()))
+    assert summary.data["engine"] == "python"
+    assert summary.data["numerical_profile"] == CONSERVATIVE_THETA_PROFILE

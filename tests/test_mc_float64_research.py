@@ -17,7 +17,7 @@ from pyrorb.arr_import import read_arr_file
 from pyrorb.arr_losses import select_legacy_preburst_loss
 from pyrorb.arr_patterns import read_pattern_file
 from pyrorb.engine_provenance import identify_implementation
-from pyrorb.engine_types import EngineSelection
+from pyrorb.engine_types import CONSERVATIVE_THETA_PROFILE, EngineSelection
 from pyrorb.monte_carlo_effective import (
     CONDITIONAL_PREBURST_POLICY,
     EffectiveMCEvent,
@@ -275,8 +275,18 @@ def test_cached_complete_storm_refuses_changed_source_tokens(tmp_path: Path, fie
         validate_effective_request(path, allow_research=True)
 
 
-@pytest.mark.parametrize(("complete", "ratio"), [(False, False), (True, False), (True, True)])
-def test_production_engineering_request_checkpoint_and_replay(tmp_path: Path, complete: bool, ratio: bool) -> None:
+@pytest.mark.parametrize(
+    ("complete", "ratio", "profile"),
+    [
+        (False, False, "engineering-v1"),
+        (True, False, "engineering-v1"),
+        (True, True, "engineering-v1"),
+        (False, False, CONSERVATIVE_THETA_PROFILE),
+    ],
+)
+def test_production_engineering_request_checkpoint_and_replay(
+    tmp_path: Path, complete: bool, ratio: bool, profile: str
+) -> None:
     research, header, project = _setup(tmp_path, complete=complete, ratio=ratio)
     materialiser = replace(research, allow_research=False, production_engineering=True)
     context = materialiser.float64_context
@@ -292,18 +302,28 @@ def test_production_engineering_request_checkpoint_and_replay(tmp_path: Path, co
     with pytest.raises(MCRunError, match="Direct float64 MC requires python"):
         execute_mc_request(project, request, ledger)
     assert not ledger.exists()
-    selected = EngineSelection.for_engine("python")
+    selected = EngineSelection.for_engine("python", profile)
     result = execute_mc_request(project, request, ledger, selection=selected)
     assert result.complete
     before = ledger.read_bytes()
     assert execute_mc_request(project, request, ledger, selection=selected, resume=True) == result
     assert ledger.read_bytes() == before
+    if profile == CONSERVATIVE_THETA_PROFILE:
+        with pytest.raises(MCRunError):
+            execute_mc_request(project, request, ledger, selection=EngineSelection.for_engine("python"), resume=True)
+        assert ledger.read_bytes() == before
     rows = tuple(iter_verified_mc_results(project, request, ledger, selection=selected))
     assert [row["sample_id"] for row in rows] == [item.sample_id for item in events]
     for event in events:
         report = replay_mc_event(project, request, ledger, event.sample_id, None, selection=selected)
         assert report.succeeded
         assert report.outcomes[0].effective_inputs["preparation_profile"] == "float64/1"
+        if profile == CONSERVATIVE_THETA_PROFILE:
+            assert report.outcomes[0].effective_selection == selected
+            assert report.outcomes[0].effective_inputs["routing_substeps"] == 64
+            diagnostics = report.outcomes[0].python_diagnostics
+            assert diagnostics is not None
+            assert diagnostics["routing_method"] == "conservative-theta/1"
         exported = build_mc_tuflow_rainfall(event)
         assert event.prepared_float64 is not None
         expected = (*event.prepared_float64.preburst_increments_mm, *event.prepared_float64.areal_burst_increments_mm)
