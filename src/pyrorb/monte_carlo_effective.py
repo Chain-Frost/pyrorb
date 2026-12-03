@@ -1243,9 +1243,9 @@ def _float64_record_keys(context: MCFloat64Context) -> set[str]:
     return keys
 
 
-def _event_from_dict(
-    raw: object, context: MCFloat64Context | None = None, *, extended_arf: bool = False
-) -> EffectiveMCEvent:
+def _effective_record_data(
+    raw: object, context: MCFloat64Context | None, *, extended_arf: bool
+) -> dict[str, object]:
     keys = {
         "sample_id",
         "scenario_id",
@@ -1278,6 +1278,13 @@ def _event_from_dict(
     item = _obj(cast("object", raw), keys, "effective MC event")
     if extended_arf and item["arf_policy"] != EXTENDED_MC_ARF_POLICY:
         _fail("Extended effective event requires the exact ARF policy identity")
+    return item
+
+
+def _event_from_dict(
+    raw: object, context: MCFloat64Context | None = None, *, extended_arf: bool = False
+) -> EffectiveMCEvent:
+    item = _effective_record_data(raw, context, extended_arf=extended_arf)
     if context is not None and (
         item["preparation_profile"] != FLOAT64_PREPARATION or item["preparation_context_sha256"] != context.digest
     ):

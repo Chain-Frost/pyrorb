@@ -10,7 +10,7 @@ import math
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import pairwise
 from typing import Literal, Never
@@ -422,12 +422,22 @@ class FrequencyCurve:
         disposition: Literal["threshold_not_supplied", "above_target", "at_or_below_target", "indeterminate"]
         if bounds is None:
             disposition = "threshold_not_supplied"
-        elif bounds.lower_probability > target_aep:
-            disposition = "above_target"
-        elif bounds.upper_probability <= target_aep:
-            disposition = "at_or_below_target"
         else:
-            disposition = "indeterminate"
+            lower, upper = _exact_ledger_exceedance(self, bounds.threshold_m3_s)
+            if bounds.threshold_m3_s >= 0:
+                bounds = replace(
+                    bounds,
+                    known_exceedance_probability=float(lower),
+                    lower_probability=float(lower),
+                    upper_probability=float(upper),
+                )
+            target = Fraction(str(target_aep))
+            if lower > target:
+                disposition = "above_target"
+            elif upper <= target:
+                disposition = "at_or_below_target"
+            else:
+                disposition = "indeterminate"
         tails = self.coverage.tails
         return RainfallCoverageDiagnostic(
             target_aep,
@@ -816,6 +826,19 @@ def _exact_unresolved_mass(accounting: tuple[StratumAccounting, ...], tails: Unm
             missing = row.failed_samples + row.explicit_missing_samples + row.absent_samples + row.unsupported_samples
             unresolved += mass * missing / row.planned_samples
     return unresolved
+
+
+def _exact_ledger_exceedance(curve: FrequencyCurve, threshold: float) -> tuple[Fraction, Fraction]:
+    """Use the same exact planned allocation as the inverse, including missing mass."""
+    if threshold < 0:
+        return Fraction(1), Fraction(1)
+    steps = _exact_cumulative_steps(curve)
+    index = bisect_right(steps.peaks, threshold)
+    nonexceeding = steps.cumulative[index - 1] if index else 0
+    total = steps.cumulative[-1] if steps.cumulative else 0
+    lower = Fraction(total - nonexceeding, steps.denominator)
+    upper = min(Fraction(1), lower + _exact_unresolved_mass(curve.accounting, curve.coverage.tails))
+    return lower, upper
 
 
 def _inverse_step(steps: _ExactStepIndex, probability: Fraction) -> float | None:

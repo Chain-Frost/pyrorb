@@ -707,3 +707,28 @@ def test_target_rainfall_coverage_refuses_invalid_probability(target: float) -> 
     population, rows = _four()
     with pytest.raises(FrequencyInputError):
         build_frequency_curve(population, rows).rainfall_coverage_diagnostic(target)
+
+
+def test_target_coverage_decisions_are_exact_at_decimal_mass_boundaries() -> None:
+    scope = _scope()
+    population = CurvePopulation(
+        scope,
+        (StratumWeight("a", 0.1, 1), StratumWeight("b", 0.2, 1), StratumWeight("c", 0.7, 1)),
+    )
+    rows = (
+        _record(scope, "a", "a", 10, weight=0.1),
+        _record(scope, "b", "b", 20, weight=0.2),
+        _record(scope, "c", "c", 0, weight=0.7),
+    )
+    curve = build_frequency_curve(population, rows)
+    at_boundary = curve.rainfall_coverage_diagnostic(0.3, threshold_m3_s=0)
+    assert at_boundary.disposition == "at_or_below_target"
+    assert at_boundary.exceedance is not None
+    assert at_boundary.exceedance.lower_probability == at_boundary.exceedance.upper_probability == 0.3
+    assert curve.rainfall_coverage_diagnostic(math.nextafter(0.3, 0), threshold_m3_s=0).disposition == "above_target"
+    incomplete = build_frequency_curve(population, rows[1:])
+    assert incomplete.rainfall_coverage_diagnostic(0.3, threshold_m3_s=0).disposition == "at_or_below_target"
+    assert (
+        incomplete.rainfall_coverage_diagnostic(math.nextafter(0.3, 0), threshold_m3_s=0).disposition
+        == "indeterminate"
+    )
