@@ -6,25 +6,41 @@ The repository, distribution and sole Python import namespace are `pyrorb`. The 
 
 ## Install and execute a supplied storm
 
-Python **3.11, 3.12, 3.13 or 3.14** (3.14 preferred for development), on **Linux or Windows**, is supported for pure-Python development. From a checkout of [Chain-Frost/pyrorb](https://github.com/Chain-Frost/pyrorb):
+Python **3.11–3.14** on Linux or Windows is supported. Install the published package into the Python environment you intend to use:
+
+```sh
+python -m pip install pyrorb
+python -m pyrorb.project_json --help
+python -m pyrorb.monte_carlo_execution --help
+```
+
+For an existing supported JSON project, validate and route a supplied event:
+
+```sh
+python -m pyrorb.project_json validate project.json
+python -m pyrorb.project_json run project.json result.json
+```
+
+New schema-2 projects select `python-cmd/cmd-6.44` by default; stored selections and historical schema-1 semantics are preserved. Choose a new output filename. The normal CMD-compatible calculation requires no native executable. See the [quickstart](docs/QUICKSTART.md) for explicit alternatives, including the optional local native CMD adapter.
+
+## Practical workflows
+
+- **Design events:** use the [ARR design preparation and batch workflow](docs/ARR_DESIGN_BATCH.md) and [deterministic results guide](docs/ARR_DETERMINISTIC_RESULTS.md). The [synthetic engineering recipe](examples/deterministic_design_workflow.py) demonstrates explicit design cells, event routing and engineering selection.
+- **Monte Carlo:** use the [in-memory simulation](docs/MONTE_CARLO_EXECUTION.md#run-a-python-simulation-in-memory) for routine Python execution, or the [saved plan/prepare/run/frequency/replay workflow](docs/MONTE_CARLO_EXECUTION.md) for durable checkpoints and restart. Native-style areal sampling and imported-IFD frequency are explicit bounded alternatives, not an annual flood-frequency guarantee.
+- **Project organisation:** the [engineering campaign example](docs/ENGINEERING_WORKFLOW.md) demonstrates explicit scenario and loss-case inputs, persisted outputs and reporting. Its separate loss populations are not paired draws; explicit paired IL/CL cases are the next #313 work.
+
+The examples are repository files; obtain the matching release checkout to run them. They use synthetic inputs and demonstrate software, not calibrated catchments or accepted native selection rules.
+
+## Development installation
+
+From a checkout of [Chain-Frost/pyrorb](https://github.com/Chain-Frost/pyrorb), use any supported Python (3.14 preferred):
 
 ```sh
 python -m pip install -r requirements-catg.txt -e ".[dev]"
 python repo-scripts/check_local.py
 ```
 
-The first command installs the package, development tools and the optional PR-pinned PyRomb writer. To install only the core checkout, use `python -m pip install -e .`; edited CATG export requires the separately installed writer. See [CATG authoring](docs/RORB_GE_AUTHORING.md). The second runs repository, Ruff, strict Pyright and non-native test checks. A virtual environment is optional. For an existing explicit S1 run document, run the checked-in synthetic example:
-
-```python
-from pathlib import Path
-from pyrorb.integration import read_run_json, run_model
-
-model = read_run_json(Path("examples/synthetic-run.json").read_text(encoding="utf-8"))
-result = run_model(model)
-print(result.to_csv())
-```
-
-This executes the supported direct S2 engineering API. Schema-based project and CLI execution uses the temporary `python-cmd` default described below. The example is a software smoke check, not unrestricted native/engineering-accuracy acceptance. See the [quickstart](docs/QUICKSTART.md) for projects, explicit engine selection, batches, installed wheels and reproducible offline regression.
+A core editable install uses `python -m pip install -e .`; edited CATG export requires the optional separately installed PyRomb writer. See [CATG authoring](docs/RORB_GE_AUTHORING.md) and [development checks](docs/DEVELOPMENT.md). A virtual environment is optional.
 
 ## Three selectable product engines
 
@@ -38,7 +54,7 @@ Projects preserve the engine/profile separately from rainfall source and method.
 
 ## Development priority
 
-The CLI/text-file MVP #119, deterministic rainfall preparation #136/#175, reporting #155 and the import/edit/export/reader programme #138–#143 are **delivered on main**. Current work includes the owner-approved **provisional** Monte Carlo CLI/API/text implementation from [PR #151](https://github.com/Chain-Frost/pyrorb/pull/151). Its reproducible sampling, routed-event and weighted-frequency software is available on main, but RORBwin statistical equivalence, full probability support and design-flood engineering accuracy are **not qualified**. The accepted #258 acceleration on main adds explicit opt-in compiled CMD, parallel execution, durable checkpointing and improved frequency processing. Its measured 800,000-event run took 966.069 s, missing the original 600 s target but accepted for this bounded delivery; further optimisation is separately tracked under #265. Measured performance belongs to the specific benchmark revision, not every subsequent wheel. See [method and limitations](docs/MONTE_CARLO.md). [Current status](docs/STATUS.md) and [the backlog](docs/BACKLOG.md) identify remaining work. Advanced #114–#118 remain deferred; bounded saved RORBwin PAR admission is separately tracked under #144, with no general saved-project support implied. Deliverables are CLI, Python API and text files; no graphical-interface implementation, design or planning is included.
+The released [v26.12.4.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.4.1) includes merged [#322](https://github.com/Chain-Frost/pyrorb/pull/322): bounded complete-storm and spatial rainfall preparation, explicit conservative routing, expanded source admission, shared CMD preparation, in-memory/saved Monte Carlo, and opt-in native-style areal sampling and frequency conventions. The [current status](docs/STATUS.md) and [backlog](docs/BACKLOG.md) distinguish delivered software from the next practical workflows and native/scientific limitations. #258/#265 performance work is complete: 800,000 events took 504.871343 s on the measured #290 runtime, not a benchmark of this release. Compiled CMD remains opt-in. #9/#228/#329 retain their separate scientific and finite compatibility gates; #10/#213 final MVP remains open. No GUI work.
 
 ## Regression and outstanding acceptance
 

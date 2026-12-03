@@ -3,20 +3,25 @@
 Choose rainfall preparation, routing and reporting rules using the [three-engine workflow matrix](ENGINES.md#workflow-rules-by-stage-and-engine).
 
 
-These commands apply to the public repository and need no private workspace. Python 3.13 **or** 3.14 on Linux **or** Windows is sufficient for pure-Python checks; use the interpreter's actual `python`, `py -3.13` or `py -3.14` command as appropriate. Only native RORB/Windows-specific integration needs a Windows host.
+## 1. Install the published package
 
-**Current delivery:** CLI/text-file MVP [#119](https://github.com/Chain-Frost/pyrorb/issues/119) / [merged #128](https://github.com/Chain-Frost/pyrorb/pull/128) is completed, including direct CLI acceptance of five original CMD cases / **1,805 ordinates**. [#136](https://github.com/Chain-Frost/pyrorb/pull/136) now adds bounded ARR2019/BoM deterministic design-ensemble software. `python-cmd/cmd-6.44` is the temporary new-project default, independent `python/engineering-v1` the explicit future intended default. The import/edit/export/reader scopes #138–#143, reporting #155 and explicit written-depth preparation #175/#177 are also delivered. Full CMD-native #5 and original rainfall/routed qualification #8 remain open; bounded #137 is complete. See [current status](STATUS.md). No GUI work.
-
-## 1. Installation and quality
-
-Run these commands from a checkout of [Chain-Frost/pyrorb](https://github.com/Chain-Frost/pyrorb). The distribution and sole import package are `pyrorb`; the commands below require a checkout or release containing #266. Earlier wheels use the original package layout and must not be mistaken for the migrated artifact. [preliminary v26.11.24.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.24.1) is published; these remain checkout-installation instructions. The preliminary distribution is not final MVP or scientific acceptance. See the [naming policy](NAMING.md).
+Use Python 3.11–3.14 on Linux or Windows:
 
 ```sh
-python -m pip install -r requirements-catg.txt -e ".[dev]"
-python repo-scripts/check_local.py
+python -m pip install pyrorb
+python -m pyrorb.project_json --help
 ```
 
-The package includes the canonical RORB reader directly; no ryan-tools or separate reader distribution is required. Edited CATG writing uses the separately installed pinned PyRomb PR; see [CATG authoring](RORB_GE_AUTHORING.md). A core checkout install (`python -m pip install -e .`) does not install the writer. The local checker runs repository/link hygiene, pinned Ruff lint and formatting, strict Pyright and non-native/non-benchmark pytest. It does not launch CMD, require private data or perform a numerical acceptance campaign. [Development details](DEVELOPMENT.md).
+The distribution and sole import package are `pyrorb`. [v26.12.4.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.4.1) includes merged #322. Ordinary execution needs neither a private repository nor a native executable. Edited CATG writing uses the optional separately installed PyRomb writer; see [CATG authoring](RORB_GE_AUTHORING.md). For repository examples and developer/regression commands below, obtain the matching checkout; examples and test fixtures are not assumed to be installed with the wheel. See [naming](NAMING.md) and [status](STATUS.md).
+
+## Run a supported project with the default engine
+
+```sh
+python -m pyrorb.project_json validate project.json
+python -m pyrorb.project_json run project.json result.json
+```
+
+For new schema-2 projects the temporary default is `python-cmd/cmd-6.44`. Existing projects retain their stored engine/profile; use new output paths. See section 3 for explicit alternatives.
 
 ## Export a printed RORB rainfall boundary for TUFLOW
 
@@ -149,13 +154,29 @@ is merged and its bounded reader software acceptance is evidenced by the owner-a
 The five reader states remain `partial`; physical site identities
 and numerical equivalence are not accepted. Keep #5 open.
 
-## Provisional Monte Carlo software (23 November 2026)
+## Monte Carlo: in-memory and saved execution
 
-The owner-approved B/E/C Monte Carlo workflow is available on main as **provisional CLI/API/text software**, not as an accepted RORBwin Monte Carlo or design-flood-frequency calculation. It uses the existing `python-cmd/cmd-6.44` event solver for its defined pervious/one-ISA subset, source-backed persisted sample plans, explicit effective-event materialisation, checkpoint/resume, revised-plan reweighting and per-site weighted-frequency reporting. There is no silent engine substitution.
+The released bounded CLI/API/text workflow includes source-backed sampling, effective-event materialisation, checkpoint/resume, revised-plan reweighting and per-site weighted results. #322 also delivers explicit native-style areal sampling and imported-IFD reporting for their supported domains. These do not establish general native statistical or annual flood-frequency acceptance. No silent engine substitution.
 
 For routine `python-cmd` and `python` Monte Carlo jobs, use the
 [in-memory simulation command](MONTE_CARLO_EXECUTION.md#run-a-python-simulation-in-memory).
-It generates draws, routes them in chunks and returns weighted frequency results. Select
-the saved workflow when the job needs durable checkpoints or a retained event request.
+It generates draws, routes them in chunks and returns frequency results. The saved workflow is required when durable restart is needed. For an existing supported project, spec and source CSVs:
 
-Follow the [versioned Monte Carlo method](MONTE_CARLO.md) and [complete CLI plan → prepare → validate → run → frequency → replay sequence](MONTE_CARLO_EXECUTION.md). Unknown rainfall tails, missed/failed samples, invalid sources and unsupported profiles remain visibly incomplete; there is no automatic full-design-flood AEP when probability support is partial. [Native rules and statistical convergence remain open under #9](https://github.com/Chain-Frost/pyrorb/issues/9). No publication or change to the normal routing defaults is implied.
+```sh
+python -m pyrorb.monte_carlo_execution simulate project.json spec.json --ifd ifd.csv --patterns patterns.csv --arf-region "South-West Western Australia" --dry-tail-min 120 --aep 0.01 --workers 4
+```
+
+Use the adopted region and actual source inputs, not the illustrative values above. Saved execution uses `plan`, `prepare`, `validate`, `run`, `run --resume`, `frequency` and `replay` as appropriate; retain the original request and ledger and use the same selected runtime. The explicit [native frequency convention](MONTE_CARLO_EXECUTION.md#opt-in-imported-ifd-rorbwin-frequency-convention) uses its bound metadata instead of ordinary weighted targets.
+
+Follow the [versioned Monte Carlo method](MONTE_CARLO.md) and [complete CLI plan → prepare → validate → run → frequency → replay sequence](MONTE_CARLO_EXECUTION.md). Unknown rainfall tails, missed/failed samples, invalid sources and unsupported profiles remain visibly incomplete; there is no automatic full-design-flood AEP when probability support is partial. [Native rules and statistical convergence remain open under #9](https://github.com/Chain-Frost/pyrorb/issues/9). The released software retains the normal routing defaults.
+
+## Development installation and checks
+
+From the repository checkout, using any supported Python:
+
+```sh
+python -m pip install -r requirements-catg.txt -e ".[dev]"
+python repo-scripts/check_local.py
+```
+
+The optional PR-pinned CATG writer is installed explicitly for development. The checker runs repository hygiene, Ruff, strict Pyright and non-native tests; it does not launch native RORB. GitHub PR CI covers Python 3.11. See [development details](DEVELOPMENT.md).

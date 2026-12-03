@@ -1,6 +1,6 @@
 # S7 Monte Carlo effective-event execution boundary (#149)
 
-**Status — 23 November 2026:** Bounded E execution, B sampling and C frequency software from #151 are provisionally admitted on main under the selected project method. **Software acceptance only**: the adapter is not an independently qualified RORBwin Monte Carlo implementation or engineering flood-frequency estimator. Scope [#146](https://github.com/Chain-Frost/pyrorb/issues/146) owns sample plans, probability-to-depth interpolation and the stochastic sampler; [#147](https://github.com/Chain-Frost/pyrorb/issues/147) owns weighted results; [#145](https://github.com/Chain-Frost/pyrorb/issues/145) owns adopted probability/distribution policy. This interface routes already-materialised events using the [existing #119 runner](PROJECT_BATCH_MVP.md), without replacing its geometry cache or numerical solver.
+**Status — 4 December 2026:** the bounded #151 plan/prepare/run/frequency/replay path and #322 in-memory Python execution, shared CMD preparation, native saved execution and opt-in #189/#190 conventions are released. **Software acceptance only**: native statistical equivalence and engineering/annual flood-frequency interpretation remain separate. [#146](https://github.com/Chain-Frost/pyrorb/issues/146) owns sampling; [#147](https://github.com/Chain-Frost/pyrorb/issues/147) weighted results; [#145](https://github.com/Chain-Frost/pyrorb/issues/145) adopted probability policy. Reuse the [existing #119 runner](PROJECT_BATCH_MVP.md).
 
 ## Run a Python simulation in memory
 
