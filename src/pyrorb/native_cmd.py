@@ -156,6 +156,9 @@ class NativeObservation:
 def _guard_native_effective_sources(loaded: LoadedProject) -> None:
     """Reject native capture runs that would misattribute edited source assets."""
     model = loaded.run
+    if any(step.code in (8, 18) for step in model.catchment.controls):
+        message = "Hydrograph translation is supported by the python-cmd reference implementation"
+        raise NativeBoundaryError(message, status="unsupported_feature", code="native_translation")
     if any(step.code == 11 for step in model.catchment.controls):
         message = "Native code-11 diagnostic capture is not yet supported by the selected adapter"
         raise NativeBoundaryError(message, status="unsupported_feature", code="native_code11_output")

@@ -30,7 +30,13 @@ class ControlCode(IntEnum):
     JOIN_BRANCH = 4
     ROUTE_REACH = 5
     PRINT = 7
+    TRANSLATE = 8
     SOURCE_DIAGNOSTICS = 11
+    TRANSLATION_DIAGNOSTICS = 18
+
+
+# CMD reads the operand as a real before checking that it is integral.
+MAX_TRANSLATION_INCREMENTS = 2**24
 
 
 class ReachMode(StrEnum):
@@ -271,15 +277,27 @@ class PrintLocation:
 
 @dataclass(frozen=True, slots=True)
 class ControlStep:
-    code: ControlCode | Literal[1, 2, 3, 4, 5, 7, 11]
+    code: ControlCode | Literal[1, 2, 3, 4, 5, 7, 8, 11, 18]
     subarea_id: str | None = None
     reach_id: str | None = None
     print_id: str | None = None
     label: str = ""
+    translation_increments: int | None = None
 
     def __post_init__(self) -> None:
         code = _native_code(self.code, ControlCode, f"Unsupported control code {self.code}")
         object.__setattr__(self, "code", code)
+        shift = self.translation_increments
+        if code in (8, 18):
+            if type(shift) is not int or abs(shift) > MAX_TRANSLATION_INCREMENTS:
+                message = "Translation requires a signed integer increment count within the exact CMD input range"
+                raise ValueError(message)
+            if any(value is not None for value in (self.subarea_id, self.reach_id, self.print_id)):
+                message = "Translation cannot reference a subarea, routing reach or physical print"
+                raise ValueError(message)
+        elif shift is not None:
+            message = "Translation increments are only valid on code 8 or 18"
+            raise ValueError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -445,6 +463,10 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
                 message = "Code 7 must reference the next explicit print location"
                 raise ValueError(message)
             print_cursor += 1
+        elif step.code in (8, 18):
+            if running is None:
+                message = "Translation requires a running hydrograph"
+                raise ValueError(message)
         else:
             message = f"Unsupported control code {step.code}"
             raise ValueError(message)
@@ -700,6 +722,11 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
                 "reach_id": item.reach_id,
                 "print_id": item.print_id,
                 "label": item.label,
+                **(
+                    {"translation_increments": item.translation_increments}
+                    if item.translation_increments is not None
+                    else {}
+                ),
             }
             for item in model.controls
         ],
@@ -890,9 +917,12 @@ def _reach(raw: object) -> Reach:
 
 
 def _control(raw: object) -> ControlStep:
-    record = _object(raw, {"code", "subarea_id", "reach_id", "print_id", "label"})
+    fields = {"code", "subarea_id", "reach_id", "print_id", "label"}
+    if isinstance(raw, dict) and "translation_increments" in raw:
+        fields.add("translation_increments")
+    record = _object(cast("object", raw), fields)
     code = _integer_field(record, "code")
-    if code not in (1, 2, 3, 4, 5, 7, 11):
+    if code not in (1, 2, 3, 4, 5, 7, 8, 11, 18):
         message = "Unrecognised RORB computational control code"
         raise ValueError(message)
     return ControlStep(
@@ -901,6 +931,7 @@ def _control(raw: object) -> ControlStep:
         _optional_str(record, "reach_id"),
         _optional_str(record, "print_id"),
         _field_str(record, "label"),
+        _integer_field(record, "translation_increments") if "translation_increments" in record else None,
     )
 
 

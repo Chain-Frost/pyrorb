@@ -25,10 +25,11 @@ class NumberInput:
 
 @dataclass(frozen=True, slots=True)
 class Control:
-    """Input-order control, with original numeric length identity."""
+    """Input-order control with a reach length or a separate increment operand."""
 
     code: int
     length: NumberInput
+    translation_increments: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
