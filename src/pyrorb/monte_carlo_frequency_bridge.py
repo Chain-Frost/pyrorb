@@ -728,6 +728,7 @@ def write_mc_frequency(
     if any(path.exists() or path.is_symlink() for path in paths):
         _fail("Frequency report destination already exists; no overwrite allowed")
     created: list[Path] = []
+    anchor_binding: str | None = None
     try:
         with paths[1].open("x", encoding="utf-8", newline="") as stream:
             created.append(paths[1])
@@ -759,7 +760,7 @@ def write_mc_frequency(
                 native_metadata=native_metadata,
                 selection=selection,
             )
-        if native_metadata is not None:
+        if anchor_binding is not None:
             report["ifd_anchor_binding"] = anchor_binding
         report.update(source_effective_request=str(request.absolute()), source_ledger=str(ledger.absolute()))
         with paths[0].open("x", encoding="utf-8", newline="\n") as stream:
