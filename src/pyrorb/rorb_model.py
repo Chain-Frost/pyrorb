@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_right
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from enum import IntEnum, StrEnum
+from itertools import pairwise
 from typing import Any, Literal, TypeVar, cast
 
 _NATIVE_CODE_T = TypeVar("_NATIVE_CODE_T", bound=IntEnum)
@@ -251,6 +253,74 @@ class Reach:
 
 
 @dataclass(frozen=True, slots=True)
+class VolumeDrawdown:
+    """Positive deficit below cease-to-flow storage, in m³."""
+
+    volume_m3: Decimal
+
+    def __post_init__(self) -> None:
+        _finite(self.volume_m3, "Drawdown volume", positive=True)
+
+
+@dataclass(frozen=True, slots=True)
+class InitialStorageElevation:
+    """Initial water elevation in metres on the storage/outlet datum."""
+
+    elevation_m: Decimal
+
+    def __post_init__(self) -> None:
+        _finite(self.elevation_m, "Initial storage elevation", positive=True)
+        if self.elevation_m < Decimal("1e-10"):
+            message = "Initial storage elevation must be at least 1e-10 m in this source encoding"
+            raise ValueError(message)
+
+
+@dataclass(frozen=True, slots=True)
+class StorageElevationTable:
+    """Ordered (elevation m, signed storage m³) pairs on the supplied datum."""
+
+    pairs: tuple[tuple[Decimal, Decimal], ...]
+
+    def __post_init__(self) -> None:
+        if len(self.pairs) < 2 or any(
+            type(value) is not Decimal or not value.is_finite() for pair in self.pairs for value in pair
+        ):
+            message = "Elevation-storage table needs two or more finite pairs"
+            raise ValueError(message)
+        if any(h0 >= h1 or s0 > s1 for (h0, s0), (h1, s1) in pairwise(self.pairs)):
+            message = "Elevation-storage table needs strictly increasing elevation and nondecreasing volume"
+            raise ValueError(message)
+
+    def volume_at(self, elevation_m: Decimal) -> Decimal:
+        """Linearly interpolate within the supplied table domain."""
+        if not elevation_m.is_finite() or not self.pairs[0][0] <= elevation_m <= self.pairs[-1][0]:
+            message = "Water elevation is outside the storage table"
+            raise ValueError(message)
+        index = bisect_right(self.pairs, (elevation_m, Decimal("Infinity"))) - 1
+        h0, s0 = self.pairs[index]
+        if elevation_m == h0:
+            return s0
+        h1, s1 = self.pairs[index + 1]
+        return s0 + (elevation_m - h0) * (s1 - s0) / (h1 - h0)
+
+
+@dataclass(frozen=True, slots=True)
+class StorageElevationFormula:
+    """S = a(H - H₀)^b above H₀, with metres on the supplied datum."""
+
+    a: Decimal
+    b: Decimal
+    zero_storage_elevation_m: Decimal
+
+    def __post_init__(self) -> None:
+        _finite(self.a, "Elevation-storage coefficient a", positive=True)
+        _finite(self.b, "Elevation-storage exponent b", positive=True)
+        if type(self.zero_storage_elevation_m) is not Decimal or not self.zero_storage_elevation_m.is_finite():
+            message = "Zero-storage elevation must be finite"
+            raise ValueError(message)
+
+
+@dataclass(frozen=True, slots=True)
 class Storage:
     """Source storage identity and ordered volume (m³), discharge (m³/s) pairs."""
 
@@ -260,6 +330,8 @@ class Storage:
     storage_discharge: tuple[tuple[Decimal, Decimal], ...] = ()
     ks: Decimal | None = None
     ms: Decimal | None = None
+    drawdown: VolumeDrawdown | InitialStorageElevation | None = None
+    elevation_storage: StorageElevationTable | StorageElevationFormula | None = None
 
     def __post_init__(self) -> None:
         _identity(self.identifier, "Storage")
@@ -290,6 +362,18 @@ class Storage:
                     message = "Storage table needs nondecreasing volume and strictly increasing discharge"
                     raise ValueError(message)
                 previous_s, previous_q = volume, discharge
+        self._validate_initial_elevation()
+
+    def _validate_initial_elevation(self) -> None:
+        if not isinstance(self.drawdown, InitialStorageElevation):
+            return
+        if not isinstance(self.elevation_storage, StorageElevationTable):
+            message = "Initial elevation requires a characterised elevation-storage table"
+            raise TypeError(message)
+        cease_to_flow_m3 = self.storage_discharge[0][0] if self.storage_discharge else Decimal(0)
+        if self.elevation_storage.volume_at(self.drawdown.elevation_m) >= cease_to_flow_m3:
+            message = "Initial elevation must represent storage below cease-to-flow"
+            raise ValueError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -725,6 +809,28 @@ def _parameter_data(model: ParameterSet) -> dict[str, Any]:
     }
 
 
+def _storage_data(item: Storage) -> dict[str, object]:
+    data: dict[str, object] = {"identifier": item.identifier, "kind": item.kind, "label": item.label}
+    if item.kind == "parametric":
+        data.update(ks=str(item.ks), ms=str(item.ms))
+    else:
+        data["storage_discharge"] = [[str(s), str(q)] for s, q in item.storage_discharge]
+    if isinstance(item.drawdown, VolumeDrawdown):
+        data["drawdown"] = {"volume_m3": str(item.drawdown.volume_m3)}
+    elif isinstance(item.drawdown, InitialStorageElevation):
+        data["drawdown"] = {"elevation_m": str(item.drawdown.elevation_m)}
+    if isinstance(item.elevation_storage, StorageElevationTable):
+        data["elevation_storage"] = {"pairs": [[str(h), str(s)] for h, s in item.elevation_storage.pairs]}
+    elif isinstance(item.elevation_storage, StorageElevationFormula):
+        relation = item.elevation_storage
+        data["elevation_storage"] = {
+            "a": str(relation.a),
+            "b": str(relation.b),
+            "zero_storage_elevation_m": str(relation.zero_storage_elevation_m),
+        }
+    return data
+
+
 def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
     return {
         "title": model.title,
@@ -753,19 +859,7 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
             for item in model.controls
         ],
         "print_locations": [{"identifier": item.identifier, "label": item.label} for item in model.print_locations],
-        "storages": [
-            {
-                "identifier": item.identifier,
-                "kind": item.kind,
-                "label": item.label,
-                **(
-                    {"ks": str(item.ks), "ms": str(item.ms)}
-                    if item.kind == "parametric"
-                    else {"storage_discharge": [[str(s), str(q)] for s, q in item.storage_discharge]}
-                ),
-            }
-            for item in model.storages
-        ],
+        "storages": [_storage_data(item) for item in model.storages],
         **({"reach_mode": str(model.reach_mode)} if model.reach_mode != "implicit_natural" else {}),
         **({"unprinted_outlet_node": model.unprinted_outlet_node} if model.unprinted_outlet_node is not None else {}),
     }
@@ -971,26 +1065,50 @@ def _print_location(raw: object) -> PrintLocation:
     return PrintLocation(_field_str(record, "identifier"), _field_str(record, "label"))
 
 
-def _storage(raw: object) -> Storage:
-    if isinstance(raw, dict) and cast("dict[object, object]", raw).get("kind") == "parametric":
-        formula = _object(cast("object", raw), {"identifier", "kind", "label", "ks", "ms"})
-        return Storage(
-            _field_str(formula, "identifier"),
-            "parametric",
-            _field_str(formula, "label"),
-            ks=_decimal(formula["ks"]),
-            ms=_decimal(formula["ms"]),
-        )
-    record = _object(cast("object", raw), {"identifier", "kind", "label", "storage_discharge"})
+def _storage_pairs(raw: object) -> tuple[tuple[Decimal, Decimal], ...]:
     pairs: list[tuple[Decimal, Decimal]] = []
-    for item in _items(record["storage_discharge"]):
+    for item in _items(raw):
         pair = _items(item)
         if len(pair) != 2:
-            message = "Storage table entries need exactly one volume and one discharge"
+            message = "Each storage table entry must have exactly two values"
             raise ValueError(message)
         pairs.append((_decimal(pair[0]), _decimal(pair[1])))
+    return tuple(pairs)
+
+
+def _drawdown(raw: object) -> VolumeDrawdown | InitialStorageElevation:
+    if isinstance(raw, dict) and "volume_m3" in raw:
+        return VolumeDrawdown(_decimal(_object(cast("object", raw), {"volume_m3"})["volume_m3"]))
+    return InitialStorageElevation(_decimal(_object(cast("object", raw), {"elevation_m"})["elevation_m"]))
+
+
+def _elevation_storage(raw: object) -> StorageElevationTable | StorageElevationFormula:
+    if isinstance(raw, dict) and "pairs" in raw:
+        return StorageElevationTable(_storage_pairs(_object(cast("object", raw), {"pairs"})["pairs"]))
+    formula = _object(cast("object", raw), {"a", "b", "zero_storage_elevation_m"})
+    return StorageElevationFormula(
+        _decimal(formula["a"]), _decimal(formula["b"]), _decimal(formula["zero_storage_elevation_m"])
+    )
+
+
+def _storage(raw: object) -> Storage:
+    fields = {"identifier", "kind", "label"}
+    parametric = False
+    if isinstance(raw, dict):
+        data = cast("dict[object, object]", raw)
+        parametric = data.get("kind") == "parametric"
+        fields.update(key for key in ("drawdown", "elevation_storage") if key in data)
+    fields.update({"ks", "ms"} if parametric else {"storage_discharge"})
+    record = _object(cast("object", raw), fields)
     return Storage(
-        _field_str(record, "identifier"), _field_str(record, "kind"), _field_str(record, "label"), tuple(pairs)
+        _field_str(record, "identifier"),
+        _field_str(record, "kind"),
+        _field_str(record, "label"),
+        _storage_pairs(record["storage_discharge"]) if not parametric else (),
+        _decimal(record["ks"]) if parametric else None,
+        _decimal(record["ms"]) if parametric else None,
+        _drawdown(record["drawdown"]) if "drawdown" in record else None,
+        _elevation_storage(record["elevation_storage"]) if "elevation_storage" in record else None,
     )
 
 

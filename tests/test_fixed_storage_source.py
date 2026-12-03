@@ -11,7 +11,17 @@ import pytest
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.rorb_codec import CatgWriterLossError, RorbFormatError, original_bytes, parse_catg, serialize_catg
-from pyrorb.rorb_model import ControlCode, RunModel, from_json, to_json
+from pyrorb.rorb_model import (
+    ControlCode,
+    InitialStorageElevation,
+    RunModel,
+    Storage,
+    StorageElevationFormula,
+    StorageElevationTable,
+    VolumeDrawdown,
+    from_json,
+    to_json,
+)
 
 _SOURCE = """Storage source check
 C RORB_GE 002
@@ -70,8 +80,9 @@ def test_storage_round_trips_in_native_order(code: Literal[6, 16]) -> None:
         ("0,-99,No H-S", "0,1,No H-S", "invalid"),
         ("1,0,3", "2,0,3", "unsupported"),
         ("1,0,3", "0,0,3", "invalid"),
-        ("1,0,3", "1,-2,3", "unsupported"),
-        ("0,-99,No H-S", "1,-99,No H-S", "unsupported"),
+        ("1,0,3", "1,50,3", "invalid"),
+        ("0,-99,No H-S", "1,-99,No H-S", "invalid"),
+        ("0,-99,No H-S", "3,-99,No H-S", "unsupported"),
         ("#STORAGES\nC 0", "#STORAGES\nC 1", "unsupported"),
         ("1,2,-99,Sub-area A\n", "", "invalid"),
     ],
@@ -141,3 +152,48 @@ def test_unqualified_formula_domains_refuse_routing(tmp_path: Path, coefficients
     result = run_engine_project(path)
     assert result.status == "unsupported_feature"
     assert result.diagnostics[0].code == "cmd_storages"
+
+
+def test_drawdown_and_elevation_source_round_trips() -> None:
+    volume_source = _LINEAR.replace("0,0,4,1", "0,-10000,4,1")
+    table_source = _LINEAR.replace("0,0,4,1", "0,50,4,1").replace(
+        "0,-99,No H-S data", "1,3\n50,-10000,51,0,60,3000000,-99"
+    )
+    formula_source = _LINEAR.replace("0,-99,No H-S data", "2,300000,1,51,-99")
+    results: list[Storage] = []
+    for source in (volume_source, table_source, formula_source):
+        data = source.encode()
+        parsed = parse_catg(data)
+        assert original_bytes(parsed) == data
+        assert from_json(to_json(parsed.model)) == parsed.model
+        results.append(parsed.model.storages[0])
+    volume, table, formula = results
+    assert volume.drawdown == VolumeDrawdown(Decimal(10000))
+    assert volume.elevation_storage is None
+    assert table.drawdown == InitialStorageElevation(Decimal(50))
+    assert isinstance(table.elevation_storage, StorageElevationTable)
+    assert table.elevation_storage.volume_at(Decimal("50.5")) == Decimal(-5000)
+    assert table.elevation_storage.volume_at(Decimal(60)) == Decimal(3000000)
+    with pytest.raises(ValueError, match="outside"):
+        table.elevation_storage.volume_at(Decimal(61))
+    assert formula.drawdown is None
+    assert formula.elevation_storage == StorageElevationFormula(Decimal(300000), Decimal(1), Decimal(51))
+
+
+@pytest.mark.parametrize("initial", ["49", "51", "60", "1e-11"])
+def test_initial_elevation_requires_an_in_range_deficit(initial: str) -> None:
+    source = _LINEAR.replace("0,0,4,1", f"0,{initial},4,1").replace(
+        "0,-99,No H-S data", "1,3\n50,-10000,51,0,60,3000000,-99"
+    )
+    with pytest.raises(RorbFormatError) as error:
+        parse_catg(source.encode())
+    assert error.value.status == "invalid"
+
+
+@pytest.mark.parametrize("replacement", ["0,-10000,4,1,-99\n0,-99", "0,0,4,1,-99\n2,300000,1,51,-99"])
+def test_cmd_refuses_unqualified_initial_state(tmp_path: Path, replacement: str) -> None:
+    path = tmp_path / "state.json"
+    _storage_project(path, _LINEAR.replace("0,0,4,1,-99\n0,-99", replacement))
+    result = run_engine_project(path)
+    assert result.status == "unsupported_feature"
+    assert result.diagnostics[0].code == "cmd_storage_initial_state"

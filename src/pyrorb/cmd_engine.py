@@ -152,6 +152,8 @@ def _check_storage_scope(loaded: LoadedProject) -> None:
         return
     storage = catchment.storages[0]
     storm = loaded.run.storm
+    if storage.drawdown is not None or storage.elevation_storage is not None:
+        _unsupported("cmd_storage_initial_state", "CMD drawdown routing and elevation-state reporting are unqualified")
     if (
         len(catchment.storages) != 1
         or catchment.controls[-2].storage_id != storage.identifier

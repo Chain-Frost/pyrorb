@@ -1,0 +1,18 @@
+# Shared elevation–storage and initial state (#340)
+
+The source and typed JSON preserve the three initial states independently of the storage–discharge definition. Omitted `drawdown` means cease-to-flow. A negative CATG value is stored as a positive volume deficit in m³. A positive CATG value is stored as an initial water elevation in metres on the outlet and elevation–storage datum. For the bounded positive-elevation profile, the elevation must lie inside a supplied H–S table and its interpolated storage must fall below cease-to-flow storage. The cease-to-flow reference is zero for the formula law and the first S value for the S–Q table. Elevation and signed storage retain their original numerical datum. Neither route calculates a datum shift.
+
+The shared types represent no relation, a linearly interpolated H–S table with strictly increasing elevations and nondecreasing storage, or the formula parameters for `S = a(H − H₀)^b` above zero-storage elevation `H₀`. Signed table storage is preserved. This slice gives the shared model to PYR4-E for outlet work. The current CMD dispatch holds any case using drawdown or elevation–storage; runtime fill and elevation-state reporting need the native boundary work below.
+
+## Native observations
+
+The [same wet CMD 6.44 event](2026-12-04-fixed-storage-source.md) with the [linear parametric profile](2026-12-04-parametric-storage.md) tested four linked controls. All 201 printed native inflow ordinates in each matched the unchanged ordinary `python-cmd` upstream calculation. Each code-16 outflow agreed with its downstream print. Source CATG bytes and the typed model round-tripped each of the four inputs.
+
+| Input | Native observation | Original report SHA-256 |
+| --- | --- | --- |
+| `0,-10000,4,1,-99` and `0,-99` | First measurable outflow at sample 15 (physical elapsed 7 h), peak 126.497 m³/s, first peak elapsed 14.5 h, reported inclusive outflow `5.15E+06` m³ | `b0b8bf956197e8286ae794107be69c7fe2136fe9f71c0aed315ce9c3e0e9c304` |
+| `0,50,4,1,-99`, `1,3`, `50,-10000,51,0,60,3000000,-99` | Calculated drawdown 10,000 m³ and all 201 printed outflow ordinates identical to the deficit case. Peak water elevation 56.46 m and peak storage `1.82E+06` m³ | `cf4ba16d6e57a1bc442400fb80f04a22d6c99bf28d8f190b7c3be79928c72677` |
+| `0,0,4,1,-99` and `2,300000,1,51,-99` | All 201 printed outflow ordinates identical to the no-relation linear case. Peak elevation 57.08 m and peak storage `1.82E+06` m³ | `368cd3d12acf01c0127b937461c93a939e03a0474fd2ba59bcf44071ac60e78a` |
+| `0,-6000000,4,1,-99` and `0,-99` | Wet inflow, native drawdown-not-filled message and all 201 outflow ordinates zero. This is an insufficient-storage-fill control, not another dry-forcing case | `aa083865971b79e09b17cc6648da64acc8c2515271497b43aee252f8d1e85927` |
+
+An independent calculation integrated inflow linearly to find the fill time, then used the current linear trapezoidal recurrence for the partial step and subsequent full steps. It matched 175/201 printed outflow ordinates. The first positive model outflow was 0.487654 m³/s against 0.485 from CMD. The largest discrepancy was 0.01221 m³/s (0.00965% of CMD peak), with RMS 0.001844 m³/s (0.00146%). First peak sample agreed, signed peak error was +0.001867 m³/s (+0.00148%), and signed physical volume error was +186.97 m³ (+0.00363%). This rejects the tested crossing procedure at printed precision. The native raw report lacks per-substep fill and storage values. Reuse the paired volume and elevation runs and focus on native rows 14–17 to establish the fill-crossing and following-interval inflow treatment before enabling any drawdown routing. Keep physical sample time and the one-based print clock separate.
