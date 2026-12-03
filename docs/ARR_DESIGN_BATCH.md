@@ -166,7 +166,8 @@ median Data Hub cell, preparation multiplies its ratio by the event's areal
 burst depth. If a cell inside the 1–50% AEP range is absent, the policy uses
 the first IFD column's point depth and exact median ratio to seed preburst.
 The selected event retains its own areal burst depth. The loss audit records
-the ratio AEP, depth basis and rainfall operand. The first IFD column requires
+the ratio AEP, depth basis and rainfall operand. The batch selection manifest
+retains the explicit AEP policy even if all members fail preparation. The first IFD column requires
 a percentage label and depths in mm. The opt-in admits the observed 3% event
 with the unbanded 100 km² areal pattern set. Point patterns and frequency-banded
 sets still require their published AEP bands. Omitting the option selects the

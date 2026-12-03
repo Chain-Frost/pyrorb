@@ -1568,6 +1568,7 @@ def test_rorbwin_first_ifd_column_policy_matches_written_storms(tmp_path: Path) 
     _write_config(config, data)
     result = run_design_batch(config)
     assert result.succeeded, result.effective
+    assert _audit(result)["selection"]["preburst_aep_policy"] == loss["preburst_aep_policy"]
     members = {row["aep_label"]: row for row in _audit(result)["members"] if row["ensemble_order"] == 1}
     for aep, written_total, basis, prefix in (
         ("20%", "59.99", "ratio_x_areal_reduced_design_depth", "0.03 0.02 0.01 0.05 0.01 0.02 0.03 0.03"),
@@ -1585,10 +1586,23 @@ def test_rorbwin_first_ifd_column_policy_matches_written_storms(tmp_path: Path) 
     assert Decimal(members["3%"]["rorbwin_default_preburst"]["nominal_preburst_depth_mm"]) == Decimal("0.7536")
     with pytest.raises(DesignConfigError, match="deterministic design policy"):
         arr_design_batch.read_arr_loss_config(config, loss)
+    # The requested policy must survive even if no member can be prepared.
+    data["dry_tail_min"] = 1
+    _write_config(config, data)
+    failed = run_design_batch(config)
+    assert not failed.succeeded
+    assert _audit(failed)["prepared_population"] == 0
+    assert all(cell["status"] == "input_error" for cell in _audit(failed)["cells"])
+    write_design_outputs(tmp_path / "failed-first-column", failed)
+    effective = json.loads((tmp_path / "failed-first-column.effective.json").read_text(encoding="utf-8"))
+    assert effective["selection"]["preburst_aep_policy"] == loss["preburst_aep_policy"]
+
+    data["dry_tail_min"] = 120
     del loss["preburst_aep_policy"]
     _write_config(config, data)
     unchanged = run_design_batch(config)
     assert not unchanged.succeeded
+    assert "preburst_aep_policy" not in _audit(unchanged)["selection"]
     unchanged_members = _audit(unchanged)["members"]
     assert unchanged_members[0]["aep_label"] == "3%"
     assert unchanged_members[0]["status"] == "input_error"

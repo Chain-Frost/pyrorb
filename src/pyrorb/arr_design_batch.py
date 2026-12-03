@@ -1780,6 +1780,7 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
             **(
                 {"rorbwin_default_zone": config.rorbwin_default_zone} if config.rorbwin_default_zone is not None else {}
             ),
+            **({"preburst_aep_policy": config.preburst_aep_policy} if config.preburst_aep_policy is not None else {}),
             "storm_loss_source": config.storm_loss_source,
             "excess_policy": (
                 "retained_in_complete_storm" if config.loss_profile == "legacy_complete_storm" else config.excess_policy

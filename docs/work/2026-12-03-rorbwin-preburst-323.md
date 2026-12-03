@@ -391,3 +391,20 @@ source and wheel.
 - Wheel SHA-256 `e89c49b8f1c2ab94468a42b91eb603b230e85e8c96380588322bd26ade2da212`.
 - Complete CMD reports SHA-256 `f187c8d84ddabfeca5d5bcc8f97e3dee0a3bdf0eb051b5dc44c372f033a01267`.
 - Full RORBwin comparisons SHA-256 `d9b9450b945065eb8743db3a9e779c36a9fcd162c135378ad43714d1bd52a8f8`.
+
+
+### Independent review follow-up — batch policy provenance
+
+The first-column AEP option was recorded in successful member loss audits,
+but a batch with no prepared members lost the requested option from its
+effective manifest. Retain the explicit policy in the top-level selection
+metadata regardless of preparation outcome. Omit the field for the existing
+exact-cell method, preserving its manifest contract. Keep the per-member
+ratio AEP, depth basis and nominal/written-effective depths unchanged.
+
+The existing first-column regression now checks successful selection
+metadata, persists an entirely rejected batch using a one-minute dry tail
+on the admitted 30-minute grid, and checks the saved effective JSON. The
+same test verifies that the existing exact-cell method still omits the
+opt-in field. No rainfall, routing, policy admission or native evidence
+change. Exact-head software verification is required.
