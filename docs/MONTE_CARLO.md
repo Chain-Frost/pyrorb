@@ -431,3 +431,26 @@ Fresh native observations require a finite experiment plan under existing local 
 The [17 November work plan](work/2026-11-17-issue9-rorb-statistical-method-scopes.md) defines the current five packs, dependency order, conditional Ghidra decision and larger-sample experimental requirements.
 
 The issue bodies contain the authoritative handoff prompts and acceptance criteria. This is not a second capability matrix. Keep [#9](https://github.com/Chain-Frost/pyrorb/issues/9) open until the selected implementation, statistical, effective-input, native and reproducibility gates are supported by independent evidence. Software implementation and source documentation may finish earlier and must be labelled accordingly.
+
+
+## Explicit common-draw fixed-loss sensitivity
+
+For ordinary weighted fixed-storm-IL sampling, [issue #313](https://github.com/Chain-Frost/pyrorb/issues/313)
+adds opt-in case plans with a common rainfall/TP draw domain. The ordered
+list of IL (mm), CL (mm/h) pairs is used verbatim, not expanded into a grid.
+A case's population ID includes its own case label and fixed losses.
+The separate `SamplePlan.draw_population_id` excludes only the case label
+and fixed IL/CL values in a versioned domain; allocation counts remain
+excluded as before. `plan.draw_sample_id(sample.stratum_id, sample.index)`
+identifies the common draw, while saved `sample_id` and derived event ID
+remain case-specific. Changing or adding other cases does not change an
+existing case's IDs or draws. Case plans retain their ordinary schema with
+the explicit `paired_fixed_loss_case` marker in the spec.
+
+This creates new plans from a caller's ordinary fixed-loss specification,
+not new interpretations of frozen plans. The independent RNG domain and
+existing saved formats are unchanged. Each case deterministically generates
+the same latent rainfall and TP draws using the maintained sampler; no
+stochastic loss mode or native sampling policy is exposed by this helper.
+Frequency coverage and uncertainty remain per case. Paired cases are not
+independent statistical replicates. See [the text/Python workflow](MONTE_CARLO_EXECUTION.md#paired-fixed-loss-plans).

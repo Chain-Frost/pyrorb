@@ -465,3 +465,59 @@ the caller's rounding or Inexact trap. Saved effective inputs and
 mass/weight/once-only transformation checks therefore do not depend on
 the Python API caller's Decimal context. Source tests cover deliberately
 changed precision, ROUND_DOWN/ROUND_UP and enabled Inexact traps.
+
+
+## Paired fixed-loss plans
+
+Use an ordinary weighted sample-plan spec with `loss.mode` equal to
+`fixed_storm_il` and an explicit `continuing` fixed parameter in `mm/h`.
+The supplied list replaces those two numerical values; all other plan
+inputs (sources, allocation, policy, routing parameters and seed) remain
+fixed. The optional paired mode does not change ordinary `plan` or
+`simulate` inputs.
+
+```python
+from pyrorb.monte_carlo_plan import create_paired_loss_plans
+
+plans = create_paired_loss_plans(spec, [(10.0, 1.0), (20.0, 1.0), (20.0, 2.5)])
+for case, plan in plans:
+    print(case.case_id, case.initial_loss_mm, case.continuing_loss_mm_h, plan.draw_population_id)
+```
+
+For named cases use `LossCase("case-a", Decimal("10"), Decimal("1"))`.
+Distinct names permit identical numerical pairs; duplicate identifiers
+(including case-insensitive collisions) are rejected. Unnamed IDs derive
+from the pair's exact decimal tokens, not its list position.
+
+Text input uses an ordered JSON array of explicit records (decimal strings):
+
+```json
+[
+  {"case_id": "a", "initial_loss_mm": "10", "continuing_loss_mm_h": "1"},
+  {"case_id": "b", "initial_loss_mm": "20", "continuing_loss_mm_h": "1"},
+  {"case_id": "c", "initial_loss_mm": "20", "continuing_loss_mm_h": "2.5"}
+]
+```
+
+```sh
+python -m pyrorb.monte_carlo_execution plan spec.json new-cases --loss-cases cases.json
+```
+
+The new directory has one ordinary plan/sample ledger pair per case and an
+ordered `index.json` recording case, draw population and case plan/population
+identities. No existing directory is adopted. A partial write has no completed
+index. For each record, use the existing `prepare`, `run`, `frequency` and
+`replay` commands with that case's own project configured for the selected CL
+(and the adopted numerical storm IL); use the same rainfall sources, routing
+model and preburst convention. The saved plan controls storm IL; existing
+preparation applies any preburst adjustment exactly once. Do not swap
+case plans, projects, effective requests or checkpoints. Correspondence
+is through common draw ID/stratum/index in the saved plans, not a common
+routed event ID. Reordering or adding other cases retains existing plans.
+
+The [engineering campaign example](ENGINEERING_WORKFLOW.md) demonstrates
+the full composition including separate case projects, reports and actual
+representative replays. Cases route through the existing executor with
+its usual worker, chunk, resume, refusal and coverage semantics. This is
+fixed-loss sensitivity, not a stochastic median-loss input, native
+qualification, or an annual flood-frequency acceptance.

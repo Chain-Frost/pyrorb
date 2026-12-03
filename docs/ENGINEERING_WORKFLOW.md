@@ -27,8 +27,9 @@ synthetic-campaign/RORB/
   CCNear/                         # near deterministic
   CCFar/                          # far deterministic
   MonteCarlo/
-    IL1_CL0p1/                    # base only: fixed IL/CL pair
-    IL3_CL0p2/                    # base only: another fixed IL/CL pair
+    case-IL1_CL0p1/               # base only: fixed IL/CL pair
+    case-IL3_CL0p2/               # base only: another fixed IL/CL pair
+    case-index.json
     case-summary.csv
   _archive/                       # placeholder, never populated automatically
   publication-index.json          # relative files and SHA-256, not a project schema
@@ -67,15 +68,31 @@ actual hydrographs and TUFLOW gross boundaries. This campaign calls the
 same maintained design and persisted summary APIs; it does not implement
 another selection algorithm. Native selection remains unverified (#152).
 
-Monte Carlo is base-only. Two explicitly enumerated fixed IL/CL pairs
-are separate plan populations, **not** a Cartesian grid or common-draw
-paired sensitivity experiment. Each case retains the original saved plan,
-effective input rows and checkpoint; changing loss values changes the
-population ID and HMAC draw domain even with the same seed. Do not rebind
-the saved draws to a changed case or describe these two plans as paired
-samples. A future common-latent-draw sensitivity contract would require
-separate reviewed identity and effective-parameter admission; it is not
-necessary for these independent case comparisons.
+Monte Carlo is base-only. The recipe uses two explicitly enumerated
+fixed IL/CL pairs in a common-draw sensitivity experiment, not a Cartesian
+grid. Pass any ordered list with the Python recipe's
+`run_campaign(sources, output, [(10.0, 1.0), (20.0, 1.0), (20.0, 2.5)])`
+or supply a JSON file with `--loss-cases cases.json`:
+
+```json
+[
+  {"case_id": "low", "initial_loss_mm": "10", "continuing_loss_mm_h": "1"},
+  {"case_id": "middle", "initial_loss_mm": "20", "continuing_loss_mm_h": "1"},
+  {"case_id": "high", "initial_loss_mm": "20", "continuing_loss_mm_h": "2.5"}
+]
+```
+
+These are exactly three fixed storm IL (mm) / CL (mm/h) cases in the given
+order. Each has its own project, saved plan, effective inputs, checkpoint
+and frequency report. A common draw population and stratum/index identify
+corresponding rainfall and original TP draws; case-specific sample/event
+identities remain distinct. The existing loss/preburst policy is unchanged.
+Do not pool the cases or treat them as independent replicates. Historical
+independent plans remain independent and their saved bytes are not rebound.
+The case index records execution statuses and shared/case population IDs;
+failed execution retains the staged case reports and refuses publication.
+See [MC execution](MONTE_CARLO_EXECUTION.md#paired-fixed-loss-plans) for the
+general Python and text-input entry points.
 
 The six draws per case intentionally model only rainfall AEP fractions
 0.01–0.02. Routing success does not imply a complete distribution:
@@ -106,7 +123,7 @@ Use a separate existing reporting output directory and new output prefixes.
 
 ```sh
 python -m pyrorb.arr_result_summary relocated/RORB/Ensembles/design.effective.json relocated/RORB/Ensembles/design.json reports/base
-python -m pyrorb.monte_carlo_execution frequency relocated/RORB/MonteCarlo/IL1_CL0p1/project.json relocated/RORB/MonteCarlo/IL1_CL0p1/effective.jsonl relocated/RORB/MonteCarlo/IL1_CL0p1/computed.jsonl reports/mc-base --aep 0.01 --aep 0.02
+python -m pyrorb.monte_carlo_execution frequency relocated/RORB/MonteCarlo/case-IL1_CL0p1/project.json relocated/RORB/MonteCarlo/case-IL1_CL0p1/effective.jsonl relocated/RORB/MonteCarlo/case-IL1_CL0p1/computed.jsonl reports/mc-base --aep 0.01 --aep 0.02
 ```
 
 The MC command intentionally exits 2 for incomplete quantiles while

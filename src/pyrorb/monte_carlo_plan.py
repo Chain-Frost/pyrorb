@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
@@ -203,7 +204,7 @@ def _check_spec(spec: dict[str, object]) -> _PreparedIFD:
             "within_stratum",
         },
         "spec",
-        {"native_arf", "tp_pool_area_km2"},
+        {"native_arf", "tp_pool_area_km2", "paired_fixed_loss_case"},
     )
     if spec["schema_version"] != SCHEMA_VERSION or type(spec["schema_version"]) is not int:
         _fail("Unsupported Monte Carlo sample-plan schema")
@@ -760,6 +761,82 @@ def _domain(spec: dict[str, object]) -> dict[str, str]:
         }
 
 
+def _case_id(value: object) -> str:
+    identifier = _name(value, "loss case ID")
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", identifier) is None:
+        _fail("Loss case IDs must be 1..80 ASCII letters, digits, underscores or hyphens, starting alphanumeric")
+    return identifier
+
+
+def _case_decimal(value: object, label: str) -> Decimal:
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        _fail(f"{label} must be numeric")
+    return _decimal(str(value), label)
+
+
+@dataclass(frozen=True, slots=True)
+class LossCase:
+    """An explicitly named fixed storm IL (mm) and CL (mm/h) pair."""
+
+    case_id: str
+    initial_loss_mm: Decimal
+    continuing_loss_mm_h: Decimal
+
+    def __post_init__(self) -> None:
+        _case_id(self.case_id)
+        object.__setattr__(self, "initial_loss_mm", _case_decimal(self.initial_loss_mm, "storm IL"))
+        object.__setattr__(self, "continuing_loss_mm_h", _case_decimal(self.continuing_loss_mm_h, "CL"))
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "case_id": self.case_id,
+            "initial_loss_mm": str(self.initial_loss_mm),
+            "continuing_loss_mm_h": str(self.continuing_loss_mm_h),
+        }
+
+
+LossPair = tuple[float | Decimal, float | Decimal]
+
+
+def _loss_case(raw: object) -> LossCase:
+    if isinstance(raw, LossCase):
+        return raw
+    if not isinstance(raw, tuple) or len(raw) != 2:
+        _fail("Each unnamed loss case must be one (IL mm, CL mm/h) tuple")
+    il, cl = cast("tuple[object, object]", raw)
+    initial = _case_decimal(il, "storm IL")
+    continuing = _case_decimal(cl, "CL")
+    identifier = "loss-" + _sha([str(initial), str(continuing)])
+    return LossCase(identifier, initial, continuing)
+
+
+def _fixed_cl_for_pairing(spec: dict[str, object]) -> dict[str, object]:
+    if (
+        spec["within_stratum"] != "uniform_aep_mass_v1"
+        or _obj(spec["loss"], "loss")["mode"] != "fixed_storm_il"
+    ):
+        _fail("Paired fixed losses require an ordinary weighted fixed-storm-IL plan spec")
+    for row in _list(spec["fixed_parameters"], "fixed_parameters"):
+        parameter = _obj(row, "fixed parameter")
+        if parameter["name"] == "continuing" and parameter["unit"] == "mm/h":
+            _decimal(parameter["value"], "fixed continuing loss")
+            return parameter
+    _fail("Paired fixed losses require an explicit continuing parameter in mm/h")
+
+
+def _paired_draw_population_id(spec: dict[str, object]) -> str | None:
+    if "paired_fixed_loss_case" not in spec:
+        return None
+    _case_id(spec["paired_fixed_loss_case"])
+    # Preserve the case-specific population hash. Only this explicitly opted-in
+    # draw domain excludes the label and numerical values of the fixed losses.
+    shared = _population_spec(spec)
+    shared.pop("paired_fixed_loss_case")
+    _fixed_cl_for_pairing(shared)["value"] = "0"
+    _obj(shared["loss"], "loss")["storm_il_mm"] = "0"
+    return _sha({"draw_policy": "common-fixed-il-cl/1", "population": shared})
+
+
 @dataclass(frozen=True, slots=True)
 class SamplePlan:
     """Immutable, canonical plan configuration plus stable and revision identities."""
@@ -771,6 +848,7 @@ class SamplePlan:
     # Exact source values and their fixed z coordinates, bound to this validated
     # plan only. Never included in persisted plan identity or equality.
     prepared_ifd: _PreparedIFD | None = field(default=None, init=False, repr=False, compare=False)
+    _shared_draw_id: str | None = field(default=None, init=False, repr=False, compare=False)
 
     @classmethod
     def create(cls, spec: dict[str, object], *, parent_plan_id: str | None = None) -> SamplePlan:
@@ -780,6 +858,7 @@ class SamplePlan:
         if parent_plan_id is not None:
             _digest(parent_plan_id, "parent_plan_id")
         plan = cls(_json(cloned), _sha(_population_spec(cloned)), _sha(cloned), parent_plan_id)
+        object.__setattr__(plan, "_shared_draw_id", _paired_draw_population_id(cloned))
         # Direct construction or a subclass with different spec semantics retains
         # the original scalar path; only the canonical validated instance reuses.
         if cls is SamplePlan:
@@ -805,6 +884,15 @@ class SamplePlan:
         if _domain(plan.spec()) != value["domain"]:
             _fail("Sample-plan modelled/tail probability mass mismatch")
         return plan
+
+    @property
+    def draw_population_id(self) -> str:
+        """Identity of the RNG domain, distinct from a paired case population."""
+        return self._shared_draw_id or self.population_id
+
+    def draw_sample_id(self, stratum_id: str, index: int) -> str:
+        """Stable common-draw key for the stratum/index in this plan."""
+        return _sample_id(self, stratum_id, index, shared=True)
 
     def spec(self) -> dict[str, object]:
         """Return a detached, validated configuration dictionary."""
@@ -839,6 +927,81 @@ class SamplePlan:
         if not increased:
             _fail("An extension must increase at least one stratum count")
         return SamplePlan.create(spec, parent_plan_id=self.plan_id)
+
+
+def create_paired_loss_plans(
+    spec: dict[str, object], cases: Sequence[LossCase | LossPair]
+) -> tuple[tuple[LossCase, SamplePlan], ...]:
+    """Create fresh case plans in the supplied order, never a Cartesian product.
+
+    The input is an ordinary fixed-loss spec, not saved sample records. Its
+    loss values are placeholders replaced by each declared pair. Identical
+    unnamed pairs require explicit distinct names. All other inputs are held.
+    """
+    if not cases:
+        _fail("At least one explicit loss case is required")
+    base = SamplePlan.create(spec)
+    if "paired_fixed_loss_case" in base.spec():
+        _fail("Use an ordinary plan specification, not an existing paired case")
+    _fixed_cl_for_pairing(base.spec())
+    result: list[tuple[LossCase, SamplePlan]] = []
+    seen: set[str] = set()
+    for raw in cases:
+        case = _loss_case(raw)
+        key = case.case_id.casefold()
+        if key in seen:
+            _fail("Duplicate loss case ID; name identical pairs separately")
+        seen.add(key)
+        case_spec = base.spec()
+        case_spec["paired_fixed_loss_case"] = case.case_id
+        _obj(case_spec["loss"], "loss")["storm_il_mm"] = str(case.initial_loss_mm)
+        _fixed_cl_for_pairing(case_spec)["value"] = str(case.continuing_loss_mm_h)
+        result.append((case, SamplePlan.create(case_spec)))
+    return tuple(result)
+
+
+def read_loss_cases(path: Path) -> tuple[LossCase, ...]:
+    """Read a JSON list of explicit named pairs with exact decimal strings."""
+    if path.stat().st_size > _MAX_MANIFEST_BYTES:
+        _fail("Loss case list exceeds size limit")
+    result: list[LossCase] = []
+    for raw in _list(_decode(path.read_text(encoding="utf-8-sig")), "loss cases"):
+        row = _obj(raw, "loss case")
+        _keys(row, {"case_id", "initial_loss_mm", "continuing_loss_mm_h"}, "loss case")
+        result.append(
+            LossCase(
+                _case_id(row["case_id"]),
+                _decimal(row["initial_loss_mm"], "storm IL"),
+                _decimal(row["continuing_loss_mm_h"], "CL"),
+            )
+        )
+    return tuple(result)
+
+
+def write_paired_loss_plans(
+    directory: Path, spec: dict[str, object], cases: Sequence[LossCase | LossPair]
+) -> Path:
+    """Write a new directory of ordinary immutable plans/ledgers and an ordered index."""
+    plans = create_paired_loss_plans(spec, cases)
+    directory.mkdir()
+    index: list[dict[str, str]] = []
+    for case, plan in plans:
+        manifest, samples = write_sample_plan(directory / f"case-{case.case_id}", plan)
+        index.append(
+            {
+                **case.to_dict(),
+                "draw_population_id": plan.draw_population_id,
+                "population_id": plan.population_id,
+                "plan_id": plan.plan_id,
+                "plan": manifest.name,
+                "samples": samples.name,
+            }
+        )
+    path = directory / "index.json"
+    with path.open("x", encoding="utf-8", newline="\n") as handle:
+        json.dump(index, handle, indent=2, allow_nan=False)
+        handle.write("\n")
+    return path
 
 
 def create_native_areal_sample_plan(
@@ -902,7 +1065,7 @@ def _draw(
     payload = {
         "namespace": "python-runoff-routing/mc-sampler",
         "version": 1,
-        "population_id": plan.population_id,
+        "population_id": plan.draw_population_id,
         "policy": spec["policy"],
         "sources": spec["sources"],
         "scenario_id": spec["scenario_id"],
@@ -1163,10 +1326,11 @@ def sample_tp_label(plan: SamplePlan, sample: SampleRecord) -> str:
     _fail("Sample TP conditional bin is absent from the plan")
 
 
-def _sample_id(plan: SamplePlan, stratum_id: str, index: int) -> str:
-    # Full 256-bit logical identity keeps even 128-character stratum IDs in bounds.
-    # It excludes plan revision/allocation but includes every population/source choice.
-    return f"mc:{_sha({'version': 1, 'population_id': plan.population_id, 'stratum_id': stratum_id, 'index': index})}"
+def _sample_id(plan: SamplePlan, stratum_id: str, index: int, *, shared: bool = False) -> str:
+    # Case sample IDs remain bound to case-specific effective inputs. A separate
+    # shared-draw key is derived from the same stratum/index, without rebinding.
+    population_id = plan.draw_population_id if shared else plan.population_id
+    return f"mc:{_sha({'version': 1, 'population_id': population_id, 'stratum_id': stratum_id, 'index': index})}"
 
 
 def iter_stratum_samples(

@@ -16,8 +16,10 @@ import pytest
 
 import pyrorb.monte_carlo_plan as module
 from pyrorb.monte_carlo_plan import (
+    LossCase,
     SamplePlan,
     SamplePlanError,
+    create_paired_loss_plans,
     interpolate_ifd_depth,
     inverse_storm_loss,
     iter_plan_samples,
@@ -548,3 +550,80 @@ def test_extended_bom_plan_retains_distinct_identity_and_original_mass() -> None
     spec["policy"] = {"id": "monte-carlo-statistics", "version": "1", "status": "reviewed"}
     with pytest.raises(SamplePlanError, match="explicitly provisional"):
         SamplePlan.create(spec)
+
+
+
+def _fixed_pair_spec() -> dict[str, Any]:
+    spec = _spec(loss="fixed_storm_il")
+    spec["fixed_parameters"].append({"name": "continuing", "value": "1", "unit": "mm/h"})
+    return spec
+
+
+def _common_draws(plan: SamplePlan) -> list[tuple[object, ...]]:
+    return [
+        (
+            plan.draw_sample_id(sample.stratum_id, sample.index),
+            sample.aep_fraction,
+            sample.gross_ifd_depth_mm,
+            sample.tp_uniform,
+            sample.tp_bin_id,
+            sample.tp_event_id,
+            sample.tp_source_order,
+            sample.event_probability_weight,
+            sample.loss_uniform,
+        )
+        for sample in iter_plan_samples(plan)
+    ]
+
+
+def test_explicit_paired_loss_list_preserves_shared_and_case_identities(tmp_path: Path) -> None:
+    spec = _fixed_pair_spec()
+    original = SamplePlan.create(spec)
+    original_draws = list(iter_plan_samples(original))
+    pairs = [(10.0, 1.0), (20.0, 1.0), (20.0, 2.5)]
+    plans = create_paired_loss_plans(spec, pairs)
+    assert len(plans) == 3
+    assert len({plan.population_id for _, plan in plans}) == 3
+    assert len({plan.draw_population_id for _, plan in plans}) == 1
+    assert original.draw_population_id == original.population_id
+    assert original.draw_population_id != plans[0][1].draw_population_id
+    for (case, plan), (il, cl) in zip(plans, pairs, strict=True):
+        assert (case.initial_loss_mm, case.continuing_loss_mm_h) == (Decimal(str(il)), Decimal(str(cl)))
+        assert _common_draws(plan) == _common_draws(plans[0][1])
+        rows = list(iter_plan_samples(plan))
+        assert all(row.storm_initial_loss_mm == case.initial_loss_mm and row.loss_uniform is None for row in rows)
+        assert plan.spec()["paired_fixed_loss_case"] == case.case_id
+        assert {row.sample_id for row in rows}.isdisjoint({draw[0] for draw in _common_draws(plan)})
+        manifest, ledger = write_sample_plan(tmp_path / case.case_id, plan)
+        assert read_sample_plan(manifest).draw_population_id == plan.draw_population_id
+        assert read_sample_records(ledger, read_sample_plan(manifest)) == rows
+    reordered = create_paired_loss_plans(spec, [pairs[2], (30.0, 5.0), pairs[0], pairs[1]])
+    assert (reordered[2], reordered[3], reordered[0]) == plans
+    assert all(
+        list(iter_plan_samples(a[1])) == list(iter_plan_samples(b[1]))
+        for a, b in zip(plans, (reordered[2], reordered[3], reordered[0]), strict=True)
+    )
+    assert SamplePlan.create(spec) == original
+    assert list(iter_plan_samples(SamplePlan.create(spec))) == original_draws
+
+
+def test_paired_loss_case_validation_and_named_duplicate_values() -> None:
+    spec = _fixed_pair_spec()
+    a = LossCase("a", Decimal("10"), Decimal("1"))
+    b = LossCase("b", Decimal("10"), Decimal("1"))
+    plans = create_paired_loss_plans(spec, [a, b])
+    assert plans[0][1].population_id != plans[1][1].population_id
+    assert _common_draws(plans[0][1]) == _common_draws(plans[1][1])
+    for cases in ([], [a, a], [a, replace(a, case_id="A")]):
+        with pytest.raises(SamplePlanError):
+            create_paired_loss_plans(spec, cases)
+    with pytest.raises(SamplePlanError, match="Duplicate loss case ID"):
+        create_paired_loss_plans(spec, [(10.0, 1.0), (10.0, 1.0)])
+    with pytest.raises(SamplePlanError, match="finite"):
+        create_paired_loss_plans(spec, [(10.0, float("nan"))])
+    with pytest.raises(SamplePlanError, match="finite"):
+        create_paired_loss_plans(spec, [(-1.0, 2.0)])
+    with pytest.raises(SamplePlanError, match="Loss case IDs"):
+        LossCase("../case", Decimal(1), Decimal(1))
+    with pytest.raises(SamplePlanError, match="fixed-storm-IL"):
+        create_paired_loss_plans(_spec(), [a])
