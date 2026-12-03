@@ -29,7 +29,7 @@ from itertools import islice, pairwise
 from pathlib import Path
 from queue import Full, Queue
 from threading import local
-from typing import BinaryIO, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, BinaryIO, Literal, TypeVar, cast
 
 from .cmd_engine import CmdImplementation, cmd_implementation_identity
 from .engine_provenance import identify_implementation, verify_installed_wheel
@@ -52,7 +52,8 @@ from .monte_carlo_effective import (
     validate_mc_stream,
     write_effective_request,
 )
-from .monte_carlo_frequency_bridge import frequency_from_rows, write_mc_frequency
+from .monte_carlo_frequency_bridge import frequency_from_rows, native_frequency_source_binding, write_mc_frequency
+from .monte_carlo_native_frequency import read_native_frequency_metadata
 from .native_cmd import NativeConfiguration, validate_native_event_source
 from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_batch import (
@@ -67,6 +68,9 @@ from .project_batch import (
     write_batch_results,
 )
 from .project_json import LoadedProject, load_project
+
+if TYPE_CHECKING:
+    from .monte_carlo_native_frequency import NativeFrequencyMetadata
 
 LEDGER_FORMAT = "python-runoff-routing-mc-event-ledger"
 LEDGER_VERSION = 3
@@ -960,7 +964,8 @@ def simulate_mc(
     ifd_path: Path,
     patterns_path: Path,
     arf_region: str,
-    target_aeps: tuple[float, ...],
+    target_aeps: tuple[float, ...] = (),
+    native_metadata: NativeFrequencyMetadata | None = None,
     dry_tail_min: int = 0,
     loss_source_path: Path | None = None,
     preburst_config_path: Path | None = None,
@@ -1033,8 +1038,15 @@ def simulate_mc(
                     counts[str(row["status"])] += 1
                     yield row
 
+    anchor_binding = (
+        native_frequency_source_binding(header, native_metadata, ifd_path) if native_metadata is not None else None
+    )
     with closing(rows()) as computed:
-        report, _, _ = frequency_from_rows(header, sites, computed, target_aeps)
+        report, _, _ = frequency_from_rows(
+            header, sites, computed, target_aeps, native_metadata=native_metadata, selection=selected
+        )
+    if anchor_binding is not None:
+        report["ifd_anchor_binding"] = anchor_binding
     report.update(
         engine=selected.engine,
         numerical_profile=selected.numerical_profile,
@@ -1475,7 +1487,10 @@ def _preparation_cli_action(options: argparse.Namespace) -> int | None:
             ifd_path=options.ifd,
             patterns_path=options.patterns,
             arf_region=options.arf_region,
-            target_aeps=tuple(options.aep),
+            target_aeps=tuple(options.aep or ()),
+            native_metadata=read_native_frequency_metadata(options.native_frequency_metadata)
+            if options.native_frequency_metadata is not None
+            else None,
             dry_tail_min=options.dry_tail_min,
             loss_source_path=options.loss_source,
             preburst_config_path=options.preburst_config,
@@ -1560,6 +1575,12 @@ def _run_cli(args: argparse.Namespace, selected: EngineSelection | None) -> int:
     return 0 if report.complete else 2
 
 
+def _frequency_cli_options(parser: argparse.ArgumentParser) -> None:
+    policy = parser.add_mutually_exclusive_group(required=True)
+    policy.add_argument("--aep", type=float, action="append", help="target flood AEP fraction for the weighted report")
+    policy.add_argument("--native-frequency-metadata", type=Path, help="source-bound native result policy JSON")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Explicit-event MC CLI: validate, stream, resume, inspect and deterministic replay."""
     parser = argparse.ArgumentParser(prog="python -m pyrorb.monte_carlo_execution")
@@ -1588,7 +1609,7 @@ def main(argv: list[str] | None = None) -> int:
     simulate.add_argument("--dry-tail-min", type=int, default=0)
     simulate.add_argument("--loss-source", type=Path)
     simulate.add_argument("--preburst-config", type=Path)
-    simulate.add_argument("--aep", type=float, required=True, action="append")
+    _frequency_cli_options(simulate)
     simulate.add_argument("--retain-request", type=Path)
     simulate.add_argument("--workers", type=int, default=1)
     simulate.add_argument("--chunk-size", type=int, default=64)
@@ -1619,12 +1640,12 @@ def main(argv: list[str] | None = None) -> int:
     extension.add_argument("old_ledger", type=Path)
     extension.add_argument("new_request", type=Path)
     extension.add_argument("new_ledger", type=Path)
-    frequency = commands.add_parser("frequency", help="delegate exact weighted curves to #147")
+    frequency = commands.add_parser("frequency", help="report weighted or source-bound native frequency")
     frequency.add_argument("project", type=Path)
     frequency.add_argument("request", type=Path)
     frequency.add_argument("ledger", type=Path)
     frequency.add_argument("output_prefix", type=Path)
-    frequency.add_argument("--aep", type=float, required=True, action="append")
+    _frequency_cli_options(frequency)
     frequency.add_argument("--confidence-level", type=float, default=0.95)
     frequency.add_argument("--relative-aep-screen", type=float, default=0.2)
     inspect = commands.add_parser("inspect", help="report checkpoint completeness without a frequency estimate")
@@ -1658,7 +1679,10 @@ def main(argv: list[str] | None = None) -> int:
                 args.request,
                 args.ledger,
                 args.output_prefix,
-                target_aeps=tuple(args.aep),
+                target_aeps=tuple(args.aep or ()),
+                native_metadata=read_native_frequency_metadata(args.native_frequency_metadata)
+                if args.native_frequency_metadata is not None
+                else None,
                 selection=selected,
                 wheel_artifact=args.wheel_artifact,
                 read_rows=partial(

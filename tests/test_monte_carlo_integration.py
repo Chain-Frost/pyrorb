@@ -49,6 +49,7 @@ from pyrorb.monte_carlo_effective import (
 )
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request, extend_mc_execution, main
 from pyrorb.monte_carlo_frequency_bridge import write_mc_frequency
+from pyrorb.monte_carlo_native_frequency import NativeFrequencyMetadata
 from pyrorb.monte_carlo_plan import (
     SamplePlan,
     SamplePlanError,
@@ -1114,10 +1115,16 @@ def test_simulate_matches_saved_workflow_without_intermediate_files(
     frequency = mc_execution.frequency_from_rows
 
     def capture(
-        header: MCRequestHeader, sites: tuple[str, ...], rows: Iterator[dict[str, object]], aeps: tuple[float, ...]
+        header: MCRequestHeader,
+        sites: tuple[str, ...],
+        rows: Iterator[dict[str, object]],
+        aeps: tuple[float, ...],
+        *,
+        native_metadata: NativeFrequencyMetadata | None = None,
+        selection: EngineSelection | None = None,
     ) -> tuple[dict[str, object], str, bool]:
         computed.extend(rows)
-        return frequency(header, sites, iter(computed), aeps)
+        return frequency(header, sites, iter(computed), aeps, native_metadata=native_metadata, selection=selection)
 
     monkeypatch.setattr(mc_execution, "frequency_from_rows", capture)
     direct = mc_execution.simulate_mc(

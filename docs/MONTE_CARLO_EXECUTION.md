@@ -31,6 +31,47 @@ For a job that must resume after interruption, use the saved `plan`, `prepare` a
 and incomplete-probability rules apply in both workflows. An incomplete frequency report
 is still returned and the CLI exits with status 2.
 
+## Opt-in imported-IFD RORBwin frequency convention
+
+Use `--native-frequency-metadata metadata.json` in place of `--aep` with
+`frequency` or `simulate`. The latter requires metadata for the exact plan
+the simulation prepares. The equivalent Python argument is `native_metadata`
+on `write_mc_frequency` and `simulate_mc`. Load a sidecar with
+`read_native_frequency_metadata` from `pyrorb.monte_carlo_native_frequency`.
+The existing `--aep` commands still select the weighted step estimator.
+
+```powershell
+python -m pyrorb.monte_carlo_execution frequency project.json effective.jsonl ledger.jsonl result --native-frequency-metadata metadata.json
+```
+
+The sidecar contains these fields. Obtain anchor labels, AEP fractions, and
+finite sampling edges from independently bound source metadata.
+
+| Field | Value |
+| --- | --- |
+| `result_policy_id` | `rorbwin-6.52-imported-ifd-frequency/1` |
+| `plan_sha256`, `sample_population_id` | Evaluated plan digest and its sample population digest, or JSON null for the latter when the request omits it |
+| `scenario_id`, `duration_min`, `physical_site_id` | One request population and the model's single print ID |
+| `ifd_sha256` | Original IFD source SHA-256, registered in the request |
+| `samples_per_division` | Configured positive integer count common to every division in the evaluated revision |
+| `anchors` | Array of objects with `source_label` and `aep`, containing the original end and interior anchors in source order |
+| `divisions` | Array of objects with `stratum_id`, `frequent_aep` and `rare_aep` in frequent-to-rare order, with a common edge between adjoining divisions |
+
+All probabilities in the sidecar are fractions. Supply source labels and
+bound fractions from the imported input, including both outer anchors. The
+reporter checks the division counts, finite allocation, sample probabilities,
+plan, IFD digest and scope. Use a complete verified ledger of successful peaks.
+Zero peaks stay in the denominator. An incomplete or unsupported population
+fails before reports are retained.
+
+JSON includes the sidecar values, omitted outer targets, the threshold grid,
+native per-division contributions, reliability bounds and the weighted step
+estimates for the same ledger and interior targets. CSV lists each threshold
+and its division contributions. The text table uses `*` for targets outside
+the native reliability range. Interpolated ordinates have no native
+representative-event selection. Annual applicability remains unassessed.
+[Scope and admission evidence](https://github.com/Chain-Frost/pyrorb/issues/190#issuecomment-7377459848)
+
 ## API and CLI
 
 The public API in monte_carlo_effective provides MCRequestHeader,

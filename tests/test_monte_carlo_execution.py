@@ -9,7 +9,7 @@ import os
 import time
 import tracemalloc
 from collections.abc import Callable, Iterator
-from dataclasses import replace
+from dataclasses import asdict, replace
 from decimal import ROUND_DOWN, ROUND_HALF_EVEN, ROUND_UP, Decimal, Inexact, localcontext
 from fractions import Fraction
 from pathlib import Path
@@ -17,6 +17,7 @@ from typing import Never, cast
 
 import pytest
 
+from pyrorb import monte_carlo_execution as mc_execution
 from pyrorb._cmd644.native_diagnostics import TargetOperands
 from pyrorb.arr_patterns import PatternSet, parse_pattern_csv, read_pattern_file
 from pyrorb.cmd_engine import CmdImplementation
@@ -45,6 +46,13 @@ from pyrorb.monte_carlo_execution import (
     main,
     replay_mc_event,
     summarise_ledger,
+)
+from pyrorb.monte_carlo_frequency_bridge import frequency_from_rows
+from pyrorb.monte_carlo_native_frequency import (
+    NATIVE_FREQUENCY_POLICY,
+    NativeFrequencyAnchor,
+    NativeFrequencyDivision,
+    NativeFrequencyMetadata,
 )
 from pyrorb.project_batch import ProjectEvent, run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, SourceFile, write_project
@@ -125,6 +133,134 @@ def _input(
 
 def _rows(ledger: Path) -> list[dict[str, object]]:
     return [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
+
+
+def test_native_frequency_verified_checkpoint_and_in_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project, original, events = _input(tmp_path, count=6)
+    ifd = tmp_path / "bound-ifd.csv"
+    ifd.write_text("Duration,1.2%,1.6%,2.5%\n60,12,11,10\n", encoding="utf-8")
+    ifd_source = SourceFile(ifd.name, hashlib.sha256(ifd.read_bytes()).hexdigest())
+    divisions = (
+        NativeFrequencyDivision("frequent", 0.03, 0.02),
+        NativeFrequencyDivision("middle", 0.02, 0.015),
+        NativeFrequencyDivision("rare", 0.015, 0.01),
+    )
+    allocations = tuple(
+        MCAllocation("base", 60, division.stratum_id, Decimal(mass), 2)
+        for division, mass in zip(divisions, (".01", ".005", ".005"), strict=True)
+    )
+    base = read_header(original)
+    header = replace(
+        base,
+        source_files=(*base.source_files, ifd_source),
+        populations=(MCPopulation("base", 60, Decimal(".02"), Decimal(".01"), Decimal(".97")),),
+        strata=allocations,
+    )
+    model = _source_model()
+    patterns = read_pattern_file(tmp_path / "patterns.csv", kind="point")
+    prepared = [
+        materialise_arr_sample(
+            model=model,
+            pattern_set=patterns,
+            pattern_source_order=event.original_tp_order,
+            sample_id=event.sample_id,
+            scenario_id="base",
+            stratum_id=cell.stratum_id,
+            stratum_size=2,
+            stratum_mass=cell.probability_mass,
+            rainfall_aep_percent=Decimal(("2.5", "1.75", "1.25")[index // 2]),
+            gross_depth_mm=event.gross_depth_mm,
+            bom_source_sha256=ifd_source.sha256,
+            arf_region="South-West Western Australia",
+            storm_initial_loss_mm=event.storm_initial_loss_mm,
+            preburst_depth_mm=Decimal(0),
+            preburst_policy="none",
+            dry_tail_min=120,
+        )
+        for index, event in enumerate(events)
+        for cell in (allocations[index // 2],)
+    ]
+    metadata = NativeFrequencyMetadata(
+        header.plan_sha256,
+        header.sample_population_id,
+        "base",
+        60,
+        "print_1",
+        ifd_source.sha256,
+        2,
+        tuple(NativeFrequencyAnchor(label, aep) for label, aep in (("1.2%", 0.012), ("1.6%", 0.016), ("2.5%", 0.025))),
+        divisions,
+    )
+    metadata_path = tmp_path / "native.json"
+    metadata_path.write_bytes(encode_jsonl_line({"result_policy_id": NATIVE_FREQUENCY_POLICY, **asdict(metadata)}))
+    request, ledger, prefix = (tmp_path / name for name in ("native.jsonl", "ledger.jsonl", "native-frequency"))
+    write_effective_request(request, header, prepared)
+    assert execute_mc_request(project, request, ledger).complete
+    request_before, ledger_before = request.read_bytes(), ledger.read_bytes()
+    args = [
+        "frequency",
+        str(project),
+        str(request),
+        str(ledger),
+        str(prefix),
+        "--native-frequency-metadata",
+        str(metadata_path),
+    ]
+    assert main(args) == 0
+    assert main(args) == 2
+    assert main([*args, "--aep", ".016"]) == 2
+    report = cast("dict[str, object]", json.loads(prefix.with_suffix(".json").read_bytes()))
+    assert report["result_policy_id"] == NATIVE_FREQUENCY_POLICY
+    assert report["ifd_anchor_binding"] == "caller_supplied"
+    assert report["target_aeps_fractions"] == [0.016]
+    assert len(prefix.with_suffix(".csv").read_text().splitlines()) == 10
+    assert "Annual flood-frequency applicability is unassessed." in prefix.with_suffix(".txt").read_text()
+    assert request.read_bytes() == request_before
+    assert ledger.read_bytes() == ledger_before
+
+    # Exercise real in-memory routing and both adapters without requiring a
+    # separate native sampler. The authored request supplies the same rows.
+    def unused_spec(_path: Path) -> dict[str, object]:
+        return {}
+
+    def authored_stream(*_args: object, **_kwargs: object) -> tuple[MCRequestHeader, Iterator[EffectiveMCEvent]]:
+        return header, iter(prepared)
+
+    monkeypatch.setattr(mc_execution, "read_plan_spec", unused_spec)
+    monkeypatch.setattr(mc_execution, "prepare_mc_stream", authored_stream)
+    direct = mc_execution.simulate_mc(
+        project,
+        original,
+        ifd_path=ifd,
+        patterns_path=tmp_path / "patterns.csv",
+        arf_region="South-West Western Australia",
+        native_metadata=metadata,
+    )
+    assert json.loads(json.dumps(direct["frequency_scopes"])) == report["frequency_scopes"]
+    rows = list(iter_verified_mc_results(project, request, ledger))
+    weighted, _, _ = frequency_from_rows(header, ("print_1",), iter(rows), (0.016,))
+    native_scope = cast("list[dict[str, object]]", report["frequency_scopes"])[0]
+    weighted_scope = cast("list[dict[str, object]]", weighted["frequency_scopes"])[0]
+    comparison = cast("dict[str, object]", native_scope["same_ledger_weighted_comparison"])
+    assert comparison["coverage"] == json.loads(json.dumps(weighted_scope["coverage"]))
+    assert cast("list[dict[str, object]]", comparison["targets"])[0]["status"] == "incomplete"
+
+    partial = tmp_path / "partial.jsonl"
+    partial.write_bytes(b"".join(ledger_before.splitlines(keepends=True)[:-1]))
+    bad_prefix = tmp_path / "partial-frequency"
+    assert main([*args[:3], str(partial), str(bad_prefix), *args[5:]]) == 2
+    assert list(tmp_path.glob("partial-frequency.*")) == []
+    with pytest.raises(MCInputError, match="original request source"):
+        frequency_from_rows(header, ("print_1",), iter(rows), native_metadata=replace(metadata, ifd_sha256="f" * 64))
+    with pytest.raises(MCInputError, match="unique sample/event IDs"):
+        frequency_from_rows(header, ("print_1",), iter([*rows, rows[0]]), native_metadata=metadata)
+    with pytest.raises(MCInputError, match="outside its declared native frequency division"):
+        frequency_from_rows(
+            header,
+            ("print_1",),
+            iter([{**rows[0], "rainfall_aep_percent": "1.25"}, *rows[1:]]),
+            native_metadata=metadata,
+        )
 
 
 def test_header_rejects_undeclared_zero_count_population_allocation() -> None:

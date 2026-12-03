@@ -14,9 +14,20 @@ from pyrorb.arr_arf import published_coefficients
 from pyrorb.arr_patterns import read_pattern_file
 from pyrorb.bom_ifd import read_bom_ifd_csv
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
-from pyrorb.monte_carlo_effective import MCInputError, iter_effective_events, validate_effective_request
-from pyrorb.monte_carlo_execution import execute_mc_request, main
-from pyrorb.monte_carlo_frequency_bridge import frequency_from_rows
+from pyrorb.monte_carlo_effective import (
+    MCInputError,
+    MCRequestHeader,
+    iter_effective_events,
+    validate_effective_request,
+)
+from pyrorb.monte_carlo_execution import execute_mc_request, iter_verified_mc_results, main, simulate_mc
+from pyrorb.monte_carlo_frequency_bridge import frequency_from_rows, write_mc_frequency
+from pyrorb.monte_carlo_native_frequency import (
+    NATIVE_FREQUENCY_POLICY,
+    NativeFrequencyAnchor,
+    NativeFrequencyDivision,
+    NativeFrequencyMetadata,
+)
 from pyrorb.monte_carlo_native_sampling import NativeARFSelection
 from pyrorb.monte_carlo_plan import (
     SamplePlan,
@@ -32,7 +43,7 @@ from pyrorb.monte_carlo_plan import (
     select_temporal_pattern,
     validate_sample_records,
 )
-from pyrorb.project_json import EmbeddedRun, Project, write_project
+from pyrorb.project_json import EmbeddedRun, Project, load_project, write_project
 from pyrorb.rorb_model import RunModel, from_json
 
 REGION = "South-West Western Australia"
@@ -169,6 +180,65 @@ def test_native_plan_prepare_and_route(tmp_path: Path, unity: bool) -> None:
     assert summary.complete
     with pytest.raises(ValueError, match="requires a separate frequency policy"):
         frequency_from_rows(header, ("unused",), iter(()), (0.01,))
+    if unity:
+        _check_native_frequency_workflow(project, config, ifd, patterns, request, ledger, header, spec)
+
+
+def _check_native_frequency_workflow(
+    project: Path,
+    config: Path,
+    ifd: Path,
+    patterns: Path,
+    request: Path,
+    ledger: Path,
+    header: MCRequestHeader,
+    spec: dict[str, Any],
+) -> None:
+    """Use actual #189-generated events and #190 reporting, not a mock row stream."""
+    context = header.native_sampling
+    assert context is not None
+    site = load_project(project).run.catchment.print_locations[0].identifier
+    metadata = NativeFrequencyMetadata(
+        header.plan_sha256,
+        header.sample_population_id,
+        "authored-native-control",
+        1440,
+        site,
+        context.ifd_source_sha256,
+        2,
+        tuple(NativeFrequencyAnchor(anchor[0], float(anchor[3])) for anchor in context.ifd_anchors),
+        tuple(
+            NativeFrequencyDivision(row["id"], float(row["aep_upper"]), float(row["aep_lower"]))
+            for row in reversed(spec["strata"])
+        ),
+    )
+    receipt = write_mc_frequency(
+        project,
+        request,
+        ledger,
+        request.parent / "native-frequency",
+        read_rows=iter_verified_mc_results,
+        native_metadata=metadata,
+    )
+    assert receipt.point_results_complete
+    report = json.loads(receipt.paths[0].read_text(encoding="utf-8"))
+    assert report["result_policy_id"] == NATIVE_FREQUENCY_POLICY
+    assert report["ifd_anchor_binding"] == "native_request_context"
+    assert report["target_aeps_fractions"] == [anchor.aep for anchor in metadata.anchors[1:-1]]
+    direct = simulate_mc(
+        project,
+        config,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region=REGION,
+        dry_tail_min=120,
+        native_metadata=metadata,
+    )
+    assert json.loads(json.dumps(direct["frequency_scopes"])) == report["frequency_scopes"]
+    changed = replace(metadata.anchors[1], source_label="incorrect-label")
+    mismatched = replace(metadata, anchors=(metadata.anchors[0], changed, *metadata.anchors[2:]))
+    with pytest.raises(MCInputError, match="differ from the original IFD anchors"):
+        frequency_from_rows(header, (site,), iter(()), native_metadata=mismatched)
 
 
 def test_native_fixed_and_zero_initial_loss(tmp_path: Path) -> None:
