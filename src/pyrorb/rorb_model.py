@@ -33,7 +33,7 @@ class ControlCode(IntEnum):
     SOURCE_DIAGNOSTICS = 11
 
 
-FractionalControlCode = Literal["7.1"]
+FractionalControlCode = Literal["7.1", "7.2"]
 
 
 class ReachMode(StrEnum):
@@ -281,7 +281,7 @@ class ControlStep:
     label: str = ""
 
     def __post_init__(self) -> None:
-        if self.code == "7.1":
+        if self.code in ("7.1", "7.2"):
             return
         code = _native_code(self.code, ControlCode, f"Unsupported control code {self.code}")
         object.__setattr__(self, "code", code)
@@ -439,7 +439,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
                 message = "Confluence would count a subarea more than once"
                 raise ValueError(message)
             running = stored | running
-        elif step.code in (7, "7.1"):
+        elif step.code in (7, "7.1", "7.2"):
             if (
                 running is None
                 or print_cursor >= len(prints)
@@ -641,8 +641,17 @@ class RunModel:
     catchment: CatchmentModel
     storm: StormModel
 
+    @property
+    def interstation_boundary(self) -> int | None:
+        """Zero-based index of the dummy gauging control in the bounded serial vector."""
+        return next((index for index, step in enumerate(self.catchment.controls) if step.code == "7.2"), None)
+
     def __post_init__(self) -> None:
-        if self.parameters.num_isa != self.storm.isa_count or self.parameters.num_bursts != self.storm.burst_count:
+        boundary = self.interstation_boundary
+        if boundary is not None:
+            _validate_interstation_profile(self, boundary)
+        expected_isa_count = self.storm.isa_count if boundary is None else 2
+        if self.parameters.num_isa != expected_isa_count or self.parameters.num_bursts != self.storm.burst_count:
             message = "Parameter ISA/burst counts differ from explicit storm mappings"
             raise ValueError(message)
         if tuple(item.identifier for item in self.catchment.subareas) != self.storm.subarea_ids:
@@ -662,6 +671,45 @@ class RunModel:
                 "Observed DESIGN requires one terminal code 7.1, one intersecting observed record and no other prints"
             )
             raise ValueError(message)
+
+
+def _validate_interstation_profile(model: RunModel, boundary: int) -> None:
+    """Admit a single serial dummy boundary, two nonempty areas and distributed linear IL/CL."""
+    catchment, parameters, storm = model.catchment, model.parameters, model.storm
+    codes = tuple(step.code for step in catchment.controls)
+    if (
+        catchment.reach_mode != ReachMode.IMPLICIT_NATURAL
+        or catchment.unprinted_outlet_node is not None
+        or codes[0] != 1
+        or codes[-1] != 7
+        or any(code not in (2, 5) for code in (*codes[1:boundary], *codes[boundary + 1 : -1]))
+        or 2 not in codes[boundary + 1 : -1]
+        or any(reach.length_km <= 0 for reach in catchment.reaches)
+        or any(area.impervious_fraction != 0 for area in catchment.subareas)
+        or len(catchment.print_locations) != 2
+    ):
+        message = "Code 7.2 requires one internal boundary in a positive, pervious natural serial vector"
+        raise ValueError(message)
+    names = tuple(site.label for site in catchment.print_locations)
+    if any(not name or len(name) > 28 or name != " ".join(name.split()) for name in names) or names[0].casefold() in {
+        names[1].casefold(),
+        "catchment outlet",
+    }:
+        message = "Code 7.2 and the outlet require distinct native site names"
+        raise ValueError(message)
+    if (
+        parameters.num_isa != 2
+        or parameters.lumped_kc
+        or parameters.loss_model != 1
+        or any(item.m != Decimal(1) for item in parameters.routing)
+        or storm.observed_hydrograph is not None
+        or storm.start_increment != 0
+        or storm.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
+    ):
+        message = (
+            "Code 7.2 requires two distributed linear kc and IL/CL tuples and one supplied DESIGN percentage pattern"
+        )
+        raise ValueError(message)
 
 
 RorbModel = ParameterSet | CatchmentModel | StormModel | RunModel
@@ -941,7 +989,8 @@ def _reach(raw: object) -> Reach:
 
 def _control(raw: object) -> ControlStep:
     record = _object(raw, {"code", "subarea_id", "reach_id", "print_id", "label"})
-    code = "7.1" if record["code"] == "7.1" else ControlCode(_integer_field(record, "code"))
+    raw_code = record["code"]
+    code = raw_code if raw_code in ("7.1", "7.2") else ControlCode(_integer_field(record, "code"))
     return ControlStep(
         code,
         _optional_str(record, "subarea_id"),

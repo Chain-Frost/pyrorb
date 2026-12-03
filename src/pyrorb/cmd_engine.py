@@ -15,7 +15,7 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import Literal
 
 from ._cmd644.geometry import Geometry, compute_geometry
-from ._cmd644.models import Control, Event, NumberInput
+from ._cmd644.models import Control, DownstreamInterstation, Event, NumberInput
 from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, target_diagnostic
 from ._cmd644.precision import UnsupportedNumericPath, store
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
@@ -157,7 +157,7 @@ def _check_scope(loaded: LoadedProject) -> None:
         _unsupported("cmd_rainfall_profile", "CMD requires a supplied explicit DESIGN storm")
     if any(asset.role != "reference" for asset in loaded.project.assets):
         _unsupported("cmd_external_assets", "External storm and rainfall assets are not yet converted to CMD events")
-    if (
+    if run.interstation_boundary is None and (
         parameters.num_isa != 1
         or parameters.num_bursts != 1
         or not parameters.lumped_kc
@@ -172,12 +172,12 @@ def _check_scope(loaded: LoadedProject) -> None:
         _unsupported("cmd_storm", "Only one DESIGN pluviograph, ISA and burst is characterised")
     if catchment.storages:
         _unsupported("cmd_storages", "Special storages are not characterised")
-    if not catchment.print_locations or sum(step.code in (7, "7.1") for step in catchment.controls) != len(
+    if not catchment.print_locations or sum(step.code in (7, "7.1", "7.2") for step in catchment.controls) != len(
         catchment.print_locations
     ):
         _unsupported("cmd_print_sites", "Every code-7 print needs a distinct explicit physical site")
     if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code not in (7, "7.1")) or any(
-        step.code not in (1, 2, 3, 4, 5, 7, 11, "7.1") for step in catchment.controls
+        step.code not in (1, 2, 3, 4, 5, 7, 11, "7.1", "7.2") for step in catchment.controls
     ):
         _unsupported("cmd_controls", "Unknown control order or non-terminal outlet")
     if storm.start_increment + len(storm.percentages) > storm.calculation_increments:
@@ -198,7 +198,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
             reach_index += 1
         else:
             length = Decimal(0)
-        control_values.append(Control(7 if step.code == "7.1" else step.code, _number(length)))
+        control_values.append(Control(7 if step.code in ("7.1", "7.2") else step.code, _number(length)))
     if reach_index != len(run.catchment.reaches):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_reach_order", "Reach/control count differs")
     pattern = (Decimal(0),) * run.storm.start_increment + run.storm.percentages
@@ -224,6 +224,23 @@ def adapt_event(loaded: LoadedProject) -> Event:
         _number(parameters.losses[0].continuing),
         run.storm.calculation_increments,
         native_loss_mode,
+        _downstream_interstation(loaded),
+    )
+
+
+def _downstream_interstation(loaded: LoadedProject) -> DownstreamInterstation | None:
+    run = loaded.run
+    if (boundary := run.interstation_boundary) is None:
+        return None
+    upstream = run.catchment.controls[:boundary]
+    routing, losses = run.parameters.routing[1], run.parameters.losses[1]
+    return DownstreamInterstation(
+        sum(step.subarea_id is not None for step in upstream),
+        sum(step.reach_id is not None for step in upstream),
+        _number(routing.kc),
+        _number(routing.m),
+        _number(losses.initial_loss_mm),
+        _number(losses.continuing),
     )
 
 
@@ -328,6 +345,8 @@ def run_cmd_model(
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
     _validate_cmd_implementation(implementation, detailed_diagnostics)
+    if event.downstream is not None and implementation != "reference":
+        _unsupported("cmd_compiled_interstation", "Code 7.2 requires the reference CMD implementation")
     result = _execute_cmd(
         event, implementation_revision, prepared.geometry if prepared is not None else None, implementation
     )
@@ -359,7 +378,7 @@ def _checked_cmd_output(
             _INCOMPLETE_OUTPUT, "cmd_print_values", "Computed physical print contains non-finite or negative discharge"
         )
     expected_print_positions = tuple(
-        index for index, step in enumerate(loaded.run.catchment.controls, start=1) if step.code in (7, "7.1")
+        index for index, step in enumerate(loaded.run.catchment.controls, start=1) if step.code in (7, "7.1", "7.2")
     )
     if tuple(record.control_index_one_based for record in sites.prints) != expected_print_positions:
         raise CmdBoundaryError(
@@ -381,11 +400,40 @@ def _checked_cmd_output(
     clock = tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1))
     if (observed := loaded.run.storm.observed_hydrograph) is not None:
         hydrographs = _observed_comparison(observed, hydrographs[0], diagnostics, event.n)
+    if event.downstream is not None and full_result is not None:
+        diagnostics["interstation_areas"] = _interstation_diagnostics(loaded, event.downstream, full_result.geometry)
     return CmdComputed(
         hydrographs,
         clock,
         diagnostics,
         _code11_flows(loaded, event, sites),
+    )
+
+
+def _interstation_diagnostics(
+    loaded: LoadedProject, downstream: DownstreamInterstation, geometry: Geometry
+) -> tuple[dict[str, object], ...]:
+    catchment, parameters = loaded.run.catchment, loaded.run.parameters
+    source_ids = tuple(item.identifier for item in catchment.subareas)
+    reach_ids = tuple(item.identifier for item in catchment.reaches)
+    sources, reaches = downstream.upstream_source_count, downstream.upstream_reach_count
+    return tuple(
+        {
+            "isa": index + 1,
+            "downstream_site_id": catchment.print_locations[index].identifier,
+            "source_ids": source_ids[source_slice],
+            "reach_ids": reach_ids[reach_slice],
+            "local_source_distances_km": geometry.interstation_distances[source_slice],
+            "local_mean_distance_km": geometry.interstation_means[index],
+            "routing_coefficients_hours": tuple(reach.coefficient for reach in geometry.reaches[reach_slice]),
+            "kc": str(parameters.routing[index].kc),
+            "m": str(parameters.routing[index].m),
+            "initial_loss_mm": str(parameters.losses[index].initial_loss_mm),
+            "continuing_loss_mm_h": str(parameters.losses[index].continuing),
+        }
+        for index, (source_slice, reach_slice) in enumerate(
+            ((slice(None, sources), slice(None, reaches)), (slice(sources, None), slice(reaches, None)))
+        )
     )
 
 
@@ -467,7 +515,7 @@ def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: Candi
     return {
         "cmd_profile": CMD_PROFILE,
         "loss_model": event.loss_model,
-        "continuing_loss_mm_h_stored": event.cl.stored if event.loss_model == 1 else None,
+        "continuing_loss_mm_h_stored": event.cl.stored if event.loss_model == 1 and event.downstream is None else None,
         "runoff_coefficient_stored": event.cl.stored if event.loss_model == 2 else None,
         "candidate_contract": CONTRACT_ID,
         "candidate_source": CANDIDATE_SOURCE,

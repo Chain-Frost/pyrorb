@@ -32,6 +32,18 @@ class Control:
 
 
 @dataclass(frozen=True, slots=True)
+class DownstreamInterstation:
+    """The second area's routing and loss tuple, with the first area's ordered extent."""
+
+    upstream_source_count: int
+    upstream_reach_count: int
+    kc: NumberInput
+    m: NumberInput
+    il: NumberInput
+    cl: NumberInput
+
+
+@dataclass(frozen=True, slots=True)
 class Event:
     """One ordinary start-zero event, including original input text and identity."""
 
@@ -50,6 +62,7 @@ class Event:
     cl: NumberInput
     n: int
     loss_model: Literal[1, 2] = 1
+    downstream: DownstreamInterstation | None = None
 
     def validate_code11_layout(self) -> None:
         """Do not reinterpret arbitrary diagnostic placement in the internal kernel."""

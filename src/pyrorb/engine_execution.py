@@ -274,6 +274,7 @@ def execute_loaded_engine(
         return _failure(base, exc.status, exc.code, str(exc), manifest=exc.manifest)
     except (OSError, ValueError, TypeError) as exc:
         return _failure(base, "native_execution_failed", "native_adapter_error", str(exc))
+    observed = loaded.run.storm.observed_hydrograph
     return replace(
         base,
         status="computed_unvalidated",
@@ -283,7 +284,7 @@ def execute_loaded_engine(
         native_raw_time_tokens=observation.raw_time_tokens,
         native_clock_convention=(
             "cmd-6.44-gauge-table-raw-1-based-physical-0-based"
-            if loaded.run.storm.observed_hydrograph is not None
+            if observed is not None or loaded.run.interstation_boundary is not None
             else "cmd-6.44-observed-1-based-no-shift"
         ),
         native_executable_sha256=observation.executable_sha256,
@@ -292,6 +293,18 @@ def execute_loaded_engine(
         capture_manifest_path=observation.manifest_path,
         effective_inputs={
             **base.effective_inputs,
+            **(
+                {
+                    "observed_site": observed.label,
+                    "observed_start_increment": observed.start_increment,
+                    "observed_finish_increment": observed.finish_increment,
+                    "comparison_finish_increment": min(
+                        observed.finish_increment, loaded.run.storm.calculation_increments
+                    ),
+                }
+                if observed is not None
+                else {}
+            ),
             **(
                 {
                     "native_prepared_package_manifest": observation.prepared_package_manifest,

@@ -1,6 +1,6 @@
 """Opt-in native RORB CMD product adapter built on the original S0 capture machinery.
 
-Only the fingerprinted CMD 6.44 single-ISA, pervious DESIGN boundary is enabled.
+Only fingerprinted, bounded CMD 6.44 DESIGN profiles are enabled.
 This module never runs an executable at import, inspection or configuration time.
 """
 
@@ -12,6 +12,7 @@ import math
 import re
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 from typing import Any, cast
@@ -22,6 +23,8 @@ from .project_native_review import (
     _check_capture_settings,  # pyright: ignore[reportPrivateUsage] -- reuse S5 evidence contract
 )
 from .reference import capture_cmd, fingerprint, verify_manifest
+from .regression_metrics import token_interval
+from .rorb_codec import parse_cmd_par
 from .rorb_documents import HydrographReport, RorbSource
 from .rorb_out import checked_canonical_report, inspect_output
 from .rorb_readers.output_reader import bind_output_site_columns
@@ -201,7 +204,7 @@ def _preflight(loaded: LoadedProject, config: NativeConfiguration) -> LegacyRunF
     _guard_native_effective_sources(loaded)
     params = model.parameters
     storm = model.storm
-    if (
+    if model.interstation_boundary is None and (
         not params.lumped_kc
         or params.num_isa != 1
         or params.num_bursts != 1
@@ -233,8 +236,8 @@ def _preflight(loaded: LoadedProject, config: NativeConfiguration) -> LegacyRunF
 
 def validate_native_event_source(loaded: LoadedProject, config: NativeConfiguration) -> LegacyRunFiles:
     """Check original file-backed inputs before creating a generated-event package."""
-    if loaded.run.storm.observed_hydrograph is not None:
-        message = "Generated native events do not support code-7.1 observed flow comparisons"
+    if loaded.run.storm.observed_hydrograph is not None or loaded.run.interstation_boundary is not None:
+        message = "Generated native events do not support the fractional gauging controls"
         raise NativeBoundaryError(message, status="unsupported_feature", code="native_observed_event_export")
     if loaded.original_run is None:
         message = "Native event materialisation requires hash-pinned original CMD files"
@@ -290,13 +293,15 @@ def _make_spec(
         "effective_settings": {
             "timestep_hours": str(model.storm.timestep_hours),
             "horizon": model.storm.calculation_increments,
-            "isa_mapping": [1],
+            "isa_mapping": list(range(1, params.num_isa + 1)),
             "burst_mapping": [1],
             "calculation_order": [step.code for step in model.catchment.controls],
         },
         "requested_print_locations": mapping,
         "expected_steps": model.storm.calculation_increments + 1,
     }
+    if model.interstation_boundary is not None:
+        del document["parameters"]
     spec_path = root / "native-spec.json"
     spec_path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
     return spec_path
@@ -338,7 +343,7 @@ def _inspect(  # noqa: C901 -- report verification deliberately checks each inde
         message = "Native source identity is no longer file-backed"
         raise TypeError(message)
     try:
-        _check_capture_settings(manifest, source, loaded.run)
+        _check_native_capture_inputs(manifest_path, manifest, source, loaded)
     except (ValueError, KeyError, TypeError) as exc:
         raise NativeBoundaryError(
             str(exc), status="incomplete_output", code="effective_input_mismatch", manifest=manifest_path
@@ -411,6 +416,9 @@ def _inspect(  # noqa: C901 -- report verification deliberately checks each inde
             )
         outputs_by_site.append(EngineHydrograph(location.identifier, location.label, values, column, tokens))
     physical_clock = tuple(str(row.time_hours) for row in report.rows)
+    if loaded.run.interstation_boundary is not None:
+        _check_interstation_report(loaded, source_report, config, manifest_path)
+        physical_clock = tuple(str((row.increment - 1) * loaded.run.storm.timestep_hours) for row in report.rows)
     if loaded.run.storm.observed_hydrograph is not None:
         comparison = _native_observed_pair(loaded, source_report, report, manifest_path)
         outputs_by_site = list(comparison)
@@ -425,6 +433,74 @@ def _inspect(  # noqa: C901 -- report verification deliberately checks each inde
         source_report.sha256,
         str(manifest_path.absolute()),
     )
+
+
+def _check_native_capture_inputs(
+    manifest_path: Path, manifest: dict[str, Any], source: LegacyRunFiles, loaded: LoadedProject
+) -> None:
+    if loaded.run.interstation_boundary is None:
+        _check_capture_settings(manifest, source, loaded.run)
+        return
+    inputs = manifest["inputs"]
+    staged = parse_cmd_par((manifest_path.parent / "reference.par").read_bytes()).model
+    effective = replace(loaded.run.parameters, catchment_reference="catchment.catg", storm_reference="storm.stm")
+    settings = manifest["effective_settings"]
+    if (
+        staged != effective
+        or inputs["catchment"]["source_fingerprint"]["sha256"] != source.catchment.sha256
+        or inputs["storm"]["source_fingerprint"]["sha256"] != source.storm.sha256
+        or Decimal(str(settings["timestep_hours"])) != loaded.run.storm.timestep_hours
+        or settings["isa_mapping"] != [1, 2]
+        or settings["burst_mapping"] != [1]
+    ):
+        message = "Captured inputs differ from the expected two interstation areas and effective settings"
+        raise ValueError(message)
+
+
+def _check_interstation_report(
+    loaded: LoadedProject, source: RorbSource, config: NativeConfiguration, manifest: Path
+) -> None:
+    """Bind both physical output labels and the two separately echoed parameter rows."""
+    model = loaded.run
+    document = checked_canonical_report(source)
+    columns = bind_output_site_columns(document)
+    dummy, outlet = model.catchment.print_locations
+    expected = {
+        dict(config.print_columns)[dummy.identifier]: f"Calc. hyd. for ungauged interstation site at: {dummy.label}",
+        dict(config.print_columns)[outlet.identifier]: f"Calculated hydrograph,  {outlet.label}",
+    }
+    try:
+        table = document.section("interstation_losses")
+    except StopIteration as exc:
+        message = "Native report is missing its interstation routing and loss table"
+        raise NativeBoundaryError(
+            message, status="incomplete_output", code="native_interstation_binding", manifest=manifest
+        ) from exc
+    if (
+        {item.column: item.description for item in columns} != expected
+        or not table.valid
+        or tuple(row["area"] for row in table.rows) != (dummy.label, "Catchment outlet")
+        or not {"kc", "m", "IL", "CL"}.issubset(table.columns)
+    ):
+        message = "Native interstation areas or physical print locations do not match the source"
+        raise NativeBoundaryError(
+            message, status="incomplete_output", code="native_interstation_binding", manifest=manifest
+        )
+    for tokens, routing, losses in zip(
+        table.source_tokens, model.parameters.routing, model.parameters.losses, strict=True
+    ):
+        for key, value in (
+            ("kc", routing.kc),
+            ("m", routing.m),
+            ("IL", losses.initial_loss_mm),
+            ("CL", losses.continuing),
+        ):
+            lower, upper = token_interval(tokens[key])
+            if not lower <= Fraction(value) <= upper:
+                message = f"Native interstation {tokens['area']} reports a different {key}"
+                raise NativeBoundaryError(
+                    message, status="incomplete_output", code="native_interstation_parameters", manifest=manifest
+                )
 
 
 def _native_observed_pair(
@@ -481,7 +557,8 @@ def run_native_cmd(loaded: LoadedProject, config: NativeConfiguration, project_p
     with TemporaryDirectory(prefix="runoff-routing-cmd-") as temporary:
         # The source owner is the original project, not the temporary spec folder.
         spec = _make_spec(loaded, config, source, Path(temporary), project_path.absolute().parent)
-        manifest = capture_cmd(spec, config.output_root, execute=True)
+        parameters = loaded.run.parameters if loaded.run.interstation_boundary is not None else None
+        manifest = capture_cmd(spec, config.output_root, execute=True, parameter_set=parameters)
     if manifest is None:
         message = "Opt-in S0 capture unexpectedly returned without execution"
         raise NativeBoundaryError(message, status="native_execution_failed", code="native_not_executed")

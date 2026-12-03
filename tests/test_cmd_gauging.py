@@ -3,12 +3,13 @@
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.integration import parse_run_bytes
+from pyrorb.integration import RunInputError, parse_run_bytes
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.regression_metrics import token_interval
 from pyrorb.rorb_codec import RorbFormatError, parse_design_stm, serialize_design_stm
@@ -81,3 +82,90 @@ def test_observed_design_rejects_truncated_ordinates() -> None:
     storm = (OBSERVED / "event.stm").read_bytes()
     with pytest.raises(RorbFormatError, match="inclusive start/finish"):
         parse_design_stm(storm.replace(b"2,22,-99", b"2,23,-99"))
+
+
+DUMMY = OBSERVED.with_name("dummy-design")
+
+
+def test_dummy_design_partitions_losses_and_routes_across_boundary(tmp_path: Path) -> None:
+    run = parse_run_bytes(*((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
+    assert run.interstation_boundary == 2
+    assert tuple(step.code for step in run.catchment.controls) == (1, 2, "7.2", 2, 5, 7)
+    assert tuple(point.label for point in run.catchment.print_locations) == ("Dummy Gauge", "Outlet")
+    project = tmp_path / "dummy.json"
+    write_project(project, Project("dummy", "explicit", EmbeddedRun(run)))
+    result = run_engine_project(project)
+    assert result.status == "computed_unvalidated"
+    assert result.python_diagnostics is not None
+    diagnostics = result.python_diagnostics
+    assert diagnostics["source_distances_km_stored"] == (15.0, 13.0, 10.0)
+    assert diagnostics["mean_distance_km_stored"] == 12.0
+    assert diagnostics["source_rainfall_excess_mm_stored"] == (
+        (1.5, 11.5, 15.5, 7.5),
+        (2.5, 14.5, 19.5, 9.5),
+        (0.0, 12.0, 24.0, 11.0),
+    )
+    first, second = cast("tuple[dict[str, object], dict[str, object]]", diagnostics["interstation_areas"])
+    assert first["source_ids"] == ("area_1", "area_2")
+    assert second["source_ids"] == ("area_3",)
+    assert first["reach_ids"] == ("reach_1", "reach_2")
+    assert second["reach_ids"] == ("reach_3", "reach_4")
+    assert first["local_source_distances_km"] == (5, 3)
+    assert second["local_source_distances_km"] == (10,)
+    assert first["local_mean_distance_km"] == 3.75
+    assert second["local_mean_distance_km"] == 10
+    assert first["routing_coefficients_hours"] == pytest.approx((2 * 2 / 3.75, 2 * 3 / 3.75))
+    assert second["routing_coefficients_hours"] == pytest.approx((8 * 6 / 10, 8 * 4 / 10))
+    assert result.hydrographs[0].discharge_m3_s != result.hydrographs[1].discharge_m3_s
+
+    source = RorbSource.read(DUMMY / "native.out")
+    document = checked_canonical_report(source)
+    table = document.section("interstation_losses")
+    assert table.valid
+    assert table.source_tokens == [
+        {"area": "Dummy Gauge", "kc": "2.00", "m": "1.00", "IL": "2.00", "CL": "1.00"},
+        {"area": "Catchment outlet", "kc": "8.00", "m": "1.00", "IL": "12.00", "CL": "4.00"},
+    ]
+    columns = bind_output_site_columns(document)
+    assert tuple(item.description for item in columns) == (
+        "Calc. hyd. for ungauged interstation site at: Dummy Gauge",
+        "Calculated hydrograph,  Outlet",
+    )
+    report = inspect_output(source).hydrographs
+    assert report is not None
+    assert report.columns == ("Hyd001", "Hyd002")
+    assert len(report.rows) == len(result.physical_time_hours) == 21
+    for row, hour in zip(report.rows, result.physical_time_hours, strict=True):
+        assert row.time_hours - Decimal(hour) == Decimal("0.5")
+    for index, graph in enumerate(result.hydrographs):
+        for value, row in zip(graph.discharge_m3_s, report.rows, strict=True):
+            lower, upper = token_interval(str(row.values[index]))
+            assert lower <= Fraction(value) <= upper
+        peak = max(graph.discharge_m3_s)
+        computed = (
+            ("Peak discharge", Fraction(peak)),
+            ("Time to peak", Fraction(graph.discharge_m3_s.index(peak), 2)),
+            ("Volume", 1800 * sum(map(Fraction, graph.discharge_m3_s))),
+        )
+        scalars = document.section("reported_scalars")
+        for family, value in computed:
+            matches = [row for row in scalars.rows if row["family"] == family]
+            assert len(matches) == 2
+            lower, upper = token_interval(str(matches[index]["token"]))
+            assert lower <= value <= upper
+
+
+def test_dummy_design_rejects_numeric_next_record_and_missing_area() -> None:
+    par, catg, storm = ((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
+    with pytest.raises(RunInputError, match="dummy station name"):
+        parse_run_bytes(par, catg.replace(b"Dummy Gauge\r\n", b""), storm)
+    no_downstream_source = catg.replace(b"2,6,-99", b"5,6,-99").replace(b"3,5,7,-99", b"3,5,-99")
+    with pytest.raises(RunInputError, match="one internal boundary"):
+        parse_run_bytes(par, no_downstream_source, storm.replace(b"40,50,65,-99", b"40,50,-99"))
+
+
+def test_dummy_design_refuses_lumped_routing() -> None:
+    par, catg, storm = ((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
+    lumped = b"\n".join(line for line in par.splitlines() if line != b"ISA 2    :8,1")
+    with pytest.raises(RunInputError, match="distributed linear"):
+        parse_run_bytes(lumped.replace(b"Lumped kc:F", b"Lumped kc:T"), catg, storm)

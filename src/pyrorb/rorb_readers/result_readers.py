@@ -6,11 +6,12 @@ import re
 from .reader_types import Record, RorbDocument, Section, integer, number, validate_series
 
 
-def _interstation_losses(doc: RorbDocument, heading: int, start: int) -> None:
+def _interstation_losses(doc: RorbDocument, heading: int, start: int, *, routing: bool = False) -> None:
     """Read the observed IL/CL area table, including its explicit outlet and blank boundary."""
+    fields = ("kc", "m", "IL", "CL") if routing else ("IL", "CL")
     section = Section(
         "interstation_losses",
-        ["line", "area", "IL", "CL", "loss_model", "IL_unit", "CL_unit", "heading_line", "area_heading_line"],
+        ["line", "area", *fields, "loss_model", "IL_unit", "CL_unit", "heading_line", "area_heading_line"],
     )
     if any(s.name == section.name for s in doc.sections):
         doc.issue("interstation_losses", "Repeated interstation loss table is ambiguous.", start + 1, error=True)
@@ -20,14 +21,16 @@ def _interstation_losses(doc: RorbDocument, heading: int, start: int) -> None:
     seen: set[str] = set()
     line_number = start + 1
     try:
+        pattern = r"(\S+(?: \S+)*)" + r" {2,}(\S+)" * len(fields)
         for i in range(start + 1, len(doc.lines)):
             line_number = i + 1
             # Single spaces belong to printed names; multiple spaces delimit the two numeric fields.
-            match = re.fullmatch(r"(\S+(?: \S+)*) {2,}(\S+) {2,}(\S+)", doc.lines[i].strip())
+            match = re.fullmatch(pattern, doc.lines[i].strip())
             if match is None:
-                msg = "Expected an area identity and two loss values before the outlet terminator."
+                msg = "Expected an area identity and its parameter values before the outlet terminator."
                 raise ValueError(msg)  # noqa: TRY301 -- retain the failing table line in the diagnostic
-            area, il, cl = match.groups()
+            area, *tokens = match.groups()
+            values = dict(zip(fields, tokens, strict=True))
             identity = area.casefold()
             if identity in seen:
                 msg = "Repeated interstation area identity."
@@ -37,8 +40,7 @@ def _interstation_losses(doc: RorbDocument, heading: int, start: int) -> None:
                 {
                     "line": i + 1,
                     "area": area,
-                    "IL": number(il),
-                    "CL": number(cl),
+                    **{key: number(token) for key, token in values.items()},
                     "loss_model": "IL/CL",
                     "IL_unit": "mm",
                     "CL_unit": "mm/h",
@@ -46,7 +48,7 @@ def _interstation_losses(doc: RorbDocument, heading: int, start: int) -> None:
                     "area_heading_line": start + 1,
                 }
             )
-            section.source_tokens.append({"area": area, "IL": il, "CL": cl})
+            section.source_tokens.append({"area": area, **values})
             if area == "Catchment outlet":
                 if len(section.rows) < 2 or i + 1 == len(doc.lines) or doc.lines[i + 1].strip():
                     msg = "Expected named area rows and a blank boundary after Catchment outlet."
@@ -96,6 +98,11 @@ def report_metadata(doc: RorbDocument) -> None:  # noqa: C901 - preserve ordered
             except ValueError as exc:
                 parameters.valid = False
                 doc.issue("routing_parameters", str(exc), i + 1, error=True)
+        if stripped.split() == ["Model", "parameters", "Kc", "m", "Initial", "loss", "(mm)", "Cont.", "loss", "(mm/h)"]:
+            if i + 1 >= len(doc.lines) or doc.lines[i + 1].strip() != "Interstation area above:":
+                doc.issue("interstation_losses", "Missing interstation area heading.", i + 1, error=True)
+            else:
+                _interstation_losses(doc, i, i + 1, routing=True)
         if stripped.startswith("Loss parameters"):
             model = (
                 "CL"

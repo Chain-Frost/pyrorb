@@ -24,6 +24,7 @@ from .rorb_model import (
     ControlCode,
     ControlStep,
     DirectDepthStorm,
+    FractionalControlCode,
     LossValue,
     ObservedHydrograph,
     ParameterSet,
@@ -53,7 +54,7 @@ Dialect = Literal[
 ]
 Status = Literal["invalid", "unsupported"]
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eEdD][+-]?[0-9]+)?\Z")
-_OBSERVED_CONTROL: Literal["7.1"] = "7.1"
+_GAUGING_CONTROLS: tuple[FractionalControlCode, ...] = ("7.1", "7.2")
 _AREA_NAME = re.compile(r"Sub-area\s+(\S+)", re.IGNORECASE)
 
 
@@ -859,15 +860,15 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         message = "Unsupported reach mode for the declared graphical dialect"
         raise _problem(message, records[0][0], unsupported=True)
     explicit_types = records[0][1] == "0"
-    observed_controls = (
+    gauging_controls = (
         not graphical_645
         and not graphical_652
-        and any(record.split(",", maxsplit=1)[0].strip() == "7.1" for _, record in records)
+        and any(record.split(",", maxsplit=1)[0].strip() in _GAUGING_CONTROLS for _, record in records)
     )
     ordinary_codes = (1, 2, 3, 4, 5, 7)
     allowed_codes = ordinary_codes if explicit_types or annotated_graphics else (1, 3, 4, 5, 7, 11)
-    if observed_controls:
-        allowed_codes = (*allowed_codes, 2, "7.1")
+    if gauging_controls:
+        allowed_codes = (*allowed_codes, 2, *_GAUGING_CONTROLS)
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
     names: list[str] = []
@@ -878,7 +879,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     while cursor < len(records):
         line_no, raw = records[cursor]
         code_token = raw.split(",", maxsplit=1)[0].strip()
-        code = _OBSERVED_CONTROL if code_token == _OBSERVED_CONTROL else _integer(code_token, line_no, minimum=0)
+        code = code_token if code_token in _GAUGING_CONTROLS else _integer(code_token, line_no, minimum=0)
         if code == 0:
             if raw != "0":
                 message = "The terminating zero control must be a complete record"
@@ -950,13 +951,20 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 print_id = f"print_{len(prints) + 1}"
                 prints.append(PrintLocation(print_id))
                 controls.append(ControlStep("7.1", print_id=print_id, label=label))
-            elif code == 7:
+            elif code in (7, "7.2"):
                 # Item 3.1 is the NEXT PHYSICAL record, not the text
                 # following a comma on the control line.
                 if line_no >= len(lines):
                     message = "Code 7 is missing its physical print-location record"
                     raise _problem(message, line_no)
                 physical_label = lines[line_no]
+                if code == "7.2" and (
+                    not physical_label.strip()
+                    or len(physical_label.strip()) > 28
+                    or _NUMBER.fullmatch(physical_label.split(",", maxsplit=1)[0].strip()) is not None
+                ):
+                    message = "Code 7.2 requires the dummy station name on the following record"
+                    raise _problem(message, line_no + 1)
                 if physical_label.strip() == "0":
                     message = "Code 7 requires a location record distinct from the zero control terminator"
                     raise _problem(message, line_no + 1)
@@ -974,7 +982,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 print_id = f"print_{len(prints) + 1}"
                 prints.append(PrintLocation(print_id, native_location))
                 # Inline annotation and the physical native record are distinct.
-                controls.append(ControlStep(7, None, None, print_id, label))
+                controls.append(ControlStep(code, None, None, print_id, label))
                 spans.append(SourceSpan("print_location", line_no + 1, physical_label))
             else:
                 controls.append(ControlStep(cast("ControlCode", code), None, None, None, label))
@@ -1399,8 +1407,8 @@ def render_catg_with_graphics(
     if any(step.code == 11 for step in model.controls):
         message = "Edited code-11 CATG export is unsupported by the pinned PyRomb renderer"
         raise CatgWriterLossError(message)
-    if any(step.code == "7.1" for step in model.controls):
-        message = "Edited code-7.1 CATG export is unsupported; use the unchanged original bytes"
+    if any(step.code in _GAUGING_CONTROLS for step in model.controls):
+        message = "Edited fractional gauging CATG export is unsupported; use the unchanged original bytes"
         raise CatgWriterLossError(message)
     _canonical_ids(model)
     try:

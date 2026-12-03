@@ -43,7 +43,7 @@ def parse_control_bytes(data: bytes) -> Catchment:
     # contract; the project/API adapter supports code 2 and source fractions.
     if (
         model.reach_mode != "implicit_natural"
-        or any(step.code in (2, "7.1") for step in model.controls)
+        or any(step.code in (2, "7.1", "7.2") for step in model.controls)
         or any(area.impervious_fraction != 0 for area in model.subareas)
     ):
         message = "Legacy S2 fixture adapter cannot represent explicit reaches, control 2 or impervious fractions"
