@@ -2,6 +2,35 @@
 
 **Status — 23 November 2026:** Bounded E execution, B sampling and C frequency software from #151 are provisionally admitted on main under the selected project method. **Software acceptance only**: the adapter is not an independently qualified RORBwin Monte Carlo implementation or engineering flood-frequency estimator. Scope [#146](https://github.com/Chain-Frost/pyrorb/issues/146) owns sample plans, probability-to-depth interpolation and the stochastic sampler; [#147](https://github.com/Chain-Frost/pyrorb/issues/147) owns weighted results; [#145](https://github.com/Chain-Frost/pyrorb/issues/145) owns adopted probability/distribution policy. This interface routes already-materialised events using the [existing #119 runner](PROJECT_BATCH_MVP.md), without replacing its geometry cache or numerical solver.
 
+## Run a Python simulation in memory
+
+Use `simulate` with the same JSON plan specification used by `plan`. It reads the project,
+source rainfall and temporal patterns, generates the draws, routes bounded chunks, and
+returns per-site weighted AEP estimates, coverage and event status counts as JSON on stdout.
+
+```powershell
+python -m pyrorb.monte_carlo_execution simulate project.json spec.json --ifd ifd.csv --patterns patterns.csv --arf-region "South-West Western Australia" --dry-tail-min 120 --aep 0.01 --aep 0.02 --workers 4
+```
+
+The stored project selects the engine. Use `--engine python-cmd` or `--engine python`
+for an explicit selection. Each engine uses its own storm preparation and the existing
+routing and frequency implementations. Input source files belong under the specification
+directory. In Python, `simulate_mc(...)` returns the report dictionary. Exact frequency
+curves retain one compact peak record per draw and site. The number of full storms and
+hydrographs in flight is bounded by the chunk size and worker count.
+
+By default the run writes no intermediate files. For storm debugging, add
+`--retain-request effective.jsonl` in the source directory. A background thread writes the
+canonical effective request in order while the workers route. Its bounded queue applies
+backpressure if storage falls behind, and the call waits for validation and propagates writer
+errors before returning. The retained request can subsequently be used with `run`.
+
+For a job that must resume after interruption, use the saved `plan`, `prepare` and
+`run` workflow below from the start. Checkpoint writes run on a background thread and
+`run --resume` verifies and reuses the durable prefix. The same selected-engine, weight
+and incomplete-probability rules apply in both workflows. An incomplete frequency report
+is still returned and the CLI exits with status 2.
+
 ## API and CLI
 
 The public API in monte_carlo_effective provides MCRequestHeader,

@@ -15,6 +15,7 @@ import re
 import sys
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import closing
 from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
 from fractions import Fraction
@@ -1559,16 +1560,30 @@ def iter_validated_effective_events(
         candidate = directory / source.path
         if not is_contained_mc_source(candidate, directory) or sha256_file(candidate) != source.sha256:
             _fail(f"MC source is missing, modified, a symlink or outside request directory: {source.path}")
+    events = iter_effective_events(
+        path, update_digest=update_digest, expected_header=header, allow_research=allow_research
+    )
+    with closing(events):
+        yield from validate_mc_stream(
+            header, events, patterns=_research_patterns(path, header), validate_record=validate_record
+        )
+
+
+def validate_mc_stream(
+    header: MCRequestHeader,
+    events: Iterable[EffectiveMCEvent],
+    *,
+    patterns: PatternSet | None = None,
+    validate_record: Callable[[EffectiveMCEvent], None] | None = None,
+) -> Generator[EffectiveMCEvent, None, None]:
+    """Check every event identity, policy and allocation against its header while streaming."""
     division_edges = _declared_division_edges(header)
-    patterns = _research_patterns(path, header)
     target = {(p.scenario_id, p.duration_min): p.modelled_mass for p in header.populations}
     strata: dict[tuple[str, int, str], tuple[Decimal, int, int]] = {}
     seen: set[str] = set()
     fixed_preburst: tuple[MCPreburstCell, LossPolicy] | None = None
     count = 0
-    for record in iter_effective_events(
-        path, update_digest=update_digest, expected_header=header, allow_research=allow_research
-    ):
+    for record in events:
         count += 1
         key = (record.scenario_id, record.duration_min, record.stratum_id)
         _validate_effective_policy(header, record, division_edges.get(key))

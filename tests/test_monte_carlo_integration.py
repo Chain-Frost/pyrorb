@@ -13,12 +13,13 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from decimal import Decimal, localcontext
 from pathlib import Path
 from shutil import copytree
 from statistics import NormalDist
+from threading import Event
 from typing import Any, cast
 
 import pytest
@@ -40,7 +41,9 @@ from pyrorb.integration import canonical_run_bytes
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import (
     MC_ARR_DECIMAL_CONTEXT,
+    EffectiveMCEvent,
     MCInputError,
+    MCRequestHeader,
     iter_effective_events,
     validate_effective_request,
 )
@@ -56,7 +59,7 @@ from pyrorb.monte_carlo_plan import (
     write_sample_plan,
 )
 from pyrorb.monte_carlo_representative import write_mc_representative
-from pyrorb.project_batch import run_project_events
+from pyrorb.project_batch import PreparedProjectEvent, ProjectEvent, run_project_events
 from pyrorb.project_json import (
     EmbeddedRun,
     LegacyRunFiles,
@@ -1097,3 +1100,139 @@ def test_cmd_division_saved_draws_route_written_native_packages(
         execute_mc_request(
             project, request, ledger, native_config=replace(config, observed_banner="changed"), resume=True
         )
+
+
+@pytest.mark.parametrize(("engine", "workers"), [("python-cmd", 2), ("python", 1)])
+def test_simulate_matches_saved_workflow_without_intermediate_files(
+    tmp_path: Path, engine: str, workers: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, spec, ifd, patterns = _fixture(tmp_path)
+    selection = EngineSelection.for_engine(engine)
+    initial = set(tmp_path.iterdir())
+    targets = (0.01, 0.02)
+    computed: list[dict[str, object]] = []
+    frequency = mc_execution.frequency_from_rows
+
+    def capture(
+        header: MCRequestHeader, sites: tuple[str, ...], rows: Iterator[dict[str, object]], aeps: tuple[float, ...]
+    ) -> tuple[dict[str, object], str, bool]:
+        computed.extend(rows)
+        return frequency(header, sites, iter(computed), aeps)
+
+    monkeypatch.setattr(mc_execution, "frequency_from_rows", capture)
+    direct = mc_execution.simulate_mc(
+        project,
+        spec,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+        target_aeps=targets,
+        selection=selection,
+        workers=workers,
+        chunk_size=1,
+    )
+    assert set(tmp_path.iterdir()) == initial
+    assert cast("dict[str, object]", direct["preparation"])["schema_version"] == (5 if engine == "python" else 3)
+    monkeypatch.setattr(mc_execution, "frequency_from_rows", frequency)
+    assert direct["status_counts"] == {"computed_unvalidated": 2}
+    plan, samples = mc_execution.create_saved_sample_plan(spec, tmp_path / "saved")
+    request = tmp_path / "effective.jsonl"
+    prepare_saved_sample_plan(
+        project,
+        plan,
+        samples,
+        request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+        selection=selection,
+    )
+    ledger = tmp_path / "ledger.jsonl"
+    assert execute_mc_request(project, request, ledger, selection=selection).complete
+    saved_rows = list(mc_execution.iter_verified_mc_results(project, request, ledger, selection=selection))
+    for actual, saved in zip(computed, saved_rows, strict=True):
+        assert all(actual[key] == saved[key] for key in ("sample_id", "effective_event_sha256", "sites", "status"))
+    write_mc_frequency(
+        project,
+        request,
+        ledger,
+        tmp_path / "saved-frequency",
+        target_aeps=targets,
+        selection=selection,
+        read_rows=mc_execution.iter_verified_mc_results,
+    )
+    expected = json.loads((tmp_path / "saved-frequency.json").read_bytes())
+    assert direct["frequency_scopes"] == expected["frequency_scopes"]
+    retained = tmp_path / "debug.jsonl"
+    repeated = mc_execution.simulate_mc(
+        project,
+        spec,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+        target_aeps=targets,
+        selection=selection,
+        retain_request=retained,
+        chunk_size=1,
+    )
+    assert repeated == direct
+    assert retained.read_bytes() == request.read_bytes()
+    with pytest.raises(FileExistsError):
+        mc_execution.simulate_mc(
+            project,
+            spec,
+            ifd_path=ifd,
+            patterns_path=patterns,
+            arf_region="South-West Western Australia",
+            target_aeps=targets,
+            selection=selection,
+            retain_request=retained,
+        )
+    assert retained.read_bytes() == request.read_bytes()
+
+
+def test_streamed_storm_writer_overlaps_routing_and_propagates_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, spec, ifd, patterns = _fixture(tmp_path)
+    routed = Event()
+    original = mc_execution.write_effective_request
+    event_for_routing = EffectiveMCEvent.project_event
+
+    def blocked_write(path: Path, header: MCRequestHeader, records: Iterable[EffectiveMCEvent]) -> None:
+        assert routed.wait(5), "routing waited for the optional writer"
+        original(path, header, records)
+
+    def observe_route(event: EffectiveMCEvent) -> ProjectEvent | PreparedProjectEvent:
+        routed.set()
+        return event_for_routing(event)
+
+    monkeypatch.setattr(mc_execution, "write_effective_request", blocked_write)
+    monkeypatch.setattr(EffectiveMCEvent, "project_event", observe_route)
+    retained = tmp_path / "debug.jsonl"
+
+    def run() -> None:
+        mc_execution.simulate_mc(
+            project,
+            spec,
+            ifd_path=ifd,
+            patterns_path=patterns,
+            arf_region="South-West Western Australia",
+            target_aeps=(0.02,),
+            retain_request=retained,
+            chunk_size=64,
+        )
+
+    run()
+    assert retained.is_file()
+
+    def failed_write(*_args: object, **_kwargs: object) -> None:
+        message = "injected writer failure"
+        raise OSError(message)
+
+    monkeypatch.setattr(mc_execution, "write_effective_request", failed_write)
+    with pytest.raises(OSError, match="injected writer failure"):
+        run()

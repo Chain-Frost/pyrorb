@@ -276,11 +276,15 @@ def format_selected_aep_table(
 
 def _frequency_header(request: Path) -> MCRequestHeader:
     header = read_header(request)
+    _validate_frequency_header(header)
+    return header
+
+
+def _validate_frequency_header(header: MCRequestHeader) -> None:
     if header.policy_id == CONDITIONAL_PREBURST_POLICY:
         _fail("Fixed preburst table-cell sensitivity does not support annual flood-frequency output")
     if not header.strata:
         _fail("Frequency output requires the complete explicit #146 allocation, including zero-count strata")
-    return header
 
 
 def read_mc_representative_curve(
@@ -314,57 +318,60 @@ def read_mc_representative_curve(
     return cast("FrequencyCurve", api.build_frequency_curve(planned, relevant))
 
 
-def _report(
-    project: Path,
-    request: Path,
-    ledger: Path,
-    targets: tuple[float, ...],
-    *,
-    selection: EngineSelection | None,
-    wheel_artifact: Path | None,
-    csv_writer: _CSVWriter,
-    read_rows: _VerifiedReader,
-    confidence_level: float,
-    relative_aep_screen: float,
-) -> tuple[dict[str, object], str, bool]:
-    _validate_target_aeps(targets)
+def _validate_report_options(confidence_level: float, relative_aep_screen: float, sites: tuple[str, ...]) -> None:
     if not math.isfinite(confidence_level) or not 0 < confidence_level < 1:
         _fail("sampling confidence level must be strictly between zero and one")
     if not math.isfinite(relative_aep_screen) or relative_aep_screen <= 0:
         _fail("relative AEP screen must be finite and positive")
-    header = _frequency_header(request)
-    loaded = load_project(project)
-    sites = tuple(item.identifier for item in loaded.run.catchment.print_locations)
     if not sites:
         _fail("A frequency output needs at least one physical site in the existing model")
+
+
+def frequency_from_rows(
+    header: MCRequestHeader,
+    sites: tuple[str, ...],
+    rows: Iterator[dict[str, object]],
+    targets: tuple[float, ...],
+    *,
+    csv_writer: _CSVWriter | None = None,
+    confidence_level: float = 0.95,
+    relative_aep_screen: float = 0.2,
+) -> tuple[dict[str, object], str, bool]:
+    """Build the same weighted report from ordered computed or checkpointed peaks."""
+    _validate_frequency_header(header)
+    _validate_target_aeps(targets)
+    _validate_report_options(confidence_level, relative_aep_screen, sites)
     api = _frequency_api()
-    csv_writer.writerow(("plan_id", "scenario_id", "duration_min", "print_id", "peak_m3_s", "mass", "cumulative_mass"))
+    if csv_writer is not None:
+        csv_writer.writerow(
+            ("plan_id", "scenario_id", "duration_min", "print_id", "peak_m3_s", "mass", "cumulative_mass")
+        )
     summaries: list[dict[str, object]] = []
     text_lines: list[str] = []
     all_complete = True
     any_scientific_warning = False
-    verified = read_rows(project, request, ledger, selection=selection, wheel_artifact=wheel_artifact)
-    by_population = _collect_peak_rows(verified, header.populations, sites)
+    by_population = _collect_peak_rows(rows, header.populations, sites)
     for population in header.populations:
-        rows = by_population.pop((population.scenario_id, population.duration_min), [])
+        peaks = by_population.pop((population.scenario_id, population.duration_min), [])
         for site_index, site_id in enumerate(sites):
             scope, planned = _curve_population(
                 api, header.plan_sha256, header.policy_id, population, site_id, header.strata
             )
-            relevant = _sample_records(rows, site_index=site_index, scope=scope, api=api)
+            relevant = _sample_records(peaks, site_index=site_index, scope=scope, api=api)
             curve = api.build_frequency_curve(planned, relevant)
-            for group in curve.groups:
-                csv_writer.writerow(
-                    (
-                        header.plan_sha256,
-                        population.scenario_id,
-                        population.duration_min,
-                        site_id,
-                        group.peak_m3_s,
-                        group.probability_mass,
-                        group.cumulative_mass,
+            if csv_writer is not None:
+                for group in curve.groups:
+                    csv_writer.writerow(
+                        (
+                            header.plan_sha256,
+                            population.scenario_id,
+                            population.duration_min,
+                            site_id,
+                            group.peak_m3_s,
+                            group.probability_mass,
+                            group.cumulative_mass,
+                        )
                     )
-                )
             estimates = [
                 cast("dict[str, object]", asdict(cast("Any", estimate)))
                 for estimate in curve.estimate_many(
@@ -419,8 +426,6 @@ def _report(
             if header.production_engineering
             else {}
         ),
-        "source_effective_request": str(request.absolute()),
-        "source_ledger": str(ledger.absolute()),
         "target_aeps_fractions": list(targets),
         "frequency_scopes": summaries,
         "point_results_complete": all_complete,
@@ -464,18 +469,18 @@ def write_mc_frequency(
     try:
         with paths[1].open("x", encoding="utf-8", newline="") as stream:
             created.append(paths[1])
-            report, text_output, complete = _report(
-                project,
-                request,
-                ledger,
+            header = _frequency_header(request)
+            sites = tuple(item.identifier for item in load_project(project).run.catchment.print_locations)
+            report, text_output, complete = frequency_from_rows(
+                header,
+                sites,
+                read_rows(project, request, ledger, selection=selection, wheel_artifact=wheel_artifact),
                 target_aeps,
-                selection=selection,
-                wheel_artifact=wheel_artifact,
                 csv_writer=csv.writer(stream, lineterminator="\n"),
-                read_rows=read_rows,
                 confidence_level=confidence_level,
                 relative_aep_screen=relative_aep_screen,
             )
+        report.update(source_effective_request=str(request.absolute()), source_ledger=str(ledger.absolute()))
         with paths[0].open("x", encoding="utf-8", newline="\n") as stream:
             created.append(paths[0])
             stream.write(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n")

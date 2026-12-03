@@ -42,7 +42,7 @@ from .monte_carlo_effective import (
     write_effective_request,
 )
 from .preparation_profile import DECIMAL_PREPARATION, FLOAT64_PREPARATION, PreparationProfile
-from .project_json import SourceFile, load_project
+from .project_json import LoadedProject, SourceFile, load_project
 from .rorb_model import RunModel
 
 MAX_SPEC_BYTES = 2 * 1024 * 1024
@@ -90,6 +90,8 @@ class _PlanFactory(Protocol):
 
 class _SampleApi(Protocol):
     SamplePlan: _PlanFactory
+
+    def iter_plan_samples(self, plan: SamplePlanView) -> Iterator[SavedSampleView]: ...
 
     def write_sample_plan(self, prefix: Path, plan: SamplePlanView) -> tuple[Path, Path]: ...
 
@@ -163,8 +165,8 @@ def _bad_constant(value: str) -> Never:
     _fail(f"Nonstandard sample-plan JSON constant: {value}")
 
 
-def create_saved_sample_plan(spec_path: Path, prefix: Path) -> tuple[Path, Path]:
-    """CLI/API entry point into B's single canonical plan factory and writer."""
+def read_plan_spec(spec_path: Path) -> SamplePlanView:
+    """Read and validate a plan specification using the canonical sampler."""
     if spec_path.stat().st_size > MAX_SPEC_BYTES:
         _fail("Sample-plan config exceeds 2 MiB")
     content = spec_path.read_bytes()
@@ -175,15 +177,20 @@ def create_saved_sample_plan(spec_path: Path, prefix: Path) -> tuple[Path, Path]
     except (UnicodeError, TypeError, ValueError) as exc:
         message = "Malformed sample-plan JSON"
         raise MCInputError(message) from exc
-    plan = _sample_api().SamplePlan.create(_obj(raw, "sample-plan spec"))
+    return _sample_api().SamplePlan.create(_obj(raw, "sample-plan spec"))
+
+
+def create_saved_sample_plan(spec_path: Path, prefix: Path) -> tuple[Path, Path]:
+    """Persist an explicit sample population for replay."""
+    plan = read_plan_spec(spec_path)
     return _sample_api().write_sample_plan(prefix, plan)
 
 
-def _source_files(spec: dict[str, object], request_path: Path, paths: Mapping[str, Path]) -> tuple[SourceFile, ...]:
+def _source_files(spec: dict[str, object], source_root: Path, paths: Mapping[str, Path]) -> tuple[SourceFile, ...]:
     hashed = _obj(spec["sources"], "sources")
     if set(paths) != set(hashed):
         _fail("All and only original plan source roles must have explicit file paths")
-    parent = request_path.absolute().parent
+    parent = source_root.absolute()
     result: list[SourceFile] = []
     for role, stored in hashed.items():
         path = paths[role].absolute()
@@ -266,8 +273,8 @@ def _check_depth_source(api: _SampleApi, spec: dict[str, object], ifd_path: Path
     return bom
 
 
-def _preburst_config(path: Path, request_path: Path, duration: int, bom: BoMIFD) -> _PreparedPreburst:
-    parent = request_path.absolute().parent
+def _preburst_config(path: Path, source_root: Path, duration: int, bom: BoMIFD) -> _PreparedPreburst:
+    parent = source_root.absolute()
     path = path.absolute()
     if not is_contained_mc_source(path, parent) or path.stat().st_size > MAX_SPEC_BYTES:
         _fail("Preburst configuration must be a contained file no larger than 2 MiB")
@@ -415,12 +422,7 @@ def prepare_saved_sample_plan(
     allow_research: bool = False,
     selection: EngineSelection | None = None,
 ) -> MCRequestHeader:
-    """Validate saved draws without RNG; production follows the selected engine.
-
-    Omit the preparation profile to use the stored engine selection. An
-    explicit float64 override requires an explicit engineering selection or
-    research opt-in; the former research-only call must not become production.
-    """
+    """Persist storms from previously saved draws for restart and replay."""
     if preparation_profile is not None:
         require_mc_preparation(
             preparation_profile,
@@ -429,6 +431,43 @@ def prepare_saved_sample_plan(
         )
     api = _sample_api()
     plan = api.read_sample_plan(plan_path)
+    header, events = prepare_mc_stream(
+        load_project(project_path),
+        plan,
+        request_path.parent,
+        ifd_path=ifd_path,
+        patterns_path=patterns_path,
+        arf_region=arf_region,
+        dry_tail_min=dry_tail_min,
+        loss_source_path=loss_source_path,
+        preburst_config_path=preburst_config_path,
+        preparation_profile=preparation_profile,
+        allow_research=allow_research,
+        selection=selection,
+        records=api.iter_saved_sample_records(samples_path, plan),
+    )
+    write_effective_request(request_path, header, events, allow_research=allow_research)
+    return header
+
+
+def prepare_mc_stream(
+    loaded: LoadedProject,
+    plan: SamplePlanView,
+    source_root: Path,
+    *,
+    ifd_path: Path,
+    patterns_path: Path,
+    arf_region: str,
+    dry_tail_min: int,
+    loss_source_path: Path | None = None,
+    preburst_config_path: Path | None = None,
+    preparation_profile: PreparationProfile | None = None,
+    allow_research: bool = False,
+    selection: EngineSelection | None = None,
+    records: Iterator[SavedSampleView] | None = None,
+) -> tuple[MCRequestHeader, Iterator[EffectiveMCEvent]]:
+    """Prepare typed events lazily from generated or saved draws."""
+    api = _sample_api()
     spec = plan.spec()
     if (
         spec["arf_policy"] not in (_ADOPTED_ARF, EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY)
@@ -442,7 +481,6 @@ def prepare_saved_sample_plan(
         _fail("Extended MC ARF currently requires the explicit no-preburst case")
     # Use one source-model snapshot to check plan-fixed kc/m, derive ARF
     # and bind the prepared request to the routed computational model.
-    loaded = load_project(project_path)
     model = loaded.run
     selected = loaded.project.engine if selection is None else selection
     production_engineering = selected.engine == "python" and not allow_research
@@ -457,7 +495,7 @@ def prepare_saved_sample_plan(
     original_paths: dict[str, Path] = {"ifd": ifd_path, "temporal_patterns": patterns_path}
     if loss_source_path is not None:
         original_paths["initial_loss"] = loss_source_path
-    sources = _source_files(spec, request_path, original_paths)
+    sources = _source_files(spec, source_root, original_paths)
     allocations = _allocations(spec)
     manifest = _obj(plan.to_dict()["domain"], "sampling domain")
     modelled = _decimal(manifest["modelled_mass"], "modelled mass")
@@ -472,7 +510,7 @@ def prepare_saved_sample_plan(
     scenario = _text(spec["scenario_id"], "scenario")
     duration = cast("int", spec["duration_min"])
     preburst = (
-        _preburst_config(preburst_config_path, request_path, duration, bom)
+        _preburst_config(preburst_config_path, source_root, duration, bom)
         if preburst_config_path is not None
         else _PreparedPreburst()
     )
@@ -515,7 +553,8 @@ def prepare_saved_sample_plan(
     with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
         area_km2 = sum((s.area_km2 for s in model.catchment.subareas), Decimal(0))
     kind = "point" if area_km2 < 75 else "areal"
-    records = api.iter_saved_sample_records(samples_path, plan)
+    if records is None:
+        records = api.iter_plan_samples(plan)
     events = _materialised(
         records,
         model=model,
@@ -533,5 +572,4 @@ def prepare_saved_sample_plan(
         extended_arf=extended_arf,
         division_edges=division_edges,
     )
-    write_effective_request(request_path, header, events, allow_research=allow_research)
-    return header
+    return header, events

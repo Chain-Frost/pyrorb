@@ -30,3 +30,25 @@ from three to four draws preserved all three previous capture identities and rou
 The isolated wheel used for native run, resume, inspection, frequency and replay had SHA-256
 `683cb2980537aed08e19f1b71fa750faa33e9ba4d36deb2ce9efd7b8e2bd7e2f` and package fingerprint
 `a2585a1b76b9fe35ffe9894f7390da6c6c0b7a63de7809e644cbfd795a64dd5e`.
+
+## In-memory Python Monte Carlo workflow
+
+The `simulate` entry point shares plan generation, event materialisation, routing and weighted
+frequency estimation with the persisted workflow. Direct execution from a plan specification
+created no intermediate files for either Python engine. The complete per-site frequency
+records matched the explicit saved workflow. With request retention selected, the background
+writer produced the same request bytes. A regression test holds the writer until routing has
+started and verifies that writer errors reach the caller.
+
+The isolated Windows CPython 3.14.6 wheel SHA-256 was
+`e38d4f37cb0a513ef3605d3b607a5df448329920b0909877f114cc323f750459`, package fingerprint
+`4311ad840fed109152029c92ef952179f711c7155a592898f70f55ad2e725046`.
+
+The equality checks compare each engine with its own persisted results. Across engines, the
+first authored draw peaked at 4.4629335403 m³/s with the CMD-compatible Decimal preparation
+and CMD routing, and 4.4629334047 m³/s with float64 engineering preparation and routing.
+These values illustrate the distinction for one model and draw.
+
+Windows source verification passed 2,698 tests with eight skips, Ruff and strict Pyright.
+The installed wheel passed the three streaming controls. All 254 indexed files verified
+and the full 50 individual source and wheel regression reports matched.

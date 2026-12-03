@@ -21,19 +21,20 @@ import time
 from collections import Counter, deque
 from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import BrokenExecutor, Executor, Future, ProcessPoolExecutor, ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import asdict, dataclass
 from decimal import Context, Decimal, getcontext, setcontext
 from functools import partial
 from itertools import islice, pairwise
 from pathlib import Path
+from queue import Full, Queue
 from threading import local
-from typing import BinaryIO, Literal, cast
+from typing import BinaryIO, Literal, TypeVar, cast
 
 from .cmd_engine import CmdImplementation, cmd_implementation_identity
 from .engine_provenance import identify_implementation, verify_installed_wheel
 from .engine_types import EngineOutcome, EngineSelection
-from .monte_carlo_bridge import create_saved_sample_plan, prepare_saved_sample_plan
+from .monte_carlo_bridge import create_saved_sample_plan, prepare_mc_stream, prepare_saved_sample_plan, read_plan_spec
 from .monte_carlo_effective import (
     CONDITIONAL_PREBURST_POLICY,
     MAX_LINE_BYTES,
@@ -48,8 +49,10 @@ from .monte_carlo_effective import (
     sha256_file,
     summarise_preburst_clamp,
     validate_effective_request,
+    validate_mc_stream,
+    write_effective_request,
 )
-from .monte_carlo_frequency_bridge import write_mc_frequency
+from .monte_carlo_frequency_bridge import frequency_from_rows, write_mc_frequency
 from .native_cmd import NativeConfiguration, validate_native_event_source
 from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_batch import (
@@ -679,8 +682,14 @@ def _worker_chunk(
     return _route_chunk(_worker_batch, chunk, required_print_window)
 
 
-def _event_chunks(events: Iterator[EffectiveMCEvent], size: int) -> Iterator[tuple[EffectiveMCEvent, ...]]:
+def _event_chunks(
+    events: Iterator[EffectiveMCEvent],
+    size: int,
+    retain_chunk: Callable[[tuple[EffectiveMCEvent, ...]], None] | None = None,
+) -> Iterator[tuple[EffectiveMCEvent, ...]]:
     while chunk := tuple(islice(events, size)):
+        if retain_chunk is not None:
+            retain_chunk(chunk)
         yield chunk
 
 
@@ -764,7 +773,64 @@ def _parallel_chunks(
         yield from _ordered_chunks(pool, _worker_chunk, chunks, workers, required_print_window)
 
 
+_Batch = TypeVar("_Batch")
+_Result = TypeVar("_Result")
+
+
+@contextmanager
+def _background_writer(
+    write: Callable[[Iterator[_Batch]], _Result],
+) -> Generator[tuple[Callable[[_Batch], None], Future[_Result]], None, None]:
+    """A single ordered writer with bounded buffering and producer-visible failures."""
+    pending: Queue[tuple[_Batch] | tuple[()]] = Queue(maxsize=2)
+
+    def batches() -> Iterator[_Batch]:
+        while batch := pending.get():
+            yield batch[0]
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="mc-writer") as pool:
+        finished = pool.submit(write, batches())
+
+        def enqueue(message: tuple[_Batch] | tuple[()]) -> None:
+            while not finished.done():
+                try:
+                    pending.put(message, timeout=0.1)
+                except Full:
+                    continue
+                return
+            finished.result()
+
+        try:
+            yield lambda batch: enqueue((batch,)), finished
+        finally:
+            enqueue(())
+            finished.result()
+
+
 def _checkpoint_chunks(
+    path: Path,
+    chunks: Iterator[_ChunkResult],
+    previous: str,
+    batch_size: int,
+    timings: MCRunTimings,
+    *,
+    update_digest: Callable[[bytearray], None] | None = None,
+) -> tuple[Counter[str], int]:
+    write = partial(
+        _write_checkpoint_chunks,
+        path,
+        previous=previous,
+        batch_size=batch_size,
+        timings=timings,
+        update_digest=update_digest,
+    )
+    with _background_writer(write) as (submit, result):
+        for chunk in chunks:
+            submit(chunk)
+    return result.result()
+
+
+def _write_checkpoint_chunks(
     path: Path,
     chunks: Iterator[_ChunkResult],
     previous: str,
@@ -843,6 +909,142 @@ def _validate_required_print_window(expected: tuple[Decimal, ...] | None) -> Non
     ):
         message = "MC required print window must contain finite nonnegative strictly increasing Decimal hours"
         raise MCRunError(message)
+
+
+def _route_mc_chunks(
+    events: Iterator[EffectiveMCEvent],
+    project_path: Path,
+    loaded: LoadedProject,
+    selected: EngineSelection,
+    wheel_artifact: Path | None,
+    header: dict[str, object],
+    cmd_implementation: CmdImplementation,
+    workers: int,
+    chunk_size: int,
+    worker_mode: MCWorkerMode,
+    required_print_window: tuple[Decimal, ...] | None = None,
+    native_config: NativeConfiguration | None = None,
+    retain_chunk: Callable[[tuple[EffectiveMCEvent, ...]], None] | None = None,
+) -> Generator[_ChunkResult, None, None]:
+    chunks = _event_chunks(events, chunk_size, retain_chunk)
+    if workers == 1:
+        prepared = _prepare_mc_worker(
+            project_path, loaded, selected, wheel_artifact, header, cmd_implementation, native_config
+        )
+        for chunk in chunks:
+            yield _route_chunk(prepared, chunk, required_print_window)
+    else:
+        yield from _parallel_chunks(
+            chunks,
+            workers=workers,
+            project_path=project_path,
+            loaded=loaded,
+            selected=selected,
+            wheel_artifact=wheel_artifact,
+            header=header,
+            cmd_implementation=cmd_implementation,
+            native_config=native_config,
+            required_print_window=required_print_window,
+            worker_mode=worker_mode,
+        )
+
+
+def _write_event_chunks(path: Path, header: MCRequestHeader, chunks: Iterator[tuple[EffectiveMCEvent, ...]]) -> None:
+    write_effective_request(path, header, (event for chunk in chunks for event in chunk))
+
+
+def simulate_mc(
+    project_path: Path,
+    spec_path: Path,
+    *,
+    ifd_path: Path,
+    patterns_path: Path,
+    arf_region: str,
+    target_aeps: tuple[float, ...],
+    dry_tail_min: int = 0,
+    loss_source_path: Path | None = None,
+    preburst_config_path: Path | None = None,
+    selection: EngineSelection | None = None,
+    workers: int = 1,
+    chunk_size: int = 64,
+    cmd_implementation: CmdImplementation = "reference",
+    worker_mode: MCWorkerMode = "process",
+    retain_request: Path | None = None,
+) -> dict[str, object]:
+    """Generate, route and aggregate a plan without intermediate files. Optionally retain the storms."""
+    loaded = load_project(project_path)
+    _project_subset(loaded)
+    selected = loaded.project.engine if selection is None else selection
+    if selected.engine == "rorb-cmd" or (selected.engine == "python" and cmd_implementation != "reference"):
+        message = "In-memory simulation requires a compatible Python engine and implementation"
+        raise MCRunError(message)
+    _validate_execution_options(workers, chunk_size, 1, worker_mode, cmd_implementation)
+    plan = read_plan_spec(spec_path)
+    header, events = prepare_mc_stream(
+        loaded,
+        plan,
+        (retain_request or spec_path).parent,
+        ifd_path=ifd_path,
+        patterns_path=patterns_path,
+        arf_region=arf_region,
+        dry_tail_min=dry_tail_min,
+        selection=selected,
+        preburst_config_path=preburst_config_path,
+        loss_source_path=loss_source_path,
+    )
+    identity = identify_implementation()
+    runtime = mc_cmd_runtime_identity(cmd_implementation)
+    worker_identity: dict[str, object] = {
+        "implementation_revision": identity.revision,
+        "package_version": identity.package_version,
+        "wheel_sha256": None,
+        "cmd_runtime": runtime,
+    }
+    sites = tuple(item.identifier for item in loaded.run.catchment.print_locations)
+    counts: Counter[str] = Counter()
+
+    def rows() -> Generator[dict[str, object], None, None]:
+        with ExitStack() as stack:
+            retain_chunk = None
+            if retain_request is not None:
+                retain_chunk, _ = stack.enter_context(
+                    _background_writer(partial(_write_event_chunks, retain_request, header))
+                )
+            validated = stack.enter_context(closing(validate_mc_stream(header, events)))
+            results = stack.enter_context(
+                closing(
+                    _route_mc_chunks(
+                        validated,
+                        project_path,
+                        loaded,
+                        selected,
+                        None,
+                        worker_identity,
+                        cmd_implementation,
+                        workers,
+                        chunk_size,
+                        worker_mode,
+                        retain_chunk=retain_chunk,
+                    )
+                )
+            )
+            for chunk in results:
+                for row in chunk.rows:
+                    counts[str(row["status"])] += 1
+                    yield row
+
+    with closing(rows()) as computed:
+        report, _, _ = frequency_from_rows(header, sites, computed, target_aeps)
+    report.update(
+        engine=selected.engine,
+        numerical_profile=selected.numerical_profile,
+        status_counts=dict(counts),
+        project_sha256=hashlib.sha256(loaded.original_json_bytes).hexdigest(),
+        implementation_revision=identity.revision,
+        cmd_runtime=runtime,
+        preparation=header.to_dict(),
+    )
+    return report
 
 
 def execute_mc_request(
@@ -924,43 +1126,30 @@ def execute_mc_request(
         completed,
         None,
     )
-    chunks = _event_chunks(remaining, chunk_size)
-    if workers == 1:
-        prepared = _prepare_mc_worker(
-            project_path, loaded, selected, wheel_artifact, header, cmd_implementation, native_config
+    with closing(
+        _route_mc_chunks(
+            remaining,
+            project_path,
+            loaded,
+            selected,
+            wheel_artifact,
+            header,
+            cmd_implementation,
+            workers,
+            chunk_size,
+            worker_mode,
+            required_print_window,
+            native_config,
         )
+    ) as results:
         counts, zeros = _checkpoint_chunks(
             ledger_path,
-            (_route_chunk(prepared, chunk, required_print_window) for chunk in chunks),
+            results,
             previous,
             checkpoint_batch_size,
             metrics,
             update_digest=expected_ledger.update,
         )
-    else:
-        with closing(
-            _parallel_chunks(
-                chunks,
-                workers=workers,
-                project_path=project_path,
-                loaded=loaded,
-                selected=selected,
-                wheel_artifact=wheel_artifact,
-                header=header,
-                native_config=native_config,
-                cmd_implementation=cmd_implementation,
-                required_print_window=required_print_window,
-                worker_mode=worker_mode,
-            )
-        ) as results:
-            counts, zeros = _checkpoint_chunks(
-                ledger_path,
-                results,
-                previous,
-                checkpoint_batch_size,
-                metrics,
-                update_digest=expected_ledger.update,
-            )
     metrics.execution_seconds = time.perf_counter() - started
     started = time.perf_counter()
     if consumed.hexdigest() != request_hash or sha256_file(request_path) != request_hash:
@@ -1279,6 +1468,26 @@ def _preparation_cli_action(options: argparse.Namespace) -> int | None:
     """Text-mode B plan and E materialisation use exactly one sampler and source profile."""
     if getattr(options, "native_config", None) is not None:
         options.native_config = NativeConfiguration.from_file(options.native_config)
+    if options.command == "simulate":
+        report = simulate_mc(
+            options.project,
+            options.spec,
+            ifd_path=options.ifd,
+            patterns_path=options.patterns,
+            arf_region=options.arf_region,
+            target_aeps=tuple(options.aep),
+            dry_tail_min=options.dry_tail_min,
+            loss_source_path=options.loss_source,
+            preburst_config_path=options.preburst_config,
+            selection=EngineSelection.for_engine(options.engine) if options.engine else None,
+            workers=options.workers,
+            chunk_size=options.chunk_size,
+            cmd_implementation=options.cmd_implementation,
+            worker_mode=options.worker_mode,
+            retain_request=options.retain_request,
+        )
+        print(json.dumps(report, ensure_ascii=False, allow_nan=False))
+        return 0 if report["point_results_complete"] else 2
     if options.command == "plan":
         paths = create_saved_sample_plan(options.spec, options.output_prefix)
         print(f"Created immutable B sample-plan files: {paths[0]}, {paths[1]}")
@@ -1369,6 +1578,22 @@ def main(argv: list[str] | None = None) -> int:
     prepare.add_argument("--dry-tail-min", type=int, default=0)
     prepare.add_argument("--loss-source", type=Path)
     prepare.add_argument("--preburst-config", type=Path, help="fixed ARR preburst table cell and preparation policy")
+    simulate = commands.add_parser("simulate", help="generate, route and report in memory")
+    simulate.add_argument("project", type=Path)
+    simulate.add_argument("spec", type=Path)
+    simulate.add_argument("--engine", choices=("python-cmd", "python"))
+    simulate.add_argument("--ifd", type=Path, required=True)
+    simulate.add_argument("--patterns", type=Path, required=True)
+    simulate.add_argument("--arf-region", required=True)
+    simulate.add_argument("--dry-tail-min", type=int, default=0)
+    simulate.add_argument("--loss-source", type=Path)
+    simulate.add_argument("--preburst-config", type=Path)
+    simulate.add_argument("--aep", type=float, required=True, action="append")
+    simulate.add_argument("--retain-request", type=Path)
+    simulate.add_argument("--workers", type=int, default=1)
+    simulate.add_argument("--chunk-size", type=int, default=64)
+    simulate.add_argument("--worker-mode", choices=("process", "thread"), default="process")
+    simulate.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
     validate = commands.add_parser("validate", help="verify all effective events and original source hashes")
     validate.add_argument("request", type=Path)
     run = commands.add_parser("run", help="run or resume an exact effective request")
