@@ -145,7 +145,9 @@ For schema 1, select `loss.mode=legacy_complete_storm` and
 `loss.rorbwin_default_zone` to `inland` or `coastal` in place of
 `loss.preburst_profile`. The report identifies the selected
 `rorbwin-652-default-preburst/1` row and its nominal and written preburst
-depths. The same loss object works with the saved-plan MC preburst
+depths. The loss audit, CSV and text report the represented written-effective
+applied depth; the above-storm-IL audit uses that depth, not the nominal ratio
+depth. This is a depth comparison, not computed rainfall excess. The same loss object works with the saved-plan MC preburst
 configuration, which also requires its explicit `table_aep_percent`.
 The full storm IL/CL apply from the first rainfall interval under the selected
 routing engine. The default percentile is 50.

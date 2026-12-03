@@ -1541,7 +1541,17 @@ def test_automatic_default_deterministic_and_mc_use_same_written_storm(tmp_path:
         LEGACY.read_text(encoding="utf-8").replace("60 (1.0),", "360 (6.0),").replace("1.020", "0.054"),
         encoding="utf-8",
     )
+    model = from_json(MODEL.read_text(encoding="utf-8"))
+    assert isinstance(model, RunModel)
+    catchment = replace(model.catchment, subareas=(replace(model.catchment.subareas[0], area_km2=Decimal(1)),))
+    initial_loss = Decimal("0.65")
+    losses = replace(model.parameters.losses[0], initial_loss_mm=initial_loss)
+    model = replace(model, catchment=catchment, parameters=replace(model.parameters, losses=(losses,)))
+    project = tmp_path / "native-pb-project.json"
+    write_project(project, Project("native_pb", "explicit", EmbeddedRun(model)))
     data.update(
+        project=str(project),
+        catchment_area_km2="1",
         durations_min=[360],
         aep_labels=["1%"],
         loss={
@@ -1558,9 +1568,24 @@ def test_automatic_default_deterministic_and_mc_use_same_written_storm(tmp_path:
     assert member["loss"]["preburst_percentile"] == 50
     expected = member["rorbwin_default_preburst"]
     assert expected["row"] == "jordan-360"
+    # Unity ARF; the written 5.44% prefix and 12.65 mm combined
+    # depth put the represented preburst above IL, unlike the nominal depth.
+    nominal = Decimal("0.648")
+    represented = Decimal("12.65") * Decimal("5.44") / Decimal("105.44")
+    assert nominal < initial_loss < represented
+    assert Decimal(expected["nominal_preburst_depth_mm"]) == nominal
+    assert Decimal(expected["written_effective_preburst_depth_mm"]) == represented
+    assert Decimal(member["loss"]["preburst_applied_depth_mm"]) == represented
+    assert Decimal(member["loss"]["preburst_above_storm_il_mm"]) == represented - initial_loss
+    assert Decimal(member["effective_losses"]["initial_loss_mm"]) == initial_loss
+    assert member["loss"]["burst_initial_loss_mm"] is None
+    write_design_outputs(tmp_path / "native-pb", result)
+    with (tmp_path / "native-pb.csv").open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert rows
+    assert {Decimal(row["design_preburst_applied_depth_mm"]) for row in rows} == {represented}
+    assert f"PB={represented} mm" in (tmp_path / "native-pb.txt").read_text(encoding="utf-8")
 
-    model = from_json(MODEL.read_text(encoding="utf-8"))
-    assert isinstance(model, RunModel)
     selected = select_legacy_preburst_loss(
         read_arr_file(arr, legacy_profile="arr2016"),
         duration_min=360,
@@ -1588,15 +1613,15 @@ def test_automatic_default_deterministic_and_mc_use_same_written_storm(tmp_path:
         stratum_size=1,
         rainfall_aep_percent=Decimal(1),
         gross_depth_mm=Decimal(12),
-        storm_initial_loss_mm=Decimal(3),
+        storm_initial_loss_mm=initial_loss,
     )
-    assert mc.preburst_depth_mm == Decimal(expected["written_effective_preburst_depth_mm"])
+    assert mc.preburst_depth_mm == represented
     assert mc.preburst_cell is not None
     assert MCPreburstCell.from_dict(mc.preburst_cell.to_dict()) == mc.preburst_cell
     assert mc.event.storm is not None
     assert mc.event.storm["preburst_bins"] == 16
     assert mc.event.losses is not None
-    assert Decimal(str(mc.event.losses["initial_loss_mm"])) == 3
+    assert Decimal(str(mc.event.losses["initial_loss_mm"])) == initial_loss
     assert mc.original_tp_order == 1
     assert mc.probability_weight == Decimal("0.5")
     assert (

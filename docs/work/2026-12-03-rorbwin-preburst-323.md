@@ -196,3 +196,23 @@ native joint-state and annual-law acceptance remain open.
 Exact tie rounding, off-grid resampling, the remaining Coastal effective
 settings, native IL at exact preburst equality, and independent final review
 remain open under #323.
+
+
+## Independent review follow-up — written-effective loss audit
+
+The deterministic automatic-pattern preparation previously reported the
+nominal ratio depth in the applied-depth and above-storm-IL loss audit, while
+the routed event used the rounded written representation. Correct those
+fields using the materialiser's returned effective depth; retain the nominal
+depth and source ratio in their separate existing provenance fields. The
+engine still receives the unchanged full adopted storm IL/CL. Existing
+explicit-profile and float64 preparation contracts are unaffected.
+
+The existing shared deterministic/MC test is strengthened with unity ARF,
+12 mm burst, 5.4% ratio and 0.65 mm storm IL. The nominal prefix is 0.648 mm,
+but the 5.44% written prefix of the 12.65 mm combined storm crosses IL. Check
+the represented depth, arithmetic above IL, actual full storm IL, CSV/text
+provenance and the unchanged shared MC rainfall/identity checks. This tests
+reporting and representation, not an additional native qualification or
+change to the accepted pattern data. Focused regression authored; exact-head
+validation is required.

@@ -795,7 +795,7 @@ def _prepared_event_storm(
     *,
     subarea_count: int,
     title: str,
-) -> tuple[dict[str, object], dict[str, object]]:
+) -> tuple[dict[str, object], dict[str, object], Decimal | None]:
     """Represent gross rainfall once; the routed engine alone applies losses.
 
     Combined STM weights are percentages of the burst, with a complete-storm
@@ -807,11 +807,12 @@ def _prepared_event_storm(
     total = areal.total_mm
     preburst_bins = 0
     native_audit: dict[str, object] = {}
+    written_preburst_depth: Decimal | None = None
     if selected is not None and config.rorbwin_default_zone is not None:
         native_pattern = select_rorbwin_preburst_pattern(
             pattern.duration_min, config.catchment_area_km2, config.rorbwin_default_zone
         )
-        depth, weights, total = native_pattern.written_storm(
+        written_preburst_depth, weights, total = native_pattern.written_storm(
             pattern.duration_min, total, selected.preburst_ratio, weights
         )
         preburst_bins = len(weights) - len(pattern.increments_percent)
@@ -821,7 +822,7 @@ def _prepared_event_storm(
             "zone": config.rorbwin_default_zone,
             "row": native_pattern.row_id,
             "nominal_preburst_depth_mm": str(selected.preburst_depth_mm),
-            "written_effective_preburst_depth_mm": str(depth),
+            "written_effective_preburst_depth_mm": str(written_preburst_depth),
         }
     elif selected is not None:
         profile = config.preburst_profile
@@ -883,7 +884,7 @@ def _prepared_event_storm(
     }
     if native_audit:
         audit["rorbwin_default_preburst"] = native_audit
-    return override, audit
+    return override, audit, written_preburst_depth
 
 
 def _reusable_arf_context(saved: Context, active: Context) -> bool:
@@ -986,7 +987,7 @@ def _event(
     )
     event_id = f"arr-d{selection.duration_min}-a{aep_index:02d}-tp{ordinal:02d}"
     family = "ARR2019" if isinstance(ifd, BoMIFD) else "ARR2026 explicit RecIFD"
-    override, rainfall_audit = _prepared_event_storm(
+    override, rainfall_audit, written_preburst_depth = _prepared_event_storm(
         config,
         areal,
         pattern,
@@ -994,6 +995,16 @@ def _event(
         subarea_count=len(loaded.run.storm.subarea_ids),
         title=f"{family} {selection.duration_min} min {aep_label} source TP {pattern.event_id}",
     )
+    if written_preburst_depth is not None and preburst is not None:
+        # The native written representation can shift the effective depth
+        # across the storm IL. Keep the nominal value in the rainfall audit
+        # and report the represented depth without changing adopted losses.
+        loss_audit.update(
+            preburst_applied_depth_mm=str(written_preburst_depth),
+            preburst_above_storm_il_mm=str(
+                max(Decimal(0), written_preburst_depth - preburst.storm_initial_loss_mm)
+            ),
+        )
     record: dict[str, object] = {
         "event_id": event_id,
         "status": "ready",
