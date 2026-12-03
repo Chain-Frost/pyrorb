@@ -12,10 +12,21 @@ The public 50-case CMD regression ran from source and an isolated wheel target o
 
 Under the owner's clarified precedence rule, both CMD engine selections use the same
 preparation code where a native-specific convention is absent. Preparing the same saved
-division-ARF plan for either engine produced byte-identical effective requests. The
-execution test selected rorb-cmd separately and confirmed that the current MC executor
-rejects native routing. Supported native deterministic workflows retain their written
-storm and executable contracts.
+division-ARF plan for either engine produced byte-identical effective requests. The native executor now routes those saved draws through the existing generated-event CMD adapter.
 
-The updated wheel SHA-256 is `2cc79edc3b7803be3355f68706002dfe82185377111919666e679d91b9d17588`.
+The earlier shared-preparation wheel SHA-256 is `2cc79edc3b7803be3355f68706002dfe82185377111919666e679d91b9d17588`.
 Its package fingerprint is `95bc97055b0bf50df438093a40ec4119caff3b3cbddb0cae57db4f8648c6342f`.
+
+## Native routing of saved draws
+
+On Windows 10 with Python 3.14.6, the authenticated RORB_CMD 6.44 executable routed three
+saved division-ARF draws on the authored file-backed model using two workers. The rare,
+interior and frequent draws produced native peaks of 7.8834, 2.6507 and 1.4219 m³/s.
+Resume preserved the ledger digest and the frequent-draw replay reproduced its peak and
+clock. All seven printed hydrograph ordinates and times also matched on replay. Regression coverage checks each written storm depth against its saved draw,
+the package hash, configuration identity and reuse of completed samples. Extending the plan
+from three to four draws preserved all three previous capture identities and routed one new draw.
+
+The isolated wheel used for native run, resume, inspection, frequency and replay had SHA-256
+`683cb2980537aed08e19f1b71fa750faa33e9ba4d36deb2ce9efd7b8e2bd7e2f` and package fingerprint
+`a2585a1b76b9fe35ffe9894f7390da6c6c0b7a63de7809e644cbfd795a64dd5e`.

@@ -902,8 +902,8 @@ def prepare_project_events(
 ) -> PreparedProjectEvents:
     loaded = load_project(project_path) if _loaded_project is None else _loaded_project
     effective = loaded.project.engine if selection is None else selection
-    if _loaded_project is not None and effective.engine == "rorb-cmd":
-        message = "An in-memory prepared project snapshot cannot be used for native rorb-cmd source files"
+    if _loaded_project is not None and effective.engine == "rorb-cmd" and loaded != load_project(project_path):
+        message = "Native source files differ from the validated project snapshot"
         raise BatchConfigError(message)
     if selection_source not in ("api_override", "cli_override"):
         message = "selection_source must be api_override or cli_override"

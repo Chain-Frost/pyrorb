@@ -18,7 +18,15 @@ ARF domain.
 The public API in monte_carlo_execution provides execute_mc_request,
 summarise_ledger and replay_mc_event. These call the established prepared
 iter_project_events and the standard report/export layer, not a second
-numerical engine. The original Decimal request schema v3 executes only `python-cmd/cmd-6.44`. On a checkout or release containing #311, the bounded production independent pathway uses effective schema v5 and ledger schema v4 with `python/engineering-v1`; native file-backed `rorb-cmd` remains unsupported by this MC executor. Research schema v4 remains non-production. Incompatible requests/engines refuse without fallback.
+numerical engine. The Decimal request routes through `python-cmd` or a configured `rorb-cmd` using the same saved draws. On a checkout or release containing #311, the bounded production independent pathway uses effective schema v5 and ledger schema v4 with `python/engineering-v1`. Research schema v4 remains non-production. Incompatible requests/engines refuse without fallback.
+
+For native routing use a hash-pinned, file-backed CMD project and the existing [native configuration](ENGINES.md).
+
+```text
+python -m pyrorb.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --engine rorb-cmd --native-config native.json
+```
+
+Each draw writes its effective storm and losses to a separate package. The adapter launches RORB_CMD once per new draw and reads the mapped native hydrographs. Native ledger schema 5 records each package and capture manifest, the package digest and native output digest. Supply the same configuration identity for resume, inspect, frequency, extension and representative replay. Resume reuses checkpointed outcomes. Replay launches the selected native engine again.
 
 For generated engineering MC, store the explicit `python/engineering-v1` selection in the project before `prepare`, or call `prepare_saved_sample_plan(..., selection=EngineSelection.for_engine("python", "engineering-v1"))` in Python. The CLI `prepare` honours the stored project engine. Prepare a **new** effective request from the existing exact plan and sample files; `run`, `inspect`, `replay`, `frequency` and `extend` use the same explicit independent engine (or stored choice) and reference implementation, not the optional CMD Numba backend. The admitted ARR2019 domain is uniform, fully pervious, one-ISA/burst IL/CL, with no preburst or supported fixed/ratio complete-storm prefix. Schema v5 binds direct gross bins, source/model/grid, original draw/weight tokens and full losses; ledger v4 binds its profile. Existing requests/ledgers remain as stored. No silent migration, new draw, clipping or reapplication of losses. See [#311's bounded production evidence](work/2026-12-02-issue295-direct-engineering-forcing.md).
 

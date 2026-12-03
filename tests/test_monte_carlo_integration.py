@@ -23,7 +23,7 @@ from typing import Any, cast
 
 import pytest
 
-from pyrorb import arr_design_batch
+from pyrorb import arr_design_batch, native_cmd
 from pyrorb import monte_carlo_execution as mc_execution
 from pyrorb.arr_arf import (
     CMD_DIVISION_ARF_POLICY,
@@ -35,7 +35,8 @@ from pyrorb.arr_arf import (
 from pyrorb.arr_data import ARRFormatError
 from pyrorb.arr_result_summary import read_deterministic_results
 from pyrorb.bom_ifd import read_bom_ifd_csv
-from pyrorb.engine_types import EngineSelection
+from pyrorb.engine_types import EngineHydrograph, EngineSelection
+from pyrorb.integration import canonical_run_bytes
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import (
     MC_ARR_DECIMAL_CONTEXT,
@@ -56,7 +57,15 @@ from pyrorb.monte_carlo_plan import (
 )
 from pyrorb.monte_carlo_representative import write_mc_representative
 from pyrorb.project_batch import run_project_events
-from pyrorb.project_json import EmbeddedRun, Project, load_project, write_project
+from pyrorb.project_json import (
+    EmbeddedRun,
+    LegacyRunFiles,
+    LoadedProject,
+    Project,
+    SourceFile,
+    load_project,
+    write_project,
+)
 from pyrorb.rorb_model import RunModel, from_json
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
@@ -984,7 +993,7 @@ def test_cmd_division_arf_native_cell_and_engine_selection(tmp_path: Path) -> No
     native_request = tmp_path / "native-request.jsonl"
     prepare("rorb-cmd", native_request)
     assert native_request.read_bytes() == request.read_bytes()
-    with pytest.raises(MCRunError, match="MC routing supports only"):
+    with pytest.raises(MCRunError, match="requires a native configuration"):
         execute_mc_request(
             project, native_request, tmp_path / "native-ledger.jsonl", selection=EngineSelection.for_engine("rorb-cmd")
         )
@@ -1012,3 +1021,79 @@ def test_cmd_division_arf_native_cell_and_engine_selection(tmp_path: Path) -> No
     request.write_bytes(b"\n".join(lines) + b"\n")
     with pytest.raises(MCInputError, match="differs from the declared allocation"):
         validate_effective_request(request)
+
+
+def test_cmd_division_saved_draws_route_written_native_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    embedded, spec, ifd, patterns = _extended_rainfall_spec(tmp_path)
+    model = load_project(embedded).run
+    sources: list[SourceFile] = []
+    for name, data in zip(("model.par", "model.catg", "model.stm"), canonical_run_bytes(model), strict=True):
+        (tmp_path / name).write_bytes(data)
+        sources.append(SourceFile(name, hashlib.sha256(data).hexdigest()))
+    project = tmp_path / "native.json"
+    selected = EngineSelection.for_engine("rorb-cmd")
+    write_project(project, Project("native_mc", "legacy-rorb", LegacyRunFiles(*sources), engine=selected))
+    spec["policy"]["id"] = CMD_DIVISION_ARF_POLICY.rsplit("/", 1)[0]
+    spec["arf_policy"] = CMD_DIVISION_ARF_POLICY
+    plan, samples = write_sample_plan(tmp_path / "division", SamplePlan.create(spec))
+    request = tmp_path / "effective.jsonl"
+    prepare_saved_sample_plan(
+        project,
+        plan,
+        samples,
+        request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+    )
+    draws = list(iter_effective_events(request))
+    captured: list[tuple[Decimal, ...]] = []
+
+    def observe(
+        loaded: LoadedProject, config: native_cmd.NativeConfiguration, _path: Path
+    ) -> native_cmd.NativeObservation:
+        captured.append(loaded.run.storm.depths_mm)
+        return native_cmd.NativeObservation(
+            (EngineHydrograph("print_1", "Print A", (1.2,), "Hyd001"),),
+            ("0.5",),
+            ("1",),
+            ("0.5",),
+            config.executable_sha256,
+            "6.44",
+            "0" * 64,
+            "synthetic-capture",
+        )
+
+    monkeypatch.setattr(native_cmd, "run_native_cmd", observe)
+    config = native_cmd.NativeConfiguration(
+        ifd,
+        hashlib.sha256(ifd.read_bytes()).hexdigest(),
+        "6.44",
+        "synthetic banner",
+        "cmd-6.44",
+        tmp_path / "captures",
+        (("print_1", "Hyd001"),),
+    )
+    ledger = tmp_path / "ledger.jsonl"
+    assert execute_mc_request(project, request, ledger, native_config=config).complete
+    assert len(captured) == len(draws)
+    for depths, draw in zip(captured, draws, strict=True):
+        assert draw.event.storm is not None
+        assert depths == tuple(map(Decimal, cast("list[str]", draw.event.storm["depths_mm"])))
+    rows = list(mc_execution.iter_verified_mc_results(project, request, ledger, native_config=config))
+    for row in rows:
+        evidence = cast("dict[str, str]", row["native_evidence"])
+        assert hashlib.sha256(Path(evidence["package_manifest"]).read_bytes()).hexdigest() == evidence["package_sha256"]
+    assert execute_mc_request(project, request, ledger, native_config=config, resume=True).complete
+    assert len(captured) == len(draws)
+    assert mc_execution.replay_mc_event(
+        project, request, ledger, draws[-1].sample_id, None, native_config=config
+    ).succeeded
+    assert captured[-1] == captured[-2]
+    with pytest.raises(MCRunError, match="different plan/policy/source/engine"):
+        execute_mc_request(
+            project, request, ledger, native_config=replace(config, observed_banner="changed"), resume=True
+        )

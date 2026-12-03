@@ -23,7 +23,7 @@ nonexceedance coordinate is its **upper rainfall AEP**. The workflow obtains gro
 at both edges and interpolates between them in normal coordinates. One ARF from the upper AEP
 scales this entire line, including when the division crosses a source IFD anchor.
 Each effective event records both its sampled rainfall AEP and `division_aep_percent`.
-Both CMD engine selections share Decimal preparation. The saved-plan executor supports Python routing; native CMD execution of these prepared MC requests is unavailable.
+Both CMD engine selections share Decimal preparation. For a file-backed CMD project, the saved-plan executor writes each prepared draw and routes it with the configured native executable. See [MC execution](MONTE_CARLO_EXECUTION.md).
 The rainfall convention comes from RORBwin 6.52. Routing uses the CMD 6.44 profile.
 The plan supplies the divisions, sampling law and weights.
 [Native Monte Carlo comparison](https://github.com/Chain-Frost/pyrorb/issues/228#issuecomment-7371186721).

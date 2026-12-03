@@ -631,7 +631,7 @@ def test_changed_request_or_engine_rejected_even_with_same_sample_id(tmp_path: P
     with pytest.raises(MCRunError, match="different plan/policy/source/engine/code"):
         execute_mc_request(project, request, ledger, resume=True)
     request.write_bytes(data)
-    with pytest.raises(MCRunError, match="only explicitly selected python-cmd"):
+    with pytest.raises(MCRunError, match="only CMD engines using"):
         execute_mc_request(project, request, tmp_path / "python.jsonl", selection=EngineSelection.for_engine("python"))
     assert not (tmp_path / "python.jsonl").exists()
 

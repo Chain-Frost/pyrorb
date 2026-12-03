@@ -50,6 +50,7 @@ from .monte_carlo_effective import (
     validate_effective_request,
 )
 from .monte_carlo_frequency_bridge import write_mc_frequency
+from .native_cmd import NativeConfiguration, validate_native_event_source
 from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_batch import (
     PreparedProjectEvent,
@@ -67,6 +68,7 @@ from .project_json import LoadedProject, load_project
 LEDGER_FORMAT = "python-runoff-routing-mc-event-ledger"
 LEDGER_VERSION = 3
 ENGINEERING_LEDGER_VERSION = 4
+NATIVE_LEDGER_VERSION = 5
 MCWorkerMode = Literal["process", "thread"]
 _STATUS_OK = "computed_unvalidated"
 _LEDGER_ROW_KEYS = {
@@ -169,6 +171,29 @@ def mc_cmd_runtime_identity(implementation: CmdImplementation) -> dict[str, str]
     return runtime
 
 
+def _native_identity(
+    selection: EngineSelection, native_config: NativeConfiguration | None, cmd_implementation: CmdImplementation
+) -> dict[str, object]:
+    if selection.engine == "rorb-cmd":
+        if native_config is None or cmd_implementation != "reference":
+            message = "Native MC routing requires a native configuration and the native CMD implementation"
+            raise MCRunError(message)
+        return {
+            "schema_version": NATIVE_LEDGER_VERSION,
+            "native_runtime": {
+                "executable_sha256": native_config.executable_sha256,
+                "observed_banner": native_config.observed_banner,
+                "observed_version": native_config.observed_version,
+                "print_columns": dict(native_config.print_columns),
+                "timeout_seconds": native_config.timeout_seconds,
+            },
+        }
+    if native_config is not None:
+        message = "Native configuration requires selection of rorb-cmd"
+        raise MCRunError(message)
+    return {}
+
+
 def _header(
     project: LoadedProject,
     input_sha256: str,
@@ -177,15 +202,17 @@ def _header(
     wheel_artifact: Path | None,
     request_path: Path,
     request_header: MCRequestHeader | None = None,
+    native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
 ) -> dict[str, object]:
     header = read_header(request_path) if request_header is None else request_header
+    native_identity = _native_identity(selection, native_config, cmd_implementation)
     if header.production_engineering:
         if selection.engine != "python" or cmd_implementation != "reference":
             message = "Direct float64 MC requires python/engineering-v1 without a CMD implementation"
             raise MCRunError(message)
-    elif selection.engine != "python-cmd" or selection.numerical_profile != "cmd-6.44":
-        message = "Current MC routing supports only explicitly selected python-cmd/cmd-6.44 for Decimal requests"
+    elif selection.engine not in ("python-cmd", "rorb-cmd") or selection.numerical_profile != "cmd-6.44":
+        message = "Current MC routing supports only CMD engines using cmd-6.44 for Decimal requests"
         raise MCRunError(message)
     runtime = mc_cmd_runtime_identity(cmd_implementation)
     identity = identify_implementation()
@@ -209,6 +236,7 @@ def _header(
             if header.production_engineering
             else {}
         ),
+        **native_identity,
         "request_sha256": input_sha256,
         "plan_sha256": header.plan_sha256,
         "preparation_model_sha256": header.preparation_model_sha256,
@@ -267,6 +295,18 @@ def _event_row(event: EffectiveMCEvent, result: EngineOutcome) -> dict[str, obje
         if status != _STATUS_OK:
             sites = []
     return {
+        **(
+            {
+                "native_evidence": {
+                    "capture_manifest": result.capture_manifest_path,
+                    "output_sha256": result.native_output_sha256,
+                    "package_manifest": result.effective_inputs.get("native_prepared_package_manifest"),
+                    "package_sha256": result.effective_inputs.get("native_prepared_package_sha256"),
+                }
+            }
+            if result.effective_selection.engine == "rorb-cmd"
+            else {}
+        ),
         "sample_id": event.sample_id,
         "event_id": event.event.event_id,
         "original_tp_id": event.original_tp_id,
@@ -323,7 +363,11 @@ def _read_ledger(
         if not isinstance(raw_header, dict):
             message = "Invalid MC ledger header"
             raise MCRunError(message)
-        yield cast("dict[str, object]", raw_header)
+        header = cast("dict[str, object]", raw_header)
+        expected_keys = (
+            _LEDGER_ROW_KEYS | {"native_evidence"} if header.get("engine") == "rorb-cmd" else _LEDGER_ROW_KEYS
+        )
+        yield header
         for ordinal, raw in enumerate(iter(lambda: stream.readline(MAX_LINE_BYTES + 1), b""), start=1):
             if allow_partial_tail and len(raw) <= MAX_LINE_BYTES and not raw.endswith(b"\n"):
                 return
@@ -334,7 +378,7 @@ def _read_ledger(
                 message = f"Invalid ledger event record at row {ordinal}"
                 raise MCRunError(message)
             row = cast("dict[str, object]", parsed)
-            if set(row) != _LEDGER_ROW_KEYS:
+            if set(row) != expected_keys:
                 message = f"Invalid ledger event record at row {ordinal}"
                 raise MCRunError(message)
             yield row
@@ -539,6 +583,7 @@ def _prepare_mc_worker(
     wheel_artifact: Path | None,
     header: dict[str, object],
     cmd_implementation: CmdImplementation,
+    native_config: NativeConfiguration | None = None,
 ) -> PreparedProjectEvents:
     prepared = prepare_project_events(
         project_path,
@@ -546,6 +591,7 @@ def _prepare_mc_worker(
         wheel_artifact=wheel_artifact,
         _loaded_project=loaded,
         _detailed_cmd_diagnostics=False,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
     attributed = prepared.attributed
@@ -573,10 +619,13 @@ def _init_mc_worker(
     header: dict[str, object],
     decimal_context: Context,
     cmd_implementation: CmdImplementation,
+    native_config: NativeConfiguration | None = None,
 ) -> None:
     global _worker_batch  # noqa: PLW0603 - process-local initializer, not shared state
     setcontext(decimal_context)
-    _worker_batch = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header, cmd_implementation)
+    _worker_batch = _prepare_mc_worker(
+        project_path, loaded, selected, wheel_artifact, header, cmd_implementation, native_config
+    )
 
 
 def _check_required_print_window(
@@ -674,6 +723,7 @@ def _parallel_chunks(
     wheel_artifact: Path | None,
     header: dict[str, object],
     cmd_implementation: CmdImplementation,
+    native_config: NativeConfiguration | None = None,
     required_print_window: tuple[Decimal, ...] | None,
     worker_mode: MCWorkerMode = "process",
 ) -> Generator[_ChunkResult, None, None]:
@@ -687,7 +737,7 @@ def _parallel_chunks(
             # Only the already validated immutable project snapshot is shared.
             setcontext(decimal_context.copy())
             state.prepared = _prepare_mc_worker(
-                project_path, loaded, selected, wheel_artifact, header, cmd_implementation
+                project_path, loaded, selected, wheel_artifact, header, cmd_implementation, native_config
             )
 
         def route_thread(chunk: tuple[EffectiveMCEvent, ...], expected: tuple[Decimal, ...] | None) -> _ChunkResult:
@@ -700,7 +750,16 @@ def _parallel_chunks(
         max_workers=workers,
         mp_context=multiprocessing.get_context("spawn"),
         initializer=_init_mc_worker,
-        initargs=(project_path, loaded, selected, wheel_artifact, header, decimal_context, cmd_implementation),
+        initargs=(
+            project_path,
+            loaded,
+            selected,
+            wheel_artifact,
+            header,
+            decimal_context,
+            cmd_implementation,
+            native_config,
+        ),
     ) as pool:
         yield from _ordered_chunks(pool, _worker_chunk, chunks, workers, required_print_window)
 
@@ -799,6 +858,7 @@ def execute_mc_request(
     checkpoint_batch_size: int = 256,
     recover_partial_tail: bool = False,
     timings: MCRunTimings | None = None,
+    native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
     required_print_window: tuple[Decimal, ...] | None = None,
     worker_mode: MCWorkerMode = "process",
@@ -838,8 +898,11 @@ def execute_mc_request(
         wheel_artifact=wheel_artifact,
         request_path=request_path,
         request_header=request_header,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
+    if native_config is not None:
+        validate_native_event_source(loaded, native_config)
     if ledger_path.is_symlink():
         message = "MC ledger symlinks are not accepted"
         raise MCRunError(message)
@@ -863,7 +926,9 @@ def execute_mc_request(
     )
     chunks = _event_chunks(remaining, chunk_size)
     if workers == 1:
-        prepared = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header, cmd_implementation)
+        prepared = _prepare_mc_worker(
+            project_path, loaded, selected, wheel_artifact, header, cmd_implementation, native_config
+        )
         counts, zeros = _checkpoint_chunks(
             ledger_path,
             (_route_chunk(prepared, chunk, required_print_window) for chunk in chunks),
@@ -882,6 +947,7 @@ def execute_mc_request(
                 selected=selected,
                 wheel_artifact=wheel_artifact,
                 header=header,
+                native_config=native_config,
                 cmd_implementation=cmd_implementation,
                 required_print_window=required_print_window,
                 worker_mode=worker_mode,
@@ -918,6 +984,7 @@ def iter_verified_mc_results(
     *,
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
+    native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
     validate_record: Callable[[EffectiveMCEvent], None] | None = None,
 ) -> Iterator[dict[str, object]]:
@@ -934,6 +1001,7 @@ def iter_verified_mc_results(
         wheel_artifact=wheel_artifact,
         request_path=request_path,
         request_header=request_header,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
     before = sha256_file(ledger_path)
@@ -974,6 +1042,7 @@ def replay_mc_event(
     *,
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
+    native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
 ) -> ProjectBatchReport:
     """Replay an actual retained event; None returns the checked report without writing."""
@@ -987,6 +1056,7 @@ def replay_mc_event(
         selection=selected,
         wheel_artifact=wheel_artifact,
         request_path=request_path,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
     _existing_prefix(ledger_path, expected, request_path)
@@ -1011,6 +1081,7 @@ def replay_mc_event(
         selection=selected,
         wheel_artifact=wheel_artifact,
         _loaded_project=loaded,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
     outcome = report.outcomes[0]
@@ -1125,6 +1196,7 @@ def extend_mc_execution(
     *,
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
+    native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
 ) -> MCRunSummary:
     """Reuse an exact unchanged B sample under an explicit extended plan revision.
@@ -1147,6 +1219,7 @@ def extend_mc_execution(
         selection=selected,
         wheel_artifact=wheel_artifact,
         request_path=old_request_path,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
     new_header = _header(
@@ -1155,8 +1228,11 @@ def extend_mc_execution(
         selection=selected,
         wheel_artifact=wheel_artifact,
         request_path=new_request_path,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
+    if native_config is not None:
+        validate_native_event_source(loaded, native_config)
     _existing_prefix(old_ledger_path, old_header, old_request_path)
     old_ledger_hash = sha256_file(old_ledger_path)
     with (
@@ -1175,6 +1251,7 @@ def extend_mc_execution(
             wheel_artifact=wheel_artifact,
             _loaded_project=loaded,
             _detailed_cmd_diagnostics=False,
+            native_config=native_config,
             cmd_implementation=cmd_implementation,
         )
         for event in iter_effective_events(new_request_path):
@@ -1200,6 +1277,8 @@ def extend_mc_execution(
 
 def _preparation_cli_action(options: argparse.Namespace) -> int | None:
     """Text-mode B plan and E materialisation use exactly one sampler and source profile."""
+    if getattr(options, "native_config", None) is not None:
+        options.native_config = NativeConfiguration.from_file(options.native_config)
     if options.command == "plan":
         paths = create_saved_sample_plan(options.spec, options.output_prefix)
         print(f"Created immutable B sample-plan files: {paths[0]}, {paths[1]}")
@@ -1236,6 +1315,7 @@ def _preparation_cli_action(options: argparse.Namespace) -> int | None:
             options.new_ledger,
             selection=selected,
             wheel_artifact=options.wheel_artifact,
+            native_config=options.native_config,
             cmd_implementation=options.cmd_implementation,
         )
         print(result.to_text(), end="")
@@ -1261,6 +1341,7 @@ def _run_cli(args: argparse.Namespace, selected: EngineSelection | None) -> int:
         checkpoint_batch_size=args.checkpoint_batch_size,
         recover_partial_tail=args.recover_partial_tail,
         timings=timings,
+        native_config=args.native_config,
         cmd_implementation=args.cmd_implementation,
         worker_mode=args.worker_mode,
     )
@@ -1328,6 +1409,7 @@ def main(argv: list[str] | None = None) -> int:
     inspect.add_argument("--expected-ledger-sha256", help="independently stored ledger file SHA-256")
     for sub in (run, replay, inspect, frequency, extension):
         sub.add_argument("--engine", choices=("python", "python-cmd", "rorb-cmd"))
+        sub.add_argument("--native-config", type=Path)
         sub.add_argument("--numerical-profile")
         sub.add_argument("--wheel-artifact", type=Path)
         sub.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
@@ -1354,7 +1436,11 @@ def main(argv: list[str] | None = None) -> int:
                 target_aeps=tuple(args.aep),
                 selection=selected,
                 wheel_artifact=args.wheel_artifact,
-                read_rows=partial(iter_verified_mc_results, cmd_implementation=args.cmd_implementation),
+                read_rows=partial(
+                    iter_verified_mc_results,
+                    cmd_implementation=args.cmd_implementation,
+                    native_config=args.native_config,
+                ),
                 confidence_level=args.confidence_level,
                 relative_aep_screen=args.relative_aep_screen,
             )
@@ -1369,6 +1455,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.output_prefix,
                 selection=selected,
                 wheel_artifact=args.wheel_artifact,
+                native_config=args.native_config,
                 cmd_implementation=args.cmd_implementation,
             )
             print(report.to_text(), end="")
@@ -1383,6 +1470,7 @@ def main(argv: list[str] | None = None) -> int:
             selection=selected,
             wheel_artifact=args.wheel_artifact,
             request_path=args.request,
+            native_config=args.native_config,
             cmd_implementation=args.cmd_implementation,
         )
         result = summarise_ledger(
