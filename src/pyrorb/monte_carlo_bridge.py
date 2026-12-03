@@ -44,6 +44,7 @@ from .monte_carlo_effective import (
 from .preparation_profile import DECIMAL_PREPARATION, FLOAT64_PREPARATION, PreparationProfile
 from .project_json import SourceFile, load_project
 from .rorb_model import RunModel
+from .rorbwin_preburst import GSAMZone
 
 MAX_SPEC_BYTES = 2 * 1024 * 1024
 _ADOPTED_ARF = "catchment-wide-once-after-sampling-by-event-owner"
@@ -57,6 +58,7 @@ class _PreparedPreburst:
     ratio_basis: bool = False
     profile: PreburstProfile | None = None
     sources: tuple[SourceFile, ...] = ()
+    rorbwin_default_zone: GSAMZone | None = None
 
 
 class SamplePlanView(Protocol):
@@ -308,6 +310,7 @@ def _preburst_config(path: Path, request_path: Path, duration: int, bom: BoMIFD)
         loss.depth_basis == "ratio_x_areal_reduced_design_depth" or loss.mode == "legacy_ratio_areal_burst_only",
         loss.profile,
         (config_source, SourceFile(loss.source.relative_to(parent).as_posix(), selected.source_sha256)),
+        loss.rorbwin_default_zone,
     )
 
 
@@ -359,6 +362,7 @@ def _materialised(
                 preburst_selection=preburst.selection,
                 preburst_ratio_basis=preburst.ratio_basis,
                 preburst_profile=preburst.profile,
+                rorbwin_default_zone=preburst.rorbwin_default_zone,
                 preparation_profile=preparation_profile,
                 allow_research=allow_research,
                 production_engineering=production_engineering,
@@ -455,6 +459,8 @@ def prepare_saved_sample_plan(
         if preburst_config_path is not None
         else _PreparedPreburst()
     )
+    if preburst.rorbwin_default_zone is not None and profile != DECIMAL_PREPARATION:
+        _fail("RORBwin default preburst requires Decimal written complete storm")
     event_count = sum(item.planned_samples for item in allocations)
     if not event_count:
         _fail("This execution boundary needs at least one planned sample; zero-allocation mass remains explicit")
