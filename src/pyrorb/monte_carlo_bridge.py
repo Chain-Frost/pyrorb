@@ -98,7 +98,11 @@ class _SampleApi(Protocol):
         self, path: Path, plan: SamplePlanView, *, require_complete: bool = True
     ) -> Iterator[SavedSampleView]: ...
 
-    def ifd_from_bom(self, source: BoMIFD, duration_min: int) -> dict[str, object]: ...
+    BOM2016_EXTENDED_IFD_PROFILE: str
+
+    def ifd_from_bom(
+        self, source: BoMIFD, duration_min: int, *, extended_probabilities: bool = False
+    ) -> dict[str, object]: ...
 
 
 def _fail(message: str) -> Never:
@@ -247,9 +251,15 @@ def _check_depth_source(api: _SampleApi, spec: dict[str, object], ifd_path: Path
     bom = read_bom_ifd_csv(ifd_path)
     if bom.sha256 != _obj(spec["sources"], "sources")["ifd"]:
         _fail("BoM IFD bytes differ from the saved sample-plan source")
-    candidate = api.ifd_from_bom(bom, duration)
     ifd = _obj(spec["ifd"], "IFD")
-    if ifd.get("interpolation") != "z_linear_depth_v1" or candidate["points"] != ifd.get("points"):
+    profile = ifd.get("interpolation")
+    if profile == "z_linear_depth_v1":
+        candidate = api.ifd_from_bom(bom, duration)
+    elif profile == api.BOM2016_EXTENDED_IFD_PROFILE:
+        candidate = api.ifd_from_bom(bom, duration, extended_probabilities=True)
+    else:
+        _fail("Unsupported saved-plan BoM source probability profile")
+    if candidate["interpolation"] != profile or candidate["points"] != ifd.get("points"):
         _fail("Plan IFD anchors are not the source-backed #146 z-linear BoM depth table")
 
     return bom
@@ -424,6 +434,10 @@ def prepare_saved_sample_plan(
     modelled = _decimal(manifest["modelled_mass"], "modelled mass")
     lower = _decimal(manifest["lower_unmodelled_mass"], "rare unmodelled mass")
     upper = _decimal(manifest["upper_unmodelled_mass"], "frequent unmodelled mass")
+    if _obj(spec["ifd"], "IFD").get("interpolation") != "z_linear_depth_v1" and (
+        lower < Decimal("0.01") or upper < Decimal("0.5")
+    ):
+        _fail("Extended BoM source anchors are admitted for planning; wider effective ARF/TP/loss preparation is not")
     scenario = _text(spec["scenario_id"], "scenario")
     duration = cast("int", spec["duration_min"])
     preburst = (

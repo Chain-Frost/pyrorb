@@ -676,3 +676,34 @@ def test_many_equal_interval_contributions_keep_original_allocation_order() -> N
     assert tuple(item.stratum_id for item in audit.strata) == ("z", "a", "c", "d")
     assert audit.known_strict_exceedance_probability == 0.5
     assert audit.maximum_stratum_share_of_known_exceedance == 0.25
+
+
+def test_target_rainfall_coverage_retains_tail_bounds_and_never_closes_them() -> None:
+    scope = _scope()
+    population = CurvePopulation(scope, (StratumWeight("interior", 0.49, 2),), UnmodelledTails(0.50, 0.01))
+    rows = (
+        _record(scope, "interior", "dry", 0, weight=0.245),
+        _record(scope, "interior", "wet", 100, weight=0.245),
+    )
+    curve = build_frequency_curve(population, rows)
+    audit = curve.rainfall_coverage_diagnostic(0.2)
+    assert audit.disposition == "threshold_not_supplied"
+    assert audit.rare_rainfall_unmodelled_mass == 0.01
+    assert audit.frequent_rainfall_unmodelled_mass == 0.50
+    assert audit.unresolved_probability_mass == pytest.approx(0.51)
+    assert audit.exceedance is None
+    below_peak = curve.rainfall_coverage_diagnostic(0.2, threshold_m3_s=50)
+    assert below_peak.disposition == "above_target"
+    assert below_peak.exceedance is not None
+    assert below_peak.exceedance.lower_probability == pytest.approx(0.245)
+    assert below_peak.exceedance.upper_probability == pytest.approx(0.755)
+    assert curve.rainfall_coverage_diagnostic(0.5, threshold_m3_s=100).disposition == "indeterminate"
+    assert curve.rainfall_coverage_diagnostic(0.6, threshold_m3_s=100).disposition == "at_or_below_target"
+    assert curve.estimate(0.6).status == "incomplete"
+
+
+@pytest.mark.parametrize("target", [0, 1, float("nan")])
+def test_target_rainfall_coverage_refuses_invalid_probability(target: float) -> None:
+    population, rows = _four()
+    with pytest.raises(FrequencyInputError):
+        build_frequency_curve(population, rows).rainfall_coverage_diagnostic(target)

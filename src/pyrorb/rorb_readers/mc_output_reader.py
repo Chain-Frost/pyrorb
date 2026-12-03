@@ -5,6 +5,7 @@ probability convention, sampling weights or a native frequency method.
 """
 
 import re
+from itertools import pairwise
 from typing import Never
 
 from .reader_types import Record, RorbDocument, Section, Value, exact_number, integer, number
@@ -260,7 +261,9 @@ def _flow_summary(doc: RorbDocument, markers: list[tuple[int, re.Match[str]]], p
     if extrema.source_decimal(0, "minimum") > extrema.source_decimal(0, "maximum"):
         _fail("Reversed MC displayed extrema.", rows[0][0])
     rows = _head(_body(doc, markers[9][0], markers[10][0]), [f"No. AEP(1inY) Peak {peak}"])
-    if len(rows) != 16:
+    # Authentic 6.52 reports may omit endpoint targets (#324).
+    # Row count and the mandatory footer do not prove target completeness.
+    if len(rows) not in (10, 13, 16):
         _fail("Truncated/unadmitted MC selected-probability summary.", markers[9][0] + 1)
     summary = _table(doc, "mc_probability_summary", ("ordinal", "coordinate", "Peak"))
     for line, text in rows:
@@ -272,8 +275,18 @@ def _flow_summary(doc: RorbDocument, markers: list[tuple[int, re.Match[str]]], p
         _append(summary, line, tokens, ordinals=("ordinal",))
         summary.rows[-1]["unreliable"] = flagged
         summary.source_tokens[-1]["peak_with_marker"] = raw_peak
-    if [row["ordinal"] for row in summary.rows] != list(range(1, 17)):
+    if [row["ordinal"] for row in summary.rows] != list(range(1, len(rows) + 1)):
         _fail("Duplicate/out-of-order MC summary ordinals.", markers[9][0] + 1)
+    coordinates = [summary.source_decimal(i, "coordinate") for i in range(len(rows))]
+    if coordinates[0] < 1 or any(left >= right for left, right in pairwise(coordinates)):
+        _fail("Invalid or non-increasing MC summary probability coordinates.", markers[9][0] + 1)
+    if len(rows) != 16:
+        summary.completeness = "unverified"
+        doc.issue(
+            "mc_summary_target_coverage_unverified",
+            "Observed summary rows retained; completeness of the requested target set is not established.",
+            markers[9][0] + 1,
+        )
 
 
 def _read_structure(doc: RorbDocument) -> None:

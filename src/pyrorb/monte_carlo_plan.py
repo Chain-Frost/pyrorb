@@ -28,12 +28,13 @@ RNG_DERIVATION = "canonical-json-domain-separated-v1"
 # Explicit v1 choice: conditional TP on sampled AEP, loss independent of rainfall.
 # Other conditional loss laws require a new reviewed and implemented profile.
 JOINT_POLICY = "conditional-tp-on-aep__independent-storm-il-v1"
+BOM2016_EXTENDED_IFD_PROFILE = "bom2016_poisson_ey_z_linear_depth_v1"
 MAX_SAMPLES = 1_000_000
 MAX_STRATA = 1000
 
 if TYPE_CHECKING:
     from pyrorb.arr_data import IFDDataset
-    from pyrorb.bom_ifd import BoMIFD
+    from pyrorb.bom_ifd import BoMIFD, BoMProbability
 # Pinned computation policy: isolated from callers' Decimal precision, rounding,
 # traps and exponent limits. localcontext() must never inherit caller settings.
 _SAMPLER_CONTEXT = Context(prec=60, rounding=ROUND_HALF_EVEN)
@@ -262,8 +263,13 @@ def _check_ifd(spec: dict[str, object], strata: list[object]) -> _PreparedIFD:
     ifd = _obj(spec["ifd"], "ifd")
     _keys(ifd, {"source_id", "interpolation", "points"}, "ifd")
     _name(ifd["source_id"], "ifd.source_id")
-    if ifd["interpolation"] != "z_linear_depth_v1":
+    if ifd["interpolation"] not in ("z_linear_depth_v1", BOM2016_EXTENDED_IFD_PROFILE):
         _fail("Unsupported IFD interpolation; no silent interpolation/extrapolation")
+    if (
+        ifd["interpolation"] == BOM2016_EXTENDED_IFD_PROFILE
+        and _obj(spec["policy"], "policy")["status"] != "provisional"
+    ):
+        _fail("Extended BoM probability conversion requires an explicitly provisional plan")
     points = _list(ifd["points"], "ifd.points")
     if not 2 <= len(points) <= 128:
         _fail("IFD interpolation needs 2..128 source cells")
@@ -393,12 +399,36 @@ def _check_fixed_parameters(spec: dict[str, object]) -> None:
         _name(item["unit"], "fixed parameter unit")
 
 
-def ifd_from_bom(source: BoMIFD, duration_min: int) -> dict[str, object]:
-    """Bridge the existing source-preserving BoM reader; never convert EY/ARI implicitly.
+def _extended_bom_aep(probability: BoMProbability) -> Decimal:
+    """Map BoM2016 labels to annual-maximum coordinates under an explicit Poisson EY convention."""
+    with localcontext(_SAMPLER_CONTEXT):
+        if probability.kind == "AEP_PERCENT":
+            result = probability.value / 100
+        elif probability.kind == "AEP_ONE_IN":
+            result = Decimal(1) / probability.value
+        elif probability.kind == "EY":
+            if probability.value > 12:
+                _fail("Extended BoM design-rainfall coverage is limited to 12 EY")
+            result = 1 - (-probability.value).exp()
+        elif probability.kind == "ARI_YEARS":
+            if probability.value not in (2, 5):
+                _fail("Only the published BoM 2- and 5-year ARI anchors are admitted")
+            result = 1 - (-Decimal(1) / probability.value).exp()
+        else:
+            _fail("Unrecognised BoM probability kind")
+        if not Decimal("0.0005") <= result <= 1 - Decimal(-12).exp():
+            _fail("Extended BoM design-rainfall coordinates must be within 0.05% AEP to 12 EY")
+        return result
 
-    The caller must record ``source.sha256`` under the plan's ``sources.ifd``.
-    Intensity (mm/h) is deliberately unsupported until a named conversion policy
-    is selected: the table must already contain source depth in mm.
+
+def ifd_from_bom(source: BoMIFD, duration_min: int, *, extended_probabilities: bool = False) -> dict[str, object]:
+    """Bridge the source-preserving BoM reader into explicit rainfall-depth anchors.
+
+    The default retains only percentage AEPs and the original v1 identity.
+    Explicit extended preparation additionally maps EY and published 2/5-year
+    ARI labels under the BoM2016 Poisson correspondence and one-in-N AEP as 1/N.
+    This is a provisional rainfall coordinate, not an adopted runoff/annual law.
+    Pin source.sha256 under sources.ifd. Source depths must already be in mm.
     """
     if source.rainfall_unit != "mm":
         _fail("BoM IFD input must be source depth in mm, not intensity in mm/h")
@@ -406,14 +436,27 @@ def ifd_from_bom(source: BoMIFD, duration_min: int) -> dict[str, object]:
         _fail("Selected duration is not present in the original BoM IFD source")
     points: list[dict[str, str]] = []
     for probability in source.probabilities:
-        if probability.kind == "AEP_PERCENT":
+        if extended_probabilities:
+            aep_fraction = _extended_bom_aep(probability)
+        elif probability.kind == "AEP_PERCENT":
             with localcontext(_SAMPLER_CONTEXT):
                 aep_fraction = probability.value / Decimal(100)
-            points.append({"aep": str(aep_fraction), "depth_mm": str(source.depth_mm_at(duration_min, probability))})
+        else:
+            continue
+        points.append({"aep": str(aep_fraction), "depth_mm": str(source.depth_mm_at(duration_min, probability))})
     points.sort(key=lambda p: Decimal(p["aep"]))
     if len(points) < 2:
-        _fail("Source BoM IFD needs two explicit percentage-AEP points; no EY/ARI conversion")
-    return {"source_id": source.label or "BoM IFD source", "interpolation": "z_linear_depth_v1", "points": points}
+        _fail("Source BoM IFD needs two explicit percentage-AEP points or an explicit extended probability profile")
+    if extended_probabilities and any(
+        Decimal(left["aep"]) >= Decimal(right["aep"]) or Decimal(left["depth_mm"]) < Decimal(right["depth_mm"])
+        for left, right in pairwise(points)
+    ):
+        _fail("Extended BoM anchors have duplicate coordinates or nonmonotonic depth")
+    return {
+        "source_id": source.label or "BoM IFD source",
+        "interpolation": BOM2016_EXTENDED_IFD_PROFILE if extended_probabilities else "z_linear_depth_v1",
+        "points": points,
+    }
 
 
 def ifd_from_arr(table: IFDDataset, duration_min: int) -> dict[str, object]:

@@ -80,6 +80,24 @@ New independent literal-rank regression cases cover 10/20 equal samples,
 adjacent floating-point AEP values, unequal masses, and incomplete tail bounds.
 This corrects software arithmetic, not native RORBwin or engineering acceptance.
 
+## Target-specific rainfall coverage diagnostic (#324)
+
+For a fixed physical site, scenario and duration, call
+`curve.rainfall_coverage_diagnostic(target_aep, threshold_m3_s=q)` using the existing verified
+`FrequencyCurve`. Without a discharge threshold the result reports only original rare, frequent,
+other and total unresolved masses. With an independently chosen threshold, it reuses the existing
+strict-exceedance bounds and reports whether the entire possible finite ledger is above the
+target, at or below it, or indeterminate. Rare/frequent masses refer to rainfall **depth** tails
+(the frequent rainfall tail is the lower-depth tail). A finite-ledger inequality is not a
+population confidence bound or annual design-flood acceptance. No mass is closed, and the v1
+point-estimate refusal and persisted frequency report format remain unchanged.
+
+The [retained native comparison](https://github.com/Chain-Frost/pyrorb/issues/228#issuecomment-7362741445)
+supports checking coverage at the relevant discharge rather than assuming all frequent storms
+produce zero runoff. RORBwin's shorter endpoint-dependent summaries are read-only observations:
+unverified target completeness is retained; absent targets are not inferred and native markers
+remain printed source evidence.
+
 ## Duration envelopes and actual-event representatives
 
 `build_frequency_curves` creates one curve per scenario/duration/physical site without pooling. `duration_envelope(curves, aep)` then takes the maximum of separately estimated duration quantiles; the **caller must pass curves in requested duration order**. Exact ties select the first **requested** duration and return all exactly tied durations in that same order. Near ties retain the exact numerical gap to the second-largest peak; there is no hidden tolerance. If any requested duration is incomplete, the envelope returns `incomplete`, **no critical-duration point** and only safe finite-ledger bounds where available. This max-of-quantiles is not the quantile of a cross-duration annual maximum without a separately accepted joint duration law.

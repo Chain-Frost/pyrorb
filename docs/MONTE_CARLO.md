@@ -6,6 +6,27 @@
 
 The [#228 rainfall-tail applicability assessment](work/2026-11-25-issue228-rainfall-tail-applicability.md) separates restricted-domain research from full annual flood-frequency claims; its scientific disposition remains open pending independent review and physical evidence. It does not alter v1.
 
+### Extended BoM rainfall input planning (#324)
+
+The existing `ifd_from_bom(source, duration_min)` retains percentage AEP anchors and its original identity.
+For a new provisional plan, explicitly select `ifd_from_bom(source, duration_min, extended_probabilities=True)`.
+The returned `ifd` uses the distinct profile `bom2016_poisson_ey_z_linear_depth_v1`, with the same z-linear
+depth interpolation. The [BoM 2016 probability terminology](https://www.bom.gov.au/water/designRainfalls/)
+and [published grid labels](https://www.bom.gov.au/water/designRainfalls/revised-ifd/?content=help)
+support mapping EY to the annual-maximum rainfall coordinate using `p = 1 - exp(-EY)` as an explicit
+Poisson convention, 2/5-year ARI to EY of 1/2 and 1/5, and one-in-N AEP to `1/N`. This is not an
+assumption that all physical storms follow an independent Poisson process. The original source hash,
+depths and labels are retained by the source reader; no intensity conversion or extrapolation occurs.
+The new coordinate is limited to 0.05% AEP through 12 EY. Duplicate exact coordinates and nonmonotonic
+depths are refused. Use a single source label per anchor; do not mix rounded aliases for the same event.
+
+New plans bind the profile and original source bytes, with the existing explicit stratum masses and
+TP/loss assumptions. Saved-plan source verification recomputes the selected conversion.
+**Wider rainfall-coordinate planning is not wider routed event admission.** Effective MC materialisation
+still requires 1%–50% AEP. Wider ARF, applicable TP and complete loss/antecedent rules require a
+separately qualified effective-input extension; no extrapolation or substitute factor is selected.
+No frozen plan, draw, engine default or annual-frequency policy is changed.
+
 This document retains the adopted `monte-carlo-statistics/1` method and its source/decision distinctions. A verified native-compatible profile will have a separate identity; it must not reinterpret existing saved plans. Measured convergence and comparison results belong in linked dated research reports.
 
 The product surface remains CLI, Python API and text files. Current development executes explicit events with `python-cmd/cmd-6.44`. The independent `python/engineering-v1` remains the intended future default. The sampling policy has its own identity, separate from the selected event engine.
