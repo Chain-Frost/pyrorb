@@ -965,12 +965,12 @@ def test_cmd_division_arf_native_cell_and_engine_selection(tmp_path: Path) -> No
     plan_path, samples_path = write_sample_plan(tmp_path / "division", SamplePlan.create(spec))
     request = tmp_path / "request.jsonl"
 
-    def prepare(engine: str) -> None:
+    def prepare(engine: str, output: Path = request) -> None:
         prepare_saved_sample_plan(
             project,
             plan_path,
             samples_path,
-            request,
+            output,
             ifd_path=ifd,
             patterns_path=patterns,
             arf_region=region,
@@ -978,9 +978,16 @@ def test_cmd_division_arf_native_cell_and_engine_selection(tmp_path: Path) -> No
             selection=EngineSelection.for_engine(engine),
         )
 
-    with pytest.raises(MCInputError, match="requires python-cmd"):
+    with pytest.raises(MCInputError, match="requires a CMD engine"):
         prepare("python")
     prepare("python-cmd")
+    native_request = tmp_path / "native-request.jsonl"
+    prepare("rorb-cmd", native_request)
+    assert native_request.read_bytes() == request.read_bytes()
+    with pytest.raises(MCRunError, match="MC routing supports only"):
+        execute_mc_request(
+            project, native_request, tmp_path / "native-ledger.jsonl", selection=EngineSelection.for_engine("rorb-cmd")
+        )
     assert validate_effective_request(request)[0].policy_id == CMD_DIVISION_ARF_POLICY
     events = list(iter_effective_events(request))[-3:]
     assert {e.division_aep_percent for e in events} == {Decimal(98)}

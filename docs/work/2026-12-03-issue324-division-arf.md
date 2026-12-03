@@ -1,9 +1,21 @@
 # Division-based Monte Carlo rainfall preparation (#324)
 
-The owner selected the RORBwin 6.52 rainfall convention for the python-cmd workflow and the existing per-event engineering policy for python. The two choices have explicit plan identities. Use the [plan settings](../MONTE_CARLO.md#rainfall-preparation-for-each-python-engine) and the [native evidence](https://github.com/Chain-Frost/pyrorb/issues/228#issuecomment-7371186721).
+The owner selected the RORBwin 6.52 rainfall convention for the python-cmd workflow and the existing per-event engineering policy for python. The two choices have explicit plan identities. Use the [plan settings](../MONTE_CARLO.md#rainfall-preparation-by-engine) and the [native evidence](https://github.com/Chain-Frost/pyrorb/issues/228#issuecomment-7371186721).
 
 Implementation is based on integration revision `2f3e446ca1211ab24fa650b4fb2437dc0927019c`. The first boundary in increasing normal nonexceedance coordinate corresponds to the greater AEP of the declared division. For the new policy the saved draw carries a gross depth interpolated between the two source-derived division endpoint depths. Multiplying the interpolated depth by the shared factor is algebraically equivalent to scaling both endpoints before interpolation. The calculations use PyRORB Decimal precision. Native float rounding, native division generation, sampling weights and annual flood-frequency qualification are outside this software result.
 
 Windows 10, CPython 3.14.6. The test covers the 158 km², SW WA, 24-hour frequent boundary, the two native MC depth bins, and the 4 EY deterministic written depth. A separate synthetic saved-plan API test covers an interior IFD kink, distinct draw coordinates sharing one factor, engine selection, routing and rejection of a changed persisted boundary. The established per-event tests exercise both historical preparation paths.
 
 The public 50-case CMD regression ran from source and an isolated wheel target outside the checkout. Full-index preflight verified all 254 files. Complete individual reports matched byte for byte, including 48 scalar passes and the two existing incomplete cases. Wheel SHA-256 `c76822e12ad9ca68a2ff3552a9106bf957739d52b995944a1cafd94416481d40`. Package fingerprint `d855b44548621e717ad4b5631bd46d39244064773b26ce296582e336d9cae4f5`. Five focused tests passed against that installed wheel. Next action is independent review with Assignment L on the integration branch.
+
+## Shared CMD preparation
+
+Under the owner's clarified precedence rule, both CMD engine selections use the same
+preparation code where a native-specific convention is absent. Preparing the same saved
+division-ARF plan for either engine produced byte-identical effective requests. The
+execution test selected rorb-cmd separately and confirmed that the current MC executor
+rejects native routing. Supported native deterministic workflows retain their written
+storm and executable contracts.
+
+The updated wheel SHA-256 is `2cc79edc3b7803be3355f68706002dfe82185377111919666e679d91b9d17588`.
+Its package fingerprint is `95bc97055b0bf50df438093a40ec4119caff3b3cbddb0cae57db4f8648c6342f`.

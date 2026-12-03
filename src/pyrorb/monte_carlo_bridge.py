@@ -389,8 +389,8 @@ def _division_edges(
 ) -> dict[str, Decimal] | None:
     if spec["arf_policy"] != CMD_DIVISION_ARF_POLICY:
         return None
-    if selection.engine != "python-cmd" or profile != DECIMAL_PREPARATION:
-        _fail("Division ARF preparation requires python-cmd")
+    if selection.engine not in {"python-cmd", "rorb-cmd"} or profile != DECIMAL_PREPARATION:
+        _fail("Division ARF preparation requires a CMD engine and Decimal preparation")
     edges: dict[str, Decimal] = {}
     with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
         for item in _list(spec["strata"], "strata"):
@@ -448,7 +448,7 @@ def prepare_saved_sample_plan(
     production_engineering = selected.engine == "python" and not allow_research
     expected_profile = FLOAT64_PREPARATION if production_engineering else DECIMAL_PREPARATION
     profile = expected_profile if preparation_profile is None else preparation_profile
-    if not allow_research and (selected.engine == "rorb-cmd" or profile != expected_profile):
+    if not allow_research and profile != expected_profile:
         _fail("Saved-plan preparation profile is incompatible with the selected production MC engine")
     require_mc_preparation(profile, allow_research=allow_research, production_engineering=production_engineering)
     division_edges = _division_edges(spec, selected, profile)

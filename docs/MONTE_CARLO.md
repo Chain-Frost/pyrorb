@@ -6,9 +6,9 @@
 
 The [#228 rainfall-tail applicability assessment](work/2026-11-25-issue228-rainfall-tail-applicability.md) separates restricted-domain research from full annual flood-frequency claims; its scientific disposition remains open pending independent review and physical evidence. It does not alter v1.
 
-### Rainfall preparation for each Python engine
+### Rainfall preparation by engine
 
-For a new extended BoM plan routed with `python-cmd`, select the RORBwin 6.52 division rule:
+For a new extended BoM plan prepared for `python-cmd` or `rorb-cmd`, select the RORBwin 6.52 division rule:
 
 ```json
 {
@@ -23,6 +23,7 @@ nonexceedance coordinate is its **upper rainfall AEP**. The workflow obtains gro
 at both edges and interpolates between them in normal coordinates. One ARF from the upper AEP
 scales this entire line, including when the division crosses a source IFD anchor.
 Each effective event records both its sampled rainfall AEP and `division_aep_percent`.
+Both CMD engine selections share Decimal preparation. The saved-plan executor supports Python routing; native CMD execution of these prepared MC requests is unavailable.
 The rainfall convention comes from RORBwin 6.52. Routing uses the CMD 6.44 profile.
 The plan supplies the divisions, sampling law and weights.
 [Native Monte Carlo comparison](https://github.com/Chain-Frost/pyrorb/issues/228#issuecomment-7371186721).
