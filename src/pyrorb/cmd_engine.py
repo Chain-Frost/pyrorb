@@ -23,7 +23,7 @@ from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
 from ._cmd644.routing import ChannelIOResult, NetworkSites
 from .engine_types import DiagnosticFlowKind, EngineDiagnosticFlow, EngineHydrograph, EngineStatus
 from .project_json import LoadedProject
-from .rorb_model import CatchmentModel, RoutingValue, to_json
+from .rorb_model import CatchmentModel, RoutingValue, RunModel, to_json
 
 CMD_PROFILE = "cmd-6.44"
 CmdImplementation = Literal["reference", "numba"]
@@ -223,7 +223,11 @@ def adapt_event(loaded: LoadedProject) -> Event:
                 hydrograph.start_increment,
                 tuple(_number(value).stored for value in hydrograph.discharge_m3_s),
             )
-        control_values.append(Control(step.code, _number(length), step.channel_io_type, channel_io))
+        control_values.append(
+            Control(
+                step.code, _number(length), step.channel_io_type, channel_io, step.channel_io_id, step.reuse_channel_io
+            )
+        )
     if reach_index != len(run.catchment.reaches):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_reach_order", "Reach/control count differs")
     pattern = (Decimal(0),) * run.storm.start_increment + run.storm.percentages
@@ -428,6 +432,23 @@ def _checked_cmd_output(
     )
 
 
+def _channel_io_locations(run: RunModel) -> dict[int, str]:
+    prescribed = iter(run.storm.prescribed_hydrographs)
+    stored: dict[int, str] = {}
+    locations: dict[int, str] = {}
+    for index, step in enumerate(run.catchment.controls, 1):
+        if step.channel_io_type is None:
+            continue
+        if step.reuse_channel_io:
+            locations[index] = stored[step.channel_io_id]
+            continue
+        label = next(prescribed).label if step.requires_prescribed_hydrograph else step.label
+        locations[index] = label
+        if step.channel_io_id:
+            stored[step.channel_io_id] = label
+    return locations
+
+
 def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: CandidateResult) -> dict[str, object]:
     """Build full report-only diagnostics after numerical and output checks."""
     print_locations = loaded.run.catchment.print_locations
@@ -466,6 +487,7 @@ def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: Candi
                 "zero_length_terminal_copy": loaded.run.catchment.reaches[len(per_reach)].length_km == 0,
             }
         )
+    io_locations = _channel_io_locations(loaded.run) if result.network.channel_io else {}
     source_ids = tuple(item.identifier for item in loaded.run.catchment.subareas)
     crossings = tuple(
         {
@@ -511,6 +533,21 @@ def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: Candi
         "source_rainfall_excess_mm_stored": result.preparation.excess,
         "source_inflow_m3_s_stored": result.preparation.hydrographs,
         "source_loss_crossings": crossings,
+        **(
+            {
+                "channel_io_sites": tuple(
+                    {
+                        "control_index_one_based": item.control_index_one_based,
+                        "location": io_locations[item.control_index_one_based],
+                        "io_type": event.controls[item.control_index_one_based - 1].io_type,
+                        "hydrograph_id": event.controls[item.control_index_one_based - 1].io_id,
+                    }
+                    for item in result.network.channel_io
+                )
+            }
+            if io_locations
+            else {}
+        ),
         "source_distances_km_stored": result.geometry.distances,
         "mean_distance_km_stored": result.geometry.mean_distance,
         "reaches": per_reach,

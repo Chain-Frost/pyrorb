@@ -339,20 +339,49 @@ def _interpolate_channel_io(q: float, table: DischargeTable) -> float:
 
 
 def _apply_channel_io(
-    control: Control, active: tuple[float, ...] | None
-) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    control: Control,
+    active: tuple[float, ...] | None,
+    saved: dict[int, tuple[float, ...]],
+    count: int,
+    control_index: int,
+) -> tuple[tuple[float, ...], ChannelIOResult]:
+    if active is None:
+        if not control.reuse_io or control.io_type != 1:
+            message = "Channel I/O needs a running hydrograph at this control"
+            raise UnsupportedNumericPath(message)
+        active = (0.0,) * count
+    requested = _requested_transfer(control, active, saved)
+    downstream, transfer = _apply_transfer(active, requested, inflow=control.io_type == 1)
+    if control.io_id and not control.reuse_io:
+        saved[control.io_id] = downstream if control.io_type == -1 else transfer
+    return (transfer if control.io_type == -1 else downstream), ChannelIOResult(control_index, downstream, transfer)
+
+
+def _requested_transfer(
+    control: Control, active: tuple[float, ...], saved: dict[int, tuple[float, ...]]
+) -> tuple[float, ...]:
+    if control.reuse_io:
+        try:
+            return saved[control.io_id]
+        except KeyError as exc:
+            message = f"Unresolved channel I/O hydrograph ID {control.io_id}"
+            raise UnsupportedNumericPath(message) from exc
     definition = control.io_definition
-    if active is None or definition is None or control.io_type is None:
-        message = "Channel I/O requires a running hydrograph and a transfer definition"
-        raise UnsupportedNumericPath(message)
     if isinstance(definition, DischargeFormula):
         a, b, c, d = definition.a, definition.b, definition.c, definition.d
-        requested = tuple(store(a + c * bounded_power(store(max(0.0, q - b)), d)) for q in active)
-    elif isinstance(definition, DischargeTable):
-        requested = tuple(_interpolate_channel_io(q, definition) for q in active)
-    else:
-        requested = _prescribed_transfer(definition, len(active))
-    if control.io_type == 1:
+        return tuple(store(a + c * bounded_power(store(max(0.0, q - b)), d)) for q in active)
+    if isinstance(definition, DischargeTable):
+        return tuple(_interpolate_channel_io(q, definition) for q in active)
+    if isinstance(definition, PrescribedIO):
+        return _prescribed_transfer(definition, len(active))
+    message = "Channel I/O needs a transfer definition"
+    raise UnsupportedNumericPath(message)
+
+
+def _apply_transfer(
+    active: tuple[float, ...], requested: tuple[float, ...], *, inflow: bool
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    if inflow:
         return _add_stored(active, requested), requested
     actual = tuple(min(q, demand) for q, demand in zip(active, requested, strict=True))
     downstream = tuple(store(q - removed) for q, removed in zip(active, actual, strict=True))
@@ -374,6 +403,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     reaches: list[ReachResult] = []
     prints: list[PrintResult] = []
     channel_io: list[ChannelIOResult] = []
+    saved_io: dict[int, tuple[float, ...]] = {}
     next_source = 0
     next_reach = 0
     for control_index, control in enumerate(event.controls, start=1):
@@ -397,9 +427,9 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
         elif control.code == 4:
             active, members = _join_branch(active, members, stack)
         elif control.code in (9, 19):
-            active, transfer = _apply_channel_io(control, active)
+            active, result = _apply_channel_io(control, active, saved_io, event.n + 1, control_index)
             if control.code == 19:
-                channel_io.append(ChannelIOResult(control_index, active, transfer))
+                channel_io.append(result)
         elif control.code == 7:
             if active is None:
                 message = "code-7 print has no active hydrograph"

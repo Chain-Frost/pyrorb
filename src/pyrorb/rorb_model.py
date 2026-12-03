@@ -314,14 +314,21 @@ class ControlStep:
     reach_id: str | None = None
     print_id: str | None = None
     label: str = ""
-    channel_io_type: Literal[0, 1] | None = None
+    channel_io_type: Literal[-1, 0, 1] | None = None
     channel_io_formula: ChannelIOFormula | None = None
     channel_io_table: ChannelIOTable | None = None
+    channel_io_id: int = 0
+    reuse_channel_io: bool = False
 
     @property
     def requires_prescribed_hydrograph(self) -> bool:
         """Whether this control consumes the next supplied STM series."""
-        return self.channel_io_type is not None and self.channel_io_formula is None and self.channel_io_table is None
+        return (
+            self.channel_io_type is not None
+            and not self.reuse_channel_io
+            and self.channel_io_formula is None
+            and self.channel_io_table is None
+        )
 
     def __post_init__(self) -> None:
         code = _native_code(self.code, ControlCode, f"Unsupported control code {self.code}")
@@ -329,13 +336,17 @@ class ControlStep:
         if code in (9, 19):
             if (
                 type(self.channel_io_type) is not int
-                or self.channel_io_type not in (0, 1)
+                or self.channel_io_type not in (-1, 0, 1)
                 or any(value is not None for value in (self.subarea_id, self.reach_id, self.print_id))
             ):
-                message = "Channel I/O needs an inflow (1) or main-stream outflow (0) flag"
+                message = "Channel I/O needs a type flag of -1, 0 or 1"
                 raise ValueError(message)
             _validate_channel_io_definition(self)
-        elif any(item is not None for item in (self.channel_io_type, self.channel_io_formula, self.channel_io_table)):
+        elif (
+            self.channel_io_id
+            or self.reuse_channel_io
+            or any(item is not None for item in (self.channel_io_type, self.channel_io_formula, self.channel_io_table))
+        ):
             message = "Only codes 9 and 19 accept a channel I/O flag"
             raise ValueError(message)
 
@@ -343,6 +354,21 @@ class ControlStep:
 def _validate_channel_io_definition(step: ControlStep) -> None:
     if step.channel_io_formula is not None and step.channel_io_table is not None:
         message = "Channel I/O can have one discharge transfer definition"
+        raise ValueError(message)
+    if type(step.channel_io_id) is not int or type(step.reuse_channel_io) is not bool:
+        message = "Channel I/O storage requires an integer ID and boolean reuse indicator"
+        raise ValueError(message)
+    if step.reuse_channel_io:
+        if (
+            not step.channel_io_id
+            or step.channel_io_type == -1
+            or any(item is not None for item in (step.channel_io_formula, step.channel_io_table))
+        ):
+            message = "Flag 2 requires a prior nonzero hydrograph ID and cannot define a second transfer"
+            raise ValueError(message)
+        return
+    if step.channel_io_type == -1 and not step.channel_io_id:
+        message = "Effluent-first diversion requires a nonzero ID to store the main hydrograph"
         raise ValueError(message)
     if not step.requires_prescribed_hydrograph and (not step.label.strip() or len(step.label) > 28):
         message = "Discharge-dependent channel I/O requires a 1 to 28 character location"
@@ -411,6 +437,25 @@ def _validate_unprinted_outlet(model: CatchmentModel) -> None:
         raise ValueError(message)
 
 
+def _bind_channel_io_membership(step: ControlStep, running: set[str] | None, stored_ids: set[int]) -> set[str]:
+    if step.reuse_channel_io:
+        if step.channel_io_id not in stored_ids:
+            message = f"Unresolved channel I/O hydrograph ID {step.channel_io_id}"
+            raise ValueError(message)
+        if step.channel_io_type == 1 and running is None:
+            # CMD treats the recovered flow as its own branch boundary for dav.
+            return set()
+    if running is None:
+        message = "Concentrated channel I/O requires an existing running hydrograph"
+        raise ValueError(message)
+    if step.channel_io_id and not step.reuse_channel_io:
+        if step.channel_io_id in stored_ids:
+            message = f"Duplicate stored channel I/O hydrograph ID {step.channel_io_id}"
+            raise ValueError(message)
+        stored_ids.add(step.channel_io_id)
+    return running
+
+
 def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit stack-machine validation
     """Validate the supported stack machine and one-to-one source/reach identity order."""
     if not model.title.strip() or not model.subareas or not model.reaches or not model.controls:
@@ -445,6 +490,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     area_cursor = reach_cursor = print_cursor = 0
     running: set[str] | None = None
     stack: list[set[str]] = []
+    stored_io_ids: set[int] = set()
     for step in model.controls:
         if step.code in (1, 2, 11):
             if (
@@ -502,9 +548,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
                 raise ValueError(message)
             running = stored | running
         elif step.code in (9, 19):
-            if running is None:
-                message = "Concentrated channel I/O requires an existing running hydrograph"
-                raise ValueError(message)
+            running = _bind_channel_io_membership(step, running, stored_io_ids)
         elif step.code == 7:
             if (
                 running is None
@@ -800,6 +844,8 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
         "controls": [
             {
                 "code": int(item.code),
+                **({"channel_io_id": item.channel_io_id} if item.channel_io_id else {}),
+                **({"reuse_channel_io": True} if item.reuse_channel_io else {}),
                 **(
                     {"channel_io_table": [[str(q), str(transfer)] for q, transfer in item.channel_io_table.pairs]}
                     if item.channel_io_table is not None
@@ -1031,10 +1077,20 @@ def _discharge_pair(raw: object) -> tuple[Decimal, Decimal]:
 def _control(raw: object) -> ControlStep:
     fields = {"code", "subarea_id", "reach_id", "print_id", "label"}
     if isinstance(raw, dict):
-        fields.update(key for key in ("channel_io_type", "channel_io_formula", "channel_io_table") if key in raw)
+        fields.update(
+            key
+            for key in (
+                "channel_io_type",
+                "channel_io_formula",
+                "channel_io_table",
+                "channel_io_id",
+                "reuse_channel_io",
+            )
+            if key in raw
+        )
     record = _object(cast("object", raw), fields)
     io_type = _integer_field(record, "channel_io_type") if "channel_io_type" in record else None
-    if io_type not in (None, 0, 1):
+    if io_type not in (None, -1, 0, 1):
         message = "Invalid prescribed channel I/O type"
         raise ValueError(message)
     formula = None
@@ -1062,6 +1118,8 @@ def _control(raw: object) -> ControlStep:
         io_type,
         formula,
         table,
+        _integer_field(record, "channel_io_id") if "channel_io_id" in record else 0,
+        _bool_field(record, "reuse_channel_io") if "reuse_channel_io" in record else False,
     )
 
 

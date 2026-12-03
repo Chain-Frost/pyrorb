@@ -55,8 +55,10 @@ class Control:
 
     code: int
     length: NumberInput
-    io_type: Literal[0, 1] | None = None
+    io_type: Literal[-1, 0, 1] | None = None
     io_definition: PrescribedIO | DischargeFormula | DischargeTable | None = None
+    io_id: int = 0
+    reuse_io: bool = False
 
 
 @dataclass(frozen=True, slots=True)
