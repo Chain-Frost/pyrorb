@@ -12,9 +12,50 @@ or launched for normal Python use, inspection, installation or CI.
 
 The bounded [#119 CLI/text-file MVP](https://github.com/Chain-Frost/pyrorb/issues/119) was **delivered by merged #128** with five original seeds / 1,805 printed ordinates and full selected-engine JSON/CSV/text event/batch output; deterministic #136 ARR software uses the same runner. Original upstream PR16 producer, code-11/physical sites, default-engine scientific and generated-storm native claims remain separately open, not hidden by delivered software. Advanced #114–#118 are post-MVP; #96 is the current ordinary PyRomb target. No GUI or general native investigation is in scope.
 
+## Workflow rules by stage and engine
+
+Read down one engine column for a complete workflow. The project selects a routing engine.
+A design configuration or saved Monte Carlo plan also selects the rainfall method. For an
+existing storm file, start at the routing table. Applying design rainfall preparation to
+an already adjusted storm would apply its reduction twice.
+
+### From rainfall source to effective storm
+
+| Stage | `rorb-cmd` | `python-cmd` | `python` |
+| --- | --- | --- | --- |
+| Existing project or storm | The adapter verifies the local executable and original native inputs. Generated events need an admitted native input package. | Reads admitted file-backed or embedded models and explicit storms. New schema-2 projects select this engine by default. | Reads admitted file-backed or embedded models and explicit storms. Engine-less schema-1 projects retain this selection. |
+| Design depth and temporal pattern (TP) | For generated runs, PyRORB prepares the design event before invoking CMD. | Uses the selected source depth, duration, region, TP frequency or area bin and original pattern order. ARR2019 BoM and the separately bounded RecIFD explicit-cell method have distinct source contracts. | Direct-bin design schema 2 uses ARR2019 source depths and patterns. Legacy schema-1 requests retain their stored representation. |
+| Deterministic ARF and rounding | The generated native package requires the written-depth profile. It rounds the adjusted total to 0.01 mm before distributing it by source percentages. | Schema 1 defaults to published Decimal ARF arithmetic. The explicit written-depth profile reproduces the two-decimal storm representation. | Direct-bin preparation uses float64 ARF and actual interval depths. The ordinary published ARF method has its own probability and area-duration domain. |
+| Preburst and adopted losses | Generated written-depth events require project IL/CL and burst-only forcing. | Design schema 1 can pass project losses, prepend a declared complete preburst, or reduce storm IL under an explicit burst-only depth or ratio rule. | Schema 2 supports project IL/CL or a declared uniform complete storm. Its gross bins include the preburst once and carry full storm losses to routing. |
+| Monte Carlo divisions, draws and weights | The PyRORB saved-plan executor has no native CMD lane. A retained RORBwin MC report can be read separately. | The plan specifies probability support, counts, weights, TP choices and losses. The Decimal preparation path consumes those saved draws. | Uses the same plan and draw contracts. Production engineering preparation uses float64 and passes direct gross bins. |
+| Frequent ARF in an extended, no-preburst MC plan | Native evidence for this rule comes from RORBwin **6.52** Monte Carlo. | Select `monte-carlo-rorbwin-division-arf/1` for new compatibility work. The upper AEP of each declared division sets one factor. Rainfall depth varies along the line between the division endpoints in normal coordinates. Older plans replay their explicit policy. | Select `monte-carlo-extended-arr-boundary-arf/1` for the engineering sensitivity workflow. Use the draw's source-interpolated depth and hold the 50% factor at more frequent AEPs. Engineering superiority remains unassessed. |
+
+For exact configuration keys, accepted source profiles and preparation limits, see
+[PAR import](PAR_PROJECTS.md), [design batch](ARR_DESIGN_BATCH.md),
+[ARR2019 TP and ARF selection](ARR_S6_P2_SELECTION_ARF.md),
+[RecIFD method](ARR_S6_ARF_2026_METHOD.md) and [MC policy selection](MONTE_CARLO.md#rainfall-preparation-for-each-python-engine).
+
+### From effective storm to design result
+
+| Stage | `rorb-cmd` | `python-cmd` | `python` |
+| --- | --- | --- | --- |
+| Rainfall excess | The configured CMD executable applies losses to the admitted input storm. Internal loss states are unavailable in the common result. | CMD-style IL/CL charges the full bin's CL allowance when rainfall strictly exceeds remaining IL. Equality yields zero excess for that bin. | Engineering IL/CL adopts the same crossing convention. The engine consumes the prepared gross bins and applies losses once. Support for other loss models depends on the input adapter. |
+| Routing and network | Executes the pinned native binary and reads its written hydrographs. File grammar, executable configuration and output checks gate execution. | Uses the CMD 6.44 arithmetic profile in source control order. The readable reference backend is the default; compiled acceleration is explicit. | Uses the independent engineering storage and routing kernels in source control order. Feature support and engineering tolerances are qualified separately. |
+| Sites, clock and volume | Retains native HydNNN columns, printed tokens and native clock. | Binds admitted model prints to their CMD comparison identities. Comparisons retain native one-based time and inclusive reported volume alongside elapsed time and physical trapezoidal volume. | Reports typed print IDs, elapsed hours and full discharge. CMD comparisons use matched sites, clocks and physical integration horizons. |
+| Deterministic ensemble and critical duration | A native routed event contributes its inspected hydrograph. RORBwin's representative-event convention has a separate qualification. | Persisted-result analysis can apply the declared engineering rule to complete comparable cells. | Same analysis. The maximum duration median selects the engineering critical duration. A requested lower- or upper-middle actual member must satisfy the tie and common-grid rules. |
+| MC frequency and missing mass | Canonical native report readers preserve printed AEPs, markers and omissions. They cannot supply missing native probabilities or convert a deterministic CMD run into an MC ensemble. | The frequency reporter consumes the verified ledger, planned weights and per-site peaks. Failed, missing and unsupported weight remains explicit. | Same ledger and frequency rules. The engineering routing selection does not confer annual flood-frequency acceptance. |
+| Export and replay | Native package manifests bind the executable inputs and source files for replay. | Effective requests, identifiers and engine settings bind replay. Gross rainfall export uses the prepared event; hydrograph reporting uses routed outcomes. | Direct-bin requests also retain the float64 preparation and representation identities. The same prepared gross bins can be exported to TUFLOW. |
+
+For numerical feature-by-feature status use the [CMD feature matrix](CMD_FEATURE_MATRIX.md).
+For the downstream contracts see [engineering routing](ENGINEERING_METHOD.md),
+[native package export](NATIVE_CMD_EXPORT.md), [reporting clocks and volumes](S2_REPORTING_CONVENTIONS.md),
+[deterministic result selection](ARR_DETERMINISTIC_RESULTS.md),
+[MC execution](MONTE_CARLO_EXECUTION.md), [frequency and incomplete mass](MONTE_CARLO_FREQUENCY.md)
+and [TUFLOW rainfall export](TUFLOW_RAINFALL_EXPORT.md).
+
 ## Generated rainfall preparation and engine binding
 
-For a checkout or release containing #311, new admitted generated engineering events use `python/engineering-v1`, `float64/1` and `direct-gross-bins/1`; see [deterministic schema 2](ARR_DESIGN_BATCH.md#bounded-independent-engineering-preparation-design-schema-2) and [MC effective schema 5](MONTE_CARLO_EXECUTION.md#api-and-cli). These pass actual gross bins through the existing loss and routing kernel once. The initially admitted domain is published ARR2019, uniform fully pervious single-ISA/burst IL/CL; deterministic generation is project IL/CL only, while saved-plan MC supports the evidenced no-preburst and fixed/ratio complete-storm cases. Other methods explicitly refuse. New CMD-compatible generation retains its applicable Decimal contract; the existing deterministic v1, MC effective v3 and isolated research v4 identities are not migrated. The temporary default remains `python-cmd/cmd-6.44`. Software acceptance is not native or hydrological qualification.
+For a checkout or release containing #311, new admitted generated engineering events use `python/engineering-v1`, `float64/1` and `direct-gross-bins/1`; see [deterministic schema 2](ARR_DESIGN_BATCH.md#bounded-independent-engineering-preparation-design-schema-2) and [MC effective schema 5](MONTE_CARLO_EXECUTION.md#api-and-cli). These pass actual gross bins through the existing loss and routing kernel once. The initially admitted domain is published ARR2019, uniform fully pervious single-ISA/burst IL/CL; deterministic schema 2 supports project IL/CL or declared uniform complete storms, while saved-plan MC supports the evidenced no-preburst and fixed/ratio complete-storm cases. Other methods explicitly refuse. New CMD-compatible generation retains its applicable Decimal contract; the existing deterministic v1, MC effective v3 and isolated research v4 identities are not migrated. The temporary default remains `python-cmd/cmd-6.44`. Software acceptance is not native or hydrological qualification.
 
 ## JSON schema and selection
 

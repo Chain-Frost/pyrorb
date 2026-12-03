@@ -1,5 +1,8 @@
 # PyRORB quickstart
 
+Choose rainfall preparation, routing and reporting rules using the [three-engine workflow matrix](ENGINES.md#workflow-rules-by-stage-and-engine).
+
+
 These commands apply to the public repository and need no private workspace. Python 3.13 **or** 3.14 on Linux **or** Windows is sufficient for pure-Python checks; use the interpreter's actual `python`, `py -3.13` or `py -3.14` command as appropriate. Only native RORB/Windows-specific integration needs a Windows host.
 
 **Current delivery:** CLI/text-file MVP [#119](https://github.com/Chain-Frost/pyrorb/issues/119) / [merged #128](https://github.com/Chain-Frost/pyrorb/pull/128) is completed, including direct CLI acceptance of five original CMD cases / **1,805 ordinates**. [#136](https://github.com/Chain-Frost/pyrorb/pull/136) now adds bounded ARR2019/BoM deterministic design-ensemble software. `python-cmd/cmd-6.44` is the temporary new-project default, independent `python/engineering-v1` the explicit future intended default. The import/edit/export/reader scopes #138–#143, reporting #155 and explicit written-depth preparation #175/#177 are also delivered. Full CMD-native #5 and original rainfall/routed qualification #8 remain open; bounded #137 is complete. See [current status](STATUS.md). No GUI work.
