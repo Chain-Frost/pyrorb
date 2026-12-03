@@ -26,6 +26,7 @@ from .monte_carlo_effective import (
     MCRequestHeader,
     read_header,
 )
+from .monte_carlo_native_sampling import NATIVE_SAMPLING_POLICY
 from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_json import load_project
 
@@ -280,7 +281,13 @@ def _frequency_header(request: Path) -> MCRequestHeader:
     return header
 
 
+def _require_weighted_sampling(header: MCRequestHeader) -> None:
+    if header.policy_id == NATIVE_SAMPLING_POLICY:
+        _fail("Native areal sampling requires a separate frequency policy; use plan, prepare and run for routed peaks")
+
+
 def _validate_frequency_header(header: MCRequestHeader) -> None:
+    _require_weighted_sampling(header)
     if header.policy_id == CONDITIONAL_PREBURST_POLICY:
         _fail("Fixed preburst table-cell sensitivity does not support annual flood-frequency output")
     if not header.strata:
@@ -303,6 +310,7 @@ def read_mc_representative_curve(
     is permitted here. Do not pool scenarios, durations, or physical sites.
     """
     header = read_header(request)
+    _require_weighted_sampling(header)
     if len(header.populations) != 1 or not header.strata:
         _fail("Representative reporting requires one population and its complete original allocation")
     if site_id not in {item.identifier for item in load_project(project).run.catchment.print_locations}:

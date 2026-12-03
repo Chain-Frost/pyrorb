@@ -18,7 +18,7 @@ from pyrorb.arr_storm import RawHyetograph, storm_from_arr_2026
 ARF_POLICY_VERSION = "ARR2019_BOOK2_V4_1_2_4_1_TO_2_4_4"
 CMD_DIVISION_ARF_POLICY = "monte-carlo-rorbwin-division-arf/1"
 EXTENDED_MC_ARF_POLICY = "monte-carlo-extended-arr-boundary-arf/1"
-CoefficientOrigin = Literal["arr2019_book2_table_2_4_2", "legacy_datahub"]
+CoefficientOrigin = Literal["arr2019_book2_table_2_4_2", "legacy_datahub", "authenticated_saved_vector"]
 NegativePolicy = Literal["reject", "floor_zero"]
 ARFBranch = Literal["unity", "short", "long", "interpolate"]
 
