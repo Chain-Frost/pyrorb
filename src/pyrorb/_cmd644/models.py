@@ -27,9 +27,18 @@ class NumberInput:
 class PrescribedIO:
     """One stored input segment on the calculation grid."""
 
-    inflow: bool
     start_increment: int
     discharge: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DischargeFormula:
+    """Stored CMD operands in the same order as the native formula."""
+
+    a: float
+    b: float
+    c: float
+    d: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,7 +47,8 @@ class Control:
 
     code: int
     length: NumberInput
-    prescribed_io: PrescribedIO | None = None
+    io_type: Literal[0, 1] | None = None
+    io_definition: PrescribedIO | DischargeFormula | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -15,7 +15,7 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import Literal
 
 from ._cmd644.geometry import Geometry, compute_geometry
-from ._cmd644.models import Control, Event, NumberInput, PrescribedIO
+from ._cmd644.models import Control, DischargeFormula, Event, NumberInput, PrescribedIO
 from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, target_diagnostic
 from ._cmd644.precision import UnsupportedNumericPath, store
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
@@ -200,14 +200,18 @@ def adapt_event(loaded: LoadedProject) -> Event:
         else:
             length = Decimal(0)
         channel_io = None
-        if step.channel_io_type is not None:
+        formula = step.channel_io_formula
+        if formula is not None:
+            channel_io = DischargeFormula(
+                *(_number(value).stored for value in (formula.a, formula.b, formula.c, formula.d))
+            )
+        elif step.channel_io_type is not None:
             hydrograph = next(prescribed)
             channel_io = PrescribedIO(
-                step.channel_io_type == 1,
                 hydrograph.start_increment,
                 tuple(_number(value).stored for value in hydrograph.discharge_m3_s),
             )
-        control_values.append(Control(step.code, _number(length), channel_io))
+        control_values.append(Control(step.code, _number(length), step.channel_io_type, channel_io))
     if reach_index != len(run.catchment.reaches):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_reach_order", "Reach/control count differs")
     pattern = (Decimal(0),) * run.storm.start_increment + run.storm.percentages
@@ -352,8 +356,8 @@ def run_cmd_model(
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
     _validate_cmd_implementation(implementation, detailed_diagnostics)
-    if implementation == "numba" and loaded.run.storm.prescribed_hydrographs:
-        _unsupported("cmd_compiled_channel_io", "Prescribed channel I/O requires the reference implementation")
+    if implementation == "numba" and any(step.io_type is not None for step in event.controls):
+        _unsupported("cmd_compiled_channel_io", "Channel I/O requires the reference implementation")
     result = _execute_cmd(
         event, implementation_revision, prepared.geometry if prepared is not None else None, implementation
     )

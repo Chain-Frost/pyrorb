@@ -21,6 +21,7 @@ from typing_extensions import TypeVar
 from .rorb_documents import RorbSource, decimal_number
 from .rorb_model import (
     CatchmentModel,
+    ChannelIOFormula,
     ControlCode,
     ControlStep,
     DirectDepthStorm,
@@ -830,19 +831,50 @@ def _bind_annotated_graphics(
     return tuple(spans)
 
 
-def _parse_prescribed_io(code: Literal[9, 19], raw: str, line: int) -> ControlStep:
+def _parse_channel_io(
+    code: Literal[9, 19], lines: tuple[str, ...], records: list[tuple[int, str]], cursor: int
+) -> tuple[ControlStep, int, tuple[SourceSpan, ...]]:
+    line, raw = records[cursor]
     parts = raw.split(",", maxsplit=6)
-    if len(parts) < 6:
+    if len(parts) < 5:
         message = "Code 9/19 expects definition, reach count, type and reuse ID"
         raise _problem(message, line)
     definition, reaches, io_type, reuse = (_integer(token.strip(), line, minimum=-1_000_000) for token in parts[1:5])
-    if definition != 0 or reaches != 0 or io_type not in (0, 1) or reuse != 0:
-        message = "Only concentrated prescribed channel I/O without stored reuse is characterised"
+    if definition not in (0, 1) or reaches != 0 or io_type not in (0, 1) or reuse != 0:
+        message = "Only concentrated prescribed or formula channel I/O without stored reuse is characterised"
         raise _problem(message, line, unsupported=True)
-    if _number(parts[5].strip(), line) != -99:
-        message = "Prescribed channel I/O must terminate with -99"
+    if definition == 0:
+        if len(parts) < 6 or _number(parts[5].strip(), line) != -99:
+            message = "Prescribed channel I/O must terminate with -99"
+            raise _problem(message, line)
+        label = parts[6].strip() if len(parts) == 7 else ""
+        return ControlStep(code, label=label, channel_io_type=io_type), cursor, ()
+    if len(parts) != 5 or cursor + 2 >= len(records):
+        message = "Discharge-formula I/O requires a location line and a four-parameter record"
         raise _problem(message, line)
-    return ControlStep(code, label=parts[6].strip() if len(parts) == 7 else "", channel_io_type=io_type)
+    label = lines[line].strip()
+    operand_index = cursor + 1 + int(records[cursor + 1][0] == line + 1)
+    operand_line, operands = records[operand_index]
+    fields = _csv(operands, operand_line)
+    if len(fields) != 5 or _number(fields[4], operand_line) != -99:
+        message = "Discharge-formula I/O needs four parameters followed by -99"
+        raise _problem(message, operand_line)
+    values = tuple(_number(value, operand_line) for value in fields[:4])
+    if min(values[0], values[2], values[3]) < 0:
+        message = "Signed or singular channel I/O formula transfers are uncharacterised"
+        raise _problem(message, operand_line, unsupported=True)
+    try:
+        step = ControlStep(code, label=label, channel_io_type=io_type, channel_io_formula=ChannelIOFormula(*values))
+    except ValueError as exc:
+        raise _problem(str(exc), line + 1) from exc
+    return (
+        step,
+        operand_index,
+        (
+            SourceSpan("channel_io_location", line + 1, label),
+            *(SourceSpan("channel_io_formula", operand_line, token) for token in fields[:4]),
+        ),
+    )
 
 
 def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- ordered control vector states
@@ -948,7 +980,9 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 controls.append(ControlStep(5, None, reach_id, None, label))
             spans.append(SourceSpan(f"reach_{len(reaches)}", line_no, length_token))
         elif code in (9, 19):
-            controls.append(_parse_prescribed_io(code, raw, line_no))
+            step, cursor, io_spans = _parse_channel_io(code, lines, records, cursor)
+            controls.append(step)
+            spans.extend(io_spans)
         else:
             if len(parts) > 2:
                 message = "Stack/print controls accept no numeric operands"

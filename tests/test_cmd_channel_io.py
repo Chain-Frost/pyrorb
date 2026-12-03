@@ -27,10 +27,12 @@ class NativeCase(TypedDict):
     scalars: dict[str, list[str]]
 
 
-NATIVE = cast(
-    "dict[str, NativeCase]",
-    json.loads((Path(__file__).parent / "fixtures" / "cmd-channel-io-prescribed.json").read_text(encoding="utf-8")),
-)
+def _native_data(method: str) -> dict[str, NativeCase]:
+    fixture = Path(__file__).parent / "fixtures" / f"cmd-channel-io-{method}.json"
+    return cast("dict[str, NativeCase]", json.loads(fixture.read_text(encoding="utf-8")))
+
+
+NATIVE = _native_data("prescribed") | _native_data("formula")
 
 
 def _original(case: NativeCase, filename: str) -> bytes:
@@ -40,7 +42,7 @@ def _original(case: NativeCase, filename: str) -> bytes:
 
 
 @pytest.mark.parametrize("case_id", tuple(NATIVE))
-def test_prescribed_flow_full_native_hydrographs(case_id: str, tmp_path: Path) -> None:
+def test_concentrated_flow_full_native_hydrographs(case_id: str, tmp_path: Path) -> None:
     case = NATIVE[case_id]
     names = ("run.par", "catchment.catg", "storm.stm")
     for name in names:

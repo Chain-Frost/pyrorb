@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 from .geometry import Geometry, ReachGeometry
-from .models import Control, Event
+from .models import Control, DischargeFormula, Event, PrescribedIO
 from .power import bounded_power
 from .precision import UnsupportedNumericPath, internal_store, safe64, store
 from .preparation import Preparation
@@ -317,19 +317,27 @@ def _require_code_two_running_branch(code: int, active: tuple[float, ...] | None
         raise UnsupportedNumericPath(message)
 
 
-def _apply_prescribed_io(
-    control: Control, active: tuple[float, ...] | None
-) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    prescribed = control.prescribed_io
-    if active is None or prescribed is None:
-        message = "Prescribed channel I/O requires a running hydrograph and a supplied input segment"
-        raise UnsupportedNumericPath(message)
+def _prescribed_transfer(prescribed: PrescribedIO, count: int) -> tuple[float, ...]:
     finish = prescribed.start_increment + len(prescribed.discharge)
-    if not 0 <= prescribed.start_increment < finish <= len(active):
+    if not 0 <= prescribed.start_increment < finish <= count:
         message = "Prescribed input does not fit the calculation grid"
         raise UnsupportedNumericPath(message)
-    requested = (0.0,) * prescribed.start_increment + prescribed.discharge + (0.0,) * (len(active) - finish)
-    if prescribed.inflow:
+    return (0.0,) * prescribed.start_increment + prescribed.discharge + (0.0,) * (count - finish)
+
+
+def _apply_channel_io(
+    control: Control, active: tuple[float, ...] | None
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    definition = control.io_definition
+    if active is None or definition is None or control.io_type is None:
+        message = "Channel I/O requires a running hydrograph and a transfer definition"
+        raise UnsupportedNumericPath(message)
+    if isinstance(definition, DischargeFormula):
+        a, b, c, d = definition.a, definition.b, definition.c, definition.d
+        requested = tuple(store(a + c * bounded_power(store(max(0.0, q - b)), d)) for q in active)
+    else:
+        requested = _prescribed_transfer(definition, len(active))
+    if control.io_type == 1:
         return _add_stored(active, requested), requested
     actual = tuple(min(q, demand) for q, demand in zip(active, requested, strict=True))
     downstream = tuple(store(q - removed) for q, removed in zip(active, actual, strict=True))
@@ -374,7 +382,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
         elif control.code == 4:
             active, members = _join_branch(active, members, stack)
         elif control.code in (9, 19):
-            active, transfer = _apply_prescribed_io(control, active)
+            active, transfer = _apply_channel_io(control, active)
             if control.code == 19:
                 channel_io.append(ChannelIOResult(control_index, active, transfer))
         elif control.code == 7:

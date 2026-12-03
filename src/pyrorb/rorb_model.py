@@ -272,6 +272,23 @@ class PrintLocation:
 
 
 @dataclass(frozen=True, slots=True)
+class ChannelIOFormula:
+    """Discharge-dependent concentrated I/O in the documented a,b,c,d order."""
+
+    a: Decimal
+    b: Decimal
+    c: Decimal
+    d: Decimal
+
+    def __post_init__(self) -> None:
+        for value in (self.a, self.c, self.d):
+            _finite(value, "Channel I/O formula a, c and d")
+        if not self.b.is_finite():
+            message = "Channel I/O threshold b must be finite"
+            raise ValueError(message)
+
+
+@dataclass(frozen=True, slots=True)
 class ControlStep:
     code: ControlCode | Literal[1, 2, 3, 4, 5, 7, 9, 11, 19]
     subarea_id: str | None = None
@@ -279,6 +296,7 @@ class ControlStep:
     print_id: str | None = None
     label: str = ""
     channel_io_type: Literal[0, 1] | None = None
+    channel_io_formula: ChannelIOFormula | None = None
 
     def __post_init__(self) -> None:
         code = _native_code(self.code, ControlCode, f"Unsupported control code {self.code}")
@@ -289,9 +307,12 @@ class ControlStep:
                 or self.channel_io_type not in (0, 1)
                 or any(value is not None for value in (self.subarea_id, self.reach_id, self.print_id))
             ):
-                message = "Prescribed channel I/O needs an inflow (1) or main-stream outflow (0) flag"
+                message = "Channel I/O needs an inflow (1) or main-stream outflow (0) flag"
                 raise ValueError(message)
-        elif self.channel_io_type is not None:
+            if self.channel_io_formula is not None and (not self.label.strip() or len(self.label) > 28):
+                message = "Discharge-formula channel I/O requires a 1 to 28 character location"
+                raise ValueError(message)
+        elif self.channel_io_type is not None or self.channel_io_formula is not None:
             message = "Only codes 9 and 19 accept a channel I/O flag"
             raise ValueError(message)
 
@@ -666,7 +687,8 @@ class RunModel:
         if tuple(item.identifier for item in self.catchment.subareas) != self.storm.subarea_ids:
             message = "Storm depth source order/IDs differ from catchment subarea order"
             raise ValueError(message)
-        if sum(step.code in (9, 19) for step in self.catchment.controls) != len(self.storm.prescribed_hydrographs):
+        prescribed = sum(step.code in (9, 19) and step.channel_io_formula is None for step in self.catchment.controls)
+        if prescribed != len(self.storm.prescribed_hydrographs):
             message = "Prescribed hydrograph count differs from channel I/O controls in source order"
             raise ValueError(message)
 
@@ -751,6 +773,18 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
                 "print_id": item.print_id,
                 "label": item.label,
                 **({"channel_io_type": item.channel_io_type} if item.channel_io_type is not None else {}),
+                **(
+                    {
+                        "channel_io_formula": [
+                            str(item.channel_io_formula.a),
+                            str(item.channel_io_formula.b),
+                            str(item.channel_io_formula.c),
+                            str(item.channel_io_formula.d),
+                        ]
+                    }
+                    if item.channel_io_formula is not None
+                    else {}
+                ),
             }
             for item in model.controls
         ],
@@ -951,13 +985,20 @@ def _reach(raw: object) -> Reach:
 
 def _control(raw: object) -> ControlStep:
     fields = {"code", "subarea_id", "reach_id", "print_id", "label"}
-    if isinstance(raw, dict) and "channel_io_type" in raw:
-        fields.add("channel_io_type")
+    if isinstance(raw, dict):
+        fields.update(key for key in ("channel_io_type", "channel_io_formula") if key in raw)
     record = _object(cast("object", raw), fields)
     io_type = _integer_field(record, "channel_io_type") if "channel_io_type" in record else None
     if io_type not in (None, 0, 1):
         message = "Invalid prescribed channel I/O type"
         raise ValueError(message)
+    formula = None
+    if "channel_io_formula" in record:
+        values = tuple(_decimal(value) for value in _items(record["channel_io_formula"]))
+        if len(values) != 4:
+            message = "Channel I/O formula requires four parameters"
+            raise ValueError(message)
+        formula = ChannelIOFormula(*values)
     code = _integer_field(record, "code")
     if code not in (1, 2, 3, 4, 5, 7, 9, 11, 19):
         message = "Unrecognised RORB computational control code"
@@ -969,6 +1010,7 @@ def _control(raw: object) -> ControlStep:
         _optional_str(record, "print_id"),
         _field_str(record, "label"),
         io_type,
+        formula,
     )
 
 
