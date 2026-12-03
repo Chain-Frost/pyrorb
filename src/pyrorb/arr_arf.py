@@ -16,6 +16,7 @@ from pyrorb.arr_patterns import Pattern, PatternSet
 from pyrorb.arr_storm import RawHyetograph, storm_from_arr_2026
 
 ARF_POLICY_VERSION = "ARR2019_BOOK2_V4_1_2_4_1_TO_2_4_4"
+EXTENDED_MC_ARF_POLICY = "monte-carlo-extended-arr-boundary-arf/1"
 CoefficientOrigin = Literal["arr2019_book2_table_2_4_2", "legacy_datahub"]
 NegativePolicy = Literal["reject", "floor_zero"]
 ARFBranch = Literal["unity", "short", "long", "interpolate"]
@@ -268,6 +269,20 @@ def validate_arr2019_arf_inputs(
         raise ARRFormatError(msg)
 
 
+def extended_mc_arf_evaluation_aep(aep_percent: Decimal) -> Decimal:
+    """Explicit provisional MC choice: ARR rare extension and fixed frequent boundary factor.
+
+    The actual rainfall probability stays unchanged; only the ARF evaluation
+    coordinate is limited to the source equation domain. Holding the 50% factor
+    for more frequent rainfall is an engineering sensitivity assumption, not
+    an ARR-validated frequent-rainfall ARF law.
+    """
+    if not aep_percent.is_finite() or not Decimal("0.05") <= aep_percent < 100:
+        msg = "Extended MC ARF requires rainfall AEP in [0.05%, 100%)"
+        raise ARRFormatError(msg)
+    return min(aep_percent, Decimal(50))
+
+
 def arr2019_arf_branch(area: Decimal, duration_min: int) -> ARFBranch:
     """Equation choice on original, already admitted Decimal inputs."""
     if area <= 1:
@@ -407,8 +422,8 @@ class PreparedARR2019ARF:
     def __post_init__(self, context: Context) -> None:
         object.__setattr__(self, "_context", context.copy())
 
-    def calculate(self, aep_percent: Decimal) -> ARFResult:
-        """Evaluate the existing strict ARR policy without using caller context."""
+    def calculate(self, aep_percent: Decimal, *, allow_rare_aep_extension: bool = False) -> ARFResult:
+        """Evaluate ARR without caller context; the published rare extension is explicit."""
         with localcontext(self._context):
             return _calculate_arr2019_arf(
                 self.area_km2,
@@ -416,7 +431,7 @@ class PreparedARR2019ARF:
                 aep_percent,
                 self.coefficients,
                 allow_short_extrapolation=False,
-                allow_rare_aep_extension=False,
+                allow_rare_aep_extension=allow_rare_aep_extension,
                 negative_policy="reject",
                 cache=self._cache,
             )

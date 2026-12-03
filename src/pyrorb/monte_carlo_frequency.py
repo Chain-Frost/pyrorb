@@ -10,7 +10,7 @@ import math
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import pairwise
 from typing import Literal, Never
@@ -245,6 +245,19 @@ class ExceedanceBounds:
 
 
 @dataclass(frozen=True, slots=True)
+class RainfallCoverageDiagnostic:
+    """Target-specific original-mass ledger diagnostic, not an annual flood acceptance result."""
+
+    target_aep: float
+    rare_rainfall_unmodelled_mass: float
+    frequent_rainfall_unmodelled_mass: float
+    other_unmodelled_mass: float
+    unresolved_probability_mass: float
+    exceedance: ExceedanceBounds | None
+    disposition: Literal["threshold_not_supplied", "above_target", "at_or_below_target", "indeterminate"]
+
+
+@dataclass(frozen=True, slots=True)
 class RepresentativeEvent:
     sample_id: str
     event_id: str
@@ -390,6 +403,50 @@ class FrequencyCurve:
             self.coverage.unresolved_mass,
             boundary,
             boundary / known if known else None,
+        )
+
+    def rainfall_coverage_diagnostic(
+        self, target_aep: float, *, threshold_m3_s: float | None = None
+    ) -> RainfallCoverageDiagnostic:
+        """Compare full design-event surrogate ledger bounds against a requested probability.
+
+        No tail is closed or renormalised. A threshold is an independently chosen
+        discharge, not an inferred point quantile. Without one this is a coverage
+        audit; with one it is a finite-ledger inequality, not a sampling confidence
+        interval or a claim about annual flood maxima.
+        """
+        _probability(target_aep, "target AEP")
+        if not 0 < target_aep < 1:
+            _fail("Target AEP must be strictly between zero and one")
+        bounds = None if threshold_m3_s is None else self.exceedance(threshold_m3_s)
+        disposition: Literal["threshold_not_supplied", "above_target", "at_or_below_target", "indeterminate"]
+        if bounds is None:
+            disposition = "threshold_not_supplied"
+        else:
+            lower, upper = _exact_ledger_exceedance(self, bounds.threshold_m3_s)
+            if bounds.threshold_m3_s >= 0:
+                bounds = replace(
+                    bounds,
+                    known_exceedance_probability=float(lower),
+                    lower_probability=float(lower),
+                    upper_probability=float(upper),
+                )
+            target = Fraction(str(target_aep))
+            if lower > target:
+                disposition = "above_target"
+            elif upper <= target:
+                disposition = "at_or_below_target"
+            else:
+                disposition = "indeterminate"
+        tails = self.coverage.tails
+        return RainfallCoverageDiagnostic(
+            target_aep,
+            tails.upper_rainfall_mass,
+            tails.lower_rainfall_mass,
+            tails.other_mass,
+            self.coverage.unresolved_mass,
+            bounds,
+            disposition,
         )
 
     def _interval_probability_audit(self, peak: float) -> IntervalContributionAudit:
@@ -769,6 +826,19 @@ def _exact_unresolved_mass(accounting: tuple[StratumAccounting, ...], tails: Unm
             missing = row.failed_samples + row.explicit_missing_samples + row.absent_samples + row.unsupported_samples
             unresolved += mass * missing / row.planned_samples
     return unresolved
+
+
+def _exact_ledger_exceedance(curve: FrequencyCurve, threshold: float) -> tuple[Fraction, Fraction]:
+    """Use the same exact planned allocation as the inverse, including missing mass."""
+    if threshold < 0:
+        return Fraction(1), Fraction(1)
+    steps = _exact_cumulative_steps(curve)
+    index = bisect_right(steps.peaks, threshold)
+    nonexceeding = steps.cumulative[index - 1] if index else 0
+    total = steps.cumulative[-1] if steps.cumulative else 0
+    lower = Fraction(total - nonexceeding, steps.denominator)
+    upper = min(Fraction(1), lower + _exact_unresolved_mass(curve.accounting, curve.coverage.tails))
+    return lower, upper
 
 
 def _inverse_step(steps: _ExactStepIndex, probability: Fraction) -> float | None:
