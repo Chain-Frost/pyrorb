@@ -225,7 +225,13 @@ def adapt_event(loaded: LoadedProject) -> Event:
             )
         control_values.append(
             Control(
-                step.code, _number(length), step.channel_io_type, channel_io, step.channel_io_id, step.reuse_channel_io
+                step.code,
+                _number(length),
+                step.channel_io_type,
+                channel_io,
+                step.channel_io_id,
+                step.reuse_channel_io,
+                step.channel_io_reaches,
             )
         )
     if reach_index != len(run.catchment.reaches):
@@ -311,17 +317,19 @@ def _code11_flows(loaded: LoadedProject, event: Event, sites: NetworkSites) -> t
     )
 
 
-def _code19_flows(results: tuple[ChannelIOResult, ...]) -> tuple[EngineDiagnosticFlow, ...]:
+def _code19_flows(results: tuple[ChannelIOResult, ...], catchment: CatchmentModel) -> tuple[EngineDiagnosticFlow, ...]:
     flows: list[EngineDiagnosticFlow] = []
     for record in results:
         index = record.control_index_one_based
+        reach = record.reach_index_one_based
+        reach_id = catchment.reaches[reach - 1].identifier if reach is not None else None
+        prefix = f"code19:{index}:{reach_id}" if reach_id is not None else f"code19:{index}"
         tap_values: tuple[tuple[DiagnosticFlowKind, tuple[float, ...]], ...] = (
             ("channel_io_downstream_flow", record.downstream),
             ("channel_io_transfer_flow", record.transfer),
         )
         flows.extend(
-            EngineDiagnosticFlow(f"code19:{index}:{kind}", kind, index, None, None, values)
-            for kind, values in tap_values
+            EngineDiagnosticFlow(f"{prefix}:{kind}", kind, index, None, reach_id, values) for kind, values in tap_values
         )
     return tuple(flows)
 
@@ -428,7 +436,7 @@ def _checked_cmd_output(
         tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1)),
         diagnostics,
         _code11_flows(loaded, event, sites)
-        + (_code19_flows(full_result.network.channel_io) if full_result is not None else ()),
+        + (_code19_flows(full_result.network.channel_io, loaded.run.catchment) if full_result is not None else ()),
     )
 
 
@@ -541,6 +549,7 @@ def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: Candi
                         "location": io_locations[item.control_index_one_based],
                         "io_type": event.controls[item.control_index_one_based - 1].io_type,
                         "hydrograph_id": event.controls[item.control_index_one_based - 1].io_id,
+                        "reach_index_one_based": item.reach_index_one_based,
                     }
                     for item in result.network.channel_io
                 )
