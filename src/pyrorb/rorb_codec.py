@@ -226,7 +226,7 @@ def _storage_fields(raw: str) -> list[str]:
     return re.split(r"\s*,\s*|\s+", record.removesuffix(",").strip())
 
 
-def _tabulated_storage(
+def _fixed_storage(
     records: list[tuple[int, str]], start: int, identifier: str
 ) -> tuple[Storage, int, tuple[SourceSpan, ...]]:
     control_line = records[start][0]
@@ -236,20 +236,17 @@ def _tabulated_storage(
     name_line, name = records[start + 1]
     flag_line, raw = records[start + 2]
     fields = _storage_fields(raw)
-    if _integer(fields[0], flag_line) != 1:
-        message = "Only discharge flag 1 is characterised for fixed storage source import"
+    flag = _integer(fields[0], flag_line)
+    if flag not in (0, 1):
+        message = "Only discharge flags 0 and 1 are characterised for fixed storage source import"
         raise _problem(message, flag_line, unsupported=True)
-    if len(fields) != 3:
-        message = "Storage flag 1 needs drawdown and a table pair count"
+    if len(fields) != (5 if flag == 0 else 3):
+        message = "Storage needs drawdown and its flag-specific relationship definition"
         raise _problem(message, flag_line)
     if _number(fields[1], flag_line) != 0:
         message = "Fixed storage initial drawdown is uncharacterised"
         raise _problem(message, flag_line, unsupported=True)
-    count = _integer(fields[2], flag_line, minimum=2, maximum=50_000)
-    values, stop, table_spans = _terminated(records, start + 3, "storage_discharge", storage_table=True)
-    if len(values) != 2 * count or stop >= len(records):
-        message = "Storage table pair count differs or the elevation-relationship flag is missing"
-        raise _problem(message, flag_line)
+    storage, stop, table_spans = _storage_discharge(records, start + 3, identifier, name, flag_line, flag, fields)
     elevation_line, raw = records[stop]
     elevation = _storage_fields(raw)
     if _integer(elevation[0], elevation_line) != 0:
@@ -258,11 +255,33 @@ def _tabulated_storage(
     if len(elevation) != 2 or _number(elevation[1], elevation_line) != -99:
         message = "Storage elevation flag 0 must be followed by -99"
         raise _problem(message, elevation_line)
-    try:
-        storage = Storage(identifier, "tabulated", name, tuple(zip(values[::2], values[1::2], strict=True)))
-    except ValueError as exc:
-        raise _problem(str(exc), flag_line) from exc
     return storage, stop + 1, (SourceSpan("storage_name", name_line, name), *table_spans)
+
+
+def _storage_discharge(
+    records: list[tuple[int, str]], start: int, identifier: str, name: str, line: int, flag: int, fields: list[str]
+) -> tuple[Storage, int, tuple[SourceSpan, ...]]:
+    try:
+        if flag == 0:
+            if _number(fields[4], line) != -99:
+                message = "Parametric storage coefficients must be followed by -99"
+                raise _problem(message, line)
+            storage = Storage(identifier, "parametric", name, ks=_number(fields[2], line), ms=_number(fields[3], line))
+            return (
+                storage,
+                start,
+                (SourceSpan("storage_ks", line, fields[2]), SourceSpan("storage_ms", line, fields[3])),
+            )
+        count = _integer(fields[2], line, minimum=2, maximum=50_000)
+        values, stop, spans = _terminated(records, start, "storage_discharge", storage_table=True)
+        if len(values) != 2 * count or stop >= len(records):
+            message = "Storage table pair count differs or the elevation-relationship flag is missing"
+            raise _problem(message, line)
+        return Storage(identifier, "tabulated", name, tuple(zip(values[::2], values[1::2], strict=True))), stop, spans
+    except RorbFormatError:
+        raise
+    except ValueError as exc:
+        raise _problem(str(exc), line) from exc
 
 
 def parse_cmd_par(data: bytes) -> ParsedDocument[ParameterSet]:
@@ -983,7 +1002,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             spans.append(SourceSpan(f"reach_{len(reaches)}", line_no, length_token))
         elif code in (6, 16):
             identifier = f"storage_{len(storages) + 1}"
-            storage, stop, storage_spans = _tabulated_storage(records, cursor, identifier)
+            storage, stop, storage_spans = _fixed_storage(records, cursor, identifier)
             storages.append(storage)
             spans.extend(storage_spans)
             controls.append(ControlStep(code, label=raw.partition(",")[2].strip(), storage_id=identifier))

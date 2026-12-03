@@ -84,12 +84,23 @@ class PrintResult:
 
 
 @dataclass(frozen=True, slots=True)
+class FixedStorageResult:
+    """Full output-grid state of a single fixed storage operation."""
+
+    control_index_one_based: int
+    inflow: tuple[float, ...]
+    outflow: tuple[float, ...]
+    volume: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class NetworkResult:
     """All routed states, every code-7 print and the final outlet."""
 
     reaches: tuple[ReachResult, ...]
     outlet: tuple[float, ...]
     prints: tuple[PrintResult, ...]
+    storage: FixedStorageResult | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +113,7 @@ class NetworkSites:
     prints: tuple[PrintResult, ...]
     first_source: tuple[float, ...] | None
     first_reach: ReachResult | None
+    storage: FixedStorageResult | None = None
 
 
 def _residual(q: float, s: float, target: float, dt: float) -> float:
@@ -188,6 +200,16 @@ def _linear_states(incoming: tuple[float, ...], k: float, hours: float) -> tuple
         carried = max(0.0, safe64(safe64(safe64(before + current) * inflow_factor) + safe64(carried * retention)))
         states.append(State(store(carried), store(safe64(safe64(3600 * k) * carried)), 0.0))
     return tuple(states)
+
+
+def _route_linear_storage(
+    active: tuple[float, ...] | None, k: float | None, hours: float, index: int
+) -> FixedStorageResult:
+    if active is None or k is None or k <= 0.0 or 2 * k < hours:
+        message = "Linear storage needs a running hydrograph and positive ks with timestep no greater than 2*ks"
+        raise UnsupportedNumericPath(message)
+    states = _linear_states(active, k, hours)
+    return FixedStorageResult(index, active, tuple(state.q for state in states), tuple(state.s for state in states))
 
 
 def route_reach(
@@ -319,6 +341,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     stack: list[tuple[tuple[float, ...], tuple[int, ...]]] = []
     reaches: list[ReachResult] = []
     prints: list[PrintResult] = []
+    storage: FixedStorageResult | None = None
     next_source = 0
     next_reach = 0
     for control_index, control in enumerate(event.controls, start=1):
@@ -341,6 +364,11 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             members = ()
         elif control.code == 4:
             active, members = _join_branch(active, members, stack)
+        elif control.code in (6, 16):
+            storage = _route_linear_storage(
+                active, None if control.storage_ks is None else control.storage_ks.stored, event.h.stored, control_index
+            )
+            active = storage.outflow
         elif control.code == 7:
             if active is None:
                 message = "code-7 print has no active hydrograph"
@@ -360,7 +388,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     if active is None or stack or next_source != event.source_count:
         message = "event not complete"
         raise UnsupportedNumericPath(message)
-    return NetworkResult(tuple(reaches), active, tuple(prints))
+    return NetworkResult(tuple(reaches), active, tuple(prints), storage)
 
 
 def _validate_reach_input(incoming: tuple[float, ...], limit: int) -> None:

@@ -2,8 +2,9 @@
 
 from dataclasses import replace
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 import pytest
 
@@ -67,7 +68,8 @@ def test_storage_round_trips_in_native_order(code: Literal[6, 16]) -> None:
         ("100,10,-99", "99,10,-99", "invalid"),
         ("100,10,-99", "100,2,-99", "invalid"),
         ("0,-99,No H-S", "0,1,No H-S", "invalid"),
-        ("1,0,3", "0,0,3", "unsupported"),
+        ("1,0,3", "2,0,3", "unsupported"),
+        ("1,0,3", "0,0,3", "invalid"),
         ("1,0,3", "1,-2,3", "unsupported"),
         ("0,-99,No H-S", "1,-99,No H-S", "unsupported"),
         ("#STORAGES\nC 0", "#STORAGES\nC 1", "unsupported"),
@@ -80,16 +82,62 @@ def test_uncharacterised_or_invalid_storage_is_explicit(old: str, new: str, stat
     assert error.value.status == status
 
 
-def test_python_cmd_refuses_storage_before_computation(tmp_path: Path) -> None:
+def _storage_project(path: Path, source: str) -> None:
     example = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
     run = from_json(example.read_text(encoding="utf-8"))
     assert isinstance(run, RunModel)
-    catchment = parse_catg(_SOURCE.encode()).model
+    catchment = parse_catg(source.encode()).model
     assert len(run.catchment.subareas) == len(catchment.subareas)
     project = Project("storage", "legacy-rorb", EmbeddedRun(replace(run, catchment=catchment)))
-    path = tmp_path / "storage.json"
     write_project(path, project)
+
+
+def test_python_cmd_refuses_table_storage_before_computation(tmp_path: Path) -> None:
+    path = tmp_path / "storage.json"
+    _storage_project(path, _SOURCE)
     result = run_engine_project(path)
     assert result.status == "unsupported_feature"
     assert not result.hydrographs
+    assert result.diagnostics[0].code == "cmd_storages"
+
+
+_LINEAR = _SOURCE.replace("1,0,3\n0 0 100 2\n100,10,-99,End S-Q table", "0,0,4,1,-99")
+
+
+@pytest.mark.parametrize("code", [6, 16])
+def test_linear_storage_routes_and_retains_complete_state(tmp_path: Path, code: int) -> None:
+    path = tmp_path / "linear.json"
+    source = _LINEAR.replace("16,Fixed", f"{code},Fixed")
+    _storage_project(path, source)
+    model = parse_catg(source.encode()).model
+    assert from_json(to_json(model)) == model
+    assert model.storages[0].ks == 4
+    result = run_engine_project(path, detailed_cmd_diagnostics=False)
+    assert result.status == "computed_unvalidated"
+    assert result.python_diagnostics is not None
+    state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
+    incoming = state["inflow_m3_s"]
+    outflow = state["outflow_m3_s"]
+    volume = state["volume_m3"]
+    assert len(incoming) == len(outflow) == len(volume) == len(result.physical_time_hours)
+    assert incoming[0] == outflow[0] == volume[0] == 0
+    assert max(incoming) > max(outflow) > 0
+    assert outflow == result.hydrographs[0].discharge_m3_s
+    dt = 3600 * float(result.physical_time_hours[1])
+    for (i0, i1), (o0, o1), (s0, s1) in zip(pairwise(incoming), pairwise(outflow), pairwise(volume), strict=True):
+        assert s1 - s0 == pytest.approx(dt * (i0 + i1 - o0 - o1) / 2, abs=0.005)
+    assert tuple(series.quantity_kind for series in result.diagnostic_flows) == (
+        ("storage_outflow", "storage_inflow") if code == 16 else ()
+    )
+    compiled = run_engine_project(path, cmd_implementation="numba", detailed_cmd_diagnostics=False)
+    assert compiled.status == "unsupported_feature"
+    assert compiled.diagnostics[0].code == "cmd_compiled_storage"
+
+
+@pytest.mark.parametrize("coefficients", ["4,0.8", "0.00001,1"])
+def test_unqualified_formula_domains_refuse_routing(tmp_path: Path, coefficients: str) -> None:
+    path = tmp_path / "formula.json"
+    _storage_project(path, _LINEAR.replace("4,1", coefficients))
+    result = run_engine_project(path)
+    assert result.status == "unsupported_feature"
     assert result.diagnostics[0].code == "cmd_storages"

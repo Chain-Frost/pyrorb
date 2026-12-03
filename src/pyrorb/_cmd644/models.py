@@ -29,6 +29,7 @@ class Control:
 
     code: int
     length: NumberInput
+    storage_ks: NumberInput | None = None
 
 
 @dataclass(frozen=True, slots=True)

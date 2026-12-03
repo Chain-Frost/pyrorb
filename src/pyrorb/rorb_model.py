@@ -258,14 +258,29 @@ class Storage:
     kind: str
     label: str = ""
     storage_discharge: tuple[tuple[Decimal, Decimal], ...] = ()
+    ks: Decimal | None = None
+    ms: Decimal | None = None
 
     def __post_init__(self) -> None:
         _identity(self.identifier, "Storage")
         _identity(self.kind, "Storage kind")
-        if self.kind == "tabulated":
+        if self.kind in ("tabulated", "parametric"):
             _identity(self.label, "Storage label")
-            if len(self.label) > 28 or len(self.storage_discharge) < 2 or self.storage_discharge[0][1] != 0:
-                message = "Tabulated storage needs a label up to 28 characters and two or more pairs starting at Q=0"
+            if len(self.label) > 28:
+                message = "Storage label must have at most 28 characters"
+                raise ValueError(message)
+        if self.kind == "parametric":
+            if self.ks is None or self.ms is None or self.storage_discharge:
+                message = "Parametric storage requires ks and ms only"
+                raise ValueError(message)
+            _finite(self.ks, "Storage ks", positive=True)
+            _finite(self.ms, "Storage ms", positive=True)
+        elif self.kind == "tabulated":
+            if self.ks is not None or self.ms is not None or len(self.storage_discharge) < 2:
+                message = "Tabulated storage requires two or more S-Q pairs without formula coefficients"
+                raise ValueError(message)
+            if self.storage_discharge[0][1] != 0:
+                message = "Storage table must start at Q=0"
                 raise ValueError(message)
             previous_s = previous_q = Decimal(-1)
             for volume, discharge in self.storage_discharge:
@@ -391,8 +406,8 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     _distinct(tuple(reach.identifier for reach in model.reaches), "reach")
     _distinct(tuple(point.identifier for point in model.print_locations), "print")
     _distinct(tuple(storage.identifier for storage in model.storages), "storage")
-    if any(storage.kind != "tabulated" for storage in model.storages):
-        message = "Only the tabulated fixed storage source relationship is characterised"
+    if any(storage.kind not in ("tabulated", "parametric") for storage in model.storages):
+        message = "The fixed storage source relationship is uncharacterised"
         raise ValueError(message)
     areas = tuple(area.identifier for area in model.subareas)
     reaches = tuple(reach.identifier for reach in model.reaches)
@@ -743,7 +758,11 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
                 "identifier": item.identifier,
                 "kind": item.kind,
                 "label": item.label,
-                "storage_discharge": [[str(volume), str(discharge)] for volume, discharge in item.storage_discharge],
+                **(
+                    {"ks": str(item.ks), "ms": str(item.ms)}
+                    if item.kind == "parametric"
+                    else {"storage_discharge": [[str(s), str(q)] for s, q in item.storage_discharge]}
+                ),
             }
             for item in model.storages
         ],
@@ -953,7 +972,16 @@ def _print_location(raw: object) -> PrintLocation:
 
 
 def _storage(raw: object) -> Storage:
-    record = _object(raw, {"identifier", "kind", "label", "storage_discharge"})
+    if isinstance(raw, dict) and cast("dict[object, object]", raw).get("kind") == "parametric":
+        formula = _object(cast("object", raw), {"identifier", "kind", "label", "ks", "ms"})
+        return Storage(
+            _field_str(formula, "identifier"),
+            "parametric",
+            _field_str(formula, "label"),
+            ks=_decimal(formula["ks"]),
+            ms=_decimal(formula["ms"]),
+        )
+    record = _object(cast("object", raw), {"identifier", "kind", "label", "storage_discharge"})
     pairs: list[tuple[Decimal, Decimal]] = []
     for item in _items(record["storage_discharge"]):
         pair = _items(item)
