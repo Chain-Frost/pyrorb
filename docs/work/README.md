@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Ordinary CMD reach types 2-4 (PYR4-B)](2026-12-04-pyr4-b-ordinary-reaches.md) - wet CMD 6.44 author comparison, source grammar and runtime boundaries.
+
 - [Native areal sampling (#189)](2026-12-03-issue189-native-areal-sampling.md) — bounded finite division geometry and explicit ARF/loss/TP context; separate annual qualification.
 - [CMD division-edge ARF and MC workflows (#324)](2026-12-03-issue324-division-arf.md) — shared CMD preparation, saved native execution and Python in-memory simulation; exact component evidence retained.
 - [Automatic RORBwin preburst (issue #323)](2026-12-03-rorbwin-preburst-323.md) — bounded written-storm implementation and retained native comparisons.

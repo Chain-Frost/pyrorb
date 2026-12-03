@@ -33,9 +33,29 @@ class ControlCode(IntEnum):
     SOURCE_DIAGNOSTICS = 11
 
 
+class ReachType(IntEnum):
+    NATURAL = 1
+    UNLINED = 2
+    LINED = 3
+    DROWNED = 4
+
+
 class ReachMode(StrEnum):
     IMPLICIT_NATURAL = "implicit_natural"
     EXPLICIT_REACH_TYPES = "explicit_reach_types"
+    IMPLICIT_UNLINED = "implicit_unlined"
+    IMPLICIT_LINED = "implicit_lined"
+    IMPLICIT_DROWNED = "implicit_drowned"
+
+    @property
+    def homogeneous_type(self) -> ReachType | None:
+        """Reach type supplied by the header, or None for per-record types."""
+        return {
+            ReachMode.IMPLICIT_NATURAL: ReachType.NATURAL,
+            ReachMode.IMPLICIT_UNLINED: ReachType.UNLINED,
+            ReachMode.IMPLICIT_LINED: ReachType.LINED,
+            ReachMode.IMPLICIT_DROWNED: ReachType.DROWNED,
+        }.get(self)
 
 
 class PatternBasis(StrEnum):
@@ -241,11 +261,22 @@ class Reach:
     identifier: str
     length_km: Decimal
     label: str = ""
+    reach_type: ReachType | int = ReachType.NATURAL
+    slope_percent: Decimal | None = None
 
     def __post_init__(self) -> None:
         _identity(self.identifier, "Reach")
-        # A zero-length reach is valid only in the terminal code-5 copy form.
-        _finite(self.length_km, "natural reach length")
+        reach_type = _native_code(self.reach_type, ReachType, "Unknown ordinary reach type")
+        object.__setattr__(self, "reach_type", reach_type)
+        _finite(self.length_km, "reach length", positive=reach_type != ReachType.NATURAL)
+        if reach_type in (ReachType.UNLINED, ReachType.LINED):
+            if self.slope_percent is None:
+                message = "Unlined/lined reaches require a slope in percent"
+                raise ValueError(message)
+            _finite(self.slope_percent, "reach slope")
+        elif self.slope_percent is not None:
+            message = "Natural/drowned reaches do not take a slope operand"
+            raise ValueError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,7 +323,10 @@ class CatchmentModel:
     controls: tuple[ControlStep, ...]
     print_locations: tuple[PrintLocation, ...]
     storages: tuple[Storage, ...] = ()
-    reach_mode: ReachMode | Literal["implicit_natural", "explicit_reach_types"] = ReachMode.IMPLICIT_NATURAL
+    reach_mode: (
+        ReachMode
+        | Literal["implicit_natural", "explicit_reach_types", "implicit_unlined", "implicit_lined", "implicit_drowned"]
+    ) = ReachMode.IMPLICIT_NATURAL
     # Explicit terminal identity for the characterised GE 6.52 intermediate-only profile.
     # None retains the original final-code-7 contract.
     unprinted_outlet_node: int | None = None
@@ -352,8 +386,9 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     if model.storages:
         message = "Special storages are not supported by the characterised catchment subset"
         raise ValueError(message)
-    if model.reach_mode not in ("implicit_natural", "explicit_reach_types"):
-        message = "Unknown reach encoding mode"
+    homogeneous = ReachMode(model.reach_mode).homogeneous_type
+    if homogeneous is not None and any(reach.reach_type != homogeneous for reach in model.reaches):
+        message = "Reach type differs from the homogeneous catchment mode"
         raise ValueError(message)
     _validate_code11_layout(model)
     _validate_unprinted_outlet(model)
@@ -690,7 +725,13 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
             for item in model.subareas
         ],
         "reaches": [
-            {"identifier": item.identifier, "length_km": str(item.length_km), "label": item.label}
+            {
+                "identifier": item.identifier,
+                "length_km": str(item.length_km),
+                "label": item.label,
+                **({"reach_type": int(item.reach_type)} if item.reach_type != ReachType.NATURAL else {}),
+                **({"slope_percent": str(item.slope_percent)} if item.slope_percent is not None else {}),
+            }
             for item in model.reaches
         ],
         "controls": [
@@ -885,8 +926,17 @@ def _subarea(raw: object) -> SubArea:
 
 
 def _reach(raw: object) -> Reach:
-    record = _object(raw, {"identifier", "length_km", "label"})
-    return Reach(_field_str(record, "identifier"), _decimal(record["length_km"]), _field_str(record, "label"))
+    fields = {"identifier", "length_km", "label"}
+    if isinstance(raw, dict):
+        fields.update(key for key in ("reach_type", "slope_percent") if key in raw)
+    record = _object(cast("object", raw), fields)
+    return Reach(
+        _field_str(record, "identifier"),
+        _decimal(record["length_km"]),
+        _field_str(record, "label"),
+        _integer_field(record, "reach_type") if "reach_type" in record else ReachType.NATURAL,
+        _decimal(record["slope_percent"]) if "slope_percent" in record else None,
+    )
 
 
 def _control(raw: object) -> ControlStep:
@@ -920,9 +970,6 @@ def _catchment(raw: object) -> CatchmentModel:
         fields.update(key for key in ("reach_mode", "unprinted_outlet_node") if key in raw)
     record = _object(cast("object", raw), fields)
     mode = _string(record.get("reach_mode", "implicit_natural"))
-    if mode not in ("implicit_natural", "explicit_reach_types"):
-        message = "Unknown reach encoding mode"
-        raise ValueError(message)
     return CatchmentModel(
         _field_str(record, "title"),
         tuple(_subarea(item) for item in _items(record["subareas"])),
