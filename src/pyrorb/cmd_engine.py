@@ -15,12 +15,12 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import Literal
 
 from ._cmd644.geometry import Geometry, compute_geometry
-from ._cmd644.models import Control, Event, NumberInput
+from ._cmd644.models import Control, Event, NumberInput, PrescribedIO
 from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, target_diagnostic
 from ._cmd644.precision import UnsupportedNumericPath, store
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
-from ._cmd644.routing import NetworkSites
-from .engine_types import EngineDiagnosticFlow, EngineHydrograph, EngineStatus
+from ._cmd644.routing import ChannelIOResult, NetworkSites
+from .engine_types import DiagnosticFlowKind, EngineDiagnosticFlow, EngineHydrograph, EngineStatus
 from .project_json import LoadedProject
 from .rorb_model import CatchmentModel, RoutingValue, to_json
 
@@ -177,7 +177,7 @@ def _check_scope(loaded: LoadedProject) -> None:
     ):
         _unsupported("cmd_print_sites", "Every code-7 print needs a distinct explicit physical site")
     if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code != 7) or any(
-        step.code not in (1, 2, 3, 4, 5, 7, 11) for step in catchment.controls
+        step.code not in (1, 2, 3, 4, 5, 7, 9, 11, 19) for step in catchment.controls
     ):
         _unsupported("cmd_controls", "Unknown control order or non-terminal outlet")
     if storm.start_increment + len(storm.percentages) > storm.calculation_increments:
@@ -192,13 +192,22 @@ def adapt_event(loaded: LoadedProject) -> Event:
     run = loaded.run
     control_values: list[Control] = []
     reach_index = 0
+    prescribed = iter(run.storm.prescribed_hydrographs)
     for step in run.catchment.controls:
         if step.code in (1, 2, 5, 11):
             length = run.catchment.reaches[reach_index].length_km
             reach_index += 1
         else:
             length = Decimal(0)
-        control_values.append(Control(step.code, _number(length)))
+        channel_io = None
+        if step.channel_io_type is not None:
+            hydrograph = next(prescribed)
+            channel_io = PrescribedIO(
+                step.channel_io_type == 1,
+                hydrograph.start_increment,
+                tuple(_number(value).stored for value in hydrograph.discharge_m3_s),
+            )
+        control_values.append(Control(step.code, _number(length), channel_io))
     if reach_index != len(run.catchment.reaches):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_reach_order", "Reach/control count differs")
     pattern = (Decimal(0),) * run.storm.start_increment + run.storm.percentages
@@ -282,6 +291,21 @@ def _code11_flows(loaded: LoadedProject, event: Event, sites: NetworkSites) -> t
     )
 
 
+def _code19_flows(results: tuple[ChannelIOResult, ...]) -> tuple[EngineDiagnosticFlow, ...]:
+    flows: list[EngineDiagnosticFlow] = []
+    for record in results:
+        index = record.control_index_one_based
+        tap_values: tuple[tuple[DiagnosticFlowKind, tuple[float, ...]], ...] = (
+            ("channel_io_downstream_flow", record.downstream),
+            ("channel_io_transfer_flow", record.transfer),
+        )
+        flows.extend(
+            EngineDiagnosticFlow(f"code19:{index}:{kind}", kind, index, None, None, values)
+            for kind, values in tap_values
+        )
+    return tuple(flows)
+
+
 def _validate_cmd_implementation(implementation: CmdImplementation, detailed_diagnostics: bool) -> None:
     if implementation not in ("reference", "numba"):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_implementation", "Unknown CMD implementation")
@@ -328,6 +352,8 @@ def run_cmd_model(
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
     _validate_cmd_implementation(implementation, detailed_diagnostics)
+    if implementation == "numba" and loaded.run.storm.prescribed_hydrographs:
+        _unsupported("cmd_compiled_channel_io", "Prescribed channel I/O requires the reference implementation")
     result = _execute_cmd(
         event, implementation_revision, prepared.geometry if prepared is not None else None, implementation
     )
@@ -381,7 +407,8 @@ def _checked_cmd_output(
         ),
         tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1)),
         diagnostics,
-        _code11_flows(loaded, event, sites),
+        _code11_flows(loaded, event, sites)
+        + (_code19_flows(full_result.network.channel_io) if full_result is not None else ()),
     )
 
 

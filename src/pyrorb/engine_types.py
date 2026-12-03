@@ -146,6 +146,8 @@ DiagnosticFlowKind = Literal[
     "rainfall_excess_flow",
     "reach_downstream_flow",
     "reach_upstream_flow",
+    "channel_io_downstream_flow",
+    "channel_io_transfer_flow",
 ]
 
 

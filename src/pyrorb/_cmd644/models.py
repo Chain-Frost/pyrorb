@@ -24,11 +24,21 @@ class NumberInput:
 
 
 @dataclass(frozen=True, slots=True)
+class PrescribedIO:
+    """One stored input segment on the calculation grid."""
+
+    inflow: bool
+    start_increment: int
+    discharge: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Control:
     """Input-order control, with original numeric length identity."""
 
     code: int
     length: NumberInput
+    prescribed_io: PrescribedIO | None = None
 
 
 @dataclass(frozen=True, slots=True)

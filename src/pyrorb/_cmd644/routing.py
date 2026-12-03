@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 from .geometry import Geometry, ReachGeometry
-from .models import Event
+from .models import Control, Event
 from .power import bounded_power
 from .precision import UnsupportedNumericPath, internal_store, safe64, store
 from .preparation import Preparation
@@ -84,12 +84,22 @@ class PrintResult:
 
 
 @dataclass(frozen=True, slots=True)
+class ChannelIOResult:
+    """Code-19 taps in native order, with actual (potentially limited) transfer."""
+
+    control_index_one_based: int
+    downstream: tuple[float, ...]
+    transfer: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class NetworkResult:
     """All routed states, every code-7 print and the final outlet."""
 
     reaches: tuple[ReachResult, ...]
     outlet: tuple[float, ...]
     prints: tuple[PrintResult, ...]
+    channel_io: tuple[ChannelIOResult, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,8 +192,8 @@ def _linear_states(incoming: tuple[float, ...], k: float, hours: float) -> tuple
         raise UnsupportedNumericPath(message)
     inflow_factor = safe64(hours / denominator)
     retention = safe64(safe64(twice - hours) / denominator)
-    carried = 0.0
-    states = [State(0.0, 0.0, 0.0)]
+    carried = incoming[0]
+    states = [State(carried, store(safe64(safe64(3600 * k) * carried)), 0.0)]
     for before, current in pairwise(incoming):
         carried = max(0.0, safe64(safe64(safe64(before + current) * inflow_factor) + safe64(carried * retention)))
         states.append(State(store(carried), store(safe64(safe64(3600 * k) * carried)), 0.0))
@@ -259,7 +269,9 @@ def route_reach(
     if a <= 0 or dt <= 0:
         message = "stored coefficient or duration not positive"
         raise UnsupportedNumericPath(message)
-    states = [State(0.0, a if m == 0.0 else 0.0, 0.0)]
+    initial_q = incoming[0]
+    initial_storage = a if m == 0.0 else internal_store(safe64(a * bounded_power(initial_q, m)))
+    states = [State(initial_q, initial_storage, 0.0)]
     steps: list[StepRecord] = []
     for index, current in enumerate(incoming[1:], 1):
         before, prev = incoming[index - 1], states[-1]
@@ -305,6 +317,25 @@ def _require_code_two_running_branch(code: int, active: tuple[float, ...] | None
         raise UnsupportedNumericPath(message)
 
 
+def _apply_prescribed_io(
+    control: Control, active: tuple[float, ...] | None
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    prescribed = control.prescribed_io
+    if active is None or prescribed is None:
+        message = "Prescribed channel I/O requires a running hydrograph and a supplied input segment"
+        raise UnsupportedNumericPath(message)
+    finish = prescribed.start_increment + len(prescribed.discharge)
+    if not 0 <= prescribed.start_increment < finish <= len(active):
+        message = "Prescribed input does not fit the calculation grid"
+        raise UnsupportedNumericPath(message)
+    requested = (0.0,) * prescribed.start_increment + prescribed.discharge + (0.0,) * (len(active) - finish)
+    if prescribed.inflow:
+        return _add_stored(active, requested), requested
+    actual = tuple(min(q, demand) for q, demand in zip(active, requested, strict=True))
+    downstream = tuple(store(q - removed) for q, removed in zip(active, actual, strict=True))
+    return downstream, actual
+
+
 def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/print control cases
     event: Event, geometry: Geometry, preparation: Preparation, *, compiled: bool = False
 ) -> NetworkResult:
@@ -319,6 +350,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     stack: list[tuple[tuple[float, ...], tuple[int, ...]]] = []
     reaches: list[ReachResult] = []
     prints: list[PrintResult] = []
+    channel_io: list[ChannelIOResult] = []
     next_source = 0
     next_reach = 0
     for control_index, control in enumerate(event.controls, start=1):
@@ -341,6 +373,10 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             members = ()
         elif control.code == 4:
             active, members = _join_branch(active, members, stack)
+        elif control.code in (9, 19):
+            active, transfer = _apply_prescribed_io(control, active)
+            if control.code == 19:
+                channel_io.append(ChannelIOResult(control_index, active, transfer))
         elif control.code == 7:
             if active is None:
                 message = "code-7 print has no active hydrograph"
@@ -360,15 +396,15 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     if active is None or stack or next_source != event.source_count:
         message = "event not complete"
         raise UnsupportedNumericPath(message)
-    return NetworkResult(tuple(reaches), active, tuple(prints))
+    return NetworkResult(tuple(reaches), active, tuple(prints), tuple(channel_io))
 
 
 def _validate_reach_input(incoming: tuple[float, ...], limit: int) -> None:
     if type(limit) is not int or not 1 <= limit <= 50:
         message = "iteration limit must be integer 1..50"
         raise UnsupportedNumericPath(message)
-    if len(incoming) < 2 or incoming[0] != 0:
-        message = "reach requires initial zero and nonempty horizon"
+    if len(incoming) < 2:
+        message = "reach requires a nonempty horizon with an initial ordinate"
         raise UnsupportedNumericPath(message)
     if any(not math.isfinite(x) or x < 0 or internal_store(x) != x for x in incoming):
         message = "inflow must be finite nonnegative stored binary32"

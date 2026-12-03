@@ -30,7 +30,9 @@ class ControlCode(IntEnum):
     JOIN_BRANCH = 4
     ROUTE_REACH = 5
     PRINT = 7
+    CHANNEL_IO = 9
     SOURCE_DIAGNOSTICS = 11
+    CHANNEL_IO_DIAGNOSTICS = 19
 
 
 class ReachMode(StrEnum):
@@ -271,15 +273,27 @@ class PrintLocation:
 
 @dataclass(frozen=True, slots=True)
 class ControlStep:
-    code: ControlCode | Literal[1, 2, 3, 4, 5, 7, 11]
+    code: ControlCode | Literal[1, 2, 3, 4, 5, 7, 9, 11, 19]
     subarea_id: str | None = None
     reach_id: str | None = None
     print_id: str | None = None
     label: str = ""
+    channel_io_type: Literal[0, 1] | None = None
 
     def __post_init__(self) -> None:
         code = _native_code(self.code, ControlCode, f"Unsupported control code {self.code}")
         object.__setattr__(self, "code", code)
+        if code in (9, 19):
+            if (
+                type(self.channel_io_type) is not int
+                or self.channel_io_type not in (0, 1)
+                or any(value is not None for value in (self.subarea_id, self.reach_id, self.print_id))
+            ):
+                message = "Prescribed channel I/O needs an inflow (1) or main-stream outflow (0) flag"
+                raise ValueError(message)
+        elif self.channel_io_type is not None:
+            message = "Only codes 9 and 19 accept a channel I/O flag"
+            raise ValueError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -434,6 +448,10 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
                 message = "Confluence would count a subarea more than once"
                 raise ValueError(message)
             running = stored | running
+        elif step.code in (9, 19):
+            if running is None:
+                message = "Concentrated channel I/O requires an existing running hydrograph"
+                raise ValueError(message)
         elif step.code == 7:
             if (
                 running is None
@@ -508,6 +526,31 @@ class DirectDepthStorm:
 
 
 @dataclass(frozen=True, slots=True)
+class PrescribedHydrograph:
+    """Input series in m3/s, starting at a zero-based calculation increment."""
+
+    label: str
+    start_increment: int
+    discharge_m3_s: tuple[Decimal, ...]
+
+    def __post_init__(self) -> None:
+        _identity(self.label, "Prescribed hydrograph")
+        if len(self.label) > 28:
+            message = "Prescribed hydrograph label exceeds 28 characters"
+            raise ValueError(message)
+        if type(self.start_increment) is not int or self.start_increment < 0 or len(self.discharge_m3_s) < 2:
+            message = "Prescribed hydrograph requires at least two ordinates and a nonnegative start increment"
+            raise ValueError(message)
+        for value in self.discharge_m3_s:
+            _finite(value, "Prescribed discharge")
+
+    @property
+    def finish_increment(self) -> int:
+        """Last increment at which an ordinate is supplied."""
+        return self.start_increment + len(self.discharge_m3_s) - 1
+
+
+@dataclass(frozen=True, slots=True)
 class StormModel:
     """DESIGN raw temporal tokens; basis distinguishes percentages from weights.
 
@@ -529,6 +572,7 @@ class StormModel:
         PatternBasis.PERCENT_OF_DEPTH
     )
     preburst_bins: int = 0
+    prescribed_hydrographs: tuple[PrescribedHydrograph, ...] = ()
 
     def __post_init__(self) -> None:
         try:
@@ -602,6 +646,9 @@ def validate_storm(model: StormModel) -> None:
     _validate_pattern_basis(model)
     for depth in model.depths_mm:
         _finite(depth, "storm rainfall depth")
+    if any(item.finish_increment > model.calculation_increments for item in model.prescribed_hydrographs):
+        message = "Prescribed hydrograph extends beyond the calculation horizon"
+        raise ValueError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -618,6 +665,9 @@ class RunModel:
             raise ValueError(message)
         if tuple(item.identifier for item in self.catchment.subareas) != self.storm.subarea_ids:
             message = "Storm depth source order/IDs differ from catchment subarea order"
+            raise ValueError(message)
+        if sum(step.code in (9, 19) for step in self.catchment.controls) != len(self.storm.prescribed_hydrographs):
+            message = "Prescribed hydrograph count differs from channel I/O controls in source order"
             raise ValueError(message)
 
 
@@ -700,6 +750,7 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
                 "reach_id": item.reach_id,
                 "print_id": item.print_id,
                 "label": item.label,
+                **({"channel_io_type": item.channel_io_type} if item.channel_io_type is not None else {}),
             }
             for item in model.controls
         ],
@@ -729,6 +780,15 @@ def _storm_data(model: StormModel) -> dict[str, Any]:
         data["pattern_basis"] = str(model.pattern_basis)
     if model.preburst_bins != 0:
         data["preburst_bins"] = model.preburst_bins
+    if model.prescribed_hydrographs:
+        data["prescribed_hydrographs"] = [
+            {
+                "label": item.label,
+                "start_increment": item.start_increment,
+                "discharge_m3_s": [str(value) for value in item.discharge_m3_s],
+            }
+            for item in model.prescribed_hydrographs
+        ]
     return data
 
 
@@ -890,9 +950,16 @@ def _reach(raw: object) -> Reach:
 
 
 def _control(raw: object) -> ControlStep:
-    record = _object(raw, {"code", "subarea_id", "reach_id", "print_id", "label"})
+    fields = {"code", "subarea_id", "reach_id", "print_id", "label"}
+    if isinstance(raw, dict) and "channel_io_type" in raw:
+        fields.add("channel_io_type")
+    record = _object(cast("object", raw), fields)
+    io_type = _integer_field(record, "channel_io_type") if "channel_io_type" in record else None
+    if io_type not in (None, 0, 1):
+        message = "Invalid prescribed channel I/O type"
+        raise ValueError(message)
     code = _integer_field(record, "code")
-    if code not in (1, 2, 3, 4, 5, 7, 11):
+    if code not in (1, 2, 3, 4, 5, 7, 9, 11, 19):
         message = "Unrecognised RORB computational control code"
         raise ValueError(message)
     return ControlStep(
@@ -901,6 +968,7 @@ def _control(raw: object) -> ControlStep:
         _optional_str(record, "reach_id"),
         _optional_str(record, "print_id"),
         _field_str(record, "label"),
+        io_type,
     )
 
 
@@ -935,6 +1003,15 @@ def _catchment(raw: object) -> CatchmentModel:
     )
 
 
+def _prescribed_hydrograph(raw: object) -> PrescribedHydrograph:
+    record = _object(raw, {"label", "start_increment", "discharge_m3_s"})
+    return PrescribedHydrograph(
+        _field_str(record, "label"),
+        _integer_field(record, "start_increment"),
+        tuple(_decimal(item) for item in _items(record["discharge_m3_s"])),
+    )
+
+
 def _storm(raw: object) -> StormModel:
     fields = {
         "title",
@@ -953,6 +1030,8 @@ def _storm(raw: object) -> StormModel:
             fields.add("pattern_basis")
         if "preburst_bins" in raw:
             fields.add("preburst_bins")
+        if "prescribed_hydrographs" in raw:
+            fields.add("prescribed_hydrographs")
     record = _object(cast("object", raw), fields)
     basis = _string(record.get("pattern_basis", "percent_of_depth"))
     if basis not in ("percent_of_depth", "relative_weights", "combined_preburst_percent"):
@@ -971,6 +1050,7 @@ def _storm(raw: object) -> StormModel:
         _integer_field(record, "burst_count"),
         PatternBasis(basis),
         _integer_field(record, "preburst_bins") if "preburst_bins" in record else 0,
+        tuple(_prescribed_hydrograph(item) for item in _items(record.get("prescribed_hydrographs", []))),
     )
 
 
