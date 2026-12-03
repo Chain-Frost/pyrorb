@@ -1001,9 +1001,7 @@ def _event(
         # and report the represented depth without changing adopted losses.
         loss_audit.update(
             preburst_applied_depth_mm=str(written_preburst_depth),
-            preburst_above_storm_il_mm=str(
-                max(Decimal(0), written_preburst_depth - preburst.storm_initial_loss_mm)
-            ),
+            preburst_above_storm_il_mm=str(max(Decimal(0), written_preburst_depth - preburst.storm_initial_loss_mm)),
         )
     record: dict[str, object] = {
         "event_id": event_id,
