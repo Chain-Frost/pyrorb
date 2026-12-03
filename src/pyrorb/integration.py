@@ -361,9 +361,7 @@ def _require_conservative_system_balance(numerical: ConservativeStormResult) -> 
         for series in numerical.source_hydrographs_m3_s
         for left, right in pairwise(series)
     )
-    storage_change = math.fsum(
-        reach.storage_m3[-1] - reach.storage_m3[0] for reach in numerical.reach_balances
-    )
+    storage_change = math.fsum(reach.storage_m3[-1] - reach.storage_m3[0] for reach in numerical.reach_balances)
     residual = math.fsum((source_volume, -math.fsum(terminal), -storage_change))
     if not math.isfinite(residual) or abs(residual) > 1e-9 * source_volume:
         message = "Conservative whole-system flux/storage continuity exceeds the relative tolerance."
