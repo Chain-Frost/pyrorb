@@ -14,6 +14,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 from typing import Literal, cast
 
@@ -35,6 +36,7 @@ from .rorb_codec import (
 from .rorb_model import CatchmentModel, ParameterSet, RunModel, StormModel, from_json
 from .single_storm import (
     Catchment,
+    ConservativeStormResult,
     Control,
     ControlCode,
     Losses,
@@ -349,18 +351,44 @@ def run_model(model: RunModel, *, prepared: PreparedCatchment | None = None) -> 
     return _bind_result(model, numerical)
 
 
-def run_conservative_model(model: RunModel, *, routing_substeps: int) -> RunResult:
+def _require_conservative_system_balance(numerical: ConservativeStormResult) -> None:
+    """Check actual flux and storage at the physical terminal, not sampled outlet Q."""
+    terminal = numerical.unprinted_outlet_interval_volumes_m3
+    if terminal is None:
+        terminal = numerical.outlet_interval_volumes_m3[-1]
+    source_volume = math.fsum(
+        (left / 2 + right / 2) * 3600 * numerical.dt_hours
+        for series in numerical.source_hydrographs_m3_s
+        for left, right in pairwise(series)
+    )
+    storage_change = math.fsum(
+        reach.storage_m3[-1] - reach.storage_m3[0] for reach in numerical.reach_balances
+    )
+    residual = math.fsum((source_volume, -math.fsum(terminal), -storage_change))
+    if not math.isfinite(residual) or abs(residual) > 1e-9 * source_volume:
+        message = "Conservative whole-system flux/storage continuity exceeds the relative tolerance."
+        raise RoutingNumericalError(message)
+
+
+def run_conservative_model(
+    model: RunModel, *, routing_substeps: int, prepared: PreparedCatchment | None = None
+) -> RunResult:
     """Explicit candidate routing on a declared subgrid, retaining source and print identities.
 
     This API does not change persisted engineering-v1 or CMD engine selections.
     The returned numerical diagnostics contain actual interval volumes and storage.
     """
     catchment, storm, losses, kc, m = _validated_solver_inputs(model)
+    if prepared is not None and (prepared.catchment != catchment or prepared.kc != kc or prepared.m != m):
+        error = RunInputError("invalid", "prepared_mismatch", "Prepared geometry or routing parameters differ")
+        raise error
     try:
-        prepared = prepare_catchment(catchment, kc=kc, m=m)
+        if prepared is None:
+            prepared = prepare_catchment(catchment, kc=kc, m=m)
         numerical = calculate_prepared_conservative_storm(
             prepared, storm, losses=losses, routing_substeps=routing_substeps
         )
+        _require_conservative_system_balance(numerical)
     except (RoutingNumericalError, ArithmeticError) as exc:
         error = RunInputError("unsupported", "solver_numerical", str(exc))
         raise error from exc
@@ -371,16 +399,31 @@ def run_conservative_model(model: RunModel, *, routing_substeps: int) -> RunResu
 
 
 def run_prepared_rainfall(
-    model: RunModel, prepared: PreparedCatchment, storm: PreparedRainfallStorm, losses: Losses
+    model: RunModel,
+    prepared: PreparedCatchment,
+    storm: PreparedRainfallStorm,
+    losses: Losses,
+    *,
+    routing_substeps: int | None = None,
 ) -> RunResult:
     """Route admitted direct forcing against its verified prepared source geometry.
 
     The project-event boundary verifies the model identity and supported source
     subset before constructing the prepared catchment. Do not rebuild an STM
     or revalidate the original supplied storm for each generated event.
+    A declared subdivision selects the explicit conservative candidate;
+    the historical default remains engineering-v1.
     """
     try:
-        numerical = calculate_prepared_storm(prepared, storm, losses=losses)
+        numerical: StormResult
+        if routing_substeps is None:
+            numerical = calculate_prepared_storm(prepared, storm, losses=losses)
+        else:
+            conservative = calculate_prepared_conservative_storm(
+                prepared, storm, losses=losses, routing_substeps=routing_substeps
+            )
+            _require_conservative_system_balance(conservative)
+            numerical = conservative
     except (RoutingNumericalError, ArithmeticError) as exc:
         error = RunInputError("unsupported", "solver_numerical", str(exc))
         raise error from exc
