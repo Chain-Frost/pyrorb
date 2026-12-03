@@ -216,7 +216,7 @@ def _header(
     native_identity = _native_identity(selection, native_config, cmd_implementation)
     if header.production_engineering:
         if selection.engine != "python" or cmd_implementation != "reference":
-            message = "Direct float64 MC requires python/engineering-v1 without a CMD implementation"
+            message = "Direct float64 MC requires python with an explicit engineering profile and no CMD implementation"
             raise MCRunError(message)
     elif selection.engine not in ("python-cmd", "rorb-cmd") or selection.numerical_profile != "cmd-6.44":
         message = "Current MC routing supports only CMD engines using cmd-6.44 for Decimal requests"

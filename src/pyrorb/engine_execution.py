@@ -24,7 +24,7 @@ from .cmd_engine import (
 )
 from .engine_provenance import identify_implementation, verify_installed_wheel
 from .engine_types import EngineDiagnostic, EngineHydrograph, EngineOutcome, EngineSelection, EngineStatus
-from .integration import RunInputError, run_model, run_prepared_rainfall
+from .integration import RunInputError, run_conservative_model, run_model, run_prepared_rainfall
 from .native_cmd import NativeBoundaryError, NativeConfiguration, run_native_cmd, run_native_event
 from .preparation_profile import direct_clock_hours
 from .project_json import LoadedProject, load_project
@@ -46,6 +46,8 @@ def create_engine_outcome_base(
         "num_isa": model.parameters.num_isa,
         "num_bursts": model.parameters.num_bursts,
     }
+    if (substeps := selection.conservative_substeps) is not None:
+        settings.update(routing_method="conservative-theta/1", routing_substeps=substeps)
     return EngineOutcome(
         project_id=loaded.project.identifier,
         project_sha256=hashlib.sha256(loaded.original_json_bytes).hexdigest(),
@@ -116,9 +118,14 @@ def _python(
             "unprepared_rainfall",
             "External rainfall, temporal pattern and curve assets are unprocessed",
         )
+    substeps = base.effective_selection.conservative_substeps
     try:
         if direct_rainfall is None:
-            result = run_model(loaded.run, prepared=prepared)
+            result = (
+                run_model(loaded.run, prepared=prepared)
+                if substeps is None
+                else run_conservative_model(loaded.run, routing_substeps=substeps, prepared=prepared)
+            )
             horizon = loaded.run.storm.calculation_increments + 1
             clock = tuple(str(index * loaded.run.storm.timestep_hours) for index in range(horizon))
         else:
@@ -127,7 +134,7 @@ def _python(
                     base, "invalid_input", "prepared_required", "Direct rainfall requires prepared geometry"
                 )
             storm, losses, timestep_min = direct_rainfall
-            result = run_prepared_rainfall(loaded.run, prepared, storm, losses)
+            result = run_prepared_rainfall(loaded.run, prepared, storm, losses, routing_substeps=substeps)
             horizon = storm.calculation_increments + 1
             clock = direct_clock_hours(timestep_min, horizon)
     except RunInputError as exc:

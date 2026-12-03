@@ -1,5 +1,8 @@
 # Current work and evidence index
 
+- [Native areal sampling (#189)](2026-12-03-issue189-native-areal-sampling.md) — bounded finite division geometry and explicit ARF/loss/TP context; separate annual qualification.
+- [CMD division-edge ARF and MC workflows (#324)](2026-12-03-issue324-division-arf.md) — shared CMD preparation, saved native execution and Python in-memory simulation; exact component evidence retained.
+- [Automatic RORBwin preburst (issue #323)](2026-12-03-rorbwin-preburst-323.md) — bounded written-storm implementation and retained native comparisons.
 - [Native imported-IFD frequency (#190)](2026-12-03-issue190-native-frequency.md) — bounded K3-A result convention, same-ledger comparison and verified report entry points.
 - [Practical engineering integration (L, #1)](2026-12-03-practical-engineering-integration.md) — reviewed component squash merges, combined software gates, frozen J qualification and separate K science; held for owner approval.
 - [Explicit conservative routing (#4)](2026-12-02-issue4-conservative-routing.md) — finite wet candidate and adverse resolution evidence; no persisted profile admission.

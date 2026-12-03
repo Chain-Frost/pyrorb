@@ -26,6 +26,7 @@ from pyrorb.monte_carlo_effective import (
     write_effective_request,
 )
 from pyrorb.project_batch import ProjectEvent
+from pyrorb.rorbwin_preburst import select_rorbwin_preburst_pattern
 
 _WEIGHTS = ("0", "-0.00", "10", "10.00", "20", "20", "0E-2", "40")
 _GROSS = Decimal(99999999999999999999999999999)
@@ -132,6 +133,26 @@ def test_long_complete_storm_retains_prefix_and_burst_tokens(ratio_basis: bool) 
         replace(record, event=replace(record.event, storm={**record.event.storm, "preburst_bins": 1}))
     with pytest.raises(MCInputError, match="Prepared preburst differs"):
         replace(record, preburst_depth_mm=Decimal(99))
+
+
+def test_rorbwin_effective_record_uses_its_burst_grid() -> None:
+    cell = MCPreburstCell(
+        "a" * 64,
+        Decimal(1),
+        50,
+        Decimal("5.4"),
+        Decimal("0.054"),
+        True,
+        None,
+        select_rorbwin_preburst_pattern(2160, Decimal("75.1"), "inland"),
+    )
+    record = _record(("0",) * 35 + ("100",), gross=Decimal(100), arf=Decimal(1), cell=cell)
+    assert record.event.storm is not None
+    assert record.event.storm["preburst_bins"] == 18
+    source_weights = ("0.19", "0.37", "0.54", "0.12", "0.20", "0.27", "0.34", "0.34", "0.33")
+    prefix = [value for value in source_weights for _ in range(2)]
+    assert record.event.storm["percentages"] == [*prefix, *(["0"] * 35), "100"]
+    assert record.event.losses == {"initial_loss_mm": "6", "continuing": "0.1"}
 
 
 @pytest.mark.parametrize(

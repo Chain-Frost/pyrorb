@@ -26,6 +26,7 @@ from .arr_design_batch import RECIFD_EFFECTIVE_FORMAT, RECIFD_METHOD_PROFILE
 from .arr_import import BASELINES
 from .arr_selection import temporal_pattern_label
 from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
+from .rorbwin_preburst import POLICY as RORBWIN_PREBURST_POLICY
 
 REPORT_FORMAT = "python-runoff-routing-arr2019-result-summary"
 RECIFD_REPORT_FORMAT = "python-runoff-routing-arr2026-result-summary"
@@ -120,6 +121,7 @@ def _format_check(effective: Mapping[str, Any], routed: Mapping[str, Any]) -> No
             "arr2019-bom-published-arf-burst-only-v1",
             "arr2019-bom-published-arf-stm-2dp-burst-only-v1",
             "arr2019-bom-published-arf-complete-storm-v1",
+            RORBWIN_PREBURST_POLICY,
         )
     )
     if effective.get("method_profile") not in methods:
