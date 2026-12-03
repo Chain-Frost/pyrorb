@@ -33,3 +33,7 @@ The pull request records the exact revision and source/wheel check receipts.
 Assignment L owns exact-head independent review and integration with #326,
 #327 and #328. Annual applicability, unsupported native population modes,
 duration envelopes and native representative-event choices remain open.
+
+## Combined sampler/result boundary
+
+The #331 sampler is formally squash-merged into #328 at `a3bc8a3fa194d2609848492cc3c1d00bd4cc4292`. The shared header permits explicit native frequency selection; the standalone weighted and representative paths retain their native-sampling refusal. The verified native request context supplies ordered original IFD anchors and allocation order. The reporting sidecar must agree with them. Other authored sidecars are labelled caller-supplied unless their source can be verified using the existing BoM reader. Same-ledger weighted estimates remain a finite-ledger diagnostic, not the native weighting law. The integration control uses the actual generated areal plan, saved routed peaks and in-memory path. No extra reconstruction of gross depth or model area is introduced (owner disposition on #331 comment 7380316975). The earlier component receipts remain scoped to their exact revisions; combined test results are pending.

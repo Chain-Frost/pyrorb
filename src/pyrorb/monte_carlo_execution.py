@@ -52,7 +52,7 @@ from .monte_carlo_effective import (
     validate_mc_stream,
     write_effective_request,
 )
-from .monte_carlo_frequency_bridge import frequency_from_rows, write_mc_frequency
+from .monte_carlo_frequency_bridge import frequency_from_rows, native_frequency_source_binding, write_mc_frequency
 from .monte_carlo_native_frequency import read_native_frequency_metadata
 from .native_cmd import NativeConfiguration, validate_native_event_source
 from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
@@ -1038,10 +1038,15 @@ def simulate_mc(
                     counts[str(row["status"])] += 1
                     yield row
 
+    anchor_binding = (
+        native_frequency_source_binding(header, native_metadata, ifd_path) if native_metadata is not None else None
+    )
     with closing(rows()) as computed:
         report, _, _ = frequency_from_rows(
             header, sites, computed, target_aeps, native_metadata=native_metadata, selection=selected
         )
+    if anchor_binding is not None:
+        report["ifd_anchor_binding"] = anchor_binding
     report.update(
         engine=selected.engine,
         numerical_profile=selected.numerical_profile,

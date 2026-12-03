@@ -211,6 +211,7 @@ def test_native_frequency_verified_checkpoint_and_in_memory(tmp_path: Path, monk
     assert main([*args, "--aep", ".016"]) == 2
     report = cast("dict[str, object]", json.loads(prefix.with_suffix(".json").read_bytes()))
     assert report["result_policy_id"] == NATIVE_FREQUENCY_POLICY
+    assert report["ifd_anchor_binding"] == "caller_supplied"
     assert report["target_aeps_fractions"] == [0.016]
     assert len(prefix.with_suffix(".csv").read_text().splitlines()) == 10
     assert "Annual flood-frequency applicability is unassessed." in prefix.with_suffix(".txt").read_text()

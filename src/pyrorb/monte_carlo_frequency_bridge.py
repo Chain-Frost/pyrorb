@@ -13,6 +13,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Never, Protocol, cast
 
+from .arr_data import ARRFormatError
+from .bom_ifd import read_bom_ifd_csv
 from .engine_types import EngineSelection
 from .monte_carlo_effective import (
     CONDITIONAL_PREBURST_POLICY,
@@ -24,6 +26,8 @@ from .monte_carlo_effective import (
     read_header,
 )
 from .monte_carlo_native_frequency import NATIVE_FREQUENCY_POLICY, native_frequency
+from .monte_carlo_native_sampling import NATIVE_SAMPLING_POLICY
+from .monte_carlo_plan import native_ifd_anchor_tokens, native_ifd_from_bom
 from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_json import load_project
 
@@ -279,6 +283,11 @@ def _frequency_header(request: Path) -> MCRequestHeader:
     return header
 
 
+def _require_weighted_sampling(header: MCRequestHeader) -> None:
+    if header.policy_id == NATIVE_SAMPLING_POLICY:
+        _fail("Native areal sampling requires a separate frequency policy; use plan, prepare and run for routed peaks")
+
+
 def _validate_frequency_header(header: MCRequestHeader) -> None:
     if header.policy_id == CONDITIONAL_PREBURST_POLICY:
         _fail("Fixed preburst table-cell sensitivity does not support annual flood-frequency output")
@@ -302,6 +311,7 @@ def read_mc_representative_curve(
     is permitted here. Do not pool scenarios, durations, or physical sites.
     """
     header = read_header(request)
+    _require_weighted_sampling(header)
     if len(header.populations) != 1 or not header.strata:
         _fail("Representative reporting requires one population and its complete original allocation")
     if site_id not in {item.identifier for item in load_project(project).run.catchment.print_locations}:
@@ -326,6 +336,36 @@ def _validate_report_options(confidence_level: float, relative_aep_screen: float
         _fail("A frequency output needs at least one physical site in the existing model")
 
 
+def _require_native_anchors(
+    metadata: NativeFrequencyMetadata, anchors: tuple[tuple[str, ...], ...]
+) -> None:
+    expected = tuple(sorted((float(anchor[3]), anchor[0]) for anchor in anchors))
+    reported = tuple(sorted((anchor.aep, anchor.source_label) for anchor in metadata.anchors))
+    if reported != expected:
+        _fail("Native frequency targets differ from the original IFD anchors")
+
+
+def native_frequency_source_binding(
+    header: MCRequestHeader, metadata: NativeFrequencyMetadata, ifd_path: Path | None
+) -> str:
+    """Bind report targets once, without reconstructing prepared event rainfall."""
+    if header.native_sampling is not None:
+        # The existing verified row stream authenticates the labelled native context.
+        return "native_request_context"
+    if ifd_path is not None:
+        try:
+            source = read_bom_ifd_csv(ifd_path)
+        except ARRFormatError:
+            # Hand-authored legacy sidecars can assert targets but cannot claim
+            # verification against a source format not admitted by the reader.
+            return "caller_supplied"
+        if source.sha256 != metadata.ifd_sha256:
+            _fail("Native frequency IFD must match an original request source")
+        _require_native_anchors(metadata, native_ifd_anchor_tokens(native_ifd_from_bom(source, metadata.duration_min)))
+        return "verified_bom_source"
+    return "caller_supplied"
+
+
 def _validate_native_binding(
     header: MCRequestHeader, sites: tuple[str, ...], metadata: NativeFrequencyMetadata
 ) -> MCPopulation:
@@ -342,6 +382,15 @@ def _validate_native_binding(
         header.float64_context is not None and header.float64_context.bom_source_sha256 != metadata.ifd_sha256
     ):
         _fail("Native frequency IFD must match an original request source")
+    native = header.native_sampling
+    if native is not None:
+        if native.ifd_source_sha256 != metadata.ifd_sha256:
+            _fail("Native frequency IFD must match the native sampling source")
+        _require_native_anchors(metadata, native.ifd_anchors)
+        if tuple(division.stratum_id for division in metadata.divisions) != tuple(
+            allocation.stratum_id for allocation in reversed(header.strata)
+        ):
+            _fail("Native frequency divisions must follow the verified sampling order")
     allocations = {item.stratum_id: item for item in header.strata}
     if allocations.keys() != {division.stratum_id for division in metadata.divisions}:
         _fail("Native frequency divisions must match the full original allocation")
@@ -435,6 +484,7 @@ def _native_report(
         "verified_peak_rows_sha256": digest,
         "same_ledger_weighted_comparison": {
             "method": "weighted-step-inverse-v1",
+            "interpretation": "finite_ledger_diagnostic_not_native_weighting",
             "coverage": asdict(cast("Any", weighted.coverage)),
             "targets": [asdict(cast("Any", estimate)) for estimate in estimates],
         },
@@ -459,6 +509,7 @@ def _native_report(
             "statistical_policy_id": header.policy_id,
             "result_policy_id": NATIVE_FREQUENCY_POLICY,
             "native_frequency_metadata": asdict(metadata),
+            "ifd_anchor_binding": "native_request_context" if header.native_sampling is not None else "caller_supplied",
             "target_aeps_fractions": list(targets),
             "frequency_scopes": [summary],
             "point_results_complete": True,
@@ -542,6 +593,7 @@ def frequency_from_rows(
         report, text, complete = _native_report(header, sites, rows, native_metadata, csv_writer)
         report.update(_preparation_metadata(header, selection))
         return report, text, complete
+    _require_weighted_sampling(header)
     return _weighted_report(header, sites, rows, targets, csv_writer, confidence_level, relative_aep_screen, selection)
 
 
@@ -684,6 +736,16 @@ def write_mc_frequency(
             if header.production_engineering and selection is None:
                 selection = loaded.project.engine
             sites = tuple(item.identifier for item in loaded.run.catchment.print_locations)
+            if native_metadata is not None:
+                ifd_path = next(
+                    (
+                        request.absolute().parent / source.path
+                        for source in header.source_files
+                        if source.sha256 == native_metadata.ifd_sha256
+                    ),
+                    None,
+                )
+                anchor_binding = native_frequency_source_binding(header, native_metadata, ifd_path)
             report, text_output, complete = frequency_from_rows(
                 header,
                 sites,
@@ -695,6 +757,8 @@ def write_mc_frequency(
                 native_metadata=native_metadata,
                 selection=selection,
             )
+        if native_metadata is not None:
+            report["ifd_anchor_binding"] = anchor_binding
         report.update(source_effective_request=str(request.absolute()), source_ledger=str(ledger.absolute()))
         with paths[0].open("x", encoding="utf-8", newline="\n") as stream:
             created.append(paths[0])
