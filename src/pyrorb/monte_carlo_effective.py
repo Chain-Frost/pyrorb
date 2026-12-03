@@ -1243,9 +1243,7 @@ def _float64_record_keys(context: MCFloat64Context) -> set[str]:
     return keys
 
 
-def _effective_record_data(
-    raw: object, context: MCFloat64Context | None, *, extended_arf: bool
-) -> dict[str, object]:
+def _effective_record_data(raw: object, context: MCFloat64Context | None, *, extended_arf: bool) -> dict[str, object]:
     keys = {
         "sample_id",
         "scenario_id",

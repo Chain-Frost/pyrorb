@@ -442,8 +442,10 @@ def prepare_saved_sample_plan(
     modelled = _decimal(manifest["modelled_mass"], "modelled mass")
     lower = _decimal(manifest["lower_unmodelled_mass"], "rare unmodelled mass")
     upper = _decimal(manifest["upper_unmodelled_mass"], "frequent unmodelled mass")
-    if not extended_arf and _obj(spec["ifd"], "IFD").get("interpolation") != "z_linear_depth_v1" and (
-        lower < Decimal("0.01") or upper < Decimal("0.5")
+    if (
+        not extended_arf
+        and _obj(spec["ifd"], "IFD").get("interpolation") != "z_linear_depth_v1"
+        and (lower < Decimal("0.01") or upper < Decimal("0.5"))
     ):
         _fail("Wider rainfall routing requires the explicit extended ARF preparation policy")
     scenario = _text(spec["scenario_id"], "scenario")

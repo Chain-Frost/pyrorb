@@ -729,6 +729,5 @@ def test_target_coverage_decisions_are_exact_at_decimal_mass_boundaries() -> Non
     incomplete = build_frequency_curve(population, rows[1:])
     assert incomplete.rainfall_coverage_diagnostic(0.3, threshold_m3_s=0).disposition == "at_or_below_target"
     assert (
-        incomplete.rainfall_coverage_diagnostic(math.nextafter(0.3, 0), threshold_m3_s=0).disposition
-        == "indeterminate"
+        incomplete.rainfall_coverage_diagnostic(math.nextafter(0.3, 0), threshold_m3_s=0).disposition == "indeterminate"
     )

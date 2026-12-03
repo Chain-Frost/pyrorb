@@ -812,8 +812,7 @@ def test_public_engineering_campaign_retains_failed_stage_without_publication(tm
 def _extended_rainfall_spec(root: Path) -> tuple[Path, dict[str, Any], Path, Path]:
     project, config, ifd, patterns = _fixture(root)
     ifd.write_bytes(
-        b"All Design Rainfall Depth (mm)\nDuration,Duration in min,4EY,50%,1%,1 in 2000\n"
-        b"1 hour,60,3,6,12,40\n"
+        b"All Design Rainfall Depth (mm)\nDuration,Duration in min,4EY,50%,1%,1 in 2000\n1 hour,60,3,6,12,40\n"
     )
     patterns.write_bytes(
         b"EventID,Duration,TimeStep,Region,AEP,Increments\n"
