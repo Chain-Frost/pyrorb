@@ -924,9 +924,7 @@ def test_public_design_recipe_and_relocated_input_identity(tmp_path: Path) -> No
     ]
 
 
-def _write_mixed_grid_receipt(
-    output: Path, routed: dict[str, Any], exports: list[dict[str, Any]]
-) -> None:
+def _write_mixed_grid_receipt(output: Path, routed: dict[str, Any], exports: list[dict[str, Any]]) -> None:
     """Compare actual report and full routed arrays from source and installed wheel."""
     receipt = os.environ.get("PYRORB_DESIGN_GRID_RECEIPT")
     if receipt is None:
@@ -940,10 +938,7 @@ def _write_mixed_grid_receipt(
         "engineering_selection": report["engineering_selection"],
         "critical_durations": report["critical_durations"],
         "outcomes": [
-            {
-                key: outcome[key]
-                for key in ("event_id", "status", "physical_time_hours", "hydrographs")
-            }
+            {key: outcome[key] for key in ("event_id", "status", "physical_time_hours", "hydrographs")}
             for outcome in routed["outcomes"]
         ],
         "volumes": routed["volumes"],
