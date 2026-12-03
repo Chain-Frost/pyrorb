@@ -135,9 +135,27 @@ The example profile is a deliberate user choice, not a retrieved native default.
 1–512 finite nonnegative decimal-string percentages summing to exactly 100. Its
 timestep must match each selected burst member. Its duration is the number of
 percentages multiplied by that timestep; choosing a percentile alone supplies no
-duration or temporal distribution. No GSAM/Jordan profile is invented or inferred.
+duration or temporal distribution.
 A zero selected preburst depth produces an ordinary burst with no artificial prefix.
 
+### Automatic RORBwin timing
+
+For schema 1, select `loss.mode=legacy_complete_storm` and
+`loss.depth_basis=ratio_x_areal_reduced_design_depth`. Set
+`loss.rorbwin_default_zone` to `inland` or `coastal` in place of
+`loss.preburst_profile`. The report identifies the selected
+`rorbwin-652-default-preburst/1` row and its nominal and written preburst
+depths. The same loss object works with the saved-plan MC preburst
+configuration, which also requires its explicit `table_aep_percent`.
+The full storm IL/CL apply from the first rainfall interval under the selected
+routing engine. The default percentile is 50.
+
+This increment supports Jordan 6 h at 15 min, Jordan 12 h at 30 min at areas
+up to and including 75 km², Inland 12 h at 30 min above 75 km², and Inland
+24 h at 60 min. Other rows and timesteps refuse. The zone choice has no effect
+on selection of those Jordan rows. In the GSAM duration range the Coastal
+rows remain unadmitted. A positive prefix that rounds entirely to zero
+also refuses. Explicit user profiles remain selectable. [Native comparisons and limitations](work/2026-12-03-rorbwin-preburst-323.md)
 Do not supply `excess_policy` in complete-storm mode: it is rejected. Preburst greater
 than storm IL is legitimate; all its rainfall remains in the sequence and may generate
 excess before the burst. The audit records `retained_in_complete_storm`. No IL

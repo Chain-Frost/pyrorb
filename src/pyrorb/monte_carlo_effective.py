@@ -56,6 +56,8 @@ from .project_batch import PreparedProjectEvent, ProjectEvent
 from .project_json import SourceFile
 from .rorb_model import RunModel
 from .rorb_model import to_json as model_to_json
+from .rorbwin_preburst import POLICY as RORBWIN_PREBURST_POLICY
+from .rorbwin_preburst import GSAMZone, RORBwinPreburstPattern, select_rorbwin_preburst_pattern
 from .single_storm import Losses, PreparedRainfallStorm
 from .tuflow_rainfall import PreparedRainfallBoundary, build_prepared_tuflow_rainfall
 
@@ -447,11 +449,28 @@ class MCPreburstCell:
     ratio: Decimal
     ratio_basis: bool
     profile: PreburstProfile | None
+    native_pattern: RORBwinPreburstPattern | None = None
+
+    def __post_init__(self) -> None:
+        if self.native_pattern is not None and (not self.ratio_basis or self.profile is not None):
+            _fail("RORBwin preburst requires a fixed ratio cell and automatic timing")
+
+    @property
+    def has_timing(self) -> bool:
+        return self.profile is not None or self.native_pattern is not None
+
+    @property
+    def prefix_steps(self) -> int:
+        if self.native_pattern is not None:
+            return self.native_pattern.steps
+        return len(self.profile.percentages) if self.profile else 0
 
     def prepare(
         self, duration: int, burst: Decimal, weights: tuple[Decimal, ...]
     ) -> tuple[Decimal, tuple[Decimal, ...], Decimal]:
         """Resolve depth and represented STM weights on the original burst grid."""
+        if self.native_pattern is not None:
+            return self.native_pattern.written_storm(duration, burst, self.ratio, weights)
         depth = self.ratio * burst if self.ratio_basis else self.exported_mm
         if self.profile is None:
             return depth, weights, burst
@@ -470,6 +489,11 @@ class MCPreburstCell:
             "exported_mm": str(self.exported_mm),
             "ratio": str(self.ratio),
             "depth_basis": "ratio_x_areal_reduced_design_depth" if self.ratio_basis else "as_exported_depth",
+            **(
+                {"rorbwin_default": {"policy": RORBWIN_PREBURST_POLICY, "row": self.native_pattern.row_id}}
+                if self.native_pattern is not None
+                else {}
+            ),
             "profile": None
             if self.profile is None
             else {
@@ -481,11 +505,16 @@ class MCPreburstCell:
 
     @classmethod
     def from_dict(cls, raw: object) -> MCPreburstCell:
-        data = _obj(
-            raw,
-            {"source_sha256", "table_aep_percent", "percentile", "exported_mm", "ratio", "depth_basis", "profile"},
-            "preburst cell",
-        )
+        keys = {"source_sha256", "table_aep_percent", "percentile", "exported_mm", "ratio", "depth_basis", "profile"}
+        if isinstance(raw, dict) and "rorbwin_default" in raw:
+            keys.add("rorbwin_default")
+        data = _obj(cast("object", raw), keys, "preburst cell")
+        native_pattern = None
+        if "rorbwin_default" in data:
+            native = _obj(data["rorbwin_default"], {"policy", "row"}, "RORBwin preburst timing")
+            if native["policy"] != RORBWIN_PREBURST_POLICY:
+                _fail("Unsupported RORBwin default preburst policy")
+            native_pattern = RORBwinPreburstPattern(_name(native["row"], "RORBwin preburst row"))
         profile = None
         if data["profile"] is not None:
             timing = _obj(data["profile"], {"id", "timestep_min", "percentages"}, "preburst timing")
@@ -509,6 +538,7 @@ class MCPreburstCell:
             _decimal(data["ratio"], "source ratio"),
             data["depth_basis"] == "ratio_x_areal_reduced_design_depth",
             profile,
+            native_pattern,
         )
 
 
@@ -841,9 +871,7 @@ class EffectiveMCEvent:
     def _validate_preburst(self) -> None:
         if self.loss_policy not in {"none", "subtract_reject", "subtract_clamp", "complete_storm"}:
             _fail("Unsupported preburst transformation policy")
-        if (self.loss_policy == "complete_storm") != (
-            self.preburst_cell is not None and self.preburst_cell.profile is not None
-        ):
+        if (self.loss_policy == "complete_storm") != (self.preburst_cell is not None and self.preburst_cell.has_timing):
             _fail("Complete storm requires a declared profile, reserved for gross preburst rainfall")
         if self.loss_policy == "none" and self.preburst_depth_mm != 0:
             _fail("No-preburst policy cannot consume a positive preburst depth")
@@ -889,11 +917,7 @@ class EffectiveMCEvent:
         bins = storm.get("preburst_bins", 0)
         if type(bins) is not int or not 0 <= bins < len(percentages):
             _fail("Invalid preburst prefix length")
-        if bins != (
-            len(self.preburst_cell.profile.percentages)
-            if self.preburst_cell and self.preburst_cell.profile and self.preburst_depth_mm > 0
-            else 0
-        ):
+        if bins != (self.preburst_cell.prefix_steps if self.preburst_cell and self.preburst_depth_mm > 0 else 0):
             _fail("Prepared preburst prefix length differs from the selected profile")
         if storm.get("pattern_basis", "percent_of_depth") != (
             "combined_preburst_percent" if bins else "percent_of_depth"
@@ -1569,6 +1593,7 @@ def _selected_preburst_cell(
     preburst_policy: LossPolicy,
     preburst_ratio_basis: bool,
     preburst_profile: PreburstProfile | None,
+    native_pattern: RORBwinPreburstPattern | None = None,
 ) -> MCPreburstCell | None:
     cell = None
     if preburst_selection is not None:
@@ -1589,8 +1614,9 @@ def _selected_preburst_cell(
             sel.preburst_ratio,
             preburst_ratio_basis,
             preburst_profile,
+            native_pattern,
         )
-    elif preburst_profile is not None or preburst_ratio_basis:
+    elif preburst_profile is not None or preburst_ratio_basis or native_pattern is not None:
         _fail("Preburst timing or ratio basis requires a source cell")
     return cell
 
@@ -1709,6 +1735,7 @@ class PreparedARRMaterialiser:
     preburst_ratio_basis: bool = False
     preburst_profile: PreburstProfile | None = None
     preparation_profile: PreparationProfile = field(default=DECIMAL_PREPARATION, kw_only=True)
+    rorbwin_default_zone: GSAMZone | None = field(default=None, kw_only=True)
     fixed_cell: FixedARRCell | None = field(default=None, kw_only=True)
     allow_research: bool = field(default=False, kw_only=True)
     production_engineering: bool = field(default=False, kw_only=True)
@@ -1738,6 +1765,10 @@ class PreparedARRMaterialiser:
         object.__setattr__(self, "_coefficients", published_coefficients(self.arf_region))
         if self.fixed_cell is not None:
             object.__setattr__(self, "_fixed_context", MC_ARR_DECIMAL_CONTEXT.copy())
+        if self.rorbwin_default_zone is not None and (
+            self.preparation_profile != DECIMAL_PREPARATION or self.preburst_policy != "complete_storm"
+        ):
+            _fail("RORBwin default preburst requires Decimal written complete storm")
         if self.preparation_profile == FLOAT64_PREPARATION:
             self._bind_float64_context()
 
@@ -1805,6 +1836,9 @@ class PreparedARRMaterialiser:
                     self.preburst_policy,
                     self.preburst_ratio_basis,
                     self.preburst_profile,
+                    select_rorbwin_preburst_pattern(pattern.duration_min, self._area, self.rorbwin_default_zone)
+                    if self.rorbwin_default_zone is not None
+                    else None,
                 ),
                 PreparedARR2019ARF(self._area, pattern.duration_min, self._coefficients, MC_ARR_DECIMAL_CONTEXT)
                 if self.float64_context is None

@@ -1,5 +1,6 @@
 # Current work and evidence index
 
+- [Automatic RORBwin preburst (issue #323)](2026-12-03-rorbwin-preburst-323.md) — bounded written-storm implementation and retained native comparisons.
 - [Practical engineering integration (L, #1)](2026-12-03-practical-engineering-integration.md) — reviewed component squash merges, combined software gates, frozen J qualification and separate K science; held for owner approval.
 - [Explicit conservative routing (#4)](2026-12-02-issue4-conservative-routing.md) — finite wet candidate and adverse resolution evidence; no persisted profile admission.
 - [Float64 complete storm (#8)](2026-12-02-issue8-float64-complete-storm.md) and [supplied spatial forcing](2026-12-02-issue8-spatial-direct-rainfall.md) — bounded I slices; original-source and science residuals retained.

@@ -31,7 +31,9 @@ from pyrorb.arr_design_batch import (
     run_design_batch,
     write_design_outputs,
 )
-from pyrorb.arr_patterns import Pattern, PatternSet
+from pyrorb.arr_import import read_arr_file
+from pyrorb.arr_losses import select_legacy_preburst_loss
+from pyrorb.arr_patterns import Pattern, PatternSet, read_pattern_file
 from pyrorb.arr_result_summary import (
     ResultSummaryError,
     read_deterministic_results,
@@ -42,9 +44,11 @@ from pyrorb.arr_selection import TemporalPatternSelection
 from pyrorb.arr_storm import RawHyetograph
 from pyrorb.bom_ifd import BoMIFD, BoMProbability
 from pyrorb.engine_types import EngineSelection
+from pyrorb.monte_carlo_effective import MCPreburstCell, PreparedARRMaterialiser
 from pyrorb.project_batch import PreparedProjectEvent, load_event_request, run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.rorb_model import RunModel, from_json
+from pyrorb.rorbwin_preburst import select_rorbwin_preburst_pattern
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 IFD = EXAMPLES / "arr-design-synthetic-ifd.csv"
@@ -1477,3 +1481,125 @@ def test_engineering_float64_complete_storm_source_losses(tmp_path: Path) -> Non
     assert diagnostics is not None
     excess = cast("tuple[tuple[float, ...], ...]", diagnostics["rainfall_excess_mm"])[0]
     assert excess == pytest.approx((2.0, 0.0, 0.2, 9.8), abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("duration", "area", "burst", "repeat", "prefix", "written_total"),
+    [
+        (360, "74.9", "76.8940833006486866", 4, "0.10 0.16 0.13 0.97", "81.05"),
+        (720, "74.9", "98.17476138059546498", 2, "0.07 0.14 0.45 0.16 1.89", "103.48"),
+        (720, "75", "98.1708587739631942", 2, "0.07 0.14 0.45 0.16 1.89", "103.47"),
+        (720, "75.1", "98.1669599731406298", 6, "0.11 0.10 0.05 0.21 0.06 0.11 0.12 0.15", "103.47"),
+        (1440, "100", "121.85", 3, "0.13 0.24 0.24 0.23 0.47 0.17 0.32", "128.43"),
+    ],
+)
+def test_rorbwin_default_written_anchor(
+    duration: int, area: str, burst: str, repeat: int, prefix: str, written_total: str
+) -> None:
+    selected = select_rorbwin_preburst_pattern(duration, Decimal(area), "inland")
+    burst_weights = (Decimal("4.16"),) * 23 + (Decimal("4.32"),)
+    effective_pb, weights, depth = selected.written_storm(duration, Decimal(burst), Decimal("0.054"), burst_weights)
+    expected = tuple(Decimal(token) for token in prefix.split() for _ in range(repeat))
+    assert depth == Decimal(written_total)
+    assert selected.steps == len(expected)
+    assert weights == (*expected, *burst_weights)
+    assert effective_pb == depth * sum(expected) / sum(weights)
+
+
+def test_native_default_refuses_unestablished_rows_and_grids() -> None:
+    with pytest.raises(ARRFormatError, match="coastal-720"):
+        select_rorbwin_preburst_pattern(720, Decimal("75.1"), "coastal")
+    with pytest.raises(ARRFormatError, match="jordan-270"):
+        select_rorbwin_preburst_pattern(270, Decimal(75), "inland")
+    selected = select_rorbwin_preburst_pattern(720, Decimal(75), "coastal")
+    assert selected.row_id == "jordan-720"
+    with pytest.raises(ARRFormatError, match="grid"):
+        selected.written_storm(720, Decimal(60), Decimal("0.054"), (Decimal(10),) * 10)
+    assert selected.written_storm(720, Decimal("61.104"), Decimal(0), (Decimal(0),) * 23 + (Decimal(100),)) == (
+        Decimal(0),
+        (Decimal(0),) * 23 + (Decimal(100),),
+        Decimal("61.10"),
+    )
+
+
+def test_automatic_default_deterministic_and_mc_use_same_written_storm(tmp_path: Path) -> None:
+    patterns = tmp_path / "patterns.csv"
+    weights = ",".join(["4.16"] * 23 + ["4.32"])
+    patterns.write_text(
+        "EventID,Duration,TimeStep,Region,AEP,Increments\n"
+        + "".join(f"{index:04},360,15,SyntheticPoint,rare,{weights}\n" for index in range(1, 11)),
+        encoding="utf-8",
+    )
+    ifd = tmp_path / "ifd.csv"
+    ifd.write_text(
+        IFD.read_text(encoding="utf-8").replace("1 hour,60,", "6 hour,360,").replace("2 hour,120,", "12 hour,720,"),
+        encoding="utf-8",
+    )
+    config, data = _config(tmp_path, ifd=ifd, patterns=patterns)
+    arr = tmp_path / "arr.txt"
+    arr.write_text(
+        LEGACY.read_text(encoding="utf-8").replace("60 (1.0),", "360 (6.0),").replace("1.020", "0.054"),
+        encoding="utf-8",
+    )
+    data.update(
+        durations_min=[360],
+        aep_labels=["1%"],
+        loss={
+            "mode": "legacy_complete_storm",
+            "arr_txt": str(arr),
+            "rorbwin_default_zone": "inland",
+            "depth_basis": "ratio_x_areal_reduced_design_depth",
+        },
+    )
+    _write_config(config, data)
+    result = run_design_batch(config)
+    assert result.succeeded
+    member = _audit(result)["members"][0]
+    assert member["loss"]["preburst_percentile"] == 50
+    expected = member["rorbwin_default_preburst"]
+    assert expected["row"] == "jordan-360"
+
+    model = from_json(MODEL.read_text(encoding="utf-8"))
+    assert isinstance(model, RunModel)
+    selected = select_legacy_preburst_loss(
+        read_arr_file(arr, legacy_profile="arr2016"),
+        duration_min=360,
+        aep_percent=Decimal(1),
+        method="explicit_preburst",
+    )
+    materialiser = PreparedARRMaterialiser(
+        model=model,
+        pattern_set=read_pattern_file(patterns, kind="point"),
+        bom_source_sha256=hashlib.sha256(ifd.read_bytes()).hexdigest(),
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+        preburst_depth_mm=Decimal(0),
+        preburst_policy="complete_storm",
+        preburst_selection=selected,
+        preburst_ratio_basis=True,
+        rorbwin_default_zone="inland",
+    )
+    mc = materialiser.materialise(
+        pattern_source_order=1,
+        sample_id="s1",
+        scenario_id="test",
+        stratum_id="test",
+        stratum_mass=Decimal("0.5"),
+        stratum_size=1,
+        rainfall_aep_percent=Decimal(1),
+        gross_depth_mm=Decimal(12),
+        storm_initial_loss_mm=Decimal(3),
+    )
+    assert mc.preburst_depth_mm == Decimal(expected["written_effective_preburst_depth_mm"])
+    assert mc.preburst_cell is not None
+    assert MCPreburstCell.from_dict(mc.preburst_cell.to_dict()) == mc.preburst_cell
+    assert mc.event.storm is not None
+    assert mc.event.storm["preburst_bins"] == 16
+    assert mc.event.losses is not None
+    assert Decimal(str(mc.event.losses["initial_loss_mm"])) == 3
+    assert mc.original_tp_order == 1
+    assert mc.probability_weight == Decimal("0.5")
+    assert (
+        mc.event.storm["percentages"]
+        == cast("dict[str, Any]", result.event_request)["events"][0]["storm"]["percentages"]
+    )

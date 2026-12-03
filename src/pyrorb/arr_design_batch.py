@@ -68,6 +68,8 @@ from .project_batch import (
 )
 from .project_json import LoadedProject, load_project
 from .rorb_model import to_json as model_to_json
+from .rorbwin_preburst import POLICY as RORBWIN_PREBURST_POLICY
+from .rorbwin_preburst import GSAMZone, select_rorbwin_preburst_pattern
 from .tuflow_rainfall import PreparedRainfallBoundary, build_prepared_tuflow_rainfall
 
 DESIGN_FORMAT = "python-runoff-routing-arr2019-design"
@@ -116,6 +118,7 @@ class ARRLossConfig:
     depth_basis: PreburstDepthBasis | None = None
     profile: PreburstProfile | None = None
     storm_loss_source: StormLossSource | None = None
+    rorbwin_default_zone: GSAMZone | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +171,7 @@ class DesignConfig:
     preburst_depth_basis: PreburstDepthBasis | None = None
     preburst_profile: PreburstProfile | None = None
     storm_loss_source: StormLossSource | None = None
+    rorbwin_default_zone: GSAMZone | None = None
     calculation_horizon_min: int | None = None
     recifd: RecIFDCell | None = None
 
@@ -175,6 +179,8 @@ class DesignConfig:
     def method_profile(self) -> str:
         if self.recifd is not None:
             return RECIFD_METHOD_PROFILE
+        if self.rorbwin_default_zone is not None:
+            return RORBWIN_PREBURST_POLICY
         if self.loss_profile == "legacy_complete_storm":
             return COMPLETE_METHOD_PROFILE
         return WRITTEN_METHOD_PROFILE if self.rainfall_preparation == "published_arf_stm_2dp" else METHOD_PROFILE
@@ -282,19 +288,25 @@ def _read_preburst_profile(raw: object) -> PreburstProfile:
 
 
 def _read_complete_loss(loss: dict[str, object], selected: ARRLossConfig) -> ARRLossConfig:
-    required = {"arr_txt", "depth_basis", "preburst_profile"}
+    automatic = "rorbwin_default_zone" in loss
+    timing_key = "rorbwin_default_zone" if automatic else "preburst_profile"
+    required = {"arr_txt", "depth_basis", timing_key}
     if not required <= set(loss) or set(loss) - required - {"mode", "percentile", "storm_loss_source"}:
-        _fail("Complete storm requires arr_txt, depth_basis and preburst_profile; excess_policy is burst-only")
+        _fail("Complete storm requires arr_txt, depth_basis and exactly one preburst timing policy")
     basis = loss["depth_basis"]
     if basis not in ("as_exported_depth", "ratio_x_areal_reduced_design_depth"):
         _fail("Complete storm requires an explicit supported preburst depth_basis")
+    zone = loss.get("rorbwin_default_zone")
+    if automatic and (zone not in ("inland", "coastal") or basis != "ratio_x_areal_reduced_design_depth"):
+        _fail("RORBwin default preburst requires an inland/coastal zone and ratio-based depth")
     source = loss.get("storm_loss_source", "project")
     if source not in ("project", "arr"):
         _fail("storm_loss_source must be project or arr (full storm IL/CL)")
     return replace(
         selected,
         depth_basis=basis,
-        profile=_read_preburst_profile(loss["preburst_profile"]),
+        profile=None if automatic else _read_preburst_profile(loss["preburst_profile"]),
+        rorbwin_default_zone=cast("GSAMZone | None", zone),
         storm_loss_source=source,
     )
 
@@ -462,6 +474,8 @@ def _design_preparation(
     if source["schema_version"] == DESIGN_VERSION:
         representation = _read_preparation(source.get("rainfall_preparation", "published_decimal"), loss.mode, selected)
         return representation, DECIMAL_PREPARATION
+    if loss.rorbwin_default_zone is not None:
+        _fail("RORBwin default preburst requires version 1 written storm representation")
     if selected.engine != "python":
         _fail("Version 2 engineering design requires python; CMD keeps the version 1 Decimal contract")
     if source.get("rainfall_preparation", "direct_gross_bins") != "direct_gross_bins":
@@ -520,6 +534,7 @@ def read_design_config(path: Path) -> DesignConfig:
         loss_mode_defaulted=loss.mode_defaulted,
         preburst_depth_basis=loss.depth_basis,
         preburst_profile=loss.profile,
+        rorbwin_default_zone=loss.rorbwin_default_zone,
         storm_loss_source=loss.storm_loss_source,
         recifd=recifd,
     )
@@ -791,7 +806,24 @@ def _prepared_event_storm(
     intended = areal.increments_mm
     total = areal.total_mm
     preburst_bins = 0
-    if selected is not None:
+    native_audit: dict[str, object] = {}
+    if selected is not None and config.rorbwin_default_zone is not None:
+        native_pattern = select_rorbwin_preburst_pattern(
+            pattern.duration_min, config.catchment_area_km2, config.rorbwin_default_zone
+        )
+        depth, weights, total = native_pattern.written_storm(
+            pattern.duration_min, total, selected.preburst_ratio, weights
+        )
+        preburst_bins = len(weights) - len(pattern.increments_percent)
+
+        native_audit = {
+            "policy": RORBWIN_PREBURST_POLICY,
+            "zone": config.rorbwin_default_zone,
+            "row": native_pattern.row_id,
+            "nominal_preburst_depth_mm": str(selected.preburst_depth_mm),
+            "written_effective_preburst_depth_mm": str(depth),
+        }
+    elif selected is not None:
         profile = config.preburst_profile
         if profile is None or profile.timestep_min != pattern.timestep_min:
             message = "Explicit preburst profile timestep must equal the selected burst timestep; no resampling"
@@ -809,6 +841,8 @@ def _prepared_event_storm(
             total = complete.combined_gross_total_mm
     denominator = sum(weights, Decimal(0))
     represented = tuple(total * value / denominator for value in weights)
+    if native_audit:
+        intended = represented
     # Match the prepared TUFLOW writer's exact decimal summation. A default
     # precision sum could hide the representation residual retained below.
     with localcontext(Context(prec=100)):
@@ -847,6 +881,8 @@ def _prepared_event_storm(
         "rainfall_end_seconds": len(weights) * step_seconds,
         "calculation_end_seconds": calculation_increments * step_seconds,
     }
+    if native_audit:
+        audit["rorbwin_default_preburst"] = native_audit
     return override, audit
 
 
@@ -1669,6 +1705,9 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
             "loss_mode_defaulted": config.loss_mode_defaulted,
             "preburst_depth_basis": config.preburst_depth_basis,
             "preburst_profile": _profile_audit(config.preburst_profile),
+            **(
+                {"rorbwin_default_zone": config.rorbwin_default_zone} if config.rorbwin_default_zone is not None else {}
+            ),
             "storm_loss_source": config.storm_loss_source,
             "excess_policy": (
                 "retained_in_complete_storm" if config.loss_profile == "legacy_complete_storm" else config.excess_policy
