@@ -14,6 +14,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 from typing import Literal, cast
 
@@ -35,6 +36,7 @@ from .rorb_codec import (
 from .rorb_model import CatchmentModel, ParameterSet, RunModel, StormModel, from_json
 from .single_storm import (
     Catchment,
+    ConservativeStormResult,
     Control,
     ControlCode,
     Losses,
@@ -42,9 +44,11 @@ from .single_storm import (
     PreparedRainfallStorm,
     Storm,
     StormResult,
+    calculate_prepared_conservative_storm,
     calculate_prepared_storm,
     calculate_storm,
     prepare_catchment,
+    represented_storm_rainfalls,
 )
 
 InputStatus = Literal["invalid", "unsupported"]
@@ -179,7 +183,9 @@ class RunResult:
 
     def to_json(self) -> str:
         """JSON offline report with clearly marked, unverified model time coordinates."""
-        return json.dumps(asdict(self), indent=2, sort_keys=True, allow_nan=False) + "\n"
+        data = asdict(self)
+        data["numerical"] = self.numerical.to_diagnostics()
+        return json.dumps(data, indent=2, sort_keys=True, allow_nan=False) + "\n"
 
     def to_csv(self) -> str:
         """Long-form CSV. Elapsed time is calculated, not copied from native labels."""
@@ -256,7 +262,10 @@ def _validated_solver_inputs(model: RunModel) -> tuple[Catchment, Storm, Losses,
         message = "S2 storm requires a finite positive source pattern denominator"
         error = RunInputError("unsupported", "storm_precision", message, role="storm")
         raise error
-    if payload.pattern_basis == "percent_of_depth" and abs(total_weights - 100.0) > 0.01:
+    if payload.pattern_basis == "percent_of_depth" and (
+        not Decimal("99.99") <= sum(model.storm.percentages, Decimal(0)) <= Decimal("100.01")
+        or not 99.99 <= total_weights <= 100.01
+    ):
         message = "S2 requires percentages to total 100 within its 0.01 numerical tolerance"
         error = RunInputError("unsupported", "storm_precision", message, role="storm")
         raise error
@@ -277,7 +286,9 @@ def _validated_solver_inputs(model: RunModel) -> tuple[Catchment, Storm, Losses,
         error = RunInputError("unsupported", "control_code", message, role="catchment")
         raise error
     controls = tuple(Control(cast("ControlCode", code), length) for code, length in payload.controls)
-    catchment = Catchment(controls, payload.areas_km2, payload.impervious_fractions)
+    catchment = Catchment(
+        controls, payload.areas_km2, payload.impervious_fractions, model.catchment.unprinted_outlet_node
+    )
     storm = Storm(
         payload.timestep_hours,
         payload.calculation_increments,
@@ -288,6 +299,12 @@ def _validated_solver_inputs(model: RunModel) -> tuple[Catchment, Storm, Losses,
     )
     losses = Losses(payload.initial_loss_mm, payload.continuing_loss_mm_h, payload.runoff_coefficient)
     return catchment, storm, losses, payload.kc, payload.m
+
+
+def prepare_model_gross_rainfall(model: RunModel) -> tuple[tuple[tuple[float, ...], ...], Losses]:
+    """Use the existing typed source conversion and gross-bin arithmetic without routing."""
+    catchment, storm, losses, _kc, _m = _validated_solver_inputs(model)
+    return represented_storm_rainfalls(catchment, storm), losses
 
 
 def prepare_run_model(model: RunModel) -> PreparedCatchment:
@@ -334,17 +351,77 @@ def run_model(model: RunModel, *, prepared: PreparedCatchment | None = None) -> 
     return _bind_result(model, numerical)
 
 
+def _require_conservative_system_balance(numerical: ConservativeStormResult) -> None:
+    """Check actual flux and storage at the physical terminal, not sampled outlet Q."""
+    terminal = numerical.unprinted_outlet_interval_volumes_m3
+    if terminal is None:
+        terminal = numerical.outlet_interval_volumes_m3[-1]
+    source_volume = math.fsum(
+        (left / 2 + right / 2) * 3600 * numerical.dt_hours
+        for series in numerical.source_hydrographs_m3_s
+        for left, right in pairwise(series)
+    )
+    storage_change = math.fsum(reach.storage_m3[-1] - reach.storage_m3[0] for reach in numerical.reach_balances)
+    residual = math.fsum((source_volume, -math.fsum(terminal), -storage_change))
+    if not math.isfinite(residual) or abs(residual) > 1e-9 * source_volume:
+        message = "Conservative whole-system flux/storage continuity exceeds the relative tolerance."
+        raise RoutingNumericalError(message)
+
+
+def run_conservative_model(
+    model: RunModel, *, routing_substeps: int, prepared: PreparedCatchment | None = None
+) -> RunResult:
+    """Explicit candidate routing on a declared subgrid, retaining source and print identities.
+
+    This API does not change persisted engineering-v1 or CMD engine selections.
+    The returned numerical diagnostics contain actual interval volumes and storage.
+    """
+    catchment, storm, losses, kc, m = _validated_solver_inputs(model)
+    if prepared is not None and (prepared.catchment != catchment or prepared.kc != kc or prepared.m != m):
+        error = RunInputError("invalid", "prepared_mismatch", "Prepared geometry or routing parameters differ")
+        raise error
+    try:
+        if prepared is None:
+            prepared = prepare_catchment(catchment, kc=kc, m=m)
+        numerical = calculate_prepared_conservative_storm(
+            prepared, storm, losses=losses, routing_substeps=routing_substeps
+        )
+        _require_conservative_system_balance(numerical)
+    except (RoutingNumericalError, ArithmeticError) as exc:
+        error = RunInputError("unsupported", "solver_numerical", str(exc))
+        raise error from exc
+    except (RoutingDomainError, ValueError) as exc:
+        error = RunInputError("unsupported", "solver_domain", str(exc))
+        raise error from exc
+    return _bind_result(model, numerical)
+
+
 def run_prepared_rainfall(
-    model: RunModel, prepared: PreparedCatchment, storm: PreparedRainfallStorm, losses: Losses
+    model: RunModel,
+    prepared: PreparedCatchment,
+    storm: PreparedRainfallStorm,
+    losses: Losses,
+    *,
+    routing_substeps: int | None = None,
 ) -> RunResult:
     """Route admitted direct forcing against its verified prepared source geometry.
 
     The project-event boundary verifies the model identity and supported source
     subset before constructing the prepared catchment. Do not rebuild an STM
     or revalidate the original supplied storm for each generated event.
+    A declared subdivision selects the explicit conservative candidate;
+    the historical default remains engineering-v1.
     """
     try:
-        numerical = calculate_prepared_storm(prepared, storm, losses=losses)
+        numerical: StormResult
+        if routing_substeps is None:
+            numerical = calculate_prepared_storm(prepared, storm, losses=losses)
+        else:
+            conservative = calculate_prepared_conservative_storm(
+                prepared, storm, losses=losses, routing_substeps=routing_substeps
+            )
+            _require_conservative_system_balance(conservative)
+            numerical = conservative
     except (RoutingNumericalError, ArithmeticError) as exc:
         error = RunInputError("unsupported", "solver_numerical", str(exc))
         raise error from exc
@@ -356,9 +433,15 @@ def run_prepared_rainfall(
 
 def _bind_result(model: RunModel, numerical: StormResult) -> RunResult:
     """Share output validation and original print identities across both inputs."""
+    terminal = numerical.unprinted_outlet_m3_s
     if any(
         not math.isfinite(value) or value < 0
-        for series in (*numerical.outlets_m3_s, *numerical.rainfall_excess_mm, *numerical.source_hydrographs_m3_s)
+        for series in (
+            *numerical.outlets_m3_s,
+            *numerical.rainfall_excess_mm,
+            *numerical.source_hydrographs_m3_s,
+            terminal or (),
+        )
         for value in series
     ):
         message = "Solver produced non-finite or negative discharge or rainfall excess"
@@ -367,6 +450,12 @@ def _bind_result(model: RunModel, numerical: StormResult) -> RunResult:
     if len(numerical.outlets_m3_s) != len(model.catchment.print_locations):
         message = "Solver output count differs from the explicit ordered S1 print locations"
         error = RunInputError("invalid", "print_count", message, role="catchment")
+        raise error
+    if model.catchment.unprinted_outlet_node is not None and (
+        terminal is None or len(terminal) != len(numerical.outlets_m3_s[0])
+    ):
+        message = "Solver did not retain the complete unprinted physical outlet"
+        error = RunInputError("invalid", "outlet_horizon", message, role="catchment")
         raise error
     prints = tuple(
         PrintedHydrograph(location.identifier, location.label, values)

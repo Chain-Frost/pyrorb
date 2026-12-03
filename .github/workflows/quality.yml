@@ -103,9 +103,15 @@ jobs:
           $publicMCBridgeTests = (Resolve-Path 'tests/test_monte_carlo_bridge.py').Path
           $publicMCIntegrationTests = (Resolve-Path 'tests/test_monte_carlo_integration.py').Path
           $publicMCPlanTests = (Resolve-Path 'tests/test_monte_carlo_plan.py').Path
+          $nativeSamplingTests = (Resolve-Path 'tests/test_monte_carlo_native_sampling.py').Path
+          $nativeFrequencyTests = (Resolve-Path 'tests/test_monte_carlo_native_frequency.py').Path
+          $float64ProfileTests = (Resolve-Path 'tests/test_mc_float64_research.py').Path
+          $nativePreburstDecodeTests = (Resolve-Path 'tests/test_mc_effective_decode.py').Path
           $publicMCCompleteStormTests = (Resolve-Path 'tests/test_mc_complete_storm_controls.py').Path
           $publicGE645Tests = (Resolve-Path 'tests/test_ge_645_display_records.py').Path
           $publicGE652Tests = (Resolve-Path 'tests/test_ge_652_profile.py').Path
+          $conservativeRoutingTests = (Resolve-Path 'tests/test_conservative_routing.py').Path
+          $spatialRainfallTests = (Resolve-Path 'tests/test_spatial_complete_storm_controls.py').Path
           $publicMCScientificTests = (Resolve-Path 'tests/test_monte_carlo_interval_contribution.py').Path
           $env:RUNOFF_ENGINE_EXAMPLE = (Resolve-Path 'examples/synthetic-run.json').Path
           $env:RUNOFF_ENGINE_WHEEL = $wheel
@@ -135,9 +141,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -m pyrorb.regression_dataset preflight "$publicRegister" --set cmd-eligible --full-index
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -m pytest "$publicNativeTests" "$publicDatasetTests" "$publicScalarTests" "$publicBatchTests" "$publicDesignTests" "$publicSummaryTests" "$s5AcceptanceTests" "$publicFrequencyTests" -q
+            python -m pytest "$publicNativeTests" "$publicDatasetTests" "$publicScalarTests" "$publicBatchTests" "$publicDesignTests" "$publicSummaryTests" "$s5AcceptanceTests" "$publicFrequencyTests" -q --durations=10
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -m pytest "${savedParTests}::test_saved_design_public_combined_preburst_matches_cmd_parameters" -q
+            python -m pytest "${savedParTests}::test_saved_design_public_combined_preburst_matches_cmd_parameters" -q --durations=10
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $sourceRecIFD = Join-Path $env:RUNNER_TEMP 'pyrorb-source-recifd.json'
             $wheelRecIFD = $env:PYRORB_RECIFD_RECEIPT
@@ -149,7 +155,7 @@ jobs:
             Get-Content -LiteralPath $wheelRecIFD
             # Source fixtures remain read-only; the package under test is this
             # exact wheel installed in $target outside the source checkout.
-            python -m pytest "$publicMCExecutionTests" "$publicMCBridgeTests" "$publicMCIntegrationTests" "$publicMCScientificTests" "$publicMCPlanTests" "$publicMCCompleteStormTests" "$publicGE645Tests" "$publicGE652Tests" -q
+            python -m pytest "$publicMCExecutionTests" "$publicMCBridgeTests" "$publicMCIntegrationTests" "$publicMCScientificTests" "$publicMCPlanTests" "$publicMCCompleteStormTests" "$publicGE645Tests" "$publicGE652Tests" "$conservativeRoutingTests" "$spatialRainfallTests" "$nativeSamplingTests" "$nativeFrequencyTests" "${float64ProfileTests}::test_production_engineering_request_checkpoint_and_replay" "${nativePreburstDecodeTests}::test_rorbwin_effective_record_uses_its_burst_grid" -q --durations=10
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $sourceMC = Join-Path $env:RUNNER_TEMP 'pyrorb-source-mc-representative.json'
             $wheelMC = $env:PYRORB_MC_REPRESENTATIVE_RECEIPT
@@ -159,7 +165,7 @@ jobs:
             if ((Get-FileHash $sourceMC).Hash -ne (Get-FileHash $wheelMC).Hash) { throw 'Source and installed-wheel MC representative reports differ' }
             Write-Host 'Exact source/installed-wheel representative report inventories and bytes agree'
             Get-Content -LiteralPath $wheelMC
-          python -m pytest "$readerContractTests" "$canonicalReaderTests" "$reader645Tests" "$reader652Tests" "$rainfallExportTests" -q
+          python -m pytest "$readerContractTests" "$canonicalReaderTests" "$reader645Tests" "$reader652Tests" "$rainfallExportTests" -q --durations=10
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -c "from decimal import Decimal; from pyrorb.rorbwin_losses import calculate_rorbwin_652_excess; r=calculate_rorbwin_652_excess((Decimal(10),), timestep_min=60, initial_loss_mm=Decimal(0), continuing_loss_mm_per_hour=Decimal(0)); assert r.excess_increments_mm == (Decimal(10),); print('S6 experimental installed-wheel smoke OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -258,7 +264,7 @@ jobs:
           $identity = python -c "import sys,pathlib,pyrorb; from pyrorb.engine_provenance import identify_implementation,verify_installed_wheel; assert pathlib.Path(pyrorb.__file__).resolve().is_relative_to(pathlib.Path(sys.argv[1]).resolve()); verify_installed_wheel(pathlib.Path(sys.argv[2])); print(identify_implementation().revision)" $source $wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "Compiled source identity: $identity"
-          python -m pytest -q @checks
+          python -m pytest -q --durations=10 @checks
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Push-Location $env:RUNNER_TEMP
           try {
@@ -266,7 +272,7 @@ jobs:
             $env:RUNOFF_ENGINE_WHEEL = $wheel
             python -c "import sys,pathlib,pyrorb,numba; from pyrorb.engine_provenance import identify_implementation,verify_installed_wheel; assert pathlib.Path(pyrorb.__file__).resolve().is_relative_to(pathlib.Path(sys.argv[1]).resolve()); assert identify_implementation().revision == sys.argv[3]; print(verify_installed_wheel(pathlib.Path(sys.argv[2])))" $target $wheel $identity
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -m pytest -q @checks
+            python -m pytest -q --durations=10 @checks
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue

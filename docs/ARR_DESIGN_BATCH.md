@@ -43,7 +43,25 @@ The `.events.json` file is valid for #119 replay **when at least one event was p
 
 ## Bounded independent engineering preparation (design schema 2)
 
-On a checkout or release containing #311, copy the synthetic schema-1 configuration to a **new** file in the same directory. Set `schema_version` to `2`, `engine` to `python`, `numerical_profile` to `engineering-v1`, and `rainfall_preparation` to `direct_gross_bins` (the schema-2 default). Use `loss: {"mode": "project_il_cl"}`. Run the same `pyrorb.arr_design_batch` command against the new config and output prefix; replay its nonempty `.events.json` with `pyrorb.project_batch ... --events ... --engine python --numerical-profile engineering-v1`. This emits direct prepared-event schema 2 and `float64/1`/`direct-gross-bins/1` provenance, retaining original source and TP identities. The actual gross bins feed the existing loss/routing kernel once. The admitted deterministic domain is published ARR2019, uniform fully pervious source model, one ISA/burst and project IL/CL; other loss/preburst modes, RecIFD and unqualified combinations refuse rather than silently switching preparation. Existing design schema 1 and event schema 1 keep their Decimal/representation semantics. The default engine remains `python-cmd`. See the [qualification receipt](work/2026-12-02-issue295-direct-engineering-forcing.md); computation is not native or annual scientific acceptance.
+On a checkout or release containing #311, copy the synthetic schema-1 configuration to a **new** file in the same directory. Set `schema_version` to `2`, `engine` to `python`, `numerical_profile` to `engineering-v1`, and `rainfall_preparation` to `direct_gross_bins` (the schema-2 default). Use `loss: {"mode": "project_il_cl"}`. Run the same `pyrorb.arr_design_batch` command against the new config and output prefix; replay its nonempty `.events.json` with `pyrorb.project_batch ... --events ... --engine python --numerical-profile engineering-v1`. This emits direct prepared-event schema 2 and `float64/1`/`direct-gross-bins/1` provenance, retaining original source and TP identities. The actual gross bins feed the existing loss/routing kernel once. The admitted deterministic domain is published ARR2019, uniform fully pervious source model, one ISA/burst and either project IL/CL or the complete-storm method below. Burst-only legacy IL adjustments, RecIFD and unqualified combinations refuse rather than silently switching preparation. Existing design schema 1 and event schema 1 keep their Decimal/representation semantics. The default engine remains `python-cmd`. See the [qualification receipt](work/2026-12-02-issue295-direct-engineering-forcing.md); computation is not native or annual scientific acceptance.
+
+### Engineering float64 complete storm (Assignment I, increment 1)
+
+For the explicitly selected `python/engineering-v1` engine, use ARR2019
+design schema version 2 with `direct_gross_bins` (the version 2 default)
+and the same complete-storm loss object as the version 1 example.
+The existing median default, explicit source-point match, exported-depth
+or ratio-times-once-adjusted-burst basis and identified preburst grid apply.
+The full adopted project or ARR storm IL/CL is passed to the existing
+engineering routing loss kernel once. A positive prefix, including any
+declared dry bins, advances the physical burst start; a zero preburst adds
+no artificial prefix. The minimum dry tail and optional common elapsed
+horizon must cover the entire storm. Replay uses the existing version 2
+direct-bin request, and gross TUFLOW export uses the same prepared bins.
+
+This is a uniform, pervious, single-ISA IL/CL engineering increment.
+It does not admit native generated-input parity, multiple gauges or
+spatial depth mappings, or change the existing Decimal/CMD contract.
 
 ## Strict configuration (schema 1)
 
@@ -117,9 +135,45 @@ The example profile is a deliberate user choice, not a retrieved native default.
 1–512 finite nonnegative decimal-string percentages summing to exactly 100. Its
 timestep must match each selected burst member. Its duration is the number of
 percentages multiplied by that timestep; choosing a percentile alone supplies no
-duration or temporal distribution. No GSAM/Jordan profile is invented or inferred.
+duration or temporal distribution.
 A zero selected preburst depth produces an ordinary burst with no artificial prefix.
 
+### Automatic RORBwin timing
+
+For schema 1, select `loss.mode=legacy_complete_storm` and
+`loss.depth_basis=ratio_x_areal_reduced_design_depth`. Set
+`loss.rorbwin_default_zone` to `inland` or `coastal` in place of
+`loss.preburst_profile`. The report identifies the selected
+`rorbwin-652-default-preburst/1` row and its nominal and written preburst
+depths. The loss audit, CSV and text report the represented written-effective
+applied depth; the above-storm-IL audit uses that depth, not the nominal ratio
+depth. This is a depth comparison, not computed rainfall excess. The same loss object works with the saved-plan MC preburst
+configuration, which also requires its explicit `table_aep_percent`.
+The full storm IL/CL apply from the first rainfall interval under the selected
+routing engine. The default percentile is 50.
+
+The supported Jordan burst durations and effective timesteps are 1 h (5 min),
+2 h (5 min), 3 h (15 min), 6 h (15 min), 9 h (30 min), and 12 h (30 min,
+up to and including 75 km²). Inland supports 12 h (30 min above 75 km²),
+24 h (60 min), 36 h (60, 120, or 180 min), 48 h (120 min), and 72 h (180 min). The zone
+choice has no effect on these Jordan rows. Unsupported combinations refuse,
+including Coastal GSAM rows and positive prefixes that round entirely to zero.
+Explicit user profiles remain selectable.
+
+For deterministic 12 h Inland design, optionally set
+`loss.preburst_aep_policy` to `rorbwin-652-first-ifd-column/1`. With an exact
+median Data Hub cell, preparation multiplies its ratio by the event's areal
+burst depth. If a cell inside the 1–50% AEP range is absent, the policy uses
+the first IFD column's point depth and exact median ratio to seed preburst.
+The selected event retains its own areal burst depth. The loss audit records
+the ratio AEP, depth basis and rainfall operand. The batch selection manifest
+retains the explicit AEP policy even if all members fail preparation. The first IFD column requires
+a percentage label and depths in mm. The opt-in admits the observed 3% event
+with the unbanded 100 km² areal pattern set. Point patterns and frequency-banded
+sets still require their published AEP bands. Omitting the option selects the
+existing exact-cell method. Saved-plan MC requires a fixed `table_aep_percent`.
+
+[Native comparisons and limitations](work/2026-12-03-rorbwin-preburst-323.md)
 Do not supply `excess_policy` in complete-storm mode: it is rejected. Preburst greater
 than storm IL is legitimate; all its rainfall remains in the sequence and may generate
 excess before the burst. The audit records `retained_in_complete_storm`. No IL

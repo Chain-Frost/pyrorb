@@ -41,6 +41,7 @@ from .arr_losses import (
     derive_preburst_from_areal_rainfall,
     prepend_explicit_preburst,
     select_legacy_preburst_loss,
+    verify_legacy_bom_source_identity,
     verify_legacy_bom_source_point,
 )
 from .arr_patterns import Pattern, PatternSet, read_pattern_file
@@ -67,6 +68,8 @@ from .project_batch import (
 )
 from .project_json import LoadedProject, load_project
 from .rorb_model import to_json as model_to_json
+from .rorbwin_preburst import FIRST_IFD_COLUMN_POLICY, FirstIFDColumnPolicy, GSAMZone, select_rorbwin_preburst_pattern
+from .rorbwin_preburst import POLICY as RORBWIN_PREBURST_POLICY
 from .tuflow_rainfall import PreparedRainfallBoundary, build_prepared_tuflow_rainfall
 
 DESIGN_FORMAT = "python-runoff-routing-arr2019-design"
@@ -115,6 +118,8 @@ class ARRLossConfig:
     depth_basis: PreburstDepthBasis | None = None
     profile: PreburstProfile | None = None
     storm_loss_source: StormLossSource | None = None
+    rorbwin_default_zone: GSAMZone | None = None
+    preburst_aep_policy: FirstIFDColumnPolicy | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,13 +172,17 @@ class DesignConfig:
     preburst_depth_basis: PreburstDepthBasis | None = None
     preburst_profile: PreburstProfile | None = None
     storm_loss_source: StormLossSource | None = None
+    rorbwin_default_zone: GSAMZone | None = None
     calculation_horizon_min: int | None = None
     recifd: RecIFDCell | None = None
+    preburst_aep_policy: FirstIFDColumnPolicy | None = field(default=None, kw_only=True)
 
     @property
     def method_profile(self) -> str:
         if self.recifd is not None:
             return RECIFD_METHOD_PROFILE
+        if self.rorbwin_default_zone is not None:
+            return RORBWIN_PREBURST_POLICY
         if self.loss_profile == "legacy_complete_storm":
             return COMPLETE_METHOD_PROFILE
         return WRITTEN_METHOD_PROFILE if self.rainfall_preparation == "published_arf_stm_2dp" else METHOD_PROFILE
@@ -281,26 +290,44 @@ def _read_preburst_profile(raw: object) -> PreburstProfile:
 
 
 def _read_complete_loss(loss: dict[str, object], selected: ARRLossConfig) -> ARRLossConfig:
-    required = {"arr_txt", "depth_basis", "preburst_profile"}
-    if not required <= set(loss) or set(loss) - required - {"mode", "percentile", "storm_loss_source"}:
-        _fail("Complete storm requires arr_txt, depth_basis and preburst_profile; excess_policy is burst-only")
+    automatic = "rorbwin_default_zone" in loss
+    timing_key = "rorbwin_default_zone" if automatic else "preburst_profile"
+    required = {"arr_txt", "depth_basis", timing_key}
+    if not required <= set(loss) or set(loss) - required - {
+        "mode",
+        "percentile",
+        "storm_loss_source",
+        "preburst_aep_policy",
+    }:
+        _fail("Complete storm requires arr_txt, depth_basis and exactly one preburst timing policy")
     basis = loss["depth_basis"]
     if basis not in ("as_exported_depth", "ratio_x_areal_reduced_design_depth"):
         _fail("Complete storm requires an explicit supported preburst depth_basis")
+    zone = loss.get("rorbwin_default_zone")
+    if automatic and (zone not in ("inland", "coastal") or basis != "ratio_x_areal_reduced_design_depth"):
+        _fail("RORBwin default preburst requires an inland/coastal zone and ratio-based depth")
     source = loss.get("storm_loss_source", "project")
     if source not in ("project", "arr"):
         _fail("storm_loss_source must be project or arr (full storm IL/CL)")
+    if "preburst_aep_policy" in loss and (
+        loss["preburst_aep_policy"] != FIRST_IFD_COLUMN_POLICY or zone != "inland" or selected.percentile != 50
+    ):
+        _fail("The first IFD column policy requires RORBwin Inland timing and median preburst ratios")
     return replace(
         selected,
         depth_basis=basis,
-        profile=_read_preburst_profile(loss["preburst_profile"]),
+        profile=None if automatic else _read_preburst_profile(loss["preburst_profile"]),
+        rorbwin_default_zone=cast("GSAMZone | None", zone),
         storm_loss_source=source,
+        preburst_aep_policy=FIRST_IFD_COLUMN_POLICY if "preburst_aep_policy" in loss else None,
     )
 
 
-def read_arr_loss_config(config_path: Path, raw: object) -> ARRLossConfig:
+def read_arr_loss_config(config_path: Path, raw: object, *, deterministic_design: bool = False) -> ARRLossConfig:
     """Validate the method-specific source/preburst options separately from the axes."""
     loss = _object(raw, "loss")
+    if "preburst_aep_policy" in loss and not deterministic_design:
+        _fail("RORBwin first IFD column preburst is a deterministic design policy")
     mode = _string(loss.get("mode", "legacy_complete_storm"), "loss.mode")
     if mode not in {
         "project_il_cl",
@@ -461,12 +488,14 @@ def _design_preparation(
     if source["schema_version"] == DESIGN_VERSION:
         representation = _read_preparation(source.get("rainfall_preparation", "published_decimal"), loss.mode, selected)
         return representation, DECIMAL_PREPARATION
+    if loss.rorbwin_default_zone is not None:
+        _fail("RORBwin default preburst requires version 1 written storm representation")
     if selected.engine != "python":
         _fail("Version 2 engineering design requires python; CMD keeps the version 1 Decimal contract")
     if source.get("rainfall_preparation", "direct_gross_bins") != "direct_gross_bins":
         _fail("Version 2 engineering design requires float64/1 direct gross rainfall")
-    if loss.mode != "project_il_cl":
-        _fail("Initial float64 deterministic admission supports project_il_cl only")
+    if loss.mode not in ("project_il_cl", "legacy_complete_storm"):
+        _fail("Float64 deterministic design requires project_il_cl or explicit complete storm")
     return "direct_gross_bins", FLOAT64_PREPARATION
 
 
@@ -490,7 +519,11 @@ def read_design_config(path: Path) -> DesignConfig:
     if is_recifd and (len(durations) != 1 or len(labels) != 1):
         _fail("Explicit RecIFD preparation currently requires exactly one duration/AEP cell")
     recifd = _read_recifd_source(path, source, labels[0]) if is_recifd else None
-    loss = ARRLossConfig(mode="project_il_cl") if is_recifd else read_arr_loss_config(path, source["loss"])
+    loss = (
+        ARRLossConfig(mode="project_il_cl")
+        if is_recifd
+        else read_arr_loss_config(path, source["loss"], deterministic_design=True)
+    )
     selected = EngineSelection.for_engine(
         _string(source["engine"], "engine"), _string(source["numerical_profile"], "numerical_profile")
     )
@@ -519,8 +552,10 @@ def read_design_config(path: Path) -> DesignConfig:
         loss_mode_defaulted=loss.mode_defaulted,
         preburst_depth_basis=loss.depth_basis,
         preburst_profile=loss.profile,
+        rorbwin_default_zone=loss.rorbwin_default_zone,
         storm_loss_source=loss.storm_loss_source,
         recifd=recifd,
+        preburst_aep_policy=loss.preburst_aep_policy,
     )
 
 
@@ -663,6 +698,22 @@ def _profile_audit(profile: PreburstProfile | None) -> dict[str, object] | None:
     }
 
 
+def _first_ifd_preburst_aep(
+    config: DesignConfig, bom: BoMIFD, legacy: ARRDocument, duration: int, aep: Decimal
+) -> Decimal:
+    if config.preburst_aep_policy is None or duration != 720 or not 1 < aep < 50:
+        return aep
+    if config.rorbwin_default_zone != "inland" or config.catchment_area_km2 <= 75 or config.preburst_percentile != 50:
+        return aep
+    table = next((table for table in legacy.legacy_preburst if table.percentile == 50), None)
+    if table is None or duration not in table.durations_min or aep in table.aep_percent:
+        return aep
+    first = bom.probabilities[0]
+    if bom.rainfall_unit != "mm" or first.kind != "AEP_PERCENT" or first.value not in table.aep_percent:
+        _fail("RORBwin first IFD column requires point depth in mm and an exact first-column preburst ratio")
+    return first.value
+
+
 def _complete_loss_for_event(
     config: DesignConfig,
     bom: BoMIFD,
@@ -674,16 +725,35 @@ def _complete_loss_for_event(
 ) -> tuple[dict[str, object], dict[str, object], PreburstLossSelection]:
     if config.preburst_percentile is None:
         _fail("Complete storm requires a resolved preburst percentile")
+    ratio_aep = _first_ifd_preburst_aep(config, bom, legacy, duration, aep)
     selected = select_legacy_preburst_loss(
         legacy,
         duration_min=duration,
-        aep_percent=aep,
+        aep_percent=ratio_aep,
         percentile=config.preburst_percentile,
         method="explicit_preburst",
     )
     verify_legacy_bom_source_point(bom, selected, adjusted)
-    if config.preburst_depth_basis == "ratio_x_areal_reduced_design_depth":
+    if ratio_aep != aep:
+        point_depth = bom.depth_mm_at(duration, bom.probabilities[0])
+        depth = selected.preburst_ratio * point_depth
+        selected = replace(
+            selected,
+            preburst_depth_mm=depth,
+            preburst_above_storm_il_mm=max(Decimal(0), depth - selected.storm_initial_loss_mm),
+            depth_basis="ratio_x_first_ifd_point_depth",
+            rainfall_basis_total_mm=point_depth,
+            operations=(*selected.operations, "RORBWIN_ABSENT_CELL_RETAINS_FIRST_IFD_COLUMN_POINT_RATIO_DEPTH"),
+        )
+    elif config.preburst_depth_basis == "ratio_x_areal_reduced_design_depth":
         selected = derive_preburst_from_areal_rainfall(selected, adjusted)
+    return _complete_loss_audit(config, selected, loaded)
+
+
+def _complete_loss_audit(
+    config: DesignConfig, selected: PreburstLossSelection, loaded: LoadedProject
+) -> tuple[dict[str, object], dict[str, object], PreburstLossSelection]:
+    """Retain the adopted full storm losses and source tokens across preparation profiles."""
     source_il = selected.storm_initial_loss_mm
     source_cl = selected.continuing_loss_mm_per_hour
     if config.storm_loss_source == "project":
@@ -730,6 +800,10 @@ def _complete_loss_for_event(
         "policy_version": selected.policy_version,
         "operations": [*selected.operations, "COMPLETE_GROSS_RAINFALL_STORM_IL_CL_APPLIED_BY_ENGINE_ONCE"],
     }
+    if config.preburst_aep_policy is not None:
+        audit.update(
+            preburst_aep_policy=config.preburst_aep_policy, preburst_ratio_aep_percent=str(selected.aep_percent)
+        )
     return (
         {
             "initial_loss_mm": str(selected.storm_initial_loss_mm),
@@ -772,7 +846,7 @@ def _prepared_event_storm(
     *,
     subarea_count: int,
     title: str,
-) -> tuple[dict[str, object], dict[str, object]]:
+) -> tuple[dict[str, object], dict[str, object], Decimal | None]:
     """Represent gross rainfall once; the routed engine alone applies losses.
 
     Combined STM weights are percentages of the burst, with a complete-storm
@@ -783,7 +857,31 @@ def _prepared_event_storm(
     intended = areal.increments_mm
     total = areal.total_mm
     preburst_bins = 0
-    if selected is not None:
+    native_audit: dict[str, object] = {}
+    written_preburst_depth: Decimal | None = None
+    if selected is not None and config.rorbwin_default_zone is not None:
+        native_pattern = select_rorbwin_preburst_pattern(
+            pattern.duration_min, config.catchment_area_km2, config.rorbwin_default_zone
+        )
+        written_preburst_depth, weights, total = native_pattern.written_storm(
+            pattern.duration_min,
+            total,
+            selected.preburst_ratio,
+            weights,
+            first_column_preburst_mm=(
+                selected.preburst_depth_mm if selected.depth_basis == "ratio_x_first_ifd_point_depth" else None
+            ),
+        )
+        preburst_bins = len(weights) - len(pattern.increments_percent)
+
+        native_audit = {
+            "policy": RORBWIN_PREBURST_POLICY,
+            "zone": config.rorbwin_default_zone,
+            "row": native_pattern.row_id,
+            "nominal_preburst_depth_mm": str(selected.preburst_depth_mm),
+            "written_effective_preburst_depth_mm": str(written_preburst_depth),
+        }
+    elif selected is not None:
         profile = config.preburst_profile
         if profile is None or profile.timestep_min != pattern.timestep_min:
             message = "Explicit preburst profile timestep must equal the selected burst timestep; no resampling"
@@ -801,6 +899,8 @@ def _prepared_event_storm(
             total = complete.combined_gross_total_mm
     denominator = sum(weights, Decimal(0))
     represented = tuple(total * value / denominator for value in weights)
+    if native_audit:
+        intended = represented
     # Match the prepared TUFLOW writer's exact decimal summation. A default
     # precision sum could hide the representation residual retained below.
     with localcontext(Context(prec=100)):
@@ -839,7 +939,9 @@ def _prepared_event_storm(
         "rainfall_end_seconds": len(weights) * step_seconds,
         "calculation_end_seconds": calculation_increments * step_seconds,
     }
-    return override, audit
+    if native_audit:
+        audit["rorbwin_default_preburst"] = native_audit
+    return override, audit, written_preburst_depth
 
 
 def _reusable_arf_context(saved: Context, active: Context) -> bool:
@@ -942,7 +1044,7 @@ def _event(
     )
     event_id = f"arr-d{selection.duration_min}-a{aep_index:02d}-tp{ordinal:02d}"
     family = "ARR2019" if isinstance(ifd, BoMIFD) else "ARR2026 explicit RecIFD"
-    override, rainfall_audit = _prepared_event_storm(
+    override, rainfall_audit, written_preburst_depth = _prepared_event_storm(
         config,
         areal,
         pattern,
@@ -950,6 +1052,14 @@ def _event(
         subarea_count=len(loaded.run.storm.subarea_ids),
         title=f"{family} {selection.duration_min} min {aep_label} source TP {pattern.event_id}",
     )
+    if written_preburst_depth is not None and preburst is not None:
+        # The native written representation can shift the effective depth
+        # across the storm IL. Keep the nominal value in the rainfall audit
+        # and report the represented depth without changing adopted losses.
+        loss_audit.update(
+            preburst_applied_depth_mm=str(written_preburst_depth),
+            preburst_above_storm_il_mm=str(max(Decimal(0), written_preburst_depth - preburst.storm_initial_loss_mm)),
+        )
     record: dict[str, object] = {
         "event_id": event_id,
         "status": "ready",
@@ -1087,6 +1197,12 @@ def _select_design_ensemble(
         duration_min=duration,
         aep_percent=probability.value,
         region=config.temporal_region,
+        allow_unbanded_areal=(
+            config.preburst_aep_policy == FIRST_IFD_COLUMN_POLICY
+            and duration == 720
+            and probability.value == 3
+            and 75 < config.catchment_area_km2 < 140
+        ),
     )
 
 
@@ -1100,26 +1216,51 @@ class _Float64DesignCell:
     source_model_sha256: str
     initial_loss: float
     continuing_loss: float
+    preburst: PreburstLossSelection | None
+    loss_audit: dict[str, object]
 
 
 def _float64_design_cell(
     config: DesignConfig,
     ifd: BoMIFD | _SelectedRecIFD,
     loaded: LoadedProject,
+    legacy: ARRDocument | None,
     selection: TemporalPatternSelection,
     aep_label: str,
 ) -> _Float64DesignCell:
-    if not isinstance(ifd, BoMIFD) or config.loss_profile != "project_il_cl":
-        _fail("Float64 design requires the admitted BoM point-depth/project-loss contract")
+    if not isinstance(ifd, BoMIFD):
+        _fail("Float64 design requires the admitted BoM point-depth contract")
     coefficients = published_coefficients(config.arf_region)
     factor = PreparedFloat64ARF(config.catchment_area_km2, selection.duration_min, coefficients).calculate(
         selection.aep_percent
     )
     depth = ifd.depth_mm_at(selection.duration_min, ifd.probability(aep_label), convert_intensity=False)
     loss = loaded.run.parameters.losses[0]
-    initial, continuing = float(loss.initial_loss_mm), float(loss.continuing)
+    initial_source, continuing_source = loss.initial_loss_mm, loss.continuing
+    preburst = None
+    loss_audit = _project_loss_audit(loaded)
+    if config.loss_profile == "legacy_complete_storm":
+        if (
+            legacy is None
+            or config.preburst_percentile is None
+            or config.preburst_profile is None
+            or config.preburst_depth_basis not in ("as_exported_depth", "ratio_x_areal_reduced_design_depth")
+            or config.storm_loss_source not in ("project", "arr")
+        ):
+            _fail("Complete storm requires the original preburst source, depth basis, profile and full storm losses")
+        selected = select_legacy_preburst_loss(
+            legacy,
+            duration_min=selection.duration_min,
+            aep_percent=selection.aep_percent,
+            percentile=config.preburst_percentile,
+            method="explicit_preburst",
+        )
+        verify_legacy_bom_source_identity(ifd, selected, ifd.sha256)
+        _, loss_audit, preburst = _complete_loss_audit(config, selected, loaded)
+        initial_source, continuing_source = preburst.storm_initial_loss_mm, preburst.continuing_loss_mm_per_hour
+    initial, continuing = float(initial_source), float(continuing_source)
     if any(
-        source != 0 and value == 0 for source, value in ((loss.initial_loss_mm, initial), (loss.continuing, continuing))
+        source != 0 and value == 0 for source, value in ((initial_source, initial), (continuing_source, continuing))
     ):
         _fail("Source loss underflows at the float64 boundary")
     return _Float64DesignCell(
@@ -1131,6 +1272,8 @@ def _float64_design_cell(
         hashlib.sha256(model_to_json(loaded.run).encode("utf-8")).hexdigest(),
         initial,
         continuing,
+        preburst,
+        loss_audit,
     )
 
 
@@ -1153,11 +1296,50 @@ def _float64_design_event(
         or sum((Fraction(value) for value in pattern.increments_percent), Fraction(0)) != 100
     ):
         _fail("Float64 design requires the original exact burst pattern")
-    rainfall = prepare_float64_result(Float64Pattern.from_admitted(pattern.increments_percent), cell.depth, cell.factor)
     step = pattern.timestep_min
+    preburst_pattern = None
+    preburst_depth = Decimal(0)
+    preburst_ratio = None
+    loss_audit = dict(cell.loss_audit)
+    if cell.preburst is not None:
+        profile = config.preburst_profile
+        if profile is None or profile.timestep_min != step:
+            _fail("Explicit preburst profile timestep must equal the selected burst timestep; no resampling")
+        preburst_pattern = Float64Pattern.from_admitted(profile.percentages)
+        if config.preburst_depth_basis == "ratio_x_areal_reduced_design_depth":
+            preburst_ratio = cell.preburst.preburst_ratio
+        else:
+            preburst_depth = cell.preburst.source_preburst_depth_mm
+    rainfall = prepare_float64_result(
+        Float64Pattern.from_admitted(pattern.increments_percent),
+        cell.depth,
+        cell.factor,
+        preburst_pattern=preburst_pattern,
+        preburst_depth_mm=preburst_depth,
+        preburst_ratio=preburst_ratio,
+    )
+    burst_total = math.fsum(rainfall.areal_burst_increments_mm)
+    complete_bins = (*rainfall.preburst_increments_mm, *rainfall.areal_burst_increments_mm)
+    prefix_count = len(rainfall.preburst_increments_mm)
+    if cell.preburst is not None:
+        loss_audit.update(
+            preburst_applied_depth_mm=repr(rainfall.preburst_depth_mm),
+            preburst_above_storm_il_mm=repr(max(0.0, rainfall.preburst_depth_mm - cell.initial_loss)),
+        )
+        if preburst_ratio is not None:
+            loss_audit.update(
+                preburst_depth_basis="ratio_x_areal_reduced_design_depth",
+                rainfall_basis_total_mm=repr(burst_total),
+                operations=[
+                    *cast("list[str]", loss_audit["operations"]),
+                    "FLOAT64_PREBURST_RATIO_TIMES_ONCE_ARF_ADJUSTED_BURST",
+                    "SOURCE_PREBURST_DEPTH_RETAINED_SEPARATELY",
+                    "NO_ARF_ON_PREBURST",
+                ],
+            )
     tail = config.dry_tail_min
     if config.calculation_horizon_min is not None:
-        tail = config.calculation_horizon_min - pattern.duration_min
+        tail = config.calculation_horizon_min - len(complete_bins) * step
     if not config.dry_tail_min <= tail <= 10080 or tail % step:
         _fail("Calculation horizon must preserve the original timestep and minimum dry tail")
     event_id = f"arr-d{selection.duration_min}-a{aep_index:02d}-tp{ordinal:02d}"
@@ -1174,7 +1356,7 @@ def _float64_design_event(
         "arf_coefficient_region": config.arf_region,
         "arf_coefficient_source": cell.coefficient_origin,
         "arf_coefficient_values": list(cell.coefficient_tokens),
-        "loss": _project_loss_audit(loaded),
+        "loss": loss_audit,
         "preparation_profile": FLOAT64_PREPARATION,
     }
     source_sha = hashlib.sha256(
@@ -1185,14 +1367,15 @@ def _float64_design_event(
         cell.source_model_sha256,
         source_sha,
         step,
-        len(rainfall.areal_burst_increments_mm) + tail // step,
+        len(complete_bins) + tail // step,
         len(loaded.run.storm.subarea_ids),
-        rainfall.areal_burst_increments_mm,
+        complete_bins,
         cell.initial_loss,
         cell.continuing_loss,
     )
     gross = [repr(value) for value in rainfall.gross_burst_increments_mm]
     areal = [repr(value) for value in rainfall.areal_burst_increments_mm]
+    complete = [repr(value) for value in complete_bins]
     record: dict[str, object] = {
         **source,
         "event_id": event_id,
@@ -1207,9 +1390,9 @@ def _float64_design_event(
         "timestep_min": step,
         "raw_gross_total_mm": repr(math.fsum(rainfall.gross_burst_increments_mm)),
         "raw_gross_increments_mm": gross,
-        "areal_total_mm": repr(rainfall.total_mm),
+        "areal_total_mm": repr(burst_total),
         "areal_increments_mm": areal,
-        "published_areal_total_mm": repr(rainfall.total_mm),
+        "published_areal_total_mm": repr(burst_total),
         "published_areal_increments_mm": areal,
         "rainfall_preparation": config.rainfall_preparation,
         "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
@@ -1220,21 +1403,29 @@ def _float64_design_event(
         "arf_policy_version": ARF_POLICY_VERSION,
         "source_units": "mm",
         "effective_rainfall_units": "mm",
-        "intended_gross_increments_mm": areal,
-        "prepared_gross_increments_mm": areal,
+        "intended_gross_increments_mm": complete,
+        "prepared_gross_increments_mm": complete,
         "prepared_gross_total_mm": repr(rainfall.total_mm),
         "prepared_total_minus_declared_depth_mm": "0.0",
-        "prepared_minus_intended_increments_mm": ["0.0"] * len(areal),
+        "prepared_minus_intended_increments_mm": ["0.0"] * len(complete),
         "prepared_gross_basis": DIRECT_RAINFALL_REPRESENTATION,
-        "time_edges_seconds": list(range(0, (len(areal) + 1) * step * 60, step * 60)),
-        "preburst_bins": 0,
-        "burst_start_seconds": 0,
-        "rainfall_end_seconds": len(areal) * step * 60,
+        "time_edges_seconds": list(range(0, (len(complete) + 1) * step * 60, step * 60)),
+        "preburst_bins": prefix_count,
+        "burst_start_seconds": prefix_count * step * 60,
+        "rainfall_end_seconds": len(complete) * step * 60,
         "calculation_end_seconds": event.calculation_increments * step * 60,
         "engine_loss_application": "once_by_selected_engine",
         "effective_storm": event.to_dict(),
-        "effective_losses": None,
-        "operations": ["ARR2019_PUBLISHED_ARF_ONCE", "DIRECT_FLOAT64_GROSS_BINS"],
+        "effective_losses": (
+            {"initial_loss_mm": repr(cell.initial_loss), "continuing": repr(cell.continuing_loss)}
+            if cell.preburst is not None
+            else None
+        ),
+        "operations": [
+            "ARR2019_PUBLISHED_ARF_ONCE",
+            "DIRECT_FLOAT64_GROSS_BINS",
+            *(["COMPLETE_STORM_FULL_IL_CL_ONCE"] if cell.preburst is not None else []),
+        ],
         "generated_input_reference_status": "not_assessed",
         "routed_native_reference_status": "not_assessed",
     }
@@ -1259,7 +1450,7 @@ def _prepare_cell(
         local: list[ProjectEvent | PreparedProjectEvent] = []
         records: list[dict[str, object]] = []
         if config.preparation_profile == FLOAT64_PREPARATION:
-            float_cell = _float64_design_cell(config, ifd, loaded, ensemble, aep_label)
+            float_cell = _float64_design_cell(config, ifd, loaded, legacy, ensemble, aep_label)
             for i, pattern in enumerate(ensemble.patterns, start=1):
                 prepared, audit = _float64_design_event(
                     config,
@@ -1459,7 +1650,7 @@ def _validate_design_preparation(config: DesignConfig) -> None:
         config.preparation_profile != FLOAT64_PREPARATION
         or config.engine.engine != "python"
         or config.recifd is not None
-        or config.loss_profile != "project_il_cl"
+        or config.loss_profile not in ("project_il_cl", "legacy_complete_storm")
         or config.rainfall_preparation != "direct_gross_bins"
     ):
         _fail("Unsupported production float64 design engine, method or representation")
@@ -1586,6 +1777,10 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
             "loss_mode_defaulted": config.loss_mode_defaulted,
             "preburst_depth_basis": config.preburst_depth_basis,
             "preburst_profile": _profile_audit(config.preburst_profile),
+            **(
+                {"rorbwin_default_zone": config.rorbwin_default_zone} if config.rorbwin_default_zone is not None else {}
+            ),
+            **({"preburst_aep_policy": config.preburst_aep_policy} if config.preburst_aep_policy is not None else {}),
             "storm_loss_source": config.storm_loss_source,
             "excess_policy": (
                 "retained_in_complete_storm" if config.loss_profile == "legacy_complete_storm" else config.excess_policy

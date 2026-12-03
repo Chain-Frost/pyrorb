@@ -38,6 +38,7 @@ from .monte_carlo_execution import iter_verified_mc_results, replay_mc_event
 from .monte_carlo_frequency import ConditionalMedianBracket, conditional_median_bracket
 from .monte_carlo_frequency_bridge import read_mc_representative_curve
 from .monte_carlo_plan import SamplePlan, SampleRecord, iter_saved_sample_records, read_sample_plan, sample_tp_label
+from .native_cmd import NativeConfiguration
 from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_batch import ProjectBatchReport
 
@@ -140,6 +141,7 @@ def _select_bracket(
     site_id: str,
     selection: EngineSelection | None,
     wheel_artifact: Path | None,
+    native_config: NativeConfiguration | None,
     cmd_implementation: CmdImplementation,
 ) -> ConditionalMedianBracket:
     samples = iter_saved_sample_records(samples_path, plan)
@@ -156,6 +158,7 @@ def _select_bracket(
         wheel_artifact=wheel_artifact,
         read_rows=partial(
             iter_verified_mc_results,
+            native_config=native_config,
             cmd_implementation=cmd_implementation,
             validate_record=check,
         ),
@@ -331,6 +334,7 @@ def write_mc_representative(
     adopt: Adoption,
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
+    native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
 ) -> MCRepresentativeReport:
     """Publish both attained bracket events with a separately explicit adoption.
@@ -358,6 +362,7 @@ def write_mc_representative(
         site_id=site_id,
         selection=selection,
         wheel_artifact=wheel_artifact,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
     adopted = (bracket.lower if adopt == "lower" else bracket.upper).sample_id
@@ -375,6 +380,7 @@ def write_mc_representative(
             None,
             selection=selection,
             wheel_artifact=wheel_artifact,
+            native_config=native_config,
             cmd_implementation=cmd_implementation,
         )
         metadata = _member_metadata(plan, sample, event, bracket, adopted=adopted, source_sha=tp_sha)
@@ -417,6 +423,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.add_argument(name, type=Path)
     parser.add_argument("--site-id", required=True)
     parser.add_argument("--adopt", required=True, choices=("lower", "upper"))
+    parser.add_argument("--native-config", type=Path)
     parser.add_argument("--engine", choices=("python", "python-cmd", "rorb-cmd"))
     parser.add_argument("--numerical-profile")
     parser.add_argument("--wheel-artifact", type=Path)
@@ -440,6 +447,7 @@ def main(argv: list[str] | None = None) -> int:
             adopt=args.adopt,
             selection=selection,
             wheel_artifact=args.wheel_artifact,
+            native_config=NativeConfiguration.from_file(args.native_config) if args.native_config is not None else None,
             cmd_implementation=args.cmd_implementation,
         )
     except (OSError, ValueError, TypeError, ArithmeticError) as exc:

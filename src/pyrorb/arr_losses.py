@@ -18,7 +18,7 @@ from pyrorb.bom_ifd import BoMIFD
 LossMethod = Literal["burst_only_reduced_il", "explicit_preburst"]
 ExcessPreburstPolicy = Literal["reject", "clamp_burst_il_to_zero"]
 LOSS_POLICY_VERSION = "arr2019-legacy-loss-v2"
-PreburstDepthBasis = Literal["as_exported_depth", "ratio_x_areal_reduced_design_depth"]
+PreburstDepthBasis = Literal["as_exported_depth", "ratio_x_areal_reduced_design_depth", "ratio_x_first_ifd_point_depth"]
 MAX_EXPLICIT_PREBURST_STEPS = 512
 
 
@@ -107,7 +107,11 @@ def _validate_selected_preburst_arithmetic(selection: PreburstLossSelection) -> 
 
 def _validate_preburst_depth_basis(selection: PreburstLossSelection) -> None:
     """Keep original and ratio-derived event depth provenance distinct."""
-    if selection.depth_basis not in {"as_exported_depth", "ratio_x_areal_reduced_design_depth"}:
+    if selection.depth_basis not in {
+        "as_exported_depth",
+        "ratio_x_areal_reduced_design_depth",
+        "ratio_x_first_ifd_point_depth",
+    }:
         msg = "Unsupported preburst depth basis"
         raise ARRFormatError(msg)
     if (selection.depth_basis == "as_exported_depth") != (selection.rainfall_basis_total_mm is None):
@@ -296,7 +300,14 @@ def verify_legacy_bom_source_point(
     Deliberately strict: spatially varying IFDs need a separate reviewed mapping.
     """
     original = event.gross if isinstance(event, AreaAdjustedHyetograph) else event
-    if bom.sha256 != original.source_sha256:
+    return verify_legacy_bom_source_identity(bom, selection, original.source_sha256)
+
+
+def verify_legacy_bom_source_identity(
+    bom: BoMIFD, selection: PreburstLossSelection, rainfall_source_sha256: str
+) -> SourcePointAgreement:
+    """Bind an admitted computational rainfall source without regenerating its bins."""
+    if bom.sha256 != rainfall_source_sha256:
         msg = "Rainfall event does not originate from the supplied BoM source bytes"
         raise ARRFormatError(msg)
     if bom.latitude is None or bom.longitude is None:

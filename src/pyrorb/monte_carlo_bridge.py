@@ -16,6 +16,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Never, Protocol, cast
 
+from .arr_arf import CMD_DIVISION_ARF_POLICY, EXTENDED_MC_ARF_POLICY
 from .arr_design_batch import PreburstProfile, read_arr_loss_config
 from .arr_import import read_arr_file
 from .arr_losses import PreburstLossSelection, select_legacy_preburst_loss
@@ -32,6 +33,7 @@ from .monte_carlo_effective import (
     MCInputError,
     MCPopulation,
     MCRequestHeader,
+    NativeSampleDraw,
     PreparedARRMaterialiser,
     build_mc_float64_context,
     is_contained_mc_source,
@@ -40,13 +42,21 @@ from .monte_carlo_effective import (
     sha256_file,
     write_effective_request,
 )
+from .monte_carlo_native_sampling import NATIVE_SAMPLING_POLICY, NO_PREBURST_POLICY, NativeSamplingContext
+from .monte_carlo_plan import (
+    NATIVE_RAINFALL_PROFILE,
+    native_areal_tp_bin,
+    native_ifd_anchor_tokens,
+    native_ifd_from_bom,
+)
 from .preparation_profile import DECIMAL_PREPARATION, FLOAT64_PREPARATION, PreparationProfile
-from .project_json import SourceFile, load_project
+from .project_json import LoadedProject, SourceFile, load_project
 from .rorb_model import RunModel
+from .rorbwin_preburst import GSAMZone
 
 MAX_SPEC_BYTES = 2 * 1024 * 1024
 _ADOPTED_ARF = "catchment-wide-once-after-sampling-by-event-owner"
-_ADOPTED_PREBURST = "storm-IL-before-one-time-preburst-adjustment-by-event-owner"
+_ADOPTED_PREBURST = NO_PREBURST_POLICY
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +66,7 @@ class _PreparedPreburst:
     ratio_basis: bool = False
     profile: PreburstProfile | None = None
     sources: tuple[SourceFile, ...] = ()
+    rorbwin_default_zone: GSAMZone | None = None
 
 
 class SamplePlanView(Protocol):
@@ -81,6 +92,9 @@ class SavedSampleView(Protocol):
     tp_event_id: str
     tp_source_order: int
     storm_initial_loss_mm: Decimal
+    rainfall_normal_z: Decimal | None
+    tp_pool_rank: int | None
+    storm_il_ratio_to_median: Decimal | None
 
 
 class _PlanFactory(Protocol):
@@ -90,6 +104,8 @@ class _PlanFactory(Protocol):
 class _SampleApi(Protocol):
     SamplePlan: _PlanFactory
 
+    def iter_plan_samples(self, plan: SamplePlanView) -> Iterator[SavedSampleView]: ...
+
     def write_sample_plan(self, prefix: Path, plan: SamplePlanView) -> tuple[Path, Path]: ...
 
     def read_sample_plan(self, path: Path) -> SamplePlanView: ...
@@ -98,7 +114,11 @@ class _SampleApi(Protocol):
         self, path: Path, plan: SamplePlanView, *, require_complete: bool = True
     ) -> Iterator[SavedSampleView]: ...
 
-    def ifd_from_bom(self, source: BoMIFD, duration_min: int) -> dict[str, object]: ...
+    BOM2016_EXTENDED_IFD_PROFILE: str
+
+    def ifd_from_bom(
+        self, source: BoMIFD, duration_min: int, *, extended_probabilities: bool = False
+    ) -> dict[str, object]: ...
 
 
 def _fail(message: str) -> Never:
@@ -158,8 +178,8 @@ def _bad_constant(value: str) -> Never:
     _fail(f"Nonstandard sample-plan JSON constant: {value}")
 
 
-def create_saved_sample_plan(spec_path: Path, prefix: Path) -> tuple[Path, Path]:
-    """CLI/API entry point into B's single canonical plan factory and writer."""
+def read_plan_spec(spec_path: Path) -> SamplePlanView:
+    """Read and validate a plan specification using the canonical sampler."""
     if spec_path.stat().st_size > MAX_SPEC_BYTES:
         _fail("Sample-plan config exceeds 2 MiB")
     content = spec_path.read_bytes()
@@ -170,15 +190,20 @@ def create_saved_sample_plan(spec_path: Path, prefix: Path) -> tuple[Path, Path]
     except (UnicodeError, TypeError, ValueError) as exc:
         message = "Malformed sample-plan JSON"
         raise MCInputError(message) from exc
-    plan = _sample_api().SamplePlan.create(_obj(raw, "sample-plan spec"))
+    return _sample_api().SamplePlan.create(_obj(raw, "sample-plan spec"))
+
+
+def create_saved_sample_plan(spec_path: Path, prefix: Path) -> tuple[Path, Path]:
+    """Persist an explicit sample population for replay."""
+    plan = read_plan_spec(spec_path)
     return _sample_api().write_sample_plan(prefix, plan)
 
 
-def _source_files(spec: dict[str, object], request_path: Path, paths: Mapping[str, Path]) -> tuple[SourceFile, ...]:
+def _source_files(spec: dict[str, object], source_root: Path, paths: Mapping[str, Path]) -> tuple[SourceFile, ...]:
     hashed = _obj(spec["sources"], "sources")
     if set(paths) != set(hashed):
         _fail("All and only original plan source roles must have explicit file paths")
-    parent = request_path.absolute().parent
+    parent = source_root.absolute()
     result: list[SourceFile] = []
     for role, stored in hashed.items():
         path = paths[role].absolute()
@@ -247,16 +272,28 @@ def _check_depth_source(api: _SampleApi, spec: dict[str, object], ifd_path: Path
     bom = read_bom_ifd_csv(ifd_path)
     if bom.sha256 != _obj(spec["sources"], "sources")["ifd"]:
         _fail("BoM IFD bytes differ from the saved sample-plan source")
-    candidate = api.ifd_from_bom(bom, duration)
     ifd = _obj(spec["ifd"], "IFD")
-    if ifd.get("interpolation") != "z_linear_depth_v1" or candidate["points"] != ifd.get("points"):
+    profile = ifd.get("interpolation")
+    if profile == "z_linear_depth_v1":
+        candidate = api.ifd_from_bom(bom, duration)
+    elif profile == api.BOM2016_EXTENDED_IFD_PROFILE:
+        candidate = api.ifd_from_bom(bom, duration, extended_probabilities=True)
+    elif profile == NATIVE_RAINFALL_PROFILE:
+        candidate = native_ifd_from_bom(bom, duration)
+    else:
+        _fail("Unsupported saved-plan BoM source probability profile")
+    if (
+        candidate["interpolation"] != profile
+        or candidate["points"] != ifd.get("points")
+        or (profile == NATIVE_RAINFALL_PROFILE and candidate["source_id"] != ifd.get("source_id"))
+    ):
         _fail("Plan IFD anchors are not the source-backed #146 z-linear BoM depth table")
 
     return bom
 
 
-def _preburst_config(path: Path, request_path: Path, duration: int, bom: BoMIFD) -> _PreparedPreburst:
-    parent = request_path.absolute().parent
+def _preburst_config(path: Path, source_root: Path, duration: int, bom: BoMIFD) -> _PreparedPreburst:
+    parent = source_root.absolute()
     path = path.absolute()
     if not is_contained_mc_source(path, parent) or path.stat().st_size > MAX_SPEC_BYTES:
         _fail("Preburst configuration must be a contained file no larger than 2 MiB")
@@ -297,6 +334,7 @@ def _preburst_config(path: Path, request_path: Path, duration: int, bom: BoMIFD)
         loss.depth_basis == "ratio_x_areal_reduced_design_depth" or loss.mode == "legacy_ratio_areal_burst_only",
         loss.profile,
         (config_source, SourceFile(loss.source.relative_to(parent).as_posix(), selected.source_sha256)),
+        loss.rorbwin_default_zone,
     )
 
 
@@ -315,6 +353,9 @@ def _materialised(
     preparation_profile: PreparationProfile = DECIMAL_PREPARATION,
     allow_research: bool = False,
     production_engineering: bool = False,
+    extended_arf: bool = False,
+    division_edges: dict[str, Decimal] | None = None,
+    native_sampling: NativeSamplingContext | None = None,
 ) -> Iterator[EffectiveMCEvent]:
     if pattern_kind not in {"point", "areal"}:
         _fail("Unexpected pattern source kind")
@@ -347,9 +388,12 @@ def _materialised(
                 preburst_selection=preburst.selection,
                 preburst_ratio_basis=preburst.ratio_basis,
                 preburst_profile=preburst.profile,
+                rorbwin_default_zone=preburst.rorbwin_default_zone,
                 preparation_profile=preparation_profile,
                 allow_research=allow_research,
                 production_engineering=production_engineering,
+                extended_arf=extended_arf,
+                native_sampling=native_sampling,
             )
         event = materialiser.materialise(
             pattern_source_order=record.tp_source_order,
@@ -360,13 +404,82 @@ def _materialised(
             stratum_id=record.stratum_id,
             stratum_mass=planned.probability_mass,
             stratum_size=planned.planned_samples,
+            division_aep_percent=None if division_edges is None else division_edges[record.stratum_id],
             rainfall_aep_percent=aep_percent,
             gross_depth_mm=record.gross_ifd_depth_mm,
             storm_initial_loss_mm=record.storm_initial_loss_mm,
+            native_draw=_native_draw(record) if native_sampling is not None else None,
         )
         if event.probability_weight != record.event_probability_weight:
             _fail("The submitted B sample has a stale weight from a different plan revision")
         yield event
+
+
+def _native_draw(record: SavedSampleView) -> NativeSampleDraw:
+    if record.rainfall_normal_z is None or record.tp_pool_rank is None or record.storm_il_ratio_to_median is None:
+        _fail("Native saved sample lacks its explicit normal coordinate, pool rank or IL factor")
+    return NativeSampleDraw(record.rainfall_normal_z, record.tp_pool_rank, record.storm_il_ratio_to_median)
+
+
+def _native_context(
+    spec: dict[str, object], patterns_path: Path, area_km2: Decimal, arf_region: str, dry_tail_min: int
+) -> NativeSamplingContext:
+    duration = cast("int", spec["duration_min"])
+    source = read_pattern_file(patterns_path, kind="areal")
+    pool_area = _decimal(spec["tp_pool_area_km2"], "explicit TP pool area")
+    bins = _list(spec["tp_bins"], "TP bins")
+    pool = _obj(bins[0], "native areal pool")
+    if pool != native_areal_tp_bin(
+        source,
+        duration,
+        pool_area,
+        _decimal(pool["aep_lower"], "pool lower AEP"),
+        _decimal(pool["aep_upper"], "pool upper AEP"),
+    ):
+        _fail("Native areal pool must match the complete ordered source group")
+    for member in _list(pool["choices"], "pool choices"):
+        order = cast("int", _obj(member, "pool choice")["source_order"])
+        if dry_tail_min % source.patterns[order - 1].timestep_min:
+            _fail("Dry tail must divide exactly by every selected temporal-pattern timestep")
+    anchors = native_ifd_anchor_tokens(_obj(spec["ifd"], "IFD"))
+    loss = _obj(spec["loss"], "native loss")
+    stochastic = loss["mode"] == "empirical_scaled_storm_il"
+    fixed = {
+        row["name"]: row["value"]
+        for row in (_obj(item, "fixed parameter") for item in _list(spec["fixed_parameters"], "fixed parameters"))
+        if isinstance(row["name"], str)
+    }
+    result = NativeSamplingContext.from_dict(
+        {
+            "arf": spec["native_arf"],
+            "configured_il_mm": loss["median_storm_il_mm" if stochastic else "storm_il_mm"],
+            "continuing_loss_mm_h": fixed["continuing"],
+            "stochastic_il": stochastic,
+            "area_km2": str(area_km2),
+            "tp_pool_area_km2": format(pool_area, ".0f"),
+            "tp_source_sha256": source.source_sha256,
+            "ifd_source_sha256": _obj(spec["sources"], "sources")["ifd"],
+            "ifd_anchors": [list(anchor) for anchor in anchors],
+        }
+    )
+    if result.arf.region != arf_region:
+        _fail("Requested ARF region differs from the plan's explicitly selected native coefficient region")
+    return result
+
+
+def _division_edges(
+    spec: dict[str, object], selection: EngineSelection, profile: PreparationProfile
+) -> dict[str, Decimal] | None:
+    if spec["arf_policy"] != CMD_DIVISION_ARF_POLICY:
+        return None
+    if selection.engine not in {"python-cmd", "rorb-cmd"} or profile != DECIMAL_PREPARATION:
+        _fail("Division ARF preparation requires a CMD engine and Decimal preparation")
+    edges: dict[str, Decimal] = {}
+    with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
+        for item in _list(spec["strata"], "strata"):
+            row = _obj(item, "stratum")
+            edges[_text(row["id"], "stratum ID")] = _decimal(row["aep_upper"], "frequent division edge") * 100
+    return edges
 
 
 def prepare_saved_sample_plan(
@@ -385,12 +498,7 @@ def prepare_saved_sample_plan(
     allow_research: bool = False,
     selection: EngineSelection | None = None,
 ) -> MCRequestHeader:
-    """Validate saved draws without RNG; production follows the selected engine.
-
-    Omit the preparation profile to use the stored engine selection. An
-    explicit float64 override requires an explicit engineering selection or
-    research opt-in; the former research-only call must not become production.
-    """
+    """Persist storms from previously saved draws for restart and replay."""
     if preparation_profile is not None:
         require_mc_preparation(
             preparation_profile,
@@ -399,38 +507,92 @@ def prepare_saved_sample_plan(
         )
     api = _sample_api()
     plan = api.read_sample_plan(plan_path)
+    header, events = prepare_mc_stream(
+        load_project(project_path),
+        plan,
+        request_path.parent,
+        ifd_path=ifd_path,
+        patterns_path=patterns_path,
+        arf_region=arf_region,
+        dry_tail_min=dry_tail_min,
+        loss_source_path=loss_source_path,
+        preburst_config_path=preburst_config_path,
+        preparation_profile=preparation_profile,
+        allow_research=allow_research,
+        selection=selection,
+        records=api.iter_saved_sample_records(samples_path, plan),
+    )
+    write_effective_request(request_path, header, events, allow_research=allow_research)
+    return header
+
+
+def prepare_mc_stream(
+    loaded: LoadedProject,
+    plan: SamplePlanView,
+    source_root: Path,
+    *,
+    ifd_path: Path,
+    patterns_path: Path,
+    arf_region: str,
+    dry_tail_min: int,
+    loss_source_path: Path | None = None,
+    preburst_config_path: Path | None = None,
+    preparation_profile: PreparationProfile | None = None,
+    allow_research: bool = False,
+    selection: EngineSelection | None = None,
+    records: Iterator[SavedSampleView] | None = None,
+) -> tuple[MCRequestHeader, Iterator[EffectiveMCEvent]]:
+    """Prepare typed events lazily from generated or saved draws."""
+    api = _sample_api()
     spec = plan.spec()
-    if spec["arf_policy"] != _ADOPTED_ARF or spec["preburst_policy"] != _ADOPTED_PREBURST:
+    if (
+        spec["arf_policy"] not in (_ADOPTED_ARF, EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY)
+        or spec["preburst_policy"] != _ADOPTED_PREBURST
+    ):
         _fail("Unrecognised plan ARF or storm/burst loss preparation policy")
+    extended_arf = spec["arf_policy"] in (EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY)
+    native = _policy_id(spec) == NATIVE_SAMPLING_POLICY
+    if extended_arf and not native and spec["arf_policy"] != _policy_id(spec):
+        _fail("Extended MC ARF requires the matching distinct policy ID")
+    if extended_arf and preburst_config_path is not None:
+        _fail("Extended MC ARF currently requires the explicit no-preburst case")
     # Use one source-model snapshot to check plan-fixed kc/m, derive ARF
     # and bind the prepared request to the routed computational model.
-    loaded = load_project(project_path)
     model = loaded.run
     selected = loaded.project.engine if selection is None else selection
     production_engineering = selected.engine == "python" and not allow_research
     expected_profile = FLOAT64_PREPARATION if production_engineering else DECIMAL_PREPARATION
     profile = expected_profile if preparation_profile is None else preparation_profile
-    if not allow_research and (selected.engine == "rorb-cmd" or profile != expected_profile):
+    if not allow_research and profile != expected_profile:
         _fail("Saved-plan preparation profile is incompatible with the selected production MC engine")
     require_mc_preparation(profile, allow_research=allow_research, production_engineering=production_engineering)
+    division_edges = _division_edges(spec, selected, profile)
     _check_fixed(spec, model)
     bom = _check_depth_source(api, spec, ifd_path)
     original_paths: dict[str, Path] = {"ifd": ifd_path, "temporal_patterns": patterns_path}
     if loss_source_path is not None:
         original_paths["initial_loss"] = loss_source_path
-    sources = _source_files(spec, request_path, original_paths)
+    sources = _source_files(spec, source_root, original_paths)
     allocations = _allocations(spec)
     manifest = _obj(plan.to_dict()["domain"], "sampling domain")
     modelled = _decimal(manifest["modelled_mass"], "modelled mass")
     lower = _decimal(manifest["lower_unmodelled_mass"], "rare unmodelled mass")
     upper = _decimal(manifest["upper_unmodelled_mass"], "frequent unmodelled mass")
+    if (
+        not extended_arf
+        and _obj(spec["ifd"], "IFD").get("interpolation") != "z_linear_depth_v1"
+        and (lower < Decimal("0.01") or upper < Decimal("0.5"))
+    ):
+        _fail("Wider rainfall routing requires the explicit extended ARF preparation policy")
     scenario = _text(spec["scenario_id"], "scenario")
     duration = cast("int", spec["duration_min"])
     preburst = (
-        _preburst_config(preburst_config_path, request_path, duration, bom)
+        _preburst_config(preburst_config_path, source_root, duration, bom)
         if preburst_config_path is not None
         else _PreparedPreburst()
     )
+    if preburst.rorbwin_default_zone is not None and profile != DECIMAL_PREPARATION:
+        _fail("RORBwin default preburst requires Decimal written complete storm")
     event_count = sum(item.planned_samples for item in allocations)
     if not event_count:
         _fail("This execution boundary needs at least one planned sample; zero-allocation mass remains explicit")
@@ -449,10 +611,14 @@ def prepare_saved_sample_plan(
             preburst_ratio_basis=preburst.ratio_basis,
             preburst_profile=preburst.profile,
             production_engineering=production_engineering,
+            extended_arf=extended_arf,
         )
         if profile == FLOAT64_PREPARATION
         else None
     )
+    with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
+        area_km2 = sum((s.area_km2 for s in model.catchment.subareas), Decimal(0))
+    native_sampling = _native_context(spec, patterns_path, area_km2, arf_region, dry_tail_min) if native else None
     header = MCRequestHeader(
         plan_sha256=plan.plan_id,
         policy_id=_policy_id(spec) if preburst.selection is None else CONDITIONAL_PREBURST_POLICY,
@@ -465,11 +631,11 @@ def prepare_saved_sample_plan(
         parent_plan_sha256=plan.parent_plan_id,
         preparation_profile=profile,
         float64_context=context,
+        native_sampling=native_sampling,
     )
-    with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
-        area_km2 = sum((s.area_km2 for s in model.catchment.subareas), Decimal(0))
-    kind = "point" if area_km2 < 75 else "areal"
-    records = api.iter_saved_sample_records(samples_path, plan)
+    kind = "point" if native_sampling is None and area_km2 < 75 else "areal"
+    if records is None:
+        records = api.iter_plan_samples(plan)
     events = _materialised(
         records,
         model=model,
@@ -484,6 +650,8 @@ def prepare_saved_sample_plan(
         preparation_profile=profile,
         allow_research=allow_research,
         production_engineering=production_engineering,
+        extended_arf=extended_arf,
+        division_edges=division_edges,
+        native_sampling=native_sampling,
     )
-    write_effective_request(request_path, header, events, allow_research=allow_research)
-    return header
+    return header, events

@@ -2,6 +2,82 @@
 
 **Status — 23 November 2026:** Bounded E execution, B sampling and C frequency software from #151 are provisionally admitted on main under the selected project method. **Software acceptance only**: the adapter is not an independently qualified RORBwin Monte Carlo implementation or engineering flood-frequency estimator. Scope [#146](https://github.com/Chain-Frost/pyrorb/issues/146) owns sample plans, probability-to-depth interpolation and the stochastic sampler; [#147](https://github.com/Chain-Frost/pyrorb/issues/147) owns weighted results; [#145](https://github.com/Chain-Frost/pyrorb/issues/145) owns adopted probability/distribution policy. This interface routes already-materialised events using the [existing #119 runner](PROJECT_BATCH_MVP.md), without replacing its geometry cache or numerical solver.
 
+## Run a Python simulation in memory
+
+Use `simulate` with the same JSON plan specification used by `plan`. It reads the project,
+source rainfall and temporal patterns, generates the draws, routes bounded chunks, and
+returns per-site weighted AEP estimates, coverage and event status counts as JSON on stdout.
+
+```powershell
+python -m pyrorb.monte_carlo_execution simulate project.json spec.json --ifd ifd.csv --patterns patterns.csv --arf-region "South-West Western Australia" --dry-tail-min 120 --aep 0.01 --aep 0.02 --workers 4
+```
+
+The stored project selects the engine. Use `--engine python-cmd` or `--engine python`
+for an explicit selection. Each engine uses its own storm preparation and the existing
+routing and frequency implementations. Input source files belong under the specification
+directory. In Python, `simulate_mc(...)` returns the report dictionary. Exact frequency
+curves retain one compact peak record per draw and site. The number of full storms and
+hydrographs in flight is bounded by the chunk size and worker count.
+
+By default the run writes no intermediate files. For storm debugging, add
+`--retain-request effective.jsonl` in the source directory. A background thread writes the
+canonical effective request in order while the workers route. Its bounded queue applies
+backpressure if storage falls behind, and the call waits for validation and propagates writer
+errors before returning. The retained request can subsequently be used with `run`.
+
+For a job that must resume after interruption, use the saved `plan`, `prepare` and
+`run` workflow below from the start. Checkpoint writes run on a background thread and
+`run --resume` verifies and reuses the durable prefix. The same selected-engine, weight
+and incomplete-probability rules apply in both workflows. An incomplete frequency report
+is still returned and the CLI exits with status 2.
+
+## Opt-in imported-IFD RORBwin frequency convention
+
+Use `--native-frequency-metadata metadata.json` in place of `--aep` with
+`frequency` or `simulate`. The latter requires metadata for the exact plan
+the simulation prepares. The equivalent Python argument is `native_metadata`
+on `write_mc_frequency` and `simulate_mc`. Load a sidecar with
+`read_native_frequency_metadata` from `pyrorb.monte_carlo_native_frequency`.
+The existing `--aep` commands still select the weighted step estimator for
+its admitted populations; native areal sampling requires the explicit sidecar
+policy and is not admitted to standalone weighted or representative selection.
+
+```powershell
+python -m pyrorb.monte_carlo_execution frequency project.json effective.jsonl ledger.jsonl result --native-frequency-metadata metadata.json
+```
+
+The sidecar contains these fields. Obtain anchor labels, AEP fractions, and
+finite sampling edges from independently bound source metadata.
+
+| Field | Value |
+| --- | --- |
+| `result_policy_id` | `rorbwin-6.52-imported-ifd-frequency/1` |
+| `plan_sha256`, `sample_population_id` | Evaluated plan digest and its sample population digest, or JSON null for the latter when the request omits it |
+| `scenario_id`, `duration_min`, `physical_site_id` | One request population and the model's single print ID |
+| `ifd_sha256` | Original IFD source SHA-256, registered in the request |
+| `samples_per_division` | Configured positive integer count common to every division in the evaluated revision |
+| `anchors` | Array of objects with `source_label` and `aep`, containing the original end and interior anchors in source order |
+| `divisions` | Array of objects with `stratum_id`, `frequent_aep` and `rare_aep` in frequent-to-rare order, with a common edge between adjoining divisions |
+
+All probabilities in the sidecar are fractions. Supply source labels and
+bound fractions from the imported input, including both outer anchors. The
+reporter checks the division counts, finite allocation, sample probabilities,
+plan, IFD digest and scope. For native areal sampling the existing verified
+request context binds the original anchor labels and probabilities. Legacy
+sidecars distinguish verified BoM sources from caller-supplied anchor metadata.
+The same-ledger weighted comparison is a diagnostic, not native weighting.
+Use a complete verified ledger of successful peaks.
+Zero peaks stay in the denominator. An incomplete or unsupported population
+fails before reports are retained.
+
+JSON includes the sidecar values, omitted outer targets, the threshold grid,
+native per-division contributions, reliability bounds and the weighted step
+estimates for the same ledger and interior targets. CSV lists each threshold
+and its division contributions. The text table uses `*` for targets outside
+the native reliability range. Interpolated ordinates have no native
+representative-event selection. Annual applicability remains unassessed.
+[Scope and admission evidence](https://github.com/Chain-Frost/pyrorb/issues/190#issuecomment-7377459848)
+
 ## API and CLI
 
 The public API in monte_carlo_effective provides MCRequestHeader,
@@ -18,9 +94,17 @@ ARF domain.
 The public API in monte_carlo_execution provides execute_mc_request,
 summarise_ledger and replay_mc_event. These call the established prepared
 iter_project_events and the standard report/export layer, not a second
-numerical engine. The original Decimal request schema v3 executes only `python-cmd/cmd-6.44`. On a checkout or release containing #311, the bounded production independent pathway uses effective schema v5 and ledger schema v4 with `python/engineering-v1`; native file-backed `rorb-cmd` remains unsupported by this MC executor. Research schema v4 remains non-production. Incompatible requests/engines refuse without fallback.
+numerical engine. The Decimal request routes through `python-cmd` or a configured `rorb-cmd` using the same saved draws. On a checkout or release containing #311, the bounded production independent pathway uses effective schema v5 and ledger schema v4 with `python/engineering-v1`. Research schema v4 remains non-production. Incompatible requests/engines refuse without fallback.
 
-For generated engineering MC, store the explicit `python/engineering-v1` selection in the project before `prepare`, or call `prepare_saved_sample_plan(..., selection=EngineSelection.for_engine("python", "engineering-v1"))` in Python. The CLI `prepare` honours the stored project engine. Prepare a **new** effective request from the existing exact plan and sample files; `run`, `inspect`, `replay`, `frequency` and `extend` use the same explicit independent engine (or stored choice) and reference implementation, not the optional CMD Numba backend. The admitted ARR2019 domain is uniform, fully pervious, one-ISA/burst IL/CL, with no preburst or supported fixed/ratio complete-storm prefix. Schema v5 binds direct gross bins, source/model/grid, original draw/weight tokens and full losses; ledger v4 binds its profile. Existing requests/ledgers remain as stored. No silent migration, new draw, clipping or reapplication of losses. See [#311's bounded production evidence](work/2026-12-02-issue295-direct-engineering-forcing.md).
+For native routing use a hash-pinned, file-backed CMD project and the existing [native configuration](ENGINES.md).
+
+```text
+python -m pyrorb.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --engine rorb-cmd --native-config native.json
+```
+
+Each draw writes its effective storm and losses to a separate package. The adapter launches RORB_CMD once per new draw and reads the mapped native hydrographs. Native ledger schema 5 records each package and capture manifest, the package digest and native output digest. Supply the same configuration identity for resume, inspect, frequency, extension and representative replay. Resume reuses checkpointed outcomes. Replay launches the selected native engine again.
+
+For generated engineering MC, store the explicit `python/engineering-v1` selection in the project before `prepare`, or call `prepare_saved_sample_plan(..., selection=EngineSelection.for_engine("python", "engineering-v1"))` in Python. The CLI `prepare` honours the stored project engine. The expanded package also supports the explicit `python/conservative-theta-64-v1` candidate through the same direct-bin preparation and saved/streaming workflow; preserve the selected profile in routing and reporting, and never substitute it for an existing saved profile. Prepare a **new** effective request from the existing exact plan and sample files; `run`, `inspect`, `replay`, `frequency` and `extend` use the same explicit independent engine (or stored choice) and reference implementation, not the optional CMD Numba backend. The admitted ARR2019 domain is uniform, fully pervious, one-ISA/burst IL/CL, with no preburst or supported fixed/ratio complete-storm prefix. Schema v5 binds direct gross bins, source/model/grid, original draw/weight tokens and full losses; ledger v4 binds its profile. Existing requests/ledgers remain as stored. No silent migration, new draw, clipping or reapplication of losses. See [#311's bounded production evidence](work/2026-12-02-issue295-direct-engineering-forcing.md).
 
 CLI, with one existing project and a fully materialised request:
 

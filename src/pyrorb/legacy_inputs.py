@@ -36,6 +36,9 @@ def parse_control_bytes(data: bytes) -> Catchment:
     except FormatProblem as exc:
         message = f"S1 {exc.status} catchment: {exc}"
         raise LegacyInputError(message) from exc
+    if model.unprinted_outlet_node is not None:
+        message = "Legacy S2 fixture adapter cannot represent an unprinted physical outlet"
+        raise LegacyInputError(message)
     # This legacy fixture adapter deliberately retains its older restricted
     # contract; the project/API adapter supports code 2 and source fractions.
     if (

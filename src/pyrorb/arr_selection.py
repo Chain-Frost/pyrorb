@@ -14,6 +14,7 @@ from pyrorb.arr_data import ARRFormatError
 from pyrorb.arr_patterns import Pattern, PatternSet
 
 TP_SELECTION_POLICY = "ARR2019_BOOK2_5_9_REGIONAL_V1"
+UNBANDED_AREAL_SELECTION_POLICY = "UNBANDED_AREAL_EXACT_DURATION_AREA_REGION_V1"
 # The lower bound of each band is inclusive. The next lower bound is exclusive.
 _AREAL_BINS: tuple[tuple[int, str], ...] = (
     (75, "100"),
@@ -95,6 +96,7 @@ def select_arr2019_ensemble(
     aep_percent: Decimal,
     region: str,
     expected_count: int = 10,
+    allow_unbanded_areal: bool = False,
 ) -> TemporalPatternSelection:
     """Filter one supplied regional archive using ARR2019 Table 2.5.9.
 
@@ -113,7 +115,8 @@ def select_arr2019_ensemble(
         msg = "AEP must be a finite Decimal percentage, not EY or ARI"
         raise ARRFormatError(msg)
     aep_band = _AEP_BINS.get(aep_percent)
-    if aep_band is None:
+    unbanded_areal = aep_band is None and allow_unbanded_areal and area_bin is not None and 1 <= aep_percent <= 50
+    if aep_band is None and not unbanded_areal:
         msg = f"ARR2019 temporal-pattern frequency selection is not characterised for {aep_percent}% AEP"
         raise ARRFormatError(msg)
     if not _has_ten_members(expected_count):
@@ -142,7 +145,7 @@ def select_arr2019_ensemble(
         msg = "Mixed or missing areal AEP metadata within the selected ensemble"
         raise ARRFormatError(msg)
     return TemporalPatternSelection(
-        policy_version=TP_SELECTION_POLICY,
+        policy_version=UNBANDED_AREAL_SELECTION_POLICY if unbanded_areal else TP_SELECTION_POLICY,
         catchment_area_km2=catchment_area_km2,
         duration_min=duration_min,
         aep_percent=aep_percent,

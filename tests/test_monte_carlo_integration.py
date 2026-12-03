@@ -13,28 +13,63 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from decimal import Decimal, localcontext
 from pathlib import Path
 from shutil import copytree
+from statistics import NormalDist
+from threading import Event
 from typing import Any, cast
 
 import pytest
 
-from pyrorb import arr_design_batch
+from pyrorb import arr_design_batch, native_cmd
 from pyrorb import monte_carlo_execution as mc_execution
+from pyrorb.arr_arf import (
+    CMD_DIVISION_ARF_POLICY,
+    EXTENDED_MC_ARF_POLICY,
+    PreparedARR2019ARF,
+    calculate_arr2019_arf,
+    published_coefficients,
+)
 from pyrorb.arr_data import ARRFormatError
 from pyrorb.arr_result_summary import read_deterministic_results
 from pyrorb.bom_ifd import read_bom_ifd_csv
+from pyrorb.engine_types import EngineHydrograph, EngineSelection
+from pyrorb.integration import canonical_run_bytes
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
-from pyrorb.monte_carlo_effective import MCInputError, iter_effective_events, validate_effective_request
+from pyrorb.monte_carlo_effective import (
+    MC_ARR_DECIMAL_CONTEXT,
+    EffectiveMCEvent,
+    MCInputError,
+    MCRequestHeader,
+    iter_effective_events,
+    validate_effective_request,
+)
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request, extend_mc_execution, main
 from pyrorb.monte_carlo_frequency_bridge import write_mc_frequency
-from pyrorb.monte_carlo_plan import ifd_from_bom, read_sample_plan, read_sample_records, write_sample_plan
+from pyrorb.monte_carlo_native_frequency import NativeFrequencyMetadata
+from pyrorb.monte_carlo_plan import (
+    SamplePlan,
+    SamplePlanError,
+    ifd_from_bom,
+    interpolate_ifd_depth,
+    read_sample_plan,
+    read_sample_records,
+    write_sample_plan,
+)
 from pyrorb.monte_carlo_representative import write_mc_representative
-from pyrorb.project_batch import run_project_events
-from pyrorb.project_json import EmbeddedRun, Project, load_project, write_project
+from pyrorb.project_batch import PreparedProjectEvent, ProjectEvent, run_project_events
+from pyrorb.project_json import (
+    EmbeddedRun,
+    LegacyRunFiles,
+    LoadedProject,
+    Project,
+    SourceFile,
+    load_project,
+    write_project,
+)
 from pyrorb.rorb_model import RunModel, from_json
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
@@ -793,3 +828,418 @@ def test_public_engineering_campaign_retains_failed_stage_without_publication(tm
     assert (campaign / ".staging").is_dir()
     assert not (campaign / "RORB").exists()
     assert invalid.read_bytes() == b"not a model"
+
+
+def _extended_rainfall_spec(root: Path) -> tuple[Path, dict[str, Any], Path, Path]:
+    project, config, ifd, patterns = _fixture(root)
+    ifd.write_bytes(
+        b"All Design Rainfall Depth (mm)\nDuration,Duration in min,4EY,50%,1%,1 in 2000\n1 hour,60,3,6,12,40\n"
+    )
+    patterns.write_bytes(
+        b"EventID,Duration,TimeStep,Region,AEP,Increments\n"
+        b"0001,60,30,SyntheticPoint,rare,10,90\n"
+        b"0002,60,30,SyntheticPoint,intermediate,40,60\n"
+        b"0003,60,30,SyntheticPoint,frequent,60,40\n"
+    )
+    spec: dict[str, Any] = json.loads(config.read_bytes())
+    spec["policy"] = {
+        "id": EXTENDED_MC_ARF_POLICY.rsplit("/", 1)[0],
+        "version": "1",
+        "status": "provisional",
+    }
+    spec["arf_policy"] = EXTENDED_MC_ARF_POLICY
+    spec["sources"]["ifd"] = hashlib.sha256(ifd.read_bytes()).hexdigest()
+    spec["sources"]["temporal_patterns"] = hashlib.sha256(patterns.read_bytes()).hexdigest()
+    spec["ifd"] = ifd_from_bom(read_bom_ifd_csv(ifd), 60, extended_probabilities=True)
+    spec["strata"] = [
+        {"id": "rare-tail", "aep_lower": "0.0005", "aep_upper": "0.01", "probability_mass": "0.0095", "count": 1},
+        {"id": "interior", "aep_lower": "0.01", "aep_upper": "0.5", "probability_mass": "0.49", "count": 1},
+        {"id": "frequent-tail", "aep_lower": "0.5", "aep_upper": "0.98", "probability_mass": "0.48", "count": 1},
+    ]
+    spec["tp_bins"] = [
+        {
+            "id": band,
+            "aep_lower": lower,
+            "aep_upper": upper,
+            "choices": [{"event_id": f"{order:04}", "source_order": order, "probability": "1"}],
+        }
+        for order, (band, lower, upper) in enumerate(
+            (("rare", "0.0005", "0.032"), ("intermediate", "0.032", "0.144"), ("frequent", "0.144", "0.98")),
+            start=1,
+        )
+    ]
+    return project, spec, ifd, patterns
+
+
+@pytest.mark.parametrize("engine", ["python-cmd", "python"])
+def test_extended_rainfall_policy_routes_rare_and_frequent_events(tmp_path: Path, engine: str) -> None:
+    project, spec, ifd, patterns = _extended_rainfall_spec(tmp_path)
+    plan = SamplePlan.create(spec)
+    plan_path, samples_path = write_sample_plan(tmp_path / "wide", plan)
+    request = tmp_path / "wide-effective.jsonl"
+    ledger = tmp_path / "wide-computed.jsonl"
+    selection = EngineSelection.for_engine(engine)
+    region = "South-West Western Australia"
+    prepare_saved_sample_plan(
+        project,
+        plan_path,
+        samples_path,
+        request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region=region,
+        dry_tail_min=120,
+        selection=selection,
+    )
+    header, _ = validate_effective_request(request)
+    assert header.policy_id == EXTENDED_MC_ARF_POLICY
+    assert header.populations[0].rare_unmodelled_mass == Decimal("0.0005")
+    assert header.populations[0].frequent_unmodelled_mass == Decimal("0.02")
+    assert header.populations[0].modelled_mass == Decimal("0.9795")
+    events = tuple(iter_effective_events(request))
+    assert len(events) == 3
+    assert 0 < events[0].rainfall_aep_percent < 1
+    assert 50 < events[-1].rainfall_aep_percent < 98
+    assert events[-1].tp_aep_band == "frequent"
+    assert all(event.extended_arf for event in events)
+    for event in events:
+        with localcontext(MC_ARR_DECIMAL_CONTEXT):
+            expected = calculate_arr2019_arf(
+                catchment_area_km2=Decimal(2),
+                duration_min=60,
+                aep_percent=min(event.rainfall_aep_percent, Decimal(50)),
+                coefficients=published_coefficients(region),
+                allow_rare_aep_extension=True,
+            ).factor
+        assert float(event.arf_factor) == pytest.approx(float(expected))
+        assert event.to_dict()["arf_policy"] == EXTENDED_MC_ARF_POLICY
+        assert event.preburst_depth_mm == 0
+    assert execute_mc_request(project, request, ledger, selection=selection).complete
+    assert execute_mc_request(project, request, ledger, selection=selection, resume=True).complete
+    rows = tuple(mc_execution.iter_verified_mc_results(project, request, ledger, selection=selection))
+    assert len(rows) == 3
+    result = write_mc_frequency(
+        project,
+        request,
+        ledger,
+        tmp_path / "wide-frequency",
+        target_aeps=(0.01, 0.20, 0.50),
+        selection=selection,
+        read_rows=mc_execution.iter_verified_mc_results,
+    )
+    assert not result.point_results_complete
+
+
+def test_extended_rainfall_requires_explicit_policy_and_eligible_tail_patterns(tmp_path: Path) -> None:
+    project, spec, ifd, patterns = _extended_rainfall_spec(tmp_path)
+    spec["tp_bins"][-1]["id"] = "wrong"
+    with pytest.raises(SamplePlanError, match="frequent TP bin"):
+        SamplePlan.create(spec)
+    spec["tp_bins"][-1]["id"] = "frequent"
+    spec["policy"] = {"id": "monte-carlo-statistics", "version": "1", "status": "provisional"}
+    with pytest.raises(SamplePlanError, match="matching distinct"):
+        SamplePlan.create(spec)
+    spec["arf_policy"] = "catchment-wide-once-after-sampling-by-event-owner"
+    plan_path, samples_path = write_sample_plan(tmp_path / "wide-no-arf", SamplePlan.create(spec))
+    request = tmp_path / "refused.jsonl"
+    with pytest.raises(MCInputError, match="explicit extended ARF"):
+        prepare_saved_sample_plan(
+            project,
+            plan_path,
+            samples_path,
+            request,
+            ifd_path=ifd,
+            patterns_path=patterns,
+            arf_region="South-West Western Australia",
+            dry_tail_min=120,
+        )
+    assert not request.exists()
+
+
+def test_cmd_division_arf_native_cell_and_engine_selection(tmp_path: Path) -> None:
+    region = "South-West Western Australia"
+    arf = PreparedARR2019ARF(Decimal(158), 1440, published_coefficients(region), MC_ARR_DECIMAL_CONTEXT)
+    boundary = Decimal("98.16843611112658")
+    factor = arf.calculate(boundary, division_boundary=True, allow_rare_aep_extension=True).factor
+    assert float(factor) == pytest.approx(0.95511623, abs=1e-8)
+    assert [(factor * depth).quantize(Decimal(".1")) for depth in (Decimal(100), Decimal("100.1"))] == [
+        Decimal("95.5"),
+        Decimal("95.6"),
+    ]
+    assert (factor * Decimal("37.2")).quantize(Decimal(".01")) == Decimal("35.53")
+    project, spec, ifd, patterns = _extended_rainfall_spec(tmp_path)
+    spec["policy"]["id"] = CMD_DIVISION_ARF_POLICY.rsplit("/", 1)[0]
+    spec["arf_policy"] = CMD_DIVISION_ARF_POLICY
+    # Include a non-collinear interior source anchor to distinguish division interpolation.
+    ifd.write_bytes(ifd.read_bytes().replace(b"4EY,50%", b"4EY,63.2%,50%").replace(b"60,3,6", b"60,3,3.1,6"))
+    spec["sources"]["ifd"] = hashlib.sha256(ifd.read_bytes()).hexdigest()
+    spec["ifd"] = ifd_from_bom(read_bom_ifd_csv(ifd), 60, extended_probabilities=True)
+    spec["strata"][-1]["count"] = 3
+    plan_path, samples_path = write_sample_plan(tmp_path / "division", SamplePlan.create(spec))
+    request = tmp_path / "request.jsonl"
+
+    def prepare(engine: str, output: Path = request) -> None:
+        prepare_saved_sample_plan(
+            project,
+            plan_path,
+            samples_path,
+            output,
+            ifd_path=ifd,
+            patterns_path=patterns,
+            arf_region=region,
+            dry_tail_min=120,
+            selection=EngineSelection.for_engine(engine),
+        )
+
+    with pytest.raises(MCInputError, match="requires a CMD engine"):
+        prepare("python")
+    prepare("python-cmd")
+    native_request = tmp_path / "native-request.jsonl"
+    prepare("rorb-cmd", native_request)
+    assert native_request.read_bytes() == request.read_bytes()
+    with pytest.raises(MCRunError, match="requires a native configuration"):
+        execute_mc_request(
+            project, native_request, tmp_path / "native-ledger.jsonl", selection=EngineSelection.for_engine("rorb-cmd")
+        )
+    assert validate_effective_request(request)[0].policy_id == CMD_DIVISION_ARF_POLICY
+    events = list(iter_effective_events(request))[-3:]
+    assert {e.division_aep_percent for e in events} == {Decimal(98)}
+    assert len({e.rainfall_aep_percent for e in events}) == 3
+    assert len({e.arf_factor for e in events}) == 1
+    plan = SamplePlan.create(spec)
+    depth_at_98 = float(interpolate_ifd_depth(plan, Decimal("0.98")))
+    normal = NormalDist()
+    for event in events:
+        p = event.rainfall_aep_percent / 100
+        fraction = normal.inv_cdf(1 - float(p)) / normal.inv_cdf(0.02)
+        assert float(event.gross_depth_mm) == pytest.approx(6 + fraction * (depth_at_98 - 6))
+        assert event.gross_depth_mm != interpolate_ifd_depth(plan, p)
+    assert execute_mc_request(
+        project, request, tmp_path / "ledger.jsonl", selection=EngineSelection.for_engine("python-cmd")
+    ).complete
+
+    lines = request.read_bytes().splitlines()
+    last = json.loads(lines[-1])
+    last["division_aep_percent"] = "99"
+    lines[-1] = json.dumps(last).encode()
+    request.write_bytes(b"\n".join(lines) + b"\n")
+    with pytest.raises(MCInputError, match="differs from the declared allocation"):
+        validate_effective_request(request)
+
+
+def test_cmd_division_saved_draws_route_written_native_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    embedded, spec, ifd, patterns = _extended_rainfall_spec(tmp_path)
+    model = load_project(embedded).run
+    sources: list[SourceFile] = []
+    for name, data in zip(("model.par", "model.catg", "model.stm"), canonical_run_bytes(model), strict=True):
+        (tmp_path / name).write_bytes(data)
+        sources.append(SourceFile(name, hashlib.sha256(data).hexdigest()))
+    project = tmp_path / "native.json"
+    selected = EngineSelection.for_engine("rorb-cmd")
+    write_project(project, Project("native_mc", "legacy-rorb", LegacyRunFiles(*sources), engine=selected))
+    spec["policy"]["id"] = CMD_DIVISION_ARF_POLICY.rsplit("/", 1)[0]
+    spec["arf_policy"] = CMD_DIVISION_ARF_POLICY
+    plan, samples = write_sample_plan(tmp_path / "division", SamplePlan.create(spec))
+    request = tmp_path / "effective.jsonl"
+    prepare_saved_sample_plan(
+        project,
+        plan,
+        samples,
+        request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+    )
+    draws = list(iter_effective_events(request))
+    captured: list[tuple[Decimal, ...]] = []
+
+    def observe(
+        loaded: LoadedProject, config: native_cmd.NativeConfiguration, _path: Path
+    ) -> native_cmd.NativeObservation:
+        captured.append(loaded.run.storm.depths_mm)
+        return native_cmd.NativeObservation(
+            (EngineHydrograph("print_1", "Print A", (1.2,), "Hyd001"),),
+            ("0.5",),
+            ("1",),
+            ("0.5",),
+            config.executable_sha256,
+            "6.44",
+            "0" * 64,
+            "synthetic-capture",
+        )
+
+    monkeypatch.setattr(native_cmd, "run_native_cmd", observe)
+    config = native_cmd.NativeConfiguration(
+        ifd,
+        hashlib.sha256(ifd.read_bytes()).hexdigest(),
+        "6.44",
+        "synthetic banner",
+        "cmd-6.44",
+        tmp_path / "captures",
+        (("print_1", "Hyd001"),),
+    )
+    ledger = tmp_path / "ledger.jsonl"
+    assert execute_mc_request(project, request, ledger, native_config=config).complete
+    assert len(captured) == len(draws)
+    for depths, draw in zip(captured, draws, strict=True):
+        assert draw.event.storm is not None
+        assert depths == tuple(map(Decimal, cast("list[str]", draw.event.storm["depths_mm"])))
+    rows = list(mc_execution.iter_verified_mc_results(project, request, ledger, native_config=config))
+    for row in rows:
+        evidence = cast("dict[str, str]", row["native_evidence"])
+        assert hashlib.sha256(Path(evidence["package_manifest"]).read_bytes()).hexdigest() == evidence["package_sha256"]
+    assert execute_mc_request(project, request, ledger, native_config=config, resume=True).complete
+    assert len(captured) == len(draws)
+    assert mc_execution.replay_mc_event(
+        project, request, ledger, draws[-1].sample_id, None, native_config=config
+    ).succeeded
+    assert captured[-1] == captured[-2]
+    with pytest.raises(MCRunError, match="different plan/policy/source/engine"):
+        execute_mc_request(
+            project, request, ledger, native_config=replace(config, observed_banner="changed"), resume=True
+        )
+
+
+@pytest.mark.parametrize(("engine", "workers"), [("python-cmd", 2), ("python", 1)])
+def test_simulate_matches_saved_workflow_without_intermediate_files(
+    tmp_path: Path, engine: str, workers: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, spec, ifd, patterns = _fixture(tmp_path)
+    selection = EngineSelection.for_engine(engine)
+    initial = set(tmp_path.iterdir())
+    targets = (0.01, 0.02)
+    computed: list[dict[str, object]] = []
+    frequency = mc_execution.frequency_from_rows
+
+    def capture(
+        header: MCRequestHeader,
+        sites: tuple[str, ...],
+        rows: Iterator[dict[str, object]],
+        aeps: tuple[float, ...],
+        *,
+        native_metadata: NativeFrequencyMetadata | None = None,
+        selection: EngineSelection | None = None,
+    ) -> tuple[dict[str, object], str, bool]:
+        computed.extend(rows)
+        return frequency(header, sites, iter(computed), aeps, native_metadata=native_metadata, selection=selection)
+
+    monkeypatch.setattr(mc_execution, "frequency_from_rows", capture)
+    direct = mc_execution.simulate_mc(
+        project,
+        spec,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+        target_aeps=targets,
+        selection=selection,
+        workers=workers,
+        chunk_size=1,
+    )
+    assert set(tmp_path.iterdir()) == initial
+    assert cast("dict[str, object]", direct["preparation"])["schema_version"] == (5 if engine == "python" else 3)
+    monkeypatch.setattr(mc_execution, "frequency_from_rows", frequency)
+    assert direct["status_counts"] == {"computed_unvalidated": 2}
+    plan, samples = mc_execution.create_saved_sample_plan(spec, tmp_path / "saved")
+    request = tmp_path / "effective.jsonl"
+    prepare_saved_sample_plan(
+        project,
+        plan,
+        samples,
+        request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+        selection=selection,
+    )
+    ledger = tmp_path / "ledger.jsonl"
+    assert execute_mc_request(project, request, ledger, selection=selection).complete
+    saved_rows = list(mc_execution.iter_verified_mc_results(project, request, ledger, selection=selection))
+    for actual, saved in zip(computed, saved_rows, strict=True):
+        assert all(actual[key] == saved[key] for key in ("sample_id", "effective_event_sha256", "sites", "status"))
+    write_mc_frequency(
+        project,
+        request,
+        ledger,
+        tmp_path / "saved-frequency",
+        target_aeps=targets,
+        selection=selection,
+        read_rows=mc_execution.iter_verified_mc_results,
+    )
+    expected = json.loads((tmp_path / "saved-frequency.json").read_bytes())
+    assert direct["frequency_scopes"] == expected["frequency_scopes"]
+    retained = tmp_path / "debug.jsonl"
+    repeated = mc_execution.simulate_mc(
+        project,
+        spec,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+        target_aeps=targets,
+        selection=selection,
+        retain_request=retained,
+        chunk_size=1,
+    )
+    assert repeated == direct
+    assert retained.read_bytes() == request.read_bytes()
+    with pytest.raises(FileExistsError):
+        mc_execution.simulate_mc(
+            project,
+            spec,
+            ifd_path=ifd,
+            patterns_path=patterns,
+            arf_region="South-West Western Australia",
+            target_aeps=targets,
+            selection=selection,
+            retain_request=retained,
+        )
+    assert retained.read_bytes() == request.read_bytes()
+
+
+def test_streamed_storm_writer_overlaps_routing_and_propagates_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, spec, ifd, patterns = _fixture(tmp_path)
+    routed = Event()
+    original = mc_execution.write_effective_request
+    event_for_routing = EffectiveMCEvent.project_event
+
+    def blocked_write(path: Path, header: MCRequestHeader, records: Iterable[EffectiveMCEvent]) -> None:
+        assert routed.wait(5), "routing waited for the optional writer"
+        original(path, header, records)
+
+    def observe_route(event: EffectiveMCEvent) -> ProjectEvent | PreparedProjectEvent:
+        routed.set()
+        return event_for_routing(event)
+
+    monkeypatch.setattr(mc_execution, "write_effective_request", blocked_write)
+    monkeypatch.setattr(EffectiveMCEvent, "project_event", observe_route)
+    retained = tmp_path / "debug.jsonl"
+
+    def run() -> None:
+        mc_execution.simulate_mc(
+            project,
+            spec,
+            ifd_path=ifd,
+            patterns_path=patterns,
+            arf_region="South-West Western Australia",
+            target_aeps=(0.02,),
+            retain_request=retained,
+            chunk_size=64,
+        )
+
+    run()
+    assert retained.is_file()
+
+    def failed_write(*_args: object, **_kwargs: object) -> None:
+        message = "injected writer failure"
+        raise OSError(message)
+
+    monkeypatch.setattr(mc_execution, "write_effective_request", failed_write)
+    with pytest.raises(OSError, match="injected writer failure"):
+        run()

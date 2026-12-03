@@ -534,3 +534,17 @@ def test_manifest_size_preflight_uses_encoded_bytes_and_leaves_no_files(
     assert manifest.stat().st_size == len(content)
     assert read_sample_plan(manifest) == plan
     assert len(read_sample_records(ledger, plan)) == 6
+
+
+def test_extended_bom_plan_retains_distinct_identity_and_original_mass() -> None:
+    spec = _spec()
+    ordinary = SamplePlan.create(spec)
+    spec["ifd"]["interpolation"] = module.BOM2016_EXTENDED_IFD_PROFILE
+    extended = SamplePlan.create(spec)
+    assert extended.population_id != ordinary.population_id
+    assert extended.to_dict()["domain"] == ordinary.to_dict()["domain"]
+    assert interpolate_ifd_depth(extended, Decimal("0.7")) == Decimal(40)
+    assert len(list(iter_plan_samples(extended))) == 6
+    spec["policy"] = {"id": "monte-carlo-statistics", "version": "1", "status": "reviewed"}
+    with pytest.raises(SamplePlanError, match="explicitly provisional"):
+        SamplePlan.create(spec)

@@ -6,11 +6,13 @@ import hashlib
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from pyrorb.arr_data import ARRFormatError
 from pyrorb.bom_ifd import BoMIFD, parse_bom_ifd_csv, read_bom_ifd_csv
+from pyrorb.monte_carlo_plan import BOM2016_EXTENDED_IFD_PROFILE, SamplePlanError, ifd_from_bom
 
 
 def _csv(*, all_design: bool = False, unit: str = "mm") -> bytes:
@@ -213,3 +215,29 @@ def test_missing_probabilities_and_rows_are_invalid() -> None:
         parse_bom_ifd_csv(_csv().split(b"1 min,1,")[0])
     with pytest.raises(ARRFormatError):
         parse_bom_ifd_csv(b"not a design rainfall CSV")
+
+
+def test_explicit_extended_bom_probability_profile_retains_ordinary_default() -> None:
+    raw = _csv().replace(b"63.2%,50%,1%", b"4EY,2EY,1EY,50%,1%,1 in 2000")
+    raw = raw.replace(b"5.0,6.0,11.5", b"3,4,5,6,11.5,20")
+    raw = raw.replace(b"10.0,12.0,18.5", b"6,8,10,12,18.5,30")
+    raw = raw.replace(b"30.0,35.0,45.5", b"15,20,30,35,45.5,80")
+    source = parse_bom_ifd_csv(raw)
+    standard = ifd_from_bom(source, 1440)
+    assert standard["interpolation"] == "z_linear_depth_v1"
+    assert standard["points"] == [{"aep": "0.01", "depth_mm": "45.5"}, {"aep": "0.5", "depth_mm": "35"}]
+    extended = ifd_from_bom(source, 1440, extended_probabilities=True)
+    assert extended["interpolation"] == BOM2016_EXTENDED_IFD_PROFILE
+    points = cast("list[dict[str, str]]", extended["points"])
+    assert [float(point["aep"]) for point in points] == pytest.approx(
+        [0.0005, 0.01, 0.5, 0.6321205588, 0.8646647168, 0.9816843611]
+    )
+    assert [point["depth_mm"] for point in points] == ["80", "45.5", "35", "30", "20", "15"]
+    assert source.raw_bytes == raw
+
+
+def test_extended_bom_duplicate_equivalent_ari_and_ey_refused() -> None:
+    raw = _csv(all_design=True).replace(b"12EY,0.5EY,63.2%,1 in 200", b"2 year ARI,0.5EY,63.2%,1 in 200")
+    source = parse_bom_ifd_csv(raw)
+    with pytest.raises(SamplePlanError, match="duplicate coordinates"):
+        ifd_from_bom(source, 1440, extended_probabilities=True)

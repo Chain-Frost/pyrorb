@@ -11,7 +11,7 @@ COMMANDS: tuple[tuple[str, ...], ...] = (
     ("-m", "ruff", "check", "--no-fix", "."),
     ("-m", "ruff", "format", "--check", "."),
     ("-m", "pyright", "--pythonpath", sys.executable),
-    ("-m", "pytest", "-m", "not native and not benchmark"),
+    ("-m", "pytest", "--durations=20", "-m", "not native and not benchmark"),
 )
 
 

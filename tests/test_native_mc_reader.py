@@ -140,3 +140,44 @@ def test_mc_complete_final_record_without_terminal_newline_is_retained() -> None
     doc = read_rorb_bytes(raw)
     assert doc.metadata["mc_structure_complete"] is True
     assert doc.original_bytes == raw
+
+
+def _short_summary(count: int) -> bytes:
+    """Artificial control with the existing footer, not a new native reference."""
+    lines = REPORT.read_bytes().splitlines(keepends=True)
+    return b"".join(lines[: 137 + count] + lines[153:])
+
+
+@pytest.mark.parametrize("count", [10, 13])
+def test_mc_short_summary_retains_observed_rows_without_claiming_target_completeness(count: int) -> None:
+    raw = _short_summary(count)
+    doc = read_rorb_bytes(raw)
+    assert doc.status == "partial"
+    assert doc.metadata["mc_structure_complete"] is True
+    assert doc.original_bytes == raw
+    assert len(doc.section("mc_events").rows) == 25
+    section = doc.section("mc_probability_summary")
+    assert section.valid
+    assert section.completeness == "unverified"
+    assert [row["ordinal"] for row in section.rows] == list(range(1, count + 1))
+    original = read_rorb_bytes(REPORT.read_bytes()).section("mc_probability_summary")
+    assert [row["coordinate"] for row in section.source_tokens] == [
+        row["coordinate"] for row in original.source_tokens[:count]
+    ]
+    assert any(issue.code == "mc_summary_target_coverage_unverified" for issue in doc.diagnostics)
+
+
+@pytest.mark.parametrize("count", [9, 12, 15])
+def test_mc_unadmitted_summary_lengths_fail_closed(count: int) -> None:
+    doc = read_rorb_bytes(_short_summary(count))
+    assert doc.status == "invalid"
+    assert doc.metadata["mc_structure_complete"] is False
+
+
+@pytest.mark.parametrize("coordinate", ["3.000", "0.900"])
+def test_mc_short_summary_rejects_invalid_coordinates(coordinate: str) -> None:
+    lines = _short_summary(10).decode("cp1252").splitlines()
+    lines[138] = f"    2          {coordinate}           8.00*"
+    doc = read_rorb_bytes(("\r\n".join(lines) + "\r\n").encode("cp1252"))
+    assert doc.status == "invalid"
+    assert doc.metadata["mc_structure_complete"] is False

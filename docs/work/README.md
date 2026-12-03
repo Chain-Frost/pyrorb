@@ -1,8 +1,19 @@
 # Current work and evidence index
 
-- [Bounded GE 6.45 F F original admission (#197)](2026-12-02-issue197-ge645-ff-original-admission.md) — 16/47 original CATGs; source/wheel full-record agreement, five wet projected cases and both adverse cases preserved; reviewed, integrated in held #315, combined quality pending.
+- [Native areal sampling (#189)](2026-12-03-issue189-native-areal-sampling.md) — bounded finite division geometry and explicit ARF/loss/TP context; separate annual qualification.
+- [CMD division-edge ARF and MC workflows (#324)](2026-12-03-issue324-division-arf.md) — shared CMD preparation, saved native execution and Python in-memory simulation; exact component evidence retained.
+- [Automatic RORBwin preburst (issue #323)](2026-12-03-rorbwin-preburst-323.md) — bounded written-storm implementation and retained native comparisons.
+- [Native imported-IFD frequency (#190)](2026-12-03-issue190-native-frequency.md) — bounded K3-A result convention, same-ledger comparison and verified report entry points.
+- [Practical engineering integration (L, #1)](2026-12-03-practical-engineering-integration.md) — reviewed component squash merges, combined software gates, frozen J qualification and separate K science; held for owner approval.
+- [Explicit conservative routing (#4)](2026-12-02-issue4-conservative-routing.md) — finite wet candidate and adverse resolution evidence; no persisted profile admission.
+- [Float64 complete storm (#8)](2026-12-02-issue8-float64-complete-storm.md) and [supplied spatial forcing](2026-12-02-issue8-spatial-direct-rainfall.md) — bounded I slices; original-source and science residuals retained.
+- [Test efficiency (#316)](2026-12-02-issue316-test-suite-audit.md) — reviewed measured reduction without deleted tests or weakened gates.
 
-- [Practical engineering workflow closeout (#241)](2026-12-02-issue241-engineering-workflow.md) — original findings disposition, staged scenario recipe, relocation/reporting and corrected MCP discovery; exact-head source/installed quality and independent scope review complete; integrated via #310, combined qualification pending.
+- [GE 6.52 intermediate-only original qualification (#197)](2026-12-02-issue197-intermediate-print-admission.md) records 26/47 admissions, individual source/wheel agreement, four frozen wet events and measured physical-outlet continuity residuals. Reviewed for held integration by L; historical and final integrated acceptance remain separate.
+
+- [Bounded GE 6.45 F F original admission (#197)](2026-12-02-issue197-ge645-ff-original-admission.md) — 16/47 original CATGs; source/wheel full-record agreement, five wet projected cases and both adverse cases preserved; reviewed, integrated in merged #315; main quality passed.
+
+- [Practical engineering workflow closeout (#241)](2026-12-02-issue241-engineering-workflow.md) — original findings disposition, staged scenario recipe, relocation/reporting and corrected MCP discovery; exact-head source/installed quality and independent scope review complete; integrated via #310/#315; main quality passed, #241 closed.
 
 - [Integrated bounded GE 6.52 original CATG (#197)](2026-12-01-issue197-ge652-original-admission.md) — source-verified grammar and directed ID/print binding; 13/47 original admissions and source/wheel qualification recorded; historical effective-state and wet native acceptance remain open.
 
@@ -12,7 +23,7 @@
 
 - [Saved RORBwin PAR characterisation (#144)](2026-12-01-issue144-saved-par-characterisation.md) — verified original-byte inventory and #312 bounded dependency disposition; no eligible supplied-storm original project admitted, wider #144 evidence-dependent.
 
-- [Production float64 engineering preparation (#295)](2026-12-02-issue295-direct-engineering-forcing.md) — bounded ARR2019 deterministic and saved-plan MC generation, direct-bin execution, persistence and replay; exact-head source/installed/compiled quality and 768 paired-event functional qualification complete, combined integration quality pending.
+- [Production float64 engineering preparation (#295)](2026-12-02-issue295-direct-engineering-forcing.md) — bounded ARR2019 deterministic and saved-plan MC generation, direct-bin execution, persistence and replay; exact-head source/installed/compiled quality and 768 paired-event functional qualification complete, integrated in #315; main quality passed, #295 closed.
 
 - [Fixed-cell deterministic ARF reuse (#295)](2026-12-01-issue295-design-cell-reuse.md) — integrated bounded reuse preserving existing Decimal and explicit source-cell contracts; no new arithmetic profile admission.
 

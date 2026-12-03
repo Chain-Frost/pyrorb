@@ -12,6 +12,10 @@ print-site/time attribution. The earlier prospective controls were recorded
 against `main` `c789c58` on 2026-11-15, before examining residuals;
 the historical candidate snapshot is not a fresh current computation.
 
+## Explicit conservative candidate (held, not an admitted engine profile)
+
+[#321](https://github.com/Chain-Frost/pyrorb/pull/321) exposes `run_conservative_model(..., routing_substeps=...)` and `calculate_prepared_conservative_storm` for a declared routing subdivision without changing rainfall/output clocks. The theta method transfers actual integrated interval flux through the existing topology, with separate reach storage and unprinted physical-terminal diagnostics. Use the [method and adverse-evidence receipt](work/2026-12-02-issue4-conservative-routing.md); 64 subdivisions are not a universal recommendation. The existing engineering-v1 and CMD contracts, stored selections and default are unchanged. Explicit candidate-specific matched CMD and real-project comparisons remain necessary before production method admission. Integrated gross rainfall, source flux, reported volume and sampled-Q trapezoids are different quantities. See the [held integration receipt](work/2026-12-03-practical-engineering-integration.md).
+
 ## 1 December 2026 performance continuation
 
 Issue #4 retains broad scientific acceptance; #5 retains the feature gate. The
