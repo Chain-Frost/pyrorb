@@ -38,7 +38,9 @@ Use `--native-frequency-metadata metadata.json` in place of `--aep` with
 the simulation prepares. The equivalent Python argument is `native_metadata`
 on `write_mc_frequency` and `simulate_mc`. Load a sidecar with
 `read_native_frequency_metadata` from `pyrorb.monte_carlo_native_frequency`.
-The existing `--aep` commands still select the weighted step estimator.
+The existing `--aep` commands still select the weighted step estimator for
+its admitted populations; native areal sampling requires the explicit sidecar
+policy and is not admitted to standalone weighted or representative selection.
 
 ```powershell
 python -m pyrorb.monte_carlo_execution frequency project.json effective.jsonl ledger.jsonl result --native-frequency-metadata metadata.json
@@ -60,7 +62,11 @@ finite sampling edges from independently bound source metadata.
 All probabilities in the sidecar are fractions. Supply source labels and
 bound fractions from the imported input, including both outer anchors. The
 reporter checks the division counts, finite allocation, sample probabilities,
-plan, IFD digest and scope. Use a complete verified ledger of successful peaks.
+plan, IFD digest and scope. For native areal sampling the existing verified
+request context binds the original anchor labels and probabilities. Legacy
+sidecars distinguish verified BoM sources from caller-supplied anchor metadata.
+The same-ledger weighted comparison is a diagnostic, not native weighting.
+Use a complete verified ledger of successful peaks.
 Zero peaks stay in the denominator. An incomplete or unsupported population
 fails before reports are retained.
 
@@ -98,7 +104,7 @@ python -m pyrorb.monte_carlo_execution run project.json effective.jsonl ledger.j
 
 Each draw writes its effective storm and losses to a separate package. The adapter launches RORB_CMD once per new draw and reads the mapped native hydrographs. Native ledger schema 5 records each package and capture manifest, the package digest and native output digest. Supply the same configuration identity for resume, inspect, frequency, extension and representative replay. Resume reuses checkpointed outcomes. Replay launches the selected native engine again.
 
-For generated engineering MC, store the explicit `python/engineering-v1` selection in the project before `prepare`, or call `prepare_saved_sample_plan(..., selection=EngineSelection.for_engine("python", "engineering-v1"))` in Python. The CLI `prepare` honours the stored project engine. Prepare a **new** effective request from the existing exact plan and sample files; `run`, `inspect`, `replay`, `frequency` and `extend` use the same explicit independent engine (or stored choice) and reference implementation, not the optional CMD Numba backend. The admitted ARR2019 domain is uniform, fully pervious, one-ISA/burst IL/CL, with no preburst or supported fixed/ratio complete-storm prefix. Schema v5 binds direct gross bins, source/model/grid, original draw/weight tokens and full losses; ledger v4 binds its profile. Existing requests/ledgers remain as stored. No silent migration, new draw, clipping or reapplication of losses. See [#311's bounded production evidence](work/2026-12-02-issue295-direct-engineering-forcing.md).
+For generated engineering MC, store the explicit `python/engineering-v1` selection in the project before `prepare`, or call `prepare_saved_sample_plan(..., selection=EngineSelection.for_engine("python", "engineering-v1"))` in Python. The CLI `prepare` honours the stored project engine. The expanded package also supports the explicit `python/conservative-theta-64-v1` candidate through the same direct-bin preparation and saved/streaming workflow; preserve the selected profile in routing and reporting, and never substitute it for an existing saved profile. Prepare a **new** effective request from the existing exact plan and sample files; `run`, `inspect`, `replay`, `frequency` and `extend` use the same explicit independent engine (or stored choice) and reference implementation, not the optional CMD Numba backend. The admitted ARR2019 domain is uniform, fully pervious, one-ISA/burst IL/CL, with no preburst or supported fixed/ratio complete-storm prefix. Schema v5 binds direct gross bins, source/model/grid, original draw/weight tokens and full losses; ledger v4 binds its profile. Existing requests/ledgers remain as stored. No silent migration, new draw, clipping or reapplication of losses. See [#311's bounded production evidence](work/2026-12-02-issue295-direct-engineering-forcing.md).
 
 CLI, with one existing project and a fully materialised request:
 

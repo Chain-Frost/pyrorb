@@ -122,8 +122,10 @@ the saved event inputs. The saved allocation's AEP widths describe finite
 sampling support. Its per-event transport weights support existing request and
 ledger accounting. Native frequency contributions have their own policy under
 [#190](https://github.com/Chain-Frost/pyrorb/issues/190). The existing weighted
-estimator, including the `simulate` command that invokes it, rejects this
-sampling profile. Native RNG equivalence, broader areal applicability, point
+estimator rejects this sampling profile. Use the explicit native imported-IFD
+result sidecar with `frequency` or `simulate`; the same-ledger weighted comparison
+is a diagnostic rather than the native weighting law. Native RNG equivalence,
+broader areal applicability, point
 patterns and annual flood-frequency accuracy remain outside the admitted scope.
 
 ### Extended BoM rainfall input planning (#324)
