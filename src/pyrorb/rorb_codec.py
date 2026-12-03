@@ -867,6 +867,9 @@ def _parse_reach(raw: str, line: int, identifier: str, mode: ReachMode) -> tuple
         spans.append(SourceSpan(f"{identifier}_slope_percent", line, slope_token))
     label = ",".join(operands[end + 1 :]).strip()
     length = _number(length_token, line)
+    if reach_type == ReachType.NATURAL and length < 0:
+        message = "Natural reach length must be nonnegative"
+        raise _problem(message, line)
     try:
         reach = Reach(identifier, length, label, reach_type, slope)
     except ValueError as exc:
