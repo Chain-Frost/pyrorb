@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
 from itertools import pairwise
@@ -19,8 +19,14 @@ from pathlib import Path
 from statistics import NormalDist
 from typing import TYPE_CHECKING, Never, cast
 
-from pyrorb.arr_arf import EXTENDED_MC_ARF_POLICY
+from pyrorb.arr_arf import CMD_DIVISION_ARF_POLICY, EXTENDED_MC_ARF_POLICY
 from pyrorb.arr_selection import temporal_pattern_label
+from pyrorb.monte_carlo_native_sampling import (
+    NATIVE_SAMPLING_POLICY,
+    NO_PREBURST_POLICY,
+    NativeARFSelection,
+    native_aep,
+)
 
 PLAN_FORMAT = "python-runoff-routing-mc-sample-plan"
 SCHEMA_VERSION = 1
@@ -30,11 +36,19 @@ RNG_DERIVATION = "canonical-json-domain-separated-v1"
 # Other conditional loss laws require a new reviewed and implemented profile.
 JOINT_POLICY = "conditional-tp-on-aep__independent-storm-il-v1"
 BOM2016_EXTENDED_IFD_PROFILE = "bom2016_poisson_ey_z_linear_depth_v1"
+NATIVE_RAINFALL_PROFILE = "rorbwin-6.52-division-edge-log-reciprocal-aep/1"
+NATIVE_WITHIN_STRATUM = "uniform-normal-coordinate/1"
+NATIVE_JOINT_POLICY = "explicit-uniform-areal-pool__independent-storm-il/1"
+NATIVE_LOSS_SOURCE = (
+    "ARR Book 5 v4.2 Table 5.3.13 / SHA-256 28f8b8d8a4a9806d78557487e0a97a8832064909cc83af9306ee38c64096e1e7"
+)
+_NATIVE_IL_FACTORS = ("0.14", "0.39", "0.53", "0.68", "0.85", "1", "1.20", "1.40", "1.71", "2.26", "3.19")
 MAX_SAMPLES = 1_000_000
 MAX_STRATA = 1000
 
 if TYPE_CHECKING:
     from pyrorb.arr_data import IFDDataset
+    from pyrorb.arr_patterns import PatternSet
     from pyrorb.bom_ifd import BoMIFD, BoMProbability
 # Pinned computation policy: isolated from callers' Decimal precision, rounding,
 # traps and exponent limits. localcontext() must never inherit caller settings.
@@ -53,6 +67,7 @@ class _PreparedIFD:
 
     anchors: tuple[_IFDAnchor, ...]
     brackets: tuple[tuple[_IFDAnchor, _IFDAnchor], ...]
+    native: bool = False
 
 
 class SamplePlanError(ValueError):
@@ -188,6 +203,7 @@ def _check_spec(spec: dict[str, object]) -> _PreparedIFD:
             "within_stratum",
         },
         "spec",
+        {"native_arf", "tp_pool_area_km2"},
     )
     if spec["schema_version"] != SCHEMA_VERSION or type(spec["schema_version"]) is not int:
         _fail("Unsupported Monte Carlo sample-plan schema")
@@ -203,24 +219,42 @@ def _check_spec(spec: dict[str, object]) -> _PreparedIFD:
     _int(spec["duration_min"], "duration_min", 1, 10080)
     for key in ("arf_policy", "preburst_policy"):
         _name(spec[key], key)
-    if spec["joint_policy"] != JOINT_POLICY:
-        _fail("Unsupported joint_policy: explicit independent storm loss with AEP-conditional TP is required")
-    if spec["within_stratum"] != "uniform_aep_mass_v1":
-        _fail("Only explicit uniform-AEP-mass conditional sampling is implemented")
+    native = _check_sampling_policy(spec, policy)
     sources = _check_sources_and_rng(spec)
-    strata = _check_strata(spec)
-    prepared_ifd = _check_ifd(spec, strata)
+    strata = _check_strata(spec, native=native)
+    prepared_ifd = _check_ifd(spec, strata, native=native)
     _check_extended_arf_policy(spec, policy)
-    _check_temporal_patterns(spec, strata)
-    _check_loss(spec, sources)
+    _check_temporal_patterns(spec, strata, native=native)
+    if native:
+        _check_native_inputs(spec, sources, strata)
+    else:
+        _check_loss(spec, sources)
     _check_fixed_parameters(spec)
     return prepared_ifd
 
 
+def _check_sampling_policy(spec: dict[str, object], policy: dict[str, object]) -> bool:
+    native = f"{policy['id']}/{policy['version']}" == NATIVE_SAMPLING_POLICY
+    expected = (NATIVE_JOINT_POLICY, NATIVE_WITHIN_STRATUM) if native else (JOINT_POLICY, "uniform_aep_mass_v1")
+    if spec["joint_policy"] != expected[0]:
+        _fail("Unsupported joint_policy: it must match the explicitly selected plan method")
+    if spec["within_stratum"] != expected[1]:
+        _fail("Within-stratum sampling must match the explicitly selected plan method")
+    if native:
+        if spec["arf_policy"] != CMD_DIVISION_ARF_POLICY or spec["preburst_policy"] != NO_PREBURST_POLICY:
+            _fail("Native sampling requires shared division ARF and explicit zero preburst")
+    elif {"native_arf", "tp_pool_area_km2"} & spec.keys():
+        _fail("Explicit native sampling settings require the native sampling policy")
+    return native
+
+
 def _check_extended_arf_policy(spec: dict[str, object], policy: dict[str, object]) -> None:
-    selected = spec["arf_policy"] == EXTENDED_MC_ARF_POLICY
-    identified = (policy["id"], policy["version"]) == tuple(EXTENDED_MC_ARF_POLICY.rsplit("/", 1))
-    if selected != identified:
+    policies = (EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY)
+    selected = spec["arf_policy"] in policies
+    identity = f"{policy['id']}/{policy['version']}"
+    if identity == NATIVE_SAMPLING_POLICY:
+        return
+    if (selected or identity in policies) and spec["arf_policy"] != identity:
         _fail("Extended ARF selection requires the matching distinct Monte Carlo policy ID")
     if selected and _obj(spec["ifd"], "IFD")["interpolation"] != BOM2016_EXTENDED_IFD_PROFILE:
         _fail("Extended ARF requires the explicit extended BoM source profile")
@@ -241,7 +275,7 @@ def _check_sources_and_rng(spec: dict[str, object]) -> dict[str, object]:
     return sources
 
 
-def _check_strata(spec: dict[str, object]) -> list[object]:
+def _check_strata(spec: dict[str, object], *, native: bool) -> list[object]:
     strata = _list(spec["strata"], "strata")
     if not 1 <= len(strata) <= MAX_STRATA:
         _fail("A bounded, nonempty set of rainfall strata is required")
@@ -250,7 +284,10 @@ def _check_strata(spec: dict[str, object]) -> list[object]:
     allocated = 0
     for index, value in enumerate(strata):
         item = _obj(value, f"strata[{index}]")
-        _keys(item, {"id", "aep_lower", "aep_upper", "probability_mass", "count"}, "stratum")
+        keys = {"id", "aep_lower", "aep_upper", "probability_mass", "count"}
+        if native:
+            keys.update(("z_frequent", "z_rare"))
+        _keys(item, keys, "stratum")
         stratum_id = _name(item["id"], "stratum.id")
         if ":" in stratum_id or stratum_id in ids:
             _fail("Stratum IDs must be unique and cannot contain ':'")
@@ -270,17 +307,7 @@ def _check_strata(spec: dict[str, object]) -> list[object]:
     return strata
 
 
-def _check_ifd(spec: dict[str, object], strata: list[object]) -> _PreparedIFD:
-    ifd = _obj(spec["ifd"], "ifd")
-    _keys(ifd, {"source_id", "interpolation", "points"}, "ifd")
-    _name(ifd["source_id"], "ifd.source_id")
-    if ifd["interpolation"] not in ("z_linear_depth_v1", BOM2016_EXTENDED_IFD_PROFILE):
-        _fail("Unsupported IFD interpolation; no silent interpolation/extrapolation")
-    if (
-        ifd["interpolation"] == BOM2016_EXTENDED_IFD_PROFILE
-        and _obj(spec["policy"], "policy")["status"] != "provisional"
-    ):
-        _fail("Extended BoM probability conversion requires an explicitly provisional plan")
+def _ifd_source_anchors(ifd: dict[str, object], *, native: bool) -> _PreparedIFD:
     points = _list(ifd["points"], "ifd.points")
     if not 2 <= len(points) <= 128:
         _fail("IFD interpolation needs 2..128 source cells")
@@ -289,34 +316,70 @@ def _check_ifd(spec: dict[str, object], strata: list[object]) -> _PreparedIFD:
     anchors: list[_IFDAnchor] = []
     for value in points:
         point = _obj(value, "ifd point")
-        _keys(point, {"aep", "depth_mm"}, "ifd point")
+        _keys(point, {"aep", "depth_mm", "label", "kind", "value"} if native else {"aep", "depth_mm"}, "ifd point")
         p = _prob(point["aep"], "ifd.aep")
         depth = _decimal(point["depth_mm"], "ifd.depth_mm")
-        if p == 0 or p == 1 or (previous_p is not None and p <= previous_p):
+        if not 0 < p < 1 or (previous_p is not None and p <= previous_p):
             _fail("IFD AEP must increase strictly and stay inside (0,1)")
         if previous_depth is not None and depth > previous_depth:
             _fail("IFD rainfall depth must not increase with AEP")
-        if ifd["interpolation"] == BOM2016_EXTENDED_IFD_PROFILE:
-            with localcontext(_SAMPLER_CONTEXT):
-                if not Decimal("0.0005") <= p <= 1 - Decimal(-12).exp():
-                    _fail("Extended BoM anchor outside 0.05% AEP to 12 EY")
-        anchors.append((p, depth, _normal_z(p)))
+        _check_anchor_probability(ifd, point, p, native=native)
+        anchors.append((p, depth, _native_normal_z(p) if native else _normal_z(p)))
         previous_p, previous_depth = p, depth
-    if _prob(_obj(strata[0], "stratum")["aep_lower"], "stratum.aep_lower") < _prob(
-        _obj(points[0], "IFD")["aep"], "ifd.aep"
-    ) or _prob(_obj(strata[-1], "stratum")["aep_upper"], "stratum.aep_upper") > _prob(
-        _obj(points[-1], "IFD")["aep"], "ifd.aep"
+    return _PreparedIFD(tuple(anchors), tuple(pairwise(anchors)), native=native)
+
+
+def _check_anchor_probability(ifd: dict[str, object], point: dict[str, object], p: Decimal, *, native: bool) -> None:
+    if native:
+        _name(point["label"], "IFD source probability label")
+        if p != _native_source_aep(point["kind"], _decimal(point["value"], "IFD original probability")):
+            _fail("Native IFD coordinate differs from the original probability convention")
+    if ifd["interpolation"] == BOM2016_EXTENDED_IFD_PROFILE:
+        with localcontext(_SAMPLER_CONTEXT):
+            if not Decimal("0.0005") <= p <= 1 - Decimal(-12).exp():
+                _fail("Extended BoM anchor outside 0.05% AEP to 12 EY")
+
+
+def _check_ifd(spec: dict[str, object], strata: list[object], *, native: bool) -> _PreparedIFD:
+    ifd = _obj(spec["ifd"], "ifd")
+    _keys(ifd, {"source_id", "interpolation", "points"}, "ifd")
+    _name(ifd["source_id"], "ifd.source_id")
+    profiles = (NATIVE_RAINFALL_PROFILE,) if native else ("z_linear_depth_v1", BOM2016_EXTENDED_IFD_PROFILE)
+    if ifd["interpolation"] not in profiles:
+        _fail("Unsupported IFD interpolation; no silent interpolation/extrapolation")
+    if (
+        ifd["interpolation"] == BOM2016_EXTENDED_IFD_PROFILE
+        and _obj(spec["policy"], "policy")["status"] != "provisional"
+    ):
+        _fail("Extended BoM probability conversion requires an explicitly provisional plan")
+    prepared = _ifd_source_anchors(ifd, native=native)
+    if native:
+        _validate_native_geometry(ifd, strata)
+        _validate_native_edge_depths(strata, prepared)
+    elif (
+        _prob(_obj(strata[0], "stratum")["aep_lower"], "stratum.aep_lower") < prepared.anchors[0][0]
+        or _prob(_obj(strata[-1], "stratum")["aep_upper"], "stratum.aep_upper") > prepared.anchors[-1][0]
     ):
         _fail("Modelled AEP strata exceed measured IFD support; tail extrapolation is forbidden")
-    return _PreparedIFD(tuple(anchors), tuple(pairwise(anchors)))
+    return prepared
 
 
-def _check_tp_choices(choices: list[object]) -> None:
+def _validate_native_edge_depths(strata: list[object], prepared: _PreparedIFD) -> None:
+    for item in strata:
+        row = _obj(item, "stratum")
+        _native_edge_depth(_prob(row["aep_lower"], "rare division edge"), prepared)
+        _native_edge_depth(_prob(row["aep_upper"], "frequent division edge"), prepared)
+
+
+def _check_tp_choices(choices: Sequence[object], *, native: bool) -> None:
     if not 1 <= len(choices) <= 4096:
         _fail("Eligible TP population must be nonempty and bounded")
     total = Decimal(0)
     event_ids: set[str] = set()
     orders: set[int] = set()
+    previous_order = 0
+    with localcontext(_SAMPLER_CONTEXT):
+        uniform = Decimal(1) / len(choices)
     for choice in choices:
         member = _obj(choice, "TP member")
         _keys(member, {"event_id", "source_order", "probability"}, "TP member")
@@ -329,16 +392,21 @@ def _check_tp_choices(choices: list[object]) -> None:
             _fail("Duplicate TP source order in conditional population")
         orders.add(source_order)
         weight = _prob(member["probability"], "TP conditional probability")
+        if native and (weight != uniform or source_order <= previous_order):
+            _fail("Native areal pool requires equal weights and original source order")
+        previous_order = source_order
         with localcontext(_SAMPLER_CONTEXT):
             total += weight
-    if total != 1:
+    if not native and total != 1:
         _fail("TP conditional probabilities must sum to exactly one")
 
 
-def _check_temporal_patterns(spec: dict[str, object], strata: list[object]) -> None:
+def _check_temporal_patterns(spec: dict[str, object], strata: list[object], *, native: bool) -> None:
     bins = _list(spec["tp_bins"], "tp_bins")
     if not 1 <= len(bins) <= 128:
         _fail("Temporal-pattern bins must be nonempty and bounded")
+    if native and len(bins) != 1:
+        _fail("Native sampling requires a single explicit areal pool")
     expected_lo = _prob(_obj(strata[0], "stratum")["aep_lower"], "stratum.aep_lower")
     bin_ids: set[str] = set()
     for index, value in enumerate(bins):
@@ -353,14 +421,18 @@ def _check_temporal_patterns(spec: dict[str, object], strata: list[object]) -> N
         if lo != expected_lo or hi <= lo:
             _fail("TP conditional bins must cover all modelled rainfall AEP values without gaps/overlap")
         expected_lo = hi
-        _check_extended_tp_band(spec, bin_id, lo, hi)
-        _check_tp_choices(_list(band["choices"], "tp choices"))
+        if native:
+            if bin_id != "areal":
+                _fail("Native areal pool requires the areal bin identity")
+        else:
+            _check_extended_tp_band(spec, bin_id, lo, hi)
+        _check_tp_choices(_list(band["choices"], "tp choices"), native=native)
     if expected_lo != _prob(_obj(strata[-1], "stratum")["aep_upper"], "stratum.aep_upper"):
         _fail("TP bins do not cover the entire rainfall probability domain")
 
 
 def _check_extended_tp_band(spec: dict[str, object], bin_id: str, lo: Decimal, hi: Decimal) -> None:
-    if spec["arf_policy"] != EXTENDED_MC_ARF_POLICY:
+    if spec["arf_policy"] not in (EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY):
         return
     if hi > Decimal("0.5") and bin_id != "frequent":
         _fail("Extended frequent rainfall requires an explicit frequent TP bin")
@@ -422,6 +494,162 @@ def _check_fixed_parameters(spec: dict[str, object]) -> None:
         fixed_names.add(key)
         _decimal(item["value"], "fixed parameter value", minimum=Decimal("-1e100"))
         _name(item["unit"], "fixed parameter unit")
+
+
+def native_arr_initial_loss(median_mm: Decimal, *, stochastic: bool) -> dict[str, object]:
+    """Configure fixed IL or the corrected ARR Book 5 Table 5.3.13 inverse."""
+    if not stochastic:
+        return {"mode": "fixed_storm_il", "storm_il_mm": str(median_mm)}
+    return {
+        "mode": "empirical_scaled_storm_il",
+        "source_id": NATIVE_LOSS_SOURCE,
+        "median_storm_il_mm": str(median_mm),
+        "cdf_quantiles": [
+            {"nonexceedance": f"{index / 10:.1f}", "ratio_to_median": ratio}
+            for index, ratio in enumerate(_NATIVE_IL_FACTORS)
+        ],
+    }
+
+
+def _check_native_inputs(spec: dict[str, object], sources: dict[str, object], strata: list[object]) -> None:
+    try:
+        NativeARFSelection.from_dict(spec.get("native_arf"))
+    except (TypeError, ValueError) as exc:
+        raise SamplePlanError(str(exc)) from exc
+    if _decimal(spec.get("tp_pool_area_km2"), "explicit TP pool area") <= 0:
+        _fail("Native sampling requires positive explicit areal pool area")
+    if _int(spec["duration_min"], "duration", 1, 10080) < 1440:
+        _fail("Native sampling is admitted for long-duration plain bursts (at least 1440 minutes)")
+    if "initial_loss" in sources:
+        _fail("Native sampling uses the pinned ARR loss table or fixed IL")
+    loss = _obj(spec["loss"], "loss")
+    _check_loss(spec, {**sources, "initial_loss": NATIVE_LOSS_SOURCE})
+    if loss["mode"] == "empirical_scaled_storm_il":
+        median = _decimal(loss["median_storm_il_mm"], "median storm IL")
+        if loss != native_arr_initial_loss(median, stochastic=True):
+            _fail("Native stochastic IL requires the pinned ARR Book 5 inverse")
+    counts = {_int(_obj(row, "stratum")["count"], "count", 1, MAX_SAMPLES) for row in strata}
+    if "continuing" not in {
+        _obj(item, "fixed parameter")["name"] for item in _list(spec["fixed_parameters"], "fixed parameters")
+    }:
+        _fail("Native sampling requires an explicit fixed continuing loss")
+    if len(counts) != 1:
+        _fail("Native division plans require equal positive samples per division")
+
+
+def _native_normal_z(p: Decimal) -> Decimal:
+    if not 0 < float(p) < 1:
+        _fail("Native AEP is outside representable normal-coordinate support")
+    return Decimal(str(-NormalDist().inv_cdf(float(p))))
+
+
+def _native_source_aep(kind: object, value: Decimal) -> Decimal:
+    with localcontext(_SAMPLER_CONTEXT):
+        if value > 0:
+            if kind == "AEP_PERCENT":
+                return value / 100
+            if kind == "EY":
+                return 1 - (-value).exp()
+            if kind == "AEP_ONE_IN":
+                return 1 / value
+    _fail("Native IFD requires positive explicit percentage AEP, EY or one-in-N anchors")
+
+
+def native_ifd_from_bom(source: BoMIFD, duration_min: int) -> dict[str, object]:
+    """Prepare labelled source anchors for the native division-edge rainfall profile."""
+    if source.rainfall_unit != "mm" or duration_min not in source.durations_min:
+        _fail("Native BoM IFD requires source depths in mm at the selected duration")
+    points = [
+        {
+            "aep": str(_native_source_aep(probability.kind, probability.value)),
+            "depth_mm": str(source.depth_mm_at(duration_min, probability)),
+            "label": probability.label,
+            "kind": probability.kind,
+            "value": str(probability.value),
+        }
+        for probability in source.probabilities
+    ]
+    points.sort(key=lambda point: Decimal(point["aep"]))
+    return {
+        "source_id": source.label or "BoM IFD source",
+        "interpolation": NATIVE_RAINFALL_PROFILE,
+        "points": points,
+    }
+
+
+def native_rainfall_divisions(
+    ifd: dict[str, object], divisions: int, samples_per_division: int
+) -> list[dict[str, object]]:
+    """Build finite half-step divisions in ascending AEP order (native order reversed)."""
+    _int(divisions, "division count", 2, MAX_STRATA)
+    _int(samples_per_division, "samples per division", 1, MAX_SAMPLES // divisions)
+    points = _list(ifd["points"], "IFD anchors")
+    if len(points) < 2:
+        _fail("Native divisions require two or more distinct source anchors")
+    rare_z = _native_normal_z(_prob(_obj(points[0], "rare IFD anchor")["aep"], "rare IFD AEP"))
+    frequent_z = _native_normal_z(_prob(_obj(points[-1], "frequent IFD anchor")["aep"], "frequent IFD AEP"))
+    with localcontext(_SAMPLER_CONTEXT):
+        step = (rare_z - frequent_z) / (divisions - 1)
+        edges = [frequent_z + step * (Decimal(index) - Decimal("0.5")) for index in range(divisions + 1)]
+        bounds = [(z, native_aep(z)) for z in reversed(edges)]
+        if any(not 0 < lo < hi < 1 for (_, lo), (_, hi) in pairwise(bounds)):
+            _fail("Native finite AEP boundaries must be distinct and strictly interior")
+        return [
+            {
+                "id": f"h{index:04d}",
+                "aep_lower": str(lo),
+                "aep_upper": str(hi),
+                "z_frequent": str(z_frequent),
+                "z_rare": str(z_rare),
+                "probability_mass": str(hi - lo),
+                "count": samples_per_division,
+            }
+            for index, ((z_rare, lo), (z_frequent, hi)) in enumerate(pairwise(bounds))
+        ]
+
+
+def native_ifd_anchor_tokens(ifd: dict[str, object]) -> tuple[tuple[str, ...], ...]:
+    """Standard field order for labelled IFD anchors in a saved request."""
+    points = _list(ifd["points"], "IFD points")
+    return tuple(
+        tuple(_name(point[key], f"IFD {key}") for key in ("label", "kind", "value", "aep", "depth_mm"))
+        for point in (_obj(item, "IFD source anchor") for item in points)
+    )
+
+
+def _validate_native_geometry(ifd: dict[str, object], strata: list[object]) -> None:
+    count = _int(_obj(strata[0], "stratum")["count"], "count", 1, MAX_SAMPLES)
+    if strata != native_rainfall_divisions(ifd, len(strata), count):
+        _fail("Native divisions must use the source endpoint-centred finite grid and equal allocations")
+
+
+def native_areal_tp_bin(
+    source: PatternSet, duration_min: int, pool_area_km2: Decimal, lower: Decimal, upper: Decimal
+) -> dict[str, object]:
+    """Select the complete explicit areal group in original source order."""
+    if (
+        source.kind != "areal"
+        or not pool_area_km2.is_finite()
+        or not 0 < pool_area_km2 <= 40000
+        or pool_area_km2 != pool_area_km2.to_integral_value()
+    ):
+        _fail("Native temporal patterns require an explicit positive areal pool")
+    choices: list[dict[str, object]] = []
+    for order, pattern in enumerate(source.patterns, start=1):
+        if pattern.duration_min != duration_min or pattern.area_bin != format(pool_area_km2, ".0f"):
+            continue
+        with localcontext(_SAMPLER_CONTEXT):
+            valid = sum(pattern.increments_percent) == 100
+        if not valid or pattern.aep_band is not None:
+            _fail("Native areal pool requires complete unbanded patterns with exact 100% increments")
+        choices.append({"event_id": pattern.event_id, "source_order": order})
+    if not choices:
+        _fail("Explicit duration and area has no areal temporal-pattern group")
+    with localcontext(_SAMPLER_CONTEXT):
+        for choice in choices:
+            choice["probability"] = str(Decimal(1) / len(choices))
+    _check_tp_choices(choices, native=True)
+    return {"id": "areal", "aep_lower": str(lower), "aep_upper": str(upper), "choices": choices}
 
 
 def _extended_bom_aep(probability: BoMProbability) -> Decimal:
@@ -613,6 +841,55 @@ class SamplePlan:
         return SamplePlan.create(spec, parent_plan_id=self.plan_id)
 
 
+def create_native_areal_sample_plan(
+    *,
+    scenario_id: str,
+    duration_min: int,
+    ifd_source: BoMIFD,
+    pattern_source: PatternSet,
+    pool_area_km2: Decimal,
+    division_count: int,
+    samples_per_division: int,
+    seed: int,
+    arf: NativeARFSelection,
+    initial_loss_mm: Decimal,
+    continuing_loss_mm_h: Decimal,
+    stochastic_initial_loss: bool,
+) -> SamplePlan:
+    """Build the versioned plan from caller-selected and source-identified inputs."""
+    ifd = native_ifd_from_bom(ifd_source, duration_min)
+    strata = native_rainfall_divisions(ifd, division_count, samples_per_division)
+    pool = native_areal_tp_bin(
+        pattern_source,
+        duration_min,
+        pool_area_km2,
+        _prob(strata[0]["aep_lower"], "rare sampling support"),
+        _prob(strata[-1]["aep_upper"], "frequent sampling support"),
+    )
+    policy_id, version = NATIVE_SAMPLING_POLICY.rsplit("/", 1)
+    return SamplePlan.create(
+        {
+            "schema_version": SCHEMA_VERSION,
+            "policy": {"id": policy_id, "version": version, "status": "provisional"},
+            "scenario_id": scenario_id,
+            "duration_min": duration_min,
+            "sources": {"ifd": ifd_source.sha256, "temporal_patterns": pattern_source.source_sha256},
+            "rng": {"algorithm": RNG_ALGORITHM, "derivation": RNG_DERIVATION, "root_seed": seed},
+            "within_stratum": NATIVE_WITHIN_STRATUM,
+            "strata": strata,
+            "ifd": ifd,
+            "tp_pool_area_km2": str(pool_area_km2),
+            "tp_bins": [pool],
+            "loss": native_arr_initial_loss(initial_loss_mm, stochastic=stochastic_initial_loss),
+            "fixed_parameters": [{"name": "continuing", "value": str(continuing_loss_mm_h), "unit": "mm/h"}],
+            "arf_policy": CMD_DIVISION_ARF_POLICY,
+            "preburst_policy": NO_PREBURST_POLICY,
+            "joint_policy": NATIVE_JOINT_POLICY,
+            "native_arf": arf.to_dict(),
+        }
+    )
+
+
 def _draw(
     seed: int,
     plan: SamplePlan,
@@ -693,6 +970,11 @@ def interpolate_ifd_depth(plan: SamplePlan, aep_fraction: Decimal) -> Decimal:
     """Adopted z-linear source depth interpolation, with exact anchors and no extrapolation."""
     if not aep_fraction.is_finite() or not 0 <= aep_fraction <= 1:
         _fail("AEP must be a finite fraction in [0,1]")
+    prepared = plan.prepared_ifd
+    if prepared is not None and prepared.native:
+        if not prepared.anchors[0][0] <= aep_fraction <= prepared.anchors[-1][0]:
+            _fail("Native IFD public lookup stays within the source anchors; only division edges extrapolate")
+        return _native_edge_depth(aep_fraction, prepared)
     if plan.prepared_ifd is not None:
         return _interpolate_ifd_anchors(aep_fraction, plan.prepared_ifd.anchors, plan.prepared_ifd.brackets)
     return _ifd_depth(aep_fraction, _obj(plan.spec()["ifd"], "IFD"))
@@ -718,7 +1000,9 @@ def inverse_storm_loss(plan: SamplePlan, nonexceedance: Decimal) -> tuple[Decima
     """Evaluate an explicitly source-identified loss inverse table or fixed storm IL."""
     if not nonexceedance.is_finite() or not 0 <= nonexceedance <= 1:
         _fail("Loss nonexceedance input must lie in [0,1]")
-    return _loss_value(nonexceedance, _obj(plan.spec()["loss"], "loss"))
+    spec = plan.spec()
+    ratio, amount = _loss_value(nonexceedance, _obj(spec["loss"], "loss"))
+    return (Decimal(1) if spec["within_stratum"] == NATIVE_WITHIN_STRATUM and ratio is None else ratio), amount
 
 
 def _tp_selection(p: Decimal, u: Decimal, bins: list[object]) -> tuple[str, str, int]:
@@ -741,11 +1025,38 @@ def _tp_selection(p: Decimal, u: Decimal, bins: list[object]) -> tuple[str, str,
     _fail("No eligible TP could be selected; no missing-pattern substitution")
 
 
+def _native_pool_size(bins: list[object]) -> int:
+    return len(_list(_obj(bins[0], "areal TP pool")["choices"], "areal TP members"))
+
+
+def _native_pool_rank(u: Decimal, size: int) -> int:
+    with localcontext(_SAMPLER_CONTEXT):
+        return min(1 + int(size * u), size)
+
+
+def _plan_tp_selection(p: Decimal, u: Decimal, bins: list[object], *, native: bool) -> tuple[str, str, int]:
+    if not native:
+        return _tp_selection(p, u, bins)
+    pool = _obj(bins[0], "areal TP pool")
+    if not _prob(pool["aep_lower"], "pool lower AEP") <= p <= _prob(pool["aep_upper"], "pool upper AEP"):
+        _fail("Native sample AEP is outside the finite areal TP pool domain")
+    choices = _list(pool["choices"], "areal TP members")
+    member = _obj(choices[_native_pool_rank(u, len(choices)) - 1], "areal TP member")
+    return "areal", _name(member["event_id"], "TP EventID"), _int(member["source_order"], "TP order", 1, 1_000_000)
+
+
 def select_temporal_pattern(plan: SamplePlan, aep_fraction: Decimal, uniform: Decimal) -> tuple[str, str, int]:
     """Select original TP EventID, with [lower, upper) bands and last upper inclusive."""
-    if not aep_fraction.is_finite() or not uniform.is_finite() or not 0 <= uniform < 1:
+    spec = plan.spec()
+    native = spec["within_stratum"] == NATIVE_WITHIN_STRATUM
+    if (
+        not aep_fraction.is_finite()
+        or not uniform.is_finite()
+        or not 0 <= uniform <= 1
+        or (uniform == 1 and not native)
+    ):
         _fail("Invalid temporal-pattern selection inputs")
-    return _tp_selection(aep_fraction, uniform, _list(plan.spec()["tp_bins"], "TP bins"))
+    return _plan_tp_selection(aep_fraction, uniform, _list(spec["tp_bins"], "TP bins"), native=native)
 
 
 @dataclass(frozen=True, slots=True)
@@ -768,6 +1079,8 @@ class SampleRecord:
     loss_uniform: Decimal | None
     storm_il_ratio_to_median: Decimal | None
     storm_initial_loss_mm: Decimal
+    rainfall_normal_z: Decimal | None = None
+    tp_pool_rank: int | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -789,12 +1102,15 @@ class SampleRecord:
             if self.storm_il_ratio_to_median is None
             else str(self.storm_il_ratio_to_median),
             "storm_initial_loss_mm": str(self.storm_initial_loss_mm),
+            **({"rainfall_normal_z": str(self.rainfall_normal_z)} if self.rainfall_normal_z is not None else {}),
+            **({"tp_pool_rank": self.tp_pool_rank} if self.tp_pool_rank is not None else {}),
         }
 
     @classmethod
     def from_dict(cls, value: object) -> SampleRecord:
         obj = _obj(value, "sample record")
-        _keys(obj, set(cls.__dataclass_fields__), "sample record")
+        optional = {"rainfall_normal_z", "tp_pool_rank"}
+        _keys(obj, set(cls.__dataclass_fields__) - optional, "sample record", optional)
         nullable = ("loss_uniform", "storm_il_ratio_to_median")
         return cls(
             plan_id=_digest(obj["plan_id"], "sample.plan_id"),
@@ -815,6 +1131,12 @@ class SampleRecord:
             if obj[nullable[1]] is None
             else _decimal(obj[nullable[1]], "sample.storm_il_ratio_to_median"),
             storm_initial_loss_mm=_decimal(obj["storm_initial_loss_mm"], "sample.storm_initial_loss_mm"),
+            rainfall_normal_z=(
+                _decimal(obj["rainfall_normal_z"], "sample normal coordinate", minimum=Decimal(-50))
+                if "rainfall_normal_z" in obj
+                else None
+            ),
+            tp_pool_rank=_int(obj["tp_pool_rank"], "TP pool rank", 1, 4096) if "tp_pool_rank" in obj else None,
         )
 
 
@@ -872,12 +1194,15 @@ def iter_stratum_samples(
     ifd = _obj(spec["ifd"], "IFD")
     loss = _obj(spec["loss"], "loss")
     seed = _int(_obj(spec["rng"], "rng")["root_seed"], "root seed", 0, 2**64 - 1)
+    prepared_ifd = _division_ifd(plan, spec, row)
+    native = spec["within_stratum"] == NATIVE_WITHIN_STRATUM
+    pool_size = _native_pool_size(bins) if native else 0
     for index in range(start, end):
         sample_id = _sample_id(plan, stratum_id, index)
-        with localcontext(_SAMPLER_CONTEXT):
-            aep = lo + mass * _draw(seed, plan, spec, row, index, "rainfall")
+        rain_u = _draw(seed, plan, spec, row, index, "rainfall")
+        aep, normal_z, depth = _rainfall_draw(lo, mass, rain_u, ifd, prepared_ifd, native=native)
         tp_u = _draw(seed, plan, spec, row, index, "tp")
-        tp_bin_id, event_id, source_order = _tp_selection(aep, tp_u, bins)
+        tp_bin_id, event_id, source_order = _plan_tp_selection(aep, tp_u, bins, native=native)
         loss_u = _draw(seed, plan, spec, row, index, "loss") if loss["mode"] == "empirical_scaled_storm_il" else None
         ratio, storm_il = _loss_value(loss_u if loss_u is not None else Decimal("0.5"), loss)
         yield SampleRecord(
@@ -889,13 +1214,15 @@ def iter_stratum_samples(
             duration_min=_int(spec["duration_min"], "duration", 1, 10080),
             aep_fraction=aep,
             event_probability_weight=weight,
-            gross_ifd_depth_mm=_ifd_depth(aep, ifd, plan.prepared_ifd),
+            gross_ifd_depth_mm=depth,
+            rainfall_normal_z=normal_z,
+            tp_pool_rank=_native_pool_rank(tp_u, pool_size) if native else None,
             tp_bin_id=tp_bin_id,
             tp_event_id=event_id,
             tp_source_order=source_order,
             tp_uniform=tp_u,
             loss_uniform=loss_u,
-            storm_il_ratio_to_median=ratio,
+            storm_il_ratio_to_median=Decimal(1) if native and ratio is None else ratio,
             storm_initial_loss_mm=storm_il,
         )
 
@@ -906,32 +1233,110 @@ def iter_plan_samples(plan: SamplePlan) -> Iterator[SampleRecord]:
         yield from iter_stratum_samples(plan, cast("str", _obj(row, "stratum")["id"]))
 
 
+def _rainfall_draw(
+    lo: Decimal,
+    mass: Decimal,
+    u: Decimal,
+    ifd: dict[str, object],
+    prepared: _PreparedIFD | None,
+    *,
+    native: bool,
+) -> tuple[Decimal, Decimal | None, Decimal]:
+    with localcontext(_SAMPLER_CONTEXT):
+        if native and prepared is not None:
+            (p_rare, _, z_rare), (p_frequent, _, z_frequent) = prepared.anchors
+            z = z_frequent + u * (z_rare - z_frequent)
+            aep = native_aep(z)
+            if not p_rare <= aep <= p_frequent:
+                _fail("Native normal draw exceeds finite division support")
+            return aep, z, _native_division_depth(z, prepared)
+        aep = lo + mass * u
+    return aep, None, _ifd_depth(aep, ifd, prepared)
+
+
+def _native_edge_depth(p: Decimal, prepared: _PreparedIFD) -> Decimal:
+    p0, d0, _ = prepared.anchors[0]
+    p1, d1, _ = prepared.anchors[-1]
+    if p <= p0:
+        (_, _, _), (p1, d1, _) = prepared.brackets[0]
+    elif p >= p1:
+        (p0, d0, _), (_, _, _) = prepared.brackets[-1]
+    else:
+        (p0, d0, _), (p1, d1, _) = next((left, right) for left, right in prepared.brackets if left[0] <= p <= right[0])
+    with localcontext(_SAMPLER_CONTEXT):
+        d = d0 + (d1 - d0) * (p0 / p).log10() / (p0 / p1).log10()
+    if not d.is_finite() or d < 0:
+        _fail("Invalid IFD depth at finite division edge")
+    return d
+
+
+def _native_division_depth(z: Decimal, prepared: _PreparedIFD) -> Decimal:
+    (_, d_rare, z_rare), (_, d_frequent, z_frequent) = prepared.anchors
+    if not z_frequent < z < z_rare:
+        _fail("Native draw normal coordinate is outside its division")
+    with localcontext(_SAMPLER_CONTEXT):
+        return d_frequent + (d_rare - d_frequent) * (z - z_frequent) / (z_rare - z_frequent)
+
+
+def _division_ifd(plan: SamplePlan, spec: dict[str, object], row: dict[str, object]) -> _PreparedIFD | None:
+    if spec["arf_policy"] != CMD_DIVISION_ARF_POLICY:
+        return plan.prepared_ifd
+    bounds = tuple(_prob(row[key], key) for key in ("aep_lower", "aep_upper"))
+    if spec["within_stratum"] == NATIVE_WITHIN_STRATUM and plan.prepared_ifd is not None:
+        anchors = tuple(
+            (p, _native_edge_depth(p, plan.prepared_ifd), _decimal(row[key], key, minimum=Decimal(-50)))
+            for p, key in zip(bounds, ("z_rare", "z_frequent"), strict=True)
+        )
+    else:
+        anchors = tuple((p, interpolate_ifd_depth(plan, p), _normal_z(p)) for p in bounds)
+    return _PreparedIFD(anchors, tuple(pairwise(anchors)))
+
+
 def _validate_sample_identity(
-    plan: SamplePlan, spec: dict[str, object], sample: SampleRecord, row: dict[str, object], count: int
+    plan: SamplePlan,
+    spec: dict[str, object],
+    sample: SampleRecord,
+    row: dict[str, object],
+    count: int,
+    prepared_ifd: _PreparedIFD | None,
 ) -> None:
     with localcontext(_SAMPLER_CONTEXT):
         expected_weight = _prob(row["probability_mass"], "mass") / count
     lo = _prob(row["aep_lower"], "lower")
     hi = _prob(row["aep_upper"], "upper")
+    native = spec["within_stratum"] == NATIVE_WITHIN_STRATUM
+    in_bounds = lo <= sample.aep_fraction <= hi if native else lo < sample.aep_fraction < hi
     if (
         sample.plan_id != plan.plan_id
         or sample.sample_id != _sample_id(plan, sample.stratum_id, sample.index)
         or sample.scenario_id != spec["scenario_id"]
         or sample.duration_min != spec["duration_min"]
         or sample.event_probability_weight != expected_weight
-        or not lo < sample.aep_fraction < hi
+        or not in_bounds
     ):
         _fail("Sample provenance, identity, AEP or plan-revision weight mismatch")
-    if sample.gross_ifd_depth_mm != _ifd_depth(sample.aep_fraction, _obj(spec["ifd"], "IFD"), plan.prepared_ifd):
+    z = sample.rainfall_normal_z
+    if native:
+        if z is None or prepared_ifd is None or native_aep(z) != sample.aep_fraction:
+            _fail("Native sample requires a matching saved normal coordinate and AEP")
+        expected_depth = _native_division_depth(z, prepared_ifd)
+    else:
+        if z is not None:
+            _fail("Legacy samples cannot declare a native normal coordinate")
+        expected_depth = _ifd_depth(sample.aep_fraction, _obj(spec["ifd"], "IFD"), prepared_ifd)
+    if sample.gross_ifd_depth_mm != expected_depth:
         _fail("Sample source-interpolated depth changed")
 
 
 def _validate_sample_tp_and_loss(spec: dict[str, object], sample: SampleRecord) -> None:
     if not 0 < sample.tp_uniform < 1:
         _fail("Invalid temporal-pattern inverse draw")
-    tp_id, event_id, source_order = _tp_selection(
-        sample.aep_fraction, sample.tp_uniform, _list(spec["tp_bins"], "TP bins")
-    )
+    native = spec["within_stratum"] == NATIVE_WITHIN_STRATUM
+    bins = _list(spec["tp_bins"], "TP bins")
+    tp_id, event_id, source_order = _plan_tp_selection(sample.aep_fraction, sample.tp_uniform, bins, native=native)
+    rank = _native_pool_rank(sample.tp_uniform, _native_pool_size(bins)) if native else None
+    if sample.tp_pool_rank != rank:
+        _fail("Sample temporal-pattern rank differs from the declared ordered pool")
     if (tp_id, event_id, source_order) != (sample.tp_bin_id, sample.tp_event_id, sample.tp_source_order):
         _fail("Sample selected an unavailable/incorrect conditional temporal pattern")
     loss = _obj(spec["loss"], "loss")
@@ -943,7 +1348,8 @@ def _validate_sample_tp_and_loss(spec: dict[str, object], sample: SampleRecord) 
         if sample.loss_uniform is not None:
             _fail("Fixed storm loss cannot have a stochastic loss draw")
         ratio, mm = _loss_value(Decimal("0.5"), loss)
-    if sample.storm_initial_loss_mm != mm or sample.storm_il_ratio_to_median != ratio:
+    factor = Decimal(1) if native and ratio is None else ratio
+    if sample.storm_initial_loss_mm != mm or sample.storm_il_ratio_to_median != factor:
         _fail("Sample storm initial-loss interpretation/value mismatch")
 
 
@@ -953,6 +1359,7 @@ def iter_validated_samples(
     """Validate unordered explicit samples without invoking the RNG."""
     spec = plan.spec()
     strata = {_name(r["id"], "stratum ID"): r for r in (_obj(x, "stratum") for x in _list(spec["strata"], "strata"))}
+    divisions = {key: _division_ifd(plan, spec, row) for key, row in strata.items()}
     seen: set[tuple[str, int]] = set()
     for sample in records:
         row = strata.get(sample.stratum_id)
@@ -962,7 +1369,7 @@ def iter_validated_samples(
         if not 0 <= sample.index < count or (sample.stratum_id, sample.index) in seen:
             _fail("Duplicate or out-of-allocation sample index")
         seen.add((sample.stratum_id, sample.index))
-        _validate_sample_identity(plan, spec, sample, row, count)
+        _validate_sample_identity(plan, spec, sample, row, count, divisions[sample.stratum_id])
         _validate_sample_tp_and_loss(spec, sample)
         yield sample
     if require_complete and len(seen) != sum(_int(r["count"], "count", 0, MAX_SAMPLES) for r in strata.values()):

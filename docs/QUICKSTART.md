@@ -1,5 +1,8 @@
 # PyRORB quickstart
 
+Choose rainfall preparation, routing and reporting rules using the [three-engine workflow matrix](ENGINES.md#workflow-rules-by-stage-and-engine).
+
+
 These commands apply to the public repository and need no private workspace. Python 3.13 **or** 3.14 on Linux **or** Windows is sufficient for pure-Python checks; use the interpreter's actual `python`, `py -3.13` or `py -3.14` command as appropriate. Only native RORB/Windows-specific integration needs a Windows host.
 
 **Current delivery:** CLI/text-file MVP [#119](https://github.com/Chain-Frost/pyrorb/issues/119) / [merged #128](https://github.com/Chain-Frost/pyrorb/pull/128) is completed, including direct CLI acceptance of five original CMD cases / **1,805 ordinates**. [#136](https://github.com/Chain-Frost/pyrorb/pull/136) now adds bounded ARR2019/BoM deterministic design-ensemble software. `python-cmd/cmd-6.44` is the temporary new-project default, independent `python/engineering-v1` the explicit future intended default. The import/edit/export/reader scopes #138–#143, reporting #155 and explicit written-depth preparation #175/#177 are also delivered. Full CMD-native #5 and original rainfall/routed qualification #8 remain open; bounded #137 is complete. See [current status](STATUS.md). No GUI work.
@@ -149,5 +152,10 @@ and numerical equivalence are not accepted. Keep #5 open.
 ## Provisional Monte Carlo software (23 November 2026)
 
 The owner-approved B/E/C Monte Carlo workflow is available on main as **provisional CLI/API/text software**, not as an accepted RORBwin Monte Carlo or design-flood-frequency calculation. It uses the existing `python-cmd/cmd-6.44` event solver for its defined pervious/one-ISA subset, source-backed persisted sample plans, explicit effective-event materialisation, checkpoint/resume, revised-plan reweighting and per-site weighted-frequency reporting. There is no silent engine substitution.
+
+For routine `python-cmd` and `python` Monte Carlo jobs, use the
+[in-memory simulation command](MONTE_CARLO_EXECUTION.md#run-a-python-simulation-in-memory).
+It generates draws, routes them in chunks and returns weighted frequency results. Select
+the saved workflow when the job needs durable checkpoints or a retained event request.
 
 Follow the [versioned Monte Carlo method](MONTE_CARLO.md) and [complete CLI plan → prepare → validate → run → frequency → replay sequence](MONTE_CARLO_EXECUTION.md). Unknown rainfall tails, missed/failed samples, invalid sources and unsupported profiles remain visibly incomplete; there is no automatic full-design-flood AEP when probability support is partial. [Native rules and statistical convergence remain open under #9](https://github.com/Chain-Frost/pyrorb/issues/9). No publication or change to the normal routing defaults is implied.

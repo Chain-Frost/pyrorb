@@ -230,6 +230,14 @@ def _preflight(loaded: LoadedProject, config: NativeConfiguration) -> LegacyRunF
     return source
 
 
+def validate_native_event_source(loaded: LoadedProject, config: NativeConfiguration) -> LegacyRunFiles:
+    """Check original file-backed inputs before creating a generated-event package."""
+    if loaded.original_run is None:
+        message = "Native event materialisation requires hash-pinned original CMD files"
+        raise NativeBoundaryError(message, status="unsupported_feature", code="native_event_source")
+    return _preflight(replace(loaded, run=loaded.original_run), config)
+
+
 def _make_spec(
     loaded: LoadedProject, config: NativeConfiguration, source: LegacyRunFiles, root: Path, source_root: Path
 ) -> Path:
@@ -431,10 +439,10 @@ def run_native_event(
     )
 
     original = load_project(project_path)
-    if original.original_run is None:
-        message = "Native event materialisation requires hash-pinned original CMD files"
-        raise NativeBoundaryError(message, status="unsupported_feature", code="native_event_source")
-    source_files = _preflight(replace(original, run=original.original_run), config)
+    if original.original_json_bytes != loaded.original_json_bytes or original.file_hashes != loaded.file_hashes:
+        message = "Native event source changed after project validation"
+        raise NativeBoundaryError(message, status="invalid_input", code="native_event_source_changed")
+    source_files = validate_native_event_source(original, config)
     config.output_root.mkdir(parents=True, exist_ok=True)
     directory = Path(mkdtemp(prefix="prepared-event-", dir=config.output_root))
     try:

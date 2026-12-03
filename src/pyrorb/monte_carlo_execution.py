@@ -21,19 +21,20 @@ import time
 from collections import Counter, deque
 from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import BrokenExecutor, Executor, Future, ProcessPoolExecutor, ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import asdict, dataclass
 from decimal import Context, Decimal, getcontext, setcontext
 from functools import partial
 from itertools import islice, pairwise
 from pathlib import Path
+from queue import Full, Queue
 from threading import local
-from typing import BinaryIO, Literal, cast
+from typing import TYPE_CHECKING, BinaryIO, Literal, TypeVar, cast
 
 from .cmd_engine import CmdImplementation, cmd_implementation_identity
 from .engine_provenance import identify_implementation, verify_installed_wheel
 from .engine_types import EngineOutcome, EngineSelection
-from .monte_carlo_bridge import create_saved_sample_plan, prepare_saved_sample_plan
+from .monte_carlo_bridge import create_saved_sample_plan, prepare_mc_stream, prepare_saved_sample_plan, read_plan_spec
 from .monte_carlo_effective import (
     CONDITIONAL_PREBURST_POLICY,
     MAX_LINE_BYTES,
@@ -48,8 +49,12 @@ from .monte_carlo_effective import (
     sha256_file,
     summarise_preburst_clamp,
     validate_effective_request,
+    validate_mc_stream,
+    write_effective_request,
 )
-from .monte_carlo_frequency_bridge import write_mc_frequency
+from .monte_carlo_frequency_bridge import frequency_from_rows, native_frequency_source_binding, write_mc_frequency
+from .monte_carlo_native_frequency import read_native_frequency_metadata
+from .native_cmd import NativeConfiguration, validate_native_event_source
 from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_batch import (
     PreparedProjectEvent,
@@ -64,9 +69,13 @@ from .project_batch import (
 )
 from .project_json import LoadedProject, load_project
 
+if TYPE_CHECKING:
+    from .monte_carlo_native_frequency import NativeFrequencyMetadata
+
 LEDGER_FORMAT = "python-runoff-routing-mc-event-ledger"
 LEDGER_VERSION = 3
 ENGINEERING_LEDGER_VERSION = 4
+NATIVE_LEDGER_VERSION = 5
 MCWorkerMode = Literal["process", "thread"]
 _STATUS_OK = "computed_unvalidated"
 _LEDGER_ROW_KEYS = {
@@ -169,6 +178,29 @@ def mc_cmd_runtime_identity(implementation: CmdImplementation) -> dict[str, str]
     return runtime
 
 
+def _native_identity(
+    selection: EngineSelection, native_config: NativeConfiguration | None, cmd_implementation: CmdImplementation
+) -> dict[str, object]:
+    if selection.engine == "rorb-cmd":
+        if native_config is None or cmd_implementation != "reference":
+            message = "Native MC routing requires a native configuration and the native CMD implementation"
+            raise MCRunError(message)
+        return {
+            "schema_version": NATIVE_LEDGER_VERSION,
+            "native_runtime": {
+                "executable_sha256": native_config.executable_sha256,
+                "observed_banner": native_config.observed_banner,
+                "observed_version": native_config.observed_version,
+                "print_columns": dict(native_config.print_columns),
+                "timeout_seconds": native_config.timeout_seconds,
+            },
+        }
+    if native_config is not None:
+        message = "Native configuration requires selection of rorb-cmd"
+        raise MCRunError(message)
+    return {}
+
+
 def _header(
     project: LoadedProject,
     input_sha256: str,
@@ -177,15 +209,17 @@ def _header(
     wheel_artifact: Path | None,
     request_path: Path,
     request_header: MCRequestHeader | None = None,
+    native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
 ) -> dict[str, object]:
     header = read_header(request_path) if request_header is None else request_header
+    native_identity = _native_identity(selection, native_config, cmd_implementation)
     if header.production_engineering:
         if selection.engine != "python" or cmd_implementation != "reference":
             message = "Direct float64 MC requires python with an explicit engineering profile and no CMD implementation"
             raise MCRunError(message)
-    elif selection.engine != "python-cmd" or selection.numerical_profile != "cmd-6.44":
-        message = "Current MC routing supports only explicitly selected python-cmd/cmd-6.44 for Decimal requests"
+    elif selection.engine not in ("python-cmd", "rorb-cmd") or selection.numerical_profile != "cmd-6.44":
+        message = "Current MC routing supports only CMD engines using cmd-6.44 for Decimal requests"
         raise MCRunError(message)
     runtime = mc_cmd_runtime_identity(cmd_implementation)
     identity = identify_implementation()
@@ -209,6 +243,7 @@ def _header(
             if header.production_engineering
             else {}
         ),
+        **native_identity,
         "request_sha256": input_sha256,
         "plan_sha256": header.plan_sha256,
         "preparation_model_sha256": header.preparation_model_sha256,
@@ -267,6 +302,18 @@ def _event_row(event: EffectiveMCEvent, result: EngineOutcome) -> dict[str, obje
         if status != _STATUS_OK:
             sites = []
     return {
+        **(
+            {
+                "native_evidence": {
+                    "capture_manifest": result.capture_manifest_path,
+                    "output_sha256": result.native_output_sha256,
+                    "package_manifest": result.effective_inputs.get("native_prepared_package_manifest"),
+                    "package_sha256": result.effective_inputs.get("native_prepared_package_sha256"),
+                }
+            }
+            if result.effective_selection.engine == "rorb-cmd"
+            else {}
+        ),
         "sample_id": event.sample_id,
         "event_id": event.event.event_id,
         "original_tp_id": event.original_tp_id,
@@ -323,7 +370,11 @@ def _read_ledger(
         if not isinstance(raw_header, dict):
             message = "Invalid MC ledger header"
             raise MCRunError(message)
-        yield cast("dict[str, object]", raw_header)
+        header = cast("dict[str, object]", raw_header)
+        expected_keys = (
+            _LEDGER_ROW_KEYS | {"native_evidence"} if header.get("engine") == "rorb-cmd" else _LEDGER_ROW_KEYS
+        )
+        yield header
         for ordinal, raw in enumerate(iter(lambda: stream.readline(MAX_LINE_BYTES + 1), b""), start=1):
             if allow_partial_tail and len(raw) <= MAX_LINE_BYTES and not raw.endswith(b"\n"):
                 return
@@ -334,7 +385,7 @@ def _read_ledger(
                 message = f"Invalid ledger event record at row {ordinal}"
                 raise MCRunError(message)
             row = cast("dict[str, object]", parsed)
-            if set(row) != _LEDGER_ROW_KEYS:
+            if set(row) != expected_keys:
                 message = f"Invalid ledger event record at row {ordinal}"
                 raise MCRunError(message)
             yield row
@@ -539,6 +590,7 @@ def _prepare_mc_worker(
     wheel_artifact: Path | None,
     header: dict[str, object],
     cmd_implementation: CmdImplementation,
+    native_config: NativeConfiguration | None = None,
 ) -> PreparedProjectEvents:
     prepared = prepare_project_events(
         project_path,
@@ -546,6 +598,7 @@ def _prepare_mc_worker(
         wheel_artifact=wheel_artifact,
         _loaded_project=loaded,
         _detailed_cmd_diagnostics=False,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
     attributed = prepared.attributed
@@ -573,10 +626,13 @@ def _init_mc_worker(
     header: dict[str, object],
     decimal_context: Context,
     cmd_implementation: CmdImplementation,
+    native_config: NativeConfiguration | None = None,
 ) -> None:
     global _worker_batch  # noqa: PLW0603 - process-local initializer, not shared state
     setcontext(decimal_context)
-    _worker_batch = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header, cmd_implementation)
+    _worker_batch = _prepare_mc_worker(
+        project_path, loaded, selected, wheel_artifact, header, cmd_implementation, native_config
+    )
 
 
 def _check_required_print_window(
@@ -630,8 +686,14 @@ def _worker_chunk(
     return _route_chunk(_worker_batch, chunk, required_print_window)
 
 
-def _event_chunks(events: Iterator[EffectiveMCEvent], size: int) -> Iterator[tuple[EffectiveMCEvent, ...]]:
+def _event_chunks(
+    events: Iterator[EffectiveMCEvent],
+    size: int,
+    retain_chunk: Callable[[tuple[EffectiveMCEvent, ...]], None] | None = None,
+) -> Iterator[tuple[EffectiveMCEvent, ...]]:
     while chunk := tuple(islice(events, size)):
+        if retain_chunk is not None:
+            retain_chunk(chunk)
         yield chunk
 
 
@@ -674,6 +736,7 @@ def _parallel_chunks(
     wheel_artifact: Path | None,
     header: dict[str, object],
     cmd_implementation: CmdImplementation,
+    native_config: NativeConfiguration | None = None,
     required_print_window: tuple[Decimal, ...] | None,
     worker_mode: MCWorkerMode = "process",
 ) -> Generator[_ChunkResult, None, None]:
@@ -687,7 +750,7 @@ def _parallel_chunks(
             # Only the already validated immutable project snapshot is shared.
             setcontext(decimal_context.copy())
             state.prepared = _prepare_mc_worker(
-                project_path, loaded, selected, wheel_artifact, header, cmd_implementation
+                project_path, loaded, selected, wheel_artifact, header, cmd_implementation, native_config
             )
 
         def route_thread(chunk: tuple[EffectiveMCEvent, ...], expected: tuple[Decimal, ...] | None) -> _ChunkResult:
@@ -700,12 +763,78 @@ def _parallel_chunks(
         max_workers=workers,
         mp_context=multiprocessing.get_context("spawn"),
         initializer=_init_mc_worker,
-        initargs=(project_path, loaded, selected, wheel_artifact, header, decimal_context, cmd_implementation),
+        initargs=(
+            project_path,
+            loaded,
+            selected,
+            wheel_artifact,
+            header,
+            decimal_context,
+            cmd_implementation,
+            native_config,
+        ),
     ) as pool:
         yield from _ordered_chunks(pool, _worker_chunk, chunks, workers, required_print_window)
 
 
+_Batch = TypeVar("_Batch")
+_Result = TypeVar("_Result")
+
+
+@contextmanager
+def _background_writer(
+    write: Callable[[Iterator[_Batch]], _Result],
+) -> Generator[tuple[Callable[[_Batch], None], Future[_Result]], None, None]:
+    """A single ordered writer with bounded buffering and producer-visible failures."""
+    pending: Queue[tuple[_Batch] | tuple[()]] = Queue(maxsize=2)
+
+    def batches() -> Iterator[_Batch]:
+        while batch := pending.get():
+            yield batch[0]
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="mc-writer") as pool:
+        finished = pool.submit(write, batches())
+
+        def enqueue(message: tuple[_Batch] | tuple[()]) -> None:
+            while not finished.done():
+                try:
+                    pending.put(message, timeout=0.1)
+                except Full:
+                    continue
+                return
+            finished.result()
+
+        try:
+            yield lambda batch: enqueue((batch,)), finished
+        finally:
+            enqueue(())
+            finished.result()
+
+
 def _checkpoint_chunks(
+    path: Path,
+    chunks: Iterator[_ChunkResult],
+    previous: str,
+    batch_size: int,
+    timings: MCRunTimings,
+    *,
+    update_digest: Callable[[bytearray], None] | None = None,
+) -> tuple[Counter[str], int]:
+    write = partial(
+        _write_checkpoint_chunks,
+        path,
+        previous=previous,
+        batch_size=batch_size,
+        timings=timings,
+        update_digest=update_digest,
+    )
+    with _background_writer(write) as (submit, result):
+        for chunk in chunks:
+            submit(chunk)
+    return result.result()
+
+
+def _write_checkpoint_chunks(
     path: Path,
     chunks: Iterator[_ChunkResult],
     previous: str,
@@ -786,6 +915,150 @@ def _validate_required_print_window(expected: tuple[Decimal, ...] | None) -> Non
         raise MCRunError(message)
 
 
+def _route_mc_chunks(
+    events: Iterator[EffectiveMCEvent],
+    project_path: Path,
+    loaded: LoadedProject,
+    selected: EngineSelection,
+    wheel_artifact: Path | None,
+    header: dict[str, object],
+    cmd_implementation: CmdImplementation,
+    workers: int,
+    chunk_size: int,
+    worker_mode: MCWorkerMode,
+    required_print_window: tuple[Decimal, ...] | None = None,
+    native_config: NativeConfiguration | None = None,
+    retain_chunk: Callable[[tuple[EffectiveMCEvent, ...]], None] | None = None,
+) -> Generator[_ChunkResult, None, None]:
+    chunks = _event_chunks(events, chunk_size, retain_chunk)
+    if workers == 1:
+        prepared = _prepare_mc_worker(
+            project_path, loaded, selected, wheel_artifact, header, cmd_implementation, native_config
+        )
+        for chunk in chunks:
+            yield _route_chunk(prepared, chunk, required_print_window)
+    else:
+        yield from _parallel_chunks(
+            chunks,
+            workers=workers,
+            project_path=project_path,
+            loaded=loaded,
+            selected=selected,
+            wheel_artifact=wheel_artifact,
+            header=header,
+            cmd_implementation=cmd_implementation,
+            native_config=native_config,
+            required_print_window=required_print_window,
+            worker_mode=worker_mode,
+        )
+
+
+def _write_event_chunks(path: Path, header: MCRequestHeader, chunks: Iterator[tuple[EffectiveMCEvent, ...]]) -> None:
+    write_effective_request(path, header, (event for chunk in chunks for event in chunk))
+
+
+def simulate_mc(
+    project_path: Path,
+    spec_path: Path,
+    *,
+    ifd_path: Path,
+    patterns_path: Path,
+    arf_region: str,
+    target_aeps: tuple[float, ...] = (),
+    native_metadata: NativeFrequencyMetadata | None = None,
+    dry_tail_min: int = 0,
+    loss_source_path: Path | None = None,
+    preburst_config_path: Path | None = None,
+    selection: EngineSelection | None = None,
+    workers: int = 1,
+    chunk_size: int = 64,
+    cmd_implementation: CmdImplementation = "reference",
+    worker_mode: MCWorkerMode = "process",
+    retain_request: Path | None = None,
+) -> dict[str, object]:
+    """Generate, route and aggregate a plan without intermediate files. Optionally retain the storms."""
+    loaded = load_project(project_path)
+    _project_subset(loaded)
+    selected = loaded.project.engine if selection is None else selection
+    if selected.engine == "rorb-cmd" or (selected.engine == "python" and cmd_implementation != "reference"):
+        message = "In-memory simulation requires a compatible Python engine and implementation"
+        raise MCRunError(message)
+    _validate_execution_options(workers, chunk_size, 1, worker_mode, cmd_implementation)
+    plan = read_plan_spec(spec_path)
+    header, events = prepare_mc_stream(
+        loaded,
+        plan,
+        (retain_request or spec_path).parent,
+        ifd_path=ifd_path,
+        patterns_path=patterns_path,
+        arf_region=arf_region,
+        dry_tail_min=dry_tail_min,
+        selection=selected,
+        preburst_config_path=preburst_config_path,
+        loss_source_path=loss_source_path,
+    )
+    identity = identify_implementation()
+    runtime = mc_cmd_runtime_identity(cmd_implementation)
+    worker_identity: dict[str, object] = {
+        "implementation_revision": identity.revision,
+        "package_version": identity.package_version,
+        "wheel_sha256": None,
+        "cmd_runtime": runtime,
+    }
+    sites = tuple(item.identifier for item in loaded.run.catchment.print_locations)
+    counts: Counter[str] = Counter()
+
+    def rows() -> Generator[dict[str, object], None, None]:
+        with ExitStack() as stack:
+            retain_chunk = None
+            if retain_request is not None:
+                retain_chunk, _ = stack.enter_context(
+                    _background_writer(partial(_write_event_chunks, retain_request, header))
+                )
+            validated = stack.enter_context(closing(validate_mc_stream(header, events)))
+            results = stack.enter_context(
+                closing(
+                    _route_mc_chunks(
+                        validated,
+                        project_path,
+                        loaded,
+                        selected,
+                        None,
+                        worker_identity,
+                        cmd_implementation,
+                        workers,
+                        chunk_size,
+                        worker_mode,
+                        retain_chunk=retain_chunk,
+                    )
+                )
+            )
+            for chunk in results:
+                for row in chunk.rows:
+                    counts[str(row["status"])] += 1
+                    yield row
+
+    anchor_binding = (
+        native_frequency_source_binding(header, native_metadata, ifd_path) if native_metadata is not None else None
+    )
+    with closing(rows()) as computed:
+        report, _, _ = frequency_from_rows(
+            header, sites, computed, target_aeps, native_metadata=native_metadata, selection=selected
+        )
+    if anchor_binding is not None:
+        report["ifd_anchor_binding"] = anchor_binding
+    report.update(
+        engine=selected.engine,
+        numerical_profile=selected.numerical_profile,
+        status_counts=dict(counts),
+        project_sha256=hashlib.sha256(loaded.original_json_bytes).hexdigest(),
+        implementation_revision=identity.revision,
+        cmd_runtime=runtime,
+        preparation=header.to_dict(),
+    )
+    return report
+
+
 def execute_mc_request(
     project_path: Path,
     request_path: Path,
@@ -799,6 +1072,7 @@ def execute_mc_request(
     checkpoint_batch_size: int = 256,
     recover_partial_tail: bool = False,
     timings: MCRunTimings | None = None,
+    native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
     required_print_window: tuple[Decimal, ...] | None = None,
     worker_mode: MCWorkerMode = "process",
@@ -838,8 +1112,11 @@ def execute_mc_request(
         wheel_artifact=wheel_artifact,
         request_path=request_path,
         request_header=request_header,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
+    if native_config is not None:
+        validate_native_event_source(loaded, native_config)
     if ledger_path.is_symlink():
         message = "MC ledger symlinks are not accepted"
         raise MCRunError(message)
@@ -861,40 +1138,30 @@ def execute_mc_request(
         completed,
         None,
     )
-    chunks = _event_chunks(remaining, chunk_size)
-    if workers == 1:
-        prepared = _prepare_mc_worker(project_path, loaded, selected, wheel_artifact, header, cmd_implementation)
+    with closing(
+        _route_mc_chunks(
+            remaining,
+            project_path,
+            loaded,
+            selected,
+            wheel_artifact,
+            header,
+            cmd_implementation,
+            workers,
+            chunk_size,
+            worker_mode,
+            required_print_window,
+            native_config,
+        )
+    ) as results:
         counts, zeros = _checkpoint_chunks(
             ledger_path,
-            (_route_chunk(prepared, chunk, required_print_window) for chunk in chunks),
+            results,
             previous,
             checkpoint_batch_size,
             metrics,
             update_digest=expected_ledger.update,
         )
-    else:
-        with closing(
-            _parallel_chunks(
-                chunks,
-                workers=workers,
-                project_path=project_path,
-                loaded=loaded,
-                selected=selected,
-                wheel_artifact=wheel_artifact,
-                header=header,
-                cmd_implementation=cmd_implementation,
-                required_print_window=required_print_window,
-                worker_mode=worker_mode,
-            )
-        ) as results:
-            counts, zeros = _checkpoint_chunks(
-                ledger_path,
-                results,
-                previous,
-                checkpoint_batch_size,
-                metrics,
-                update_digest=expected_ledger.update,
-            )
     metrics.execution_seconds = time.perf_counter() - started
     started = time.perf_counter()
     if consumed.hexdigest() != request_hash or sha256_file(request_path) != request_hash:
@@ -918,6 +1185,7 @@ def iter_verified_mc_results(
     *,
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
+    native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
     validate_record: Callable[[EffectiveMCEvent], None] | None = None,
 ) -> Iterator[dict[str, object]]:
@@ -934,6 +1202,7 @@ def iter_verified_mc_results(
         wheel_artifact=wheel_artifact,
         request_path=request_path,
         request_header=request_header,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
     before = sha256_file(ledger_path)
@@ -974,6 +1243,7 @@ def replay_mc_event(
     *,
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
+    native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
 ) -> ProjectBatchReport:
     """Replay an actual retained event; None returns the checked report without writing."""
@@ -987,6 +1257,7 @@ def replay_mc_event(
         selection=selected,
         wheel_artifact=wheel_artifact,
         request_path=request_path,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
     _existing_prefix(ledger_path, expected, request_path)
@@ -1011,6 +1282,7 @@ def replay_mc_event(
         selection=selected,
         wheel_artifact=wheel_artifact,
         _loaded_project=loaded,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
     outcome = report.outcomes[0]
@@ -1125,6 +1397,7 @@ def extend_mc_execution(
     *,
     selection: EngineSelection | None = None,
     wheel_artifact: Path | None = None,
+    native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
 ) -> MCRunSummary:
     """Reuse an exact unchanged B sample under an explicit extended plan revision.
@@ -1147,6 +1420,7 @@ def extend_mc_execution(
         selection=selected,
         wheel_artifact=wheel_artifact,
         request_path=old_request_path,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
     new_header = _header(
@@ -1155,8 +1429,11 @@ def extend_mc_execution(
         selection=selected,
         wheel_artifact=wheel_artifact,
         request_path=new_request_path,
+        native_config=native_config,
         cmd_implementation=cmd_implementation,
     )
+    if native_config is not None:
+        validate_native_event_source(loaded, native_config)
     _existing_prefix(old_ledger_path, old_header, old_request_path)
     old_ledger_hash = sha256_file(old_ledger_path)
     with (
@@ -1175,6 +1452,7 @@ def extend_mc_execution(
             wheel_artifact=wheel_artifact,
             _loaded_project=loaded,
             _detailed_cmd_diagnostics=False,
+            native_config=native_config,
             cmd_implementation=cmd_implementation,
         )
         for event in iter_effective_events(new_request_path):
@@ -1200,6 +1478,31 @@ def extend_mc_execution(
 
 def _preparation_cli_action(options: argparse.Namespace) -> int | None:
     """Text-mode B plan and E materialisation use exactly one sampler and source profile."""
+    if getattr(options, "native_config", None) is not None:
+        options.native_config = NativeConfiguration.from_file(options.native_config)
+    if options.command == "simulate":
+        report = simulate_mc(
+            options.project,
+            options.spec,
+            ifd_path=options.ifd,
+            patterns_path=options.patterns,
+            arf_region=options.arf_region,
+            target_aeps=tuple(options.aep or ()),
+            native_metadata=read_native_frequency_metadata(options.native_frequency_metadata)
+            if options.native_frequency_metadata is not None
+            else None,
+            dry_tail_min=options.dry_tail_min,
+            loss_source_path=options.loss_source,
+            preburst_config_path=options.preburst_config,
+            selection=EngineSelection.for_engine(options.engine) if options.engine else None,
+            workers=options.workers,
+            chunk_size=options.chunk_size,
+            cmd_implementation=options.cmd_implementation,
+            worker_mode=options.worker_mode,
+            retain_request=options.retain_request,
+        )
+        print(json.dumps(report, ensure_ascii=False, allow_nan=False))
+        return 0 if report["point_results_complete"] else 2
     if options.command == "plan":
         paths = create_saved_sample_plan(options.spec, options.output_prefix)
         print(f"Created immutable B sample-plan files: {paths[0]}, {paths[1]}")
@@ -1236,6 +1539,7 @@ def _preparation_cli_action(options: argparse.Namespace) -> int | None:
             options.new_ledger,
             selection=selected,
             wheel_artifact=options.wheel_artifact,
+            native_config=options.native_config,
             cmd_implementation=options.cmd_implementation,
         )
         print(result.to_text(), end="")
@@ -1261,6 +1565,7 @@ def _run_cli(args: argparse.Namespace, selected: EngineSelection | None) -> int:
         checkpoint_batch_size=args.checkpoint_batch_size,
         recover_partial_tail=args.recover_partial_tail,
         timings=timings,
+        native_config=args.native_config,
         cmd_implementation=args.cmd_implementation,
         worker_mode=args.worker_mode,
     )
@@ -1268,6 +1573,12 @@ def _run_cli(args: argparse.Namespace, selected: EngineSelection | None) -> int:
     if timings is not None:
         print(json.dumps(asdict(timings), sort_keys=True), file=sys.stderr)
     return 0 if report.complete else 2
+
+
+def _frequency_cli_options(parser: argparse.ArgumentParser) -> None:
+    policy = parser.add_mutually_exclusive_group(required=True)
+    policy.add_argument("--aep", type=float, action="append", help="target flood AEP fraction for the weighted report")
+    policy.add_argument("--native-frequency-metadata", type=Path, help="source-bound native result policy JSON")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1288,6 +1599,22 @@ def main(argv: list[str] | None = None) -> int:
     prepare.add_argument("--dry-tail-min", type=int, default=0)
     prepare.add_argument("--loss-source", type=Path)
     prepare.add_argument("--preburst-config", type=Path, help="fixed ARR preburst table cell and preparation policy")
+    simulate = commands.add_parser("simulate", help="generate, route and report in memory")
+    simulate.add_argument("project", type=Path)
+    simulate.add_argument("spec", type=Path)
+    simulate.add_argument("--engine", choices=("python-cmd", "python"))
+    simulate.add_argument("--ifd", type=Path, required=True)
+    simulate.add_argument("--patterns", type=Path, required=True)
+    simulate.add_argument("--arf-region", required=True)
+    simulate.add_argument("--dry-tail-min", type=int, default=0)
+    simulate.add_argument("--loss-source", type=Path)
+    simulate.add_argument("--preburst-config", type=Path)
+    _frequency_cli_options(simulate)
+    simulate.add_argument("--retain-request", type=Path)
+    simulate.add_argument("--workers", type=int, default=1)
+    simulate.add_argument("--chunk-size", type=int, default=64)
+    simulate.add_argument("--worker-mode", choices=("process", "thread"), default="process")
+    simulate.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
     validate = commands.add_parser("validate", help="verify all effective events and original source hashes")
     validate.add_argument("request", type=Path)
     run = commands.add_parser("run", help="run or resume an exact effective request")
@@ -1313,12 +1640,12 @@ def main(argv: list[str] | None = None) -> int:
     extension.add_argument("old_ledger", type=Path)
     extension.add_argument("new_request", type=Path)
     extension.add_argument("new_ledger", type=Path)
-    frequency = commands.add_parser("frequency", help="delegate exact weighted curves to #147")
+    frequency = commands.add_parser("frequency", help="report weighted or source-bound native frequency")
     frequency.add_argument("project", type=Path)
     frequency.add_argument("request", type=Path)
     frequency.add_argument("ledger", type=Path)
     frequency.add_argument("output_prefix", type=Path)
-    frequency.add_argument("--aep", type=float, required=True, action="append")
+    _frequency_cli_options(frequency)
     frequency.add_argument("--confidence-level", type=float, default=0.95)
     frequency.add_argument("--relative-aep-screen", type=float, default=0.2)
     inspect = commands.add_parser("inspect", help="report checkpoint completeness without a frequency estimate")
@@ -1328,6 +1655,7 @@ def main(argv: list[str] | None = None) -> int:
     inspect.add_argument("--expected-ledger-sha256", help="independently stored ledger file SHA-256")
     for sub in (run, replay, inspect, frequency, extension):
         sub.add_argument("--engine", choices=("python", "python-cmd", "rorb-cmd"))
+        sub.add_argument("--native-config", type=Path)
         sub.add_argument("--numerical-profile")
         sub.add_argument("--wheel-artifact", type=Path)
         sub.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
@@ -1351,10 +1679,17 @@ def main(argv: list[str] | None = None) -> int:
                 args.request,
                 args.ledger,
                 args.output_prefix,
-                target_aeps=tuple(args.aep),
+                target_aeps=tuple(args.aep or ()),
+                native_metadata=read_native_frequency_metadata(args.native_frequency_metadata)
+                if args.native_frequency_metadata is not None
+                else None,
                 selection=selected,
                 wheel_artifact=args.wheel_artifact,
-                read_rows=partial(iter_verified_mc_results, cmd_implementation=args.cmd_implementation),
+                read_rows=partial(
+                    iter_verified_mc_results,
+                    cmd_implementation=args.cmd_implementation,
+                    native_config=args.native_config,
+                ),
                 confidence_level=args.confidence_level,
                 relative_aep_screen=args.relative_aep_screen,
             )
@@ -1369,6 +1704,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.output_prefix,
                 selection=selected,
                 wheel_artifact=args.wheel_artifact,
+                native_config=args.native_config,
                 cmd_implementation=args.cmd_implementation,
             )
             print(report.to_text(), end="")
@@ -1383,6 +1719,7 @@ def main(argv: list[str] | None = None) -> int:
             selection=selected,
             wheel_artifact=args.wheel_artifact,
             request_path=args.request,
+            native_config=args.native_config,
             cmd_implementation=args.cmd_implementation,
         )
         result = summarise_ledger(

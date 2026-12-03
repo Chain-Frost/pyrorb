@@ -16,8 +16,9 @@ from pyrorb.arr_patterns import Pattern, PatternSet
 from pyrorb.arr_storm import RawHyetograph, storm_from_arr_2026
 
 ARF_POLICY_VERSION = "ARR2019_BOOK2_V4_1_2_4_1_TO_2_4_4"
+CMD_DIVISION_ARF_POLICY = "monte-carlo-rorbwin-division-arf/1"
 EXTENDED_MC_ARF_POLICY = "monte-carlo-extended-arr-boundary-arf/1"
-CoefficientOrigin = Literal["arr2019_book2_table_2_4_2", "legacy_datahub"]
+CoefficientOrigin = Literal["arr2019_book2_table_2_4_2", "legacy_datahub", "authenticated_saved_vector"]
 NegativePolicy = Literal["reject", "floor_zero"]
 ARFBranch = Literal["unity", "short", "long", "interpolate"]
 
@@ -241,6 +242,7 @@ def validate_arr2019_arf_inputs(
     allow_short_extrapolation: bool,
     allow_rare_aep_extension: bool,
     negative_policy: NegativePolicy,
+    division_boundary: bool = False,
 ) -> None:
     """Validate the original Decimal domain and scientific policy before conversion."""
     if not area.is_finite() or not 0 < area <= 30000:
@@ -249,7 +251,10 @@ def validate_arr2019_arf_inputs(
     if not _valid_integer_duration(duration_min):
         msg = "ARR ARF duration must be 1..10080 whole minutes"
         raise ARRFormatError(msg)
-    if not aep_percent.is_finite() or not 0 < aep_percent <= 50:
+    if division_boundary and (not aep_percent.is_finite() or not 0 < aep_percent < 100):
+        msg = "Division boundary must be an interior AEP percentage"
+        raise ARRFormatError(msg)
+    if not division_boundary and (not aep_percent.is_finite() or not 0 < aep_percent <= 50):
         msg = "ARR ARF requires an AEP percentage, not EY/ARI; maximum is 50%"
         raise ARRFormatError(msg)
     if aep_percent < (Decimal("0.05") if allow_rare_aep_extension else Decimal(1)):
@@ -371,6 +376,7 @@ def _calculate_arr2019_arf(
     allow_rare_aep_extension: bool,
     negative_policy: NegativePolicy,
     cache: _ARFTermCache | None = None,
+    division_boundary: bool = False,
 ) -> ARFResult:
     validate_arr2019_arf_inputs(
         area,
@@ -380,6 +386,7 @@ def _calculate_arr2019_arf(
         allow_short_extrapolation=allow_short_extrapolation,
         allow_rare_aep_extension=allow_rare_aep_extension,
         negative_policy=negative_policy,
+        division_boundary=division_boundary,
     )
     steps: list[str] = []
     if duration_min < 30:
@@ -422,7 +429,9 @@ class PreparedARR2019ARF:
     def __post_init__(self, context: Context) -> None:
         object.__setattr__(self, "_context", context.copy())
 
-    def calculate(self, aep_percent: Decimal, *, allow_rare_aep_extension: bool = False) -> ARFResult:
+    def calculate(
+        self, aep_percent: Decimal, *, allow_rare_aep_extension: bool = False, division_boundary: bool = False
+    ) -> ARFResult:
         """Evaluate ARR without caller context; the published rare extension is explicit."""
         with localcontext(self._context):
             return _calculate_arr2019_arf(
@@ -434,6 +443,7 @@ class PreparedARR2019ARF:
                 allow_rare_aep_extension=allow_rare_aep_extension,
                 negative_policy="reject",
                 cache=self._cache,
+                division_boundary=division_boundary,
             )
 
 

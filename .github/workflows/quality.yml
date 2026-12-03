@@ -103,6 +103,10 @@ jobs:
           $publicMCBridgeTests = (Resolve-Path 'tests/test_monte_carlo_bridge.py').Path
           $publicMCIntegrationTests = (Resolve-Path 'tests/test_monte_carlo_integration.py').Path
           $publicMCPlanTests = (Resolve-Path 'tests/test_monte_carlo_plan.py').Path
+          $nativeSamplingTests = (Resolve-Path 'tests/test_monte_carlo_native_sampling.py').Path
+          $nativeFrequencyTests = (Resolve-Path 'tests/test_monte_carlo_native_frequency.py').Path
+          $float64ProfileTests = (Resolve-Path 'tests/test_mc_float64_research.py').Path
+          $nativePreburstDecodeTests = (Resolve-Path 'tests/test_mc_effective_decode.py').Path
           $publicMCCompleteStormTests = (Resolve-Path 'tests/test_mc_complete_storm_controls.py').Path
           $publicGE645Tests = (Resolve-Path 'tests/test_ge_645_display_records.py').Path
           $publicGE652Tests = (Resolve-Path 'tests/test_ge_652_profile.py').Path
@@ -151,7 +155,7 @@ jobs:
             Get-Content -LiteralPath $wheelRecIFD
             # Source fixtures remain read-only; the package under test is this
             # exact wheel installed in $target outside the source checkout.
-            python -m pytest "$publicMCExecutionTests" "$publicMCBridgeTests" "$publicMCIntegrationTests" "$publicMCScientificTests" "$publicMCPlanTests" "$publicMCCompleteStormTests" "$publicGE645Tests" "$publicGE652Tests" "$conservativeRoutingTests" "$spatialRainfallTests" -q --durations=10
+            python -m pytest "$publicMCExecutionTests" "$publicMCBridgeTests" "$publicMCIntegrationTests" "$publicMCScientificTests" "$publicMCPlanTests" "$publicMCCompleteStormTests" "$publicGE645Tests" "$publicGE652Tests" "$conservativeRoutingTests" "$spatialRainfallTests" "$nativeSamplingTests" "$nativeFrequencyTests" "${float64ProfileTests}::test_production_engineering_request_checkpoint_and_replay" "${nativePreburstDecodeTests}::test_rorbwin_effective_record_uses_its_burst_grid" -q --durations=10
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $sourceMC = Join-Path $env:RUNNER_TEMP 'pyrorb-source-mc-representative.json'
             $wheelMC = $env:PYRORB_MC_REPRESENTATIVE_RECEIPT

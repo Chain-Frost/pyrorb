@@ -15,6 +15,7 @@ import re
 import sys
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import closing
 from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_EVEN, Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
 from fractions import Fraction
@@ -23,6 +24,7 @@ from typing import Literal, Never, cast
 
 from .arr_arf import (
     ARF_POLICY_VERSION,
+    CMD_DIVISION_ARF_POLICY,
     EXTENDED_MC_ARF_POLICY,
     ARFCoefficients,
     ARFResult,
@@ -43,8 +45,21 @@ from .arr_preparation import (
 )
 from .arr_selection import arr2019_area_bin
 from .arr_storm import RawHyetograph
+from .bom_ifd import read_bom_ifd_csv
 from .engine_provenance import identify_implementation
 from .engineering_batch import ExplicitEvent
+from .monte_carlo_native_sampling import (
+    NATIVE_SAMPLING_POLICY,
+    NativeSamplingContext,
+    for_native_division,
+    native_aep,
+)
+from .monte_carlo_plan import (
+    native_areal_tp_bin,
+    native_ifd_anchor_tokens,
+    native_ifd_from_bom,
+    native_rainfall_divisions,
+)
 from .preparation_profile import (
     DECIMAL_PREPARATION,
     DIRECT_RAINFALL_REPRESENTATION,
@@ -67,6 +82,7 @@ EFFECTIVE_FORMAT = "python-runoff-routing-mc-effective-events"
 EFFECTIVE_VERSION = 3
 RESEARCH_EFFECTIVE_VERSION = 4
 ENGINEERING_EFFECTIVE_VERSION = 5
+NATIVE_EFFECTIVE_VERSION = 6
 CONDITIONAL_PREBURST_POLICY = "conditional-fixed-preburst/1"
 MAX_LINE_BYTES = 64 * 1024
 MAX_EVENTS = 2_000_000
@@ -378,9 +394,11 @@ class MCRequestHeader:
     parent_plan_sha256: str | None = None
     preparation_profile: PreparationProfile = field(default=DECIMAL_PREPARATION, kw_only=True)
     float64_context: MCFloat64Context | None = field(default=None, kw_only=True)
+    native_sampling: NativeSamplingContext | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         _require_context_profile(self.preparation_profile, self.float64_context)
+        self._validate_native_context()
         if self.float64_context is not None:
             self.float64_context.validate_header(self)
         _sha(self.plan_sha256, "plan_sha256")
@@ -404,12 +422,33 @@ class MCRequestHeader:
         if len(set(paths)) != len(paths):
             _fail("Duplicate source-file paths")
 
+    def _validate_native_context(self) -> None:
+        native = self.native_sampling
+        if (native is not None) != (self.policy_id == NATIVE_SAMPLING_POLICY):
+            _fail("Native effective requests require the versioned native preparation context")
+        if native is None:
+            return
+        if (
+            self.float64_context is not None
+            or len(self.populations) != 1
+            or not self.strata
+            or self.populations[0].duration_min < 1440
+            or not 0 < native.area_km2 <= 30000
+            or self.sample_population_id is None
+            or not {native.tp_source_sha256, native.ifd_source_sha256}.issubset(
+                value.sha256 for value in self.source_files
+            )
+        ):
+            _fail("Unsupported native effective-request context or source binding")
+
     @property
     def production_engineering(self) -> bool:
         return self.float64_context is not None and self.float64_context.production_engineering
 
     @property
     def schema_version(self) -> int:
+        if self.native_sampling is not None:
+            return NATIVE_EFFECTIVE_VERSION
         if self.production_engineering:
             return ENGINEERING_EFFECTIVE_VERSION
         return EFFECTIVE_VERSION if self.float64_context is None else RESEARCH_EFFECTIVE_VERSION
@@ -430,6 +469,7 @@ class MCRequestHeader:
             ),
             "plan_sha256": self.plan_sha256,
             "policy_id": self.policy_id,
+            **({"native_sampling": self.native_sampling.to_dict()} if self.native_sampling is not None else {}),
             "source_files": [{"path": item.path, "sha256": item.sha256} for item in self.source_files],
             "populations": [item.to_dict() for item in self.populations],
             "event_count": self.event_count,
@@ -797,6 +837,37 @@ def _require_context_profile(profile: PreparationProfile, context: MCFloat64Cont
 
 
 @dataclass(frozen=True, slots=True)
+class NativeSampleDraw:
+    """Source-pool rank and unrounded normal coordinate and IL factor used by this event."""
+
+    normal_z: Decimal
+    pool_rank: int
+    loss_factor: Decimal
+
+    def __post_init__(self) -> None:
+        if not self.normal_z.is_finite() or not -50 <= self.normal_z <= 50:
+            _fail("Invalid native sample normal coordinate")
+        _int(self.pool_rank, "native pool rank", max_value=4096)
+        if not self.loss_factor.is_finite() or not Decimal("0.14") <= self.loss_factor <= Decimal("3.19"):
+            _fail("Native IL factor is outside the admitted ARR inverse")
+
+    def to_dict(self) -> dict[str, object]:
+        return {"normal_z": str(self.normal_z), "pool_rank": self.pool_rank, "loss_factor": str(self.loss_factor)}
+
+    @classmethod
+    def from_dict(cls, raw: object) -> NativeSampleDraw:
+        data = _obj(raw, {"normal_z", "pool_rank", "loss_factor"}, "native sample draw")
+        try:
+            normal_z = Decimal(_name(data["normal_z"], "native normal coordinate"))
+        except InvalidOperation as exc:
+            message = "Invalid native sample normal coordinate"
+            raise MCInputError(message) from exc
+        return cls(
+            normal_z, _int(data["pool_rank"], "native pool rank"), _decimal(data["loss_factor"], "native IL factor")
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class EffectiveMCEvent:
     """A completed B draw with once-applied ARF and burst IL, ready for the #119 runner."""
 
@@ -816,6 +887,7 @@ class EffectiveMCEvent:
     preburst_depth_mm: Decimal
     loss_policy: LossPolicy
     event: ProjectEvent
+    native_draw: NativeSampleDraw | None = field(default=None, kw_only=True)
     tp_source_kind: str | None = None
     tp_aep_band: str | None = None
     tp_area_bin: str | None = None
@@ -825,6 +897,7 @@ class EffectiveMCEvent:
     preparation_profile: PreparationProfile = field(default=DECIMAL_PREPARATION, kw_only=True)
     float64_context: MCFloat64Context | None = field(default=None, kw_only=True)
     extended_arf: bool = field(default=False, kw_only=True)
+    division_aep_percent: Decimal | None = field(default=None, kw_only=True)
     prepared_float64: PreparedFloat64Rainfall | None = field(init=False, default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -835,8 +908,29 @@ class EffectiveMCEvent:
             _fail("Extended MC ARF currently requires the explicit no-preburst case")
         self._validate_identity()
         self._validate_probabilities()
+        if self.division_aep_percent is not None:
+            with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
+                upper = self.division_aep_percent
+                if (
+                    not self.extended_arf
+                    or self.float64_context is not None
+                    or not upper.is_finite()
+                    or not self._division_contains_draw(upper)
+                ):
+                    _fail("Invalid division ARF boundary or preparation profile")
+        if self.native_draw is not None and self.division_aep_percent is None:
+            _fail("Native draw provenance requires a declared division")
         self._validate_preburst()
         self._validate_overrides()
+
+    def _division_contains_draw(self, upper: Decimal) -> bool:
+        lower = upper - self.stratum_mass * 100
+        if self.native_draw is None:
+            return lower < self.rainfall_aep_percent < upper < 100
+        return (
+            lower <= self.rainfall_aep_percent <= upper < 100
+            and self.rainfall_aep_percent == native_aep(self.native_draw.normal_z) * 100
+        )
 
     def _validate_identity(self) -> None:
         for value, label in (
@@ -889,7 +983,16 @@ class EffectiveMCEvent:
         ):
             _fail("Invalid MC probability, rainfall/ARF or storm-loss values")
 
+    @property
+    def arf_policy(self) -> str:
+        """Identify the rainfall arithmetic recorded for this event."""
+        if not self.extended_arf:
+            return ARF_POLICY_VERSION
+        return CMD_DIVISION_ARF_POLICY if self.division_aep_percent is not None else EXTENDED_MC_ARF_POLICY
+
     def _rainfall_aep_admitted(self) -> bool:
+        if self.native_draw is not None:
+            return 0 < self.rainfall_aep_percent < 100
         if self.extended_arf:
             return Decimal("0.05") <= self.rainfall_aep_percent < 100
         return 1 <= self.rainfall_aep_percent <= 50
@@ -1109,7 +1212,13 @@ class EffectiveMCEvent:
                 if self.float64_context is not None and self.float64_context.production_engineering
                 else {}
             ),
-            **({"arf_policy": EXTENDED_MC_ARF_POLICY} if self.extended_arf else {}),
+            **({"arf_policy": self.arf_policy} if self.extended_arf else {}),
+            **({"native_draw": self.native_draw.to_dict()} if self.native_draw is not None else {}),
+            **(
+                {"division_aep_percent": str(self.division_aep_percent)}
+                if self.division_aep_percent is not None
+                else {}
+            ),
             "sample_id": self.sample_id,
             "scenario_id": self.scenario_id,
             "duration_min": self.duration_min,
@@ -1208,7 +1317,8 @@ def _header_data(raw: bytes, *, allow_research: bool) -> tuple[dict[str, object]
     if (
         data.get("format") != EFFECTIVE_FORMAT
         or type(version) is not int
-        or version not in {EFFECTIVE_VERSION, RESEARCH_EFFECTIVE_VERSION, ENGINEERING_EFFECTIVE_VERSION}
+        or version
+        not in {EFFECTIVE_VERSION, RESEARCH_EFFECTIVE_VERSION, ENGINEERING_EFFECTIVE_VERSION, NATIVE_EFFECTIVE_VERSION}
     ):
         _fail("Unknown MC effective-event schema/format")
     keys = {
@@ -1224,7 +1334,11 @@ def _header_data(raw: bytes, *, allow_research: bool) -> tuple[dict[str, object]
         "sample_population_id",
         "parent_plan_sha256",
     }
-    if version == EFFECTIVE_VERSION:
+    if version in (EFFECTIVE_VERSION, NATIVE_EFFECTIVE_VERSION):
+        if version == NATIVE_EFFECTIVE_VERSION:
+            keys.add("native_sampling")
+            if data.get("policy_id") != NATIVE_SAMPLING_POLICY:
+                _fail("Native effective schema requires the native sampling policy")
         return _obj(data, keys, "MC header"), None
     if version == RESEARCH_EFFECTIVE_VERSION and not allow_research:
         _fail("float64/1 research request is not admitted for MC execution")
@@ -1269,7 +1383,15 @@ def _header_from_line(raw: bytes, *, allow_research: bool = False) -> MCRequestH
         ),
         preparation_profile=DECIMAL_PREPARATION if context is None else FLOAT64_PREPARATION,
         float64_context=context,
+        native_sampling=_read_native_context(data["native_sampling"]) if "native_sampling" in data else None,
     )
+
+
+def _read_native_context(raw: object) -> NativeSamplingContext:
+    try:
+        return NativeSamplingContext.from_dict(raw)
+    except (TypeError, ValueError) as exc:
+        raise MCInputError(str(exc)) from exc
 
 
 def _float64_record_keys(context: MCFloat64Context) -> set[str]:
@@ -1279,7 +1401,9 @@ def _float64_record_keys(context: MCFloat64Context) -> set[str]:
     return keys
 
 
-def _effective_record_data(raw: object, context: MCFloat64Context | None, *, extended_arf: bool) -> dict[str, object]:
+def _effective_record_data(
+    raw: object, context: MCFloat64Context | None, *, extended_arf: bool, division: bool, native: bool
+) -> dict[str, object]:
     keys = {
         "sample_id",
         "scenario_id",
@@ -1309,16 +1433,25 @@ def _effective_record_data(raw: object, context: MCFloat64Context | None, *, ext
         keys.update(_float64_record_keys(context))
     if extended_arf:
         keys.add("arf_policy")
+    if division:
+        keys.add("division_aep_percent")
+    if native:
+        keys.add("native_draw")
     item = _obj(cast("object", raw), keys, "effective MC event")
-    if extended_arf and item["arf_policy"] != EXTENDED_MC_ARF_POLICY:
+    if extended_arf and item["arf_policy"] != (CMD_DIVISION_ARF_POLICY if division else EXTENDED_MC_ARF_POLICY):
         _fail("Extended effective event requires the exact ARF policy identity")
     return item
 
 
 def _event_from_dict(
-    raw: object, context: MCFloat64Context | None = None, *, extended_arf: bool = False
+    raw: object,
+    context: MCFloat64Context | None = None,
+    *,
+    extended_arf: bool = False,
+    division: bool = False,
+    native: bool = False,
 ) -> EffectiveMCEvent:
-    item = _effective_record_data(raw, context, extended_arf=extended_arf)
+    item = _effective_record_data(raw, context, extended_arf=extended_arf, division=division, native=native)
     if context is not None and (
         item["preparation_profile"] != FLOAT64_PREPARATION or item["preparation_context_sha256"] != context.digest
     ):
@@ -1344,6 +1477,8 @@ def _event_from_dict(
         preparation_profile=DECIMAL_PREPARATION if context is None else FLOAT64_PREPARATION,
         float64_context=context,
         extended_arf=extended_arf,
+        native_draw=NativeSampleDraw.from_dict(item["native_draw"]) if native else None,
+        division_aep_percent=_decimal(item["division_aep_percent"], "division boundary") if division else None,
         sample_id=_name(item["sample_id"], "sample_id"),
         scenario_id=_name(item["scenario_id"], "scenario_id"),
         duration_min=_int(item["duration_min"], "duration_min", max_value=10080),
@@ -1405,7 +1540,10 @@ def iter_effective_events(
             yield _event_from_dict(
                 parse_jsonl_line(raw),
                 actual_header.float64_context,
-                extended_arf=actual_header.policy_id == EXTENDED_MC_ARF_POLICY,
+                extended_arf=actual_header.policy_id
+                in (CMD_DIVISION_ARF_POLICY, EXTENDED_MC_ARF_POLICY, NATIVE_SAMPLING_POLICY),
+                division=actual_header.policy_id in (CMD_DIVISION_ARF_POLICY, NATIVE_SAMPLING_POLICY),
+                native=actual_header.native_sampling is not None,
             )
 
 
@@ -1427,11 +1565,20 @@ def is_contained_mc_source(candidate: Path, directory: Path) -> bool:
         return False
 
 
-def _validate_effective_policy(header: MCRequestHeader, record: EffectiveMCEvent) -> None:
+def _validate_effective_policy(
+    header: MCRequestHeader, record: EffectiveMCEvent, division_edge: Decimal | None
+) -> None:
     """Bind the arithmetic and prevent an unreviewed clamp using the adopted v1 policy."""
+    if record.division_aep_percent != division_edge:
+        _fail("Recorded division ARF boundary differs from the declared allocation")
     if record.preparation_profile != header.preparation_profile:
         _fail("MC effective event preparation profile differs from its request")
-    if record.extended_arf != (header.policy_id == EXTENDED_MC_ARF_POLICY):
+    if (record.native_draw is not None) != (header.native_sampling is not None):
+        _fail("Native effective draw provenance differs from its request")
+    arf_policy = CMD_DIVISION_ARF_POLICY if header.native_sampling is not None else header.policy_id
+    if record.extended_arf != (arf_policy in (EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY)) or (
+        record.extended_arf and record.arf_policy != arf_policy
+    ):
         _fail("MC effective event ARF policy differs from its request")
     if record.float64_context != header.float64_context:
         _fail("Float64 research context differs from its request")
@@ -1470,7 +1617,39 @@ def _check_record_allocations(
             _fail("A scenario/duration population omits probability strata or exceeds declared modelled mass")
 
 
-def _research_patterns(path: Path, header: MCRequestHeader) -> PatternSet | None:
+def _validate_native_request_allocations(header: MCRequestHeader, ifd: dict[str, object]) -> None:
+    planned = native_rainfall_divisions(ifd, len(header.strata), header.strata[0].planned_samples)
+    with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
+        lo = Decimal(cast("str", planned[0]["aep_lower"]))
+        hi = Decimal(cast("str", planned[-1]["aep_upper"]))
+        population = header.populations[0]
+        if population.rare_unmodelled_mass != lo or population.frequent_unmodelled_mass != 1 - hi:
+            _fail("Native request finite sampling support differs from its labelled source anchors")
+    for actual, expected in zip(header.strata, planned, strict=True):
+        if (
+            actual.stratum_id != expected["id"]
+            or actual.probability_mass != Decimal(cast("str", expected["probability_mass"]))
+            or actual.planned_samples != expected["count"]
+        ):
+            _fail("Native request allocation differs from the finite source-centred divisions")
+
+
+def _request_patterns(path: Path, header: MCRequestHeader) -> PatternSet | None:
+    if header.native_sampling is not None:
+        digest = header.native_sampling.tp_source_sha256
+        source_files = {source.sha256: source.path for source in header.source_files}
+        ifd_hash = header.native_sampling.ifd_source_sha256
+        duration = header.populations[0].duration_min
+        source = read_bom_ifd_csv(path.absolute().parent / source_files[ifd_hash])
+        ifd = native_ifd_from_bom(source, duration)
+        if source.sha256 != ifd_hash or native_ifd_anchor_tokens(ifd) != header.native_sampling.ifd_anchors:
+            _fail("Native IFD anchors differ from the authenticated source depths and probabilities")
+        _validate_native_request_allocations(header, ifd)
+        matching = source_files[digest]
+        patterns = read_pattern_file(path.absolute().parent / matching, kind="areal")
+        if patterns.source_sha256 != digest:
+            _fail("Native temporal-pattern source changed during request verification")
+        return patterns
     context = header.float64_context
     if context is None:
         return None
@@ -1522,6 +1701,23 @@ def _validate_research_pattern(patterns: PatternSet | None, record: EffectiveMCE
         _fail("Float64 research original TP clock mismatch")
 
 
+def _declared_division_edges(header: MCRequestHeader) -> dict[tuple[str, int, str], Decimal]:
+    """Reconstruct ordered division edges from the original allocation, including unsampled cells."""
+    edges: dict[tuple[str, int, str], Decimal] = {}
+    if header.policy_id in (CMD_DIVISION_ARF_POLICY, NATIVE_SAMPLING_POLICY):
+        probabilities = {(p.scenario_id, p.duration_min): p.rare_unmodelled_mass for p in header.populations}
+        with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
+            for cell in header.strata:
+                key = (cell.scenario_id, cell.duration_min)
+                lower = probabilities.get(key)
+                if lower is None:
+                    _fail("Division ARF requires the declared rare probability boundary")
+                upper = lower + cell.probability_mass
+                probabilities[key] = upper
+                edges[(*key, cell.stratum_id)] = upper * 100
+    return edges
+
+
 def iter_validated_effective_events(
     path: Path,
     header: MCRequestHeader,
@@ -1541,19 +1737,113 @@ def iter_validated_effective_events(
         candidate = directory / source.path
         if not is_contained_mc_source(candidate, directory) or sha256_file(candidate) != source.sha256:
             _fail(f"MC source is missing, modified, a symlink or outside request directory: {source.path}")
-    patterns = _research_patterns(path, header)
+    events = iter_effective_events(
+        path, update_digest=update_digest, expected_header=header, allow_research=allow_research
+    )
+    with closing(events):
+        yield from validate_mc_stream(
+            header, events, patterns=_request_patterns(path, header), validate_record=validate_record
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _NativeRequestChecks:
+    context: NativeSamplingContext
+    factors: dict[Decimal, Decimal]
+    members: tuple[tuple[int, Pattern], ...]
+
+    @classmethod
+    def prepare(
+        cls,
+        context: NativeSamplingContext,
+        duration: int,
+        edges: Iterable[Decimal],
+        patterns: PatternSet | None,
+    ) -> _NativeRequestChecks:
+        coefficients = context.arf.coefficients or published_coefficients(context.arf.region)
+        prepared = PreparedARR2019ARF(context.area_km2, duration, coefficients, MC_ARR_DECIMAL_CONTEXT)
+        factors = {edge: context.arf.calculate(prepared, edge).factor for edge in edges}
+        members = ()
+        if patterns is not None:
+            # Only the returned members are needed here. Overall AEP support is checked separately.
+            pool = native_areal_tp_bin(patterns, duration, context.tp_pool_area_km2, Decimal(0), Decimal(1))
+            choices = cast("list[dict[str, object]]", pool["choices"])
+            orders = (cast("int", choice["source_order"]) for choice in choices)
+            members = tuple((order, patterns.patterns[order - 1]) for order in orders)
+        return cls(context, factors, members)
+
+    def validate(self, record: EffectiveMCEvent) -> None:
+        draw = record.native_draw
+        edge = record.division_aep_percent
+        if draw is None or edge is None or record.arf_factor != self.factors.get(edge):
+            _fail("Native event factor differs from its explicit division ARF settings")
+        with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
+            initial_loss = draw.loss_factor * self.context.configured_il_mm
+        losses = record.event.losses
+        if (
+            (not self.context.stochastic_il and draw.loss_factor != 1)
+            or initial_loss != record.storm_initial_loss_mm
+            or losses is None
+            or _decimal(losses.get("continuing"), "fixed native CL") != self.context.continuing_loss_mm_h
+        ):
+            _fail("Native effective losses differ from the configured IL/CL and sampled factor")
+        if (
+            record.tp_source_kind != "areal"
+            or record.tp_bin_id != "areal"
+            or record.tp_aep_band is not None
+            or record.tp_area_bin != format(self.context.tp_pool_area_km2, ".0f")
+        ):
+            _fail("Native event temporal pattern differs from the declared unbanded areal pool")
+        if self.members:
+            self._validate_pattern(record, draw.pool_rank)
+
+    def _validate_pattern(self, record: EffectiveMCEvent, rank: int) -> None:
+        if not 1 <= rank <= len(self.members):
+            _fail("Native temporal-pattern rank lies outside the verified source pool")
+        order, member = self.members[rank - 1]
+        storm = record.event.storm
+        if (
+            order != record.original_tp_order
+            or member.event_id != record.original_tp_id
+            or member.region != record.tp_region
+            or storm is None
+            or storm.get("percentages") != [str(step) for step in member.increments_percent]
+        ):
+            _fail("Native event differs from its ranked original temporal-pattern source row")
+
+
+def validate_mc_stream(
+    header: MCRequestHeader,
+    events: Iterable[EffectiveMCEvent],
+    *,
+    patterns: PatternSet | None = None,
+    validate_record: Callable[[EffectiveMCEvent], None] | None = None,
+) -> Generator[EffectiveMCEvent, None, None]:
+    """Check every event identity, policy and allocation against its header while streaming."""
+    division_edges = _declared_division_edges(header)
+    native = (
+        None
+        if header.native_sampling is None
+        else _NativeRequestChecks.prepare(
+            header.native_sampling,
+            header.populations[0].duration_min,
+            division_edges.values(),
+            patterns,
+        )
+    )
     target = {(p.scenario_id, p.duration_min): p.modelled_mass for p in header.populations}
     strata: dict[tuple[str, int, str], tuple[Decimal, int, int]] = {}
     seen: set[str] = set()
     fixed_preburst: tuple[MCPreburstCell, LossPolicy] | None = None
     count = 0
-    for record in iter_effective_events(
-        path, update_digest=update_digest, expected_header=header, allow_research=allow_research
-    ):
+    for record in events:
         count += 1
         key = (record.scenario_id, record.duration_min, record.stratum_id)
-        _validate_effective_policy(header, record)
-        _validate_research_pattern(patterns, record)
+        _validate_effective_policy(header, record, division_edges.get(key))
+        if native is None:
+            _validate_research_pattern(patterns, record)
+        else:
+            native.validate(record)
         if record.preburst_cell is not None:
             specification = (record.preburst_cell, record.loss_policy)
             if fixed_preburst is not None and fixed_preburst != specification:
@@ -1792,11 +2082,15 @@ class PreparedARRMaterialiser:
     allow_research: bool = field(default=False, kw_only=True)
     production_engineering: bool = field(default=False, kw_only=True)
     extended_arf: bool = field(default=False, kw_only=True)
+    native_sampling: NativeSamplingContext | None = field(default=None, kw_only=True)
     float64_context: MCFloat64Context | None = field(init=False, default=None, repr=False, compare=False)
     _fixed_context: Context | None = field(init=False, repr=False, compare=False, default=None)
     _fixed_arf: ARFResult | None = field(init=False, repr=False, compare=False, default=None)
     _area: Decimal = field(init=False, repr=False)
     _coefficients: ARFCoefficients = field(init=False, repr=False)
+    _native_factors: dict[Decimal, ARFResult] = field(
+        default_factory=dict[Decimal, ARFResult], init=False, repr=False, compare=False
+    )
     _patterns: dict[int, _PreparedPattern] = field(
         default_factory=dict[int, _PreparedPattern], init=False, repr=False, compare=False
     )
@@ -1817,7 +2111,9 @@ class PreparedARRMaterialiser:
             _fail("dry_tail_min must be a nonnegative whole number")
         _sha(bom_source_sha256, "BoM input SHA-256")
         object.__setattr__(self, "_area", _sum_precise(a.area_km2 for a in model.catchment.subareas))
-        object.__setattr__(self, "_coefficients", published_coefficients(self.arf_region))
+        native = self.native_sampling
+        coefficients = native.arf.coefficients if native is not None else None
+        object.__setattr__(self, "_coefficients", coefficients or published_coefficients(self.arf_region))
         if self.fixed_cell is not None:
             object.__setattr__(self, "_fixed_context", MC_ARR_DECIMAL_CONTEXT.copy())
         if self.rorbwin_default_zone is not None and (
@@ -1869,11 +2165,14 @@ class PreparedARRMaterialiser:
         if cached is not None:
             _validate_tp_source_aep_band(pattern.aep_band, tp_bin_id)
             return cached
-        if self.pattern_set.kind != ("point" if self._area < 75 else "areal"):
+        if self.native_sampling is None and self.pattern_set.kind != ("point" if self._area < 75 else "areal"):
             _fail(
                 "MC project restriction requires point TP below 75 km2 and areal TP above; stricter than native advice"
             )
-        _validate_tp_area_bin(self.pattern_set.kind, pattern.area_bin, self._area)
+        if self.native_sampling is None:
+            _validate_tp_area_bin(self.pattern_set.kind, pattern.area_bin, self._area)
+        elif pattern.area_bin != f"{self.native_sampling.tp_pool_area_km2:f}":
+            _fail("Selected temporal pattern differs from the explicitly selected areal pool")
         _validate_tp_source_aep_band(pattern.aep_band, tp_bin_id)
         if pattern.duration_min % pattern.timestep_min or self.dry_tail_min % pattern.timestep_min:
             _fail("Storm duration and dry tail must divide exactly by the source TP timestep")
@@ -1904,13 +2203,26 @@ class PreparedARRMaterialiser:
             self._patterns[source_order] = prepared
         return prepared
 
-    def _decimal_arf(self, prepared: _PreparedPattern, aep_percent: Decimal) -> ARFResult:
+    def _decimal_arf(
+        self, prepared: _PreparedPattern, aep_percent: Decimal, division_aep_percent: Decimal | None
+    ) -> ARFResult:
         if prepared.arf is None:
             _fail("Missing Decimal ARF preparation")
         if self.fixed_cell is not None:
             return self._fixed_factor(prepared, aep_percent, self.fixed_cell)
         if not self.extended_arf:
             return prepared.arf.calculate(aep_percent)
+        if division_aep_percent is not None:
+            if self.native_sampling is None:
+                result = prepared.arf.calculate(
+                    division_aep_percent, allow_rare_aep_extension=True, division_boundary=True
+                )
+            else:
+                result = self._native_factors.get(division_aep_percent)
+                if result is None:
+                    result = self.native_sampling.arf.calculate(prepared.arf, division_aep_percent)
+                    self._native_factors[division_aep_percent] = result
+            return for_native_division(result, aep_percent)
         evaluation_aep = extended_mc_arf_evaluation_aep(aep_percent)
         result = prepared.arf.calculate(evaluation_aep, allow_rare_aep_extension=True)
         if evaluation_aep != aep_percent:
@@ -1934,8 +2246,10 @@ class PreparedARRMaterialiser:
         rainfall_aep_percent: Decimal,
         gross_depth_mm: Decimal,
         storm_initial_loss_mm: Decimal,
+        division_aep_percent: Decimal | None = None,
         expected_original_tp_id: str | None = None,
         tp_bin_id: str | None = None,
+        native_draw: NativeSampleDraw | None = None,
     ) -> EffectiveMCEvent:
         """Materialise one draw without sharing mutable event arrays or changing arithmetic."""
         fixed_context = self._fixed_context
@@ -1968,7 +2282,7 @@ class PreparedARRMaterialiser:
                     total_mm=gross_depth_mm,
                     operations=("B_EXPLICIT_GROSS_DEPTH_MM", "SOURCE_TP_PERCENT_ONLY", "NO_ARF_OR_LOSS_YET"),
                 )
-                factor = self._decimal_arf(prepared, rainfall_aep_percent)
+                factor = self._decimal_arf(prepared, rainfall_aep_percent, division_aep_percent)
                 areal = apply_arr2019_arf_to_bom_storm(gross, factor)
                 arf_factor = factor.factor
                 weights = pattern.increments_percent
@@ -2005,6 +2319,8 @@ class PreparedARRMaterialiser:
             preparation_profile=self.preparation_profile,
             float64_context=context,
             extended_arf=self.extended_arf,
+            native_draw=native_draw,
+            division_aep_percent=division_aep_percent,
             preburst_cell=cell,
             sample_id=sample_id,
             scenario_id=scenario_id,

@@ -6,6 +6,126 @@
 
 The [#228 rainfall-tail applicability assessment](work/2026-11-25-issue228-rainfall-tail-applicability.md) separates restricted-domain research from full annual flood-frequency claims; its scientific disposition remains open pending independent review and physical evidence. It does not alter v1.
 
+### Rainfall preparation by engine
+
+For a new extended BoM plan prepared for `python-cmd` or `rorb-cmd`, select the RORBwin 6.52 division rule:
+
+```json
+{
+  "policy": {"id": "monte-carlo-rorbwin-division-arf", "version": "1", "status": "provisional"},
+  "arf_policy": "monte-carlo-rorbwin-division-arf/1"
+}
+```
+
+Use the extended IFD settings below and the existing saved-plan preparation and execution commands.
+Each declared stratum supplies one rainfall division. Its first boundary in increasing normal
+nonexceedance coordinate is its **upper rainfall AEP**. The workflow obtains gross IFD depths
+at both edges and interpolates between them in normal coordinates. One ARF from the upper AEP
+scales this entire line, including when the division crosses a source IFD anchor.
+Each effective event records both its sampled rainfall AEP and `division_aep_percent`.
+Both CMD engine selections share Decimal preparation. For a file-backed CMD project, the saved-plan executor writes each prepared draw and routes it with the configured native executable. See [MC execution](MONTE_CARLO_EXECUTION.md).
+The rainfall convention comes from RORBwin 6.52. Routing uses the CMD 6.44 profile.
+The plan supplies the divisions, sampling law and weights.
+[Native Monte Carlo comparison](https://github.com/Chain-Frost/pyrorb/issues/228#issuecomment-7371186721).
+
+For the independent `python` workflow, select the per-event engineering policy below.
+It uses the original source IFD brackets and holds the ARF at 50% for more frequent events.
+Both policies are provisional. Previously saved plans retain their policy.
+
+### Bounded RORBwin areal sampling (#189)
+
+Select `monte-carlo-rorbwin-areal-sampling/1` for the
+[admitted long-duration plain-burst areal profile](https://github.com/Chain-Frost/pyrorb/issues/189#issuecomment-7377461163).
+It uses one duration of 1,440 minutes or longer, one pervious IL/CL zone, no preburst
+and an explicitly named areal pattern pool. Each division has the same positive
+sample count. Plans store divisions in ascending AEP order, the reverse of native
+frequent-first numbering. The extreme source anchors define the extreme division
+centres in standard-normal nonexceedance space. The outside sampling bounds are
+finite half steps. Inputs retain their original labels, so explicit 63.2% AEP
+and 1 EY have distinct coordinates. The supported source conventions are percentage
+AEP, one-in-N AEP and Poisson-converted EY.
+
+A uniform draw in normal coordinates selects a position on the line between the
+two division-edge depths. Those edge depths use piecewise-linear interpolation
+in log-reciprocal AEP, with extrapolation limited to the half-step edges.
+One factor from the more frequent edge scales the sampled depth. The sampled AEP
+and ARF evaluation AEP remain separate, including when only the sampled AEP falls
+below 0.05%. The ARF setting explicitly chooses one of:
+
+- `published` with the selected region, the exact nine Book 2 Table 2.4.2 coefficients
+  and source ID `arr2019_book2_table_2_4_2`.
+- `datahub` or `authenticated-saved-vector` with the selected region, all nine
+  effective decimal tokens in `a,b,c,d,e,f,g,h,i` order and the original source SHA-256
+  as `source_id`. The caller supplies the effective vector and its provenance.
+- `unity` with a named region, source ID `explicit-unity` and an empty values list.
+
+The complete unbanded source group for the selected duration and pool area is
+sampled uniformly in original source order. The plan and effective request
+retain true source EventIDs, source ordinals, pool ranks and source identities.
+The physical catchment area used in ARF can differ from the pattern pool area.
+Stochastic IL uses the corrected [ARR Book 5 v4.2 Table 5.3.13](https://www.arr-software.org/pdfs/ARR_190514_Book5_V4.2.pdf)
+inverse, interpolated linearly in exceedance probability. The factor multiplies
+the declared median. Fixed IL uses a factor of one. The rate of continuing loss
+is fixed and must match the project. The saved request retains actual loss
+values and factors at preparation precision. Rainfall, TP and stochastic IL
+use separate project RNG streams.
+
+Build an explicit plan specification using the Python API, then pass that
+specification to the existing `plan` CLI:
+
+```python
+import json
+from decimal import Decimal
+from pathlib import Path
+
+from pyrorb.arr_arf import published_coefficients
+from pyrorb.arr_patterns import read_pattern_file
+from pyrorb.bom_ifd import read_bom_ifd_csv
+from pyrorb.monte_carlo_native_sampling import NativeARFSelection
+from pyrorb.monte_carlo_plan import create_native_areal_sample_plan
+
+coefficients = published_coefficients("South-West Western Australia")
+arf = NativeARFSelection.from_dict(
+    {
+        "region": coefficients.region,
+        "source_kind": "published",
+        "source_id": coefficients.origin,
+        "values": [str(value) for value in coefficients.values],
+    }
+)
+plan = create_native_areal_sample_plan(
+    scenario_id="example-24h",
+    duration_min=1440,
+    ifd_source=read_bom_ifd_csv(Path("ifd.csv")),
+    pattern_source=read_pattern_file(Path("patterns.csv"), kind="areal"),
+    pool_area_km2=Decimal("200"),
+    division_count=50,
+    samples_per_division=20,
+    seed=42,
+    arf=arf,
+    initial_loss_mm=Decimal("9"),
+    continuing_loss_mm_h=Decimal("0.1"),
+    stochastic_initial_loss=True,
+)
+Path("spec.json").write_text(json.dumps(plan.spec(), indent=2), encoding="utf-8")
+```
+
+```sh
+python -m pyrorb.monte_carlo_execution plan spec.json study
+python -m pyrorb.monte_carlo_execution prepare project.json study.plan.json study.samples.jsonl effective.jsonl --ifd ifd.csv --patterns patterns.csv --arf-region "South-West Western Australia"
+python -m pyrorb.monte_carlo_execution run project.json effective.jsonl ledger.jsonl --engine python-cmd
+```
+
+Use a CMD-engine project for preparation. Keep the two rainfall source files
+inside the effective-request directory. The ordinary run and replay commands use
+the saved event inputs. The saved allocation's AEP widths describe finite
+sampling support. Its per-event transport weights support existing request and
+ledger accounting. Native frequency contributions have their own policy under
+[#190](https://github.com/Chain-Frost/pyrorb/issues/190). The existing weighted
+estimator, including the `simulate` command that invokes it, rejects this
+sampling profile. Native RNG equivalence, broader areal applicability, point
+patterns and annual flood-frequency accuracy remain outside the admitted scope.
+
 ### Extended BoM rainfall input planning (#324)
 
 The existing `ifd_from_bom(source, duration_min)` retains percentage AEP anchors and its original identity.
@@ -50,7 +170,7 @@ ARF approximations still require project-specific qualification. No ordinary v1 
 frozen plan, draw, engine default or annual-frequency policy is changed. Wider input support
 does not close remaining rainfall tails or establish annual flood-frequency acceptance.
 
-This document retains the adopted `monte-carlo-statistics/1` method and its source/decision distinctions. A verified native-compatible profile will have a separate identity; it must not reinterpret existing saved plans. Measured convergence and comparison results belong in linked dated research reports.
+This document retains the adopted `monte-carlo-statistics/1` method and its source/decision distinctions. The bounded native areal sampler uses a separate identity and preserves existing saved plans. Measured convergence and comparison results belong in linked dated research reports.
 
 The product surface remains CLI, Python API and text files. Current development executes explicit events with `python-cmd/cmd-6.44`. The independent `python/engineering-v1` remains the intended future default. The sampling policy has its own identity, separate from the selected event engine.
 
