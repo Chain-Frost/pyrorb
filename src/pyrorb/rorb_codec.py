@@ -25,6 +25,7 @@ from .rorb_model import (
     ControlStep,
     DirectDepthStorm,
     LossValue,
+    ObservedHydrograph,
     ParameterSet,
     PatternBasis,
     PrintLocation,
@@ -52,6 +53,7 @@ Dialect = Literal[
 ]
 Status = Literal["invalid", "unsupported"]
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eEdD][+-]?[0-9]+)?\Z")
+_OBSERVED_CONTROL: Literal["7.1"] = "7.1"
 _AREA_NAME = re.compile(r"Sub-area\s+(\S+)", re.IGNORECASE)
 
 
@@ -857,8 +859,15 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         message = "Unsupported reach mode for the declared graphical dialect"
         raise _problem(message, records[0][0], unsupported=True)
     explicit_types = records[0][1] == "0"
+    observed_controls = (
+        not graphical_645
+        and not graphical_652
+        and any(record.split(",", maxsplit=1)[0].strip() == "7.1" for _, record in records)
+    )
     ordinary_codes = (1, 2, 3, 4, 5, 7)
     allowed_codes = ordinary_codes if explicit_types or annotated_graphics else (1, 3, 4, 5, 7, 11)
+    if observed_controls:
+        allowed_codes = (*allowed_codes, 2, "7.1")
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
     names: list[str] = []
@@ -869,7 +878,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     while cursor < len(records):
         line_no, raw = records[cursor]
         code_token = raw.split(",", maxsplit=1)[0].strip()
-        code = _integer(code_token, line_no, minimum=0)
+        code = _OBSERVED_CONTROL if code_token == _OBSERVED_CONTROL else _integer(code_token, line_no, minimum=0)
         if code == 0:
             if raw != "0":
                 message = "The terminating zero control must be a complete record"
@@ -936,7 +945,12 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 message = "Stack/print controls accept no numeric operands"
                 raise _problem(message, line_no)
             label = parts[1] if len(parts) == 2 else ""
-            if code == 7:
+            if code == "7.1":
+                # The observation supplies the station name in STM item 9.4.
+                print_id = f"print_{len(prints) + 1}"
+                prints.append(PrintLocation(print_id))
+                controls.append(ControlStep("7.1", print_id=print_id, label=label))
+            elif code == 7:
                 # Item 3.1 is the NEXT PHYSICAL record, not the text
                 # following a comma on the control line.
                 if line_no >= len(lines):
@@ -1092,6 +1106,32 @@ def _original_combined_preburst(
     return split, tuple(annotations)
 
 
+def _parse_observed_hydrograph(
+    records: list[tuple[int, str]], start: int
+) -> tuple[ObservedHydrograph, tuple[SourceSpan, ...]]:
+    timing, next_index, times = _terminated(records, start, "observed_time_increment")
+    line = records[start][0]
+    if len(timing) != 2 or any(not 0 <= value <= 1_000_000 or value != value.to_integral_value() for value in timing):
+        message = "One observed hydrograph requires exactly two integer endpoint increments"
+        raise _problem(message, line)
+    if next_index + 1 >= len(records):
+        message = "Missing observed station name or discharge record"
+        raise _problem(message, line)
+    name_line, name = records[next_index]
+    if len(name) > 28:
+        message = "Observed station name must fit its native 28-character field"
+        raise _problem(message, name_line)
+    values, finish, spans = _terminated(records, next_index + 1, "observed_discharge_m3_s")
+    if finish != len(records):
+        message = "Only one observed hydrograph is supported"
+        raise _problem(message, records[finish][0], unsupported=True)
+    try:
+        model = ObservedHydrograph(name, int(timing[0]), int(timing[1]), values)
+    except ValueError as exc:
+        raise _problem(str(exc), line) from exc
+    return model, (*times, SourceSpan("observed_station_name", name_line, name), *spans)
+
+
 def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -- distinct DESIGN input contracts
     """Strict explicit single-burst DESIGN storm reader, preserving percentages and depth tokens."""
     source = SourceDocument.from_bytes(data)
@@ -1137,9 +1177,9 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
         message = "Temporal pattern length does not match the declared rainfall-bin count"
         raise _problem(message, timing_line)
     depths, final_index, depth_spans = _terminated(records, next_index, "rainfall_depth_mm")
+    observed, observed_spans = None, ()
     if final_index != len(records):
-        message = "Trailing records after the DESIGN rainfall depths"
-        raise _problem(message, records[final_index][0])
+        observed, observed_spans = _parse_observed_hydrograph(records, final_index)
     basis = PatternBasis.RELATIVE_WEIGHTS if relative_weights else PatternBasis.PERCENT_OF_DEPTH
     preburst_bins = 0
     preburst_spans: tuple[SourceSpan, ...] = ()
@@ -1159,6 +1199,7 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
             tuple(f"area_{index + 1}" for index in range(len(depths))),
             pattern_basis=basis,
             preburst_bins=preburst_bins,
+            observed_hydrograph=observed,
         )
     except ValueError as exc:
         raise _problem(str(exc)) from exc
@@ -1169,6 +1210,7 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
         *preburst_spans,
         *percent_spans,
         *depth_spans,
+        *observed_spans,
     )
     dialect: Dialect = (
         "design_relative_weights"
@@ -1357,6 +1399,9 @@ def render_catg_with_graphics(
     if any(step.code == 11 for step in model.controls):
         message = "Edited code-11 CATG export is unsupported by the pinned PyRomb renderer"
         raise CatgWriterLossError(message)
+    if any(step.code == "7.1" for step in model.controls):
+        message = "Edited code-7.1 CATG export is unsupported; use the unchanged original bytes"
+        raise CatgWriterLossError(message)
     _canonical_ids(model)
     try:
         writer = importlib.import_module("pyromb.models.rorb")
@@ -1447,6 +1492,13 @@ def serialize_design_stm(model: StormModel) -> bytes:
         ", ".join([*(str(item) for item in model.depths_mm), "-99"]),
         "",
     ]
+    if (observed := model.observed_hydrograph) is not None:
+        lines[-1:] = [
+            f"{observed.start_increment},{observed.finish_increment},-99",
+            _safe_label(observed.label),
+            ", ".join([*(str(value) for value in observed.discharge_m3_s), "-99"]),
+            "",
+        ]
     result = "\n".join(lines).encode("utf-8")
     if parse_design_stm(result).model != model:
         message = "DESIGN export would alter the typed storm model"
@@ -1497,6 +1549,9 @@ def to_s2_payload(model: RunModel) -> S2Payload:
     if any(step.code == 11 for step in catchment.controls):
         message = "The independent Python engine does not implement code-11 diagnostic output"
         raise ValueError(message)
+    if model.storm.observed_hydrograph is not None:
+        message = "The engineering engine does not support code 7.1 observed comparisons"
+        raise ValueError(message)
     if parameters.num_isa != 1 or parameters.loss_model not in (1, 2) or not parameters.lumped_kc:
         message = "S2 adapter only accepts one-ISA, lumped, pervious IL/CL or IL/RoC inputs"
         raise ValueError(message)
@@ -1516,7 +1571,7 @@ def to_s2_payload(model: RunModel) -> S2Payload:
     # natural reach type 1. It rejects other reach modes before this boundary.
     lengths = {item.identifier: item.length_km for item in catchment.reaches}
     steps = tuple(
-        (step.code, _as_float(lengths[step.reach_id]) if step.reach_id is not None else 0.0)
+        (int(step.code), _as_float(lengths[step.reach_id]) if step.reach_id is not None else 0.0)
         for step in catchment.controls
     )
     return S2Payload(

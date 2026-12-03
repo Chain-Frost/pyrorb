@@ -22,8 +22,9 @@ from .project_native_review import (
     _check_capture_settings,  # pyright: ignore[reportPrivateUsage] -- reuse S5 evidence contract
 )
 from .reference import capture_cmd, fingerprint, verify_manifest
-from .rorb_documents import RorbSource
-from .rorb_out import inspect_output
+from .rorb_documents import HydrographReport, RorbSource
+from .rorb_out import checked_canonical_report, inspect_output
+from .rorb_readers.output_reader import bind_output_site_columns
 
 _SUPPORTED_PROFILE = "cmd-6.44"
 _SHA256 = re.compile(r"[a-f0-9]{64}\Z")
@@ -232,10 +233,23 @@ def _preflight(loaded: LoadedProject, config: NativeConfiguration) -> LegacyRunF
 
 def validate_native_event_source(loaded: LoadedProject, config: NativeConfiguration) -> LegacyRunFiles:
     """Check original file-backed inputs before creating a generated-event package."""
+    if loaded.run.storm.observed_hydrograph is not None:
+        message = "Generated native events do not support code-7.1 observed flow comparisons"
+        raise NativeBoundaryError(message, status="unsupported_feature", code="native_observed_event_export")
     if loaded.original_run is None:
         message = "Native event materialisation requires hash-pinned original CMD files"
         raise NativeBoundaryError(message, status="unsupported_feature", code="native_event_source")
     return _preflight(replace(loaded, run=loaded.original_run), config)
+
+
+def _native_print_mapping(loaded: LoadedProject, config: NativeConfiguration) -> dict[str, str]:
+    mapping = {column: f"caller_asserted:{site}" for site, column in config.print_columns}
+    if loaded.run.storm.observed_hydrograph is not None:
+        if tuple(mapping) != ("Hyd001",):
+            message = "Code 7.1 requires Hyd001 for the calculated station and reserves Hyd002 for the observation"
+            raise NativeBoundaryError(message, status="invalid_input", code="native_observed_columns")
+        mapping["Hyd002"] = f"observed:{config.print_columns[0][0]}"
+    return mapping
 
 
 def _make_spec(
@@ -247,7 +261,7 @@ def _make_spec(
     def original(relative: str) -> str:
         return str((source_root / relative).absolute())
 
-    mapping = {column: f"caller_asserted:{site}" for site, column in config.print_columns}
+    mapping = _native_print_mapping(loaded, config)
     project_hash = hashlib.sha256(loaded.original_json_bytes).hexdigest()
     document: dict[str, Any] = {
         "schema_version": 1,
@@ -308,8 +322,7 @@ def _inspect(  # noqa: C901 -- report verification deliberately checks each inde
         manifest.get("provenance_gaps")
         or manifest.get("diagnostics") != {"errors": [], "warnings": []}
         or manifest.get("expected_steps") != loaded.run.storm.calculation_increments + 1
-        or manifest["requested_print_locations"]
-        != {column: f"caller_asserted:{site}" for site, column in config.print_columns}
+        or manifest["requested_print_locations"] != _native_print_mapping(loaded, config)
     ):
         message = "S0 reported missing identity evidence or native diagnostic errors/warnings"
         raise NativeBoundaryError(
@@ -347,7 +360,7 @@ def _inspect(  # noqa: C901 -- report verification deliberately checks each inde
         )
     report = inspected.hydrographs
     expected_rows = loaded.run.storm.calculation_increments + 1
-    required_columns = {column for _, column in config.print_columns}
+    required_columns = set(_native_print_mapping(loaded, config))
     if (
         report is None
         or report.time_increment_hours != loaded.run.storm.timestep_hours
@@ -397,15 +410,67 @@ def _inspect(  # noqa: C901 -- report verification deliberately checks each inde
                 message, status="incomplete_output", code="native_float_boundary", manifest=manifest_path
             )
         outputs_by_site.append(EngineHydrograph(location.identifier, location.label, values, column, tokens))
+    physical_clock = tuple(str(row.time_hours) for row in report.rows)
+    if loaded.run.storm.observed_hydrograph is not None:
+        comparison = _native_observed_pair(loaded, source_report, report, manifest_path)
+        outputs_by_site = list(comparison)
+        physical_clock = tuple(str((row.increment - 1) * loaded.run.storm.timestep_hours) for row in report.rows)
     return NativeObservation(
         tuple(outputs_by_site),
-        tuple(str(row.time_hours) for row in report.rows),
+        physical_clock,
         tuple(fields[0] for fields in raw),
         tuple(row.raw_time for row in report.rows),
         config.executable_sha256,
         config.observed_version,
         source_report.sha256,
         str(manifest_path.absolute()),
+    )
+
+
+def _native_observed_pair(
+    loaded: LoadedProject, source: RorbSource, report: HydrographReport, manifest: Path
+) -> tuple[EngineHydrograph, EngineHydrograph]:
+    observed = loaded.run.storm.observed_hydrograph
+    if observed is None:
+        message = "Observed input required to bind the native code-7.1 comparison"
+        raise ValueError(message)
+    site = loaded.run.catchment.print_locations[0]
+    columns = bind_output_site_columns(checked_canonical_report(source))
+    labels = (f"{observed.label} - Calculated", f"{observed.label} - Actual")
+    actual = tuple(row.values[1] for row in report.rows)
+    aligned = tuple(
+        observed.discharge_m3_s[index - observed.start_increment]
+        if observed.start_increment <= index <= observed.finish_increment
+        else Decimal(0)
+        for index in range(len(actual))
+    )
+    if (
+        tuple(item.column for item in columns) != ("Hyd001", "Hyd002")
+        or tuple(item.description for item in columns) != tuple(f"Gauging station at: {label}" for label in labels)
+        or any(
+            abs(value - expected) > Decimal(1).scaleb(int(value.as_tuple().exponent)) / 2
+            for value, expected in zip(actual, aligned, strict=True)
+        )
+    ):
+        message = "Native gauging station labels or actual ordinates differ from the source-bound comparison"
+        raise NativeBoundaryError(
+            message, status="incomplete_output", code="native_observed_binding", manifest=manifest
+        )
+    return (
+        EngineHydrograph(
+            site.identifier,
+            labels[0],
+            tuple(float(row.values[0]) for row in report.rows),
+            "Hyd001",
+            tuple(source.lines[row.line - 1].split()[2] for row in report.rows),
+        ),
+        EngineHydrograph(
+            f"{site.identifier}_actual",
+            labels[1],
+            tuple(map(float, actual)),
+            "Hyd002",
+            tuple(source.lines[row.line - 1].split()[3] for row in report.rows),
+        ),
     )
 
 

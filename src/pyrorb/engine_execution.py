@@ -281,7 +281,11 @@ def execute_loaded_engine(
         physical_time_hours=observation.physical_time_hours,
         native_raw_increment_tokens=observation.raw_increment_tokens,
         native_raw_time_tokens=observation.raw_time_tokens,
-        native_clock_convention="cmd-6.44-observed-1-based-no-shift",
+        native_clock_convention=(
+            "cmd-6.44-gauge-table-raw-1-based-physical-0-based"
+            if loaded.run.storm.observed_hydrograph is not None
+            else "cmd-6.44-observed-1-based-no-shift"
+        ),
         native_executable_sha256=observation.executable_sha256,
         native_observed_version=observation.observed_version,
         native_output_sha256=observation.output_sha256,

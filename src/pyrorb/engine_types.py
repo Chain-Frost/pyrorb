@@ -177,7 +177,7 @@ class EngineOutcome:
     event_id: str
     rainfall_profile: str
     requested_print_ids: tuple[str, ...]
-    control_order: tuple[int, ...]
+    control_order: tuple[int | str, ...]
     effective_inputs: dict[str, str | int]
     diagnostics: tuple[EngineDiagnostic, ...] = ()
     hydrographs: tuple[EngineHydrograph, ...] = ()

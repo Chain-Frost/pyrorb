@@ -33,6 +33,9 @@ class ControlCode(IntEnum):
     SOURCE_DIAGNOSTICS = 11
 
 
+FractionalControlCode = Literal["7.1"]
+
+
 class ReachMode(StrEnum):
     IMPLICIT_NATURAL = "implicit_natural"
     EXPLICIT_REACH_TYPES = "explicit_reach_types"
@@ -271,13 +274,15 @@ class PrintLocation:
 
 @dataclass(frozen=True, slots=True)
 class ControlStep:
-    code: ControlCode | Literal[1, 2, 3, 4, 5, 7, 11]
+    code: ControlCode | Literal[1, 2, 3, 4, 5, 7, 11] | FractionalControlCode
     subarea_id: str | None = None
     reach_id: str | None = None
     print_id: str | None = None
     label: str = ""
 
     def __post_init__(self) -> None:
+        if self.code == "7.1":
+            return
         code = _native_code(self.code, ControlCode, f"Unsupported control code {self.code}")
         object.__setattr__(self, "code", code)
 
@@ -434,7 +439,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
                 message = "Confluence would count a subarea more than once"
                 raise ValueError(message)
             running = stored | running
-        elif step.code == 7:
+        elif step.code in (7, "7.1"):
             if (
                 running is None
                 or print_cursor >= len(prints)
@@ -455,7 +460,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
         or reach_cursor != len(reaches)
         or print_cursor != len(prints)
         or not prints
-        or (model.unprinted_outlet_node is None and model.controls[-1].code != 7)
+        or (model.unprinted_outlet_node is None and model.controls[-1].code not in (7, "7.1"))
     ):
         message = "Unbalanced catchment vector or missing final complete outlet print"
         raise ValueError(message)
@@ -508,6 +513,29 @@ class DirectDepthStorm:
 
 
 @dataclass(frozen=True, slots=True)
+class ObservedHydrograph:
+    """Original fixed-grid discharge in m?/s, inclusive of both endpoints."""
+
+    label: str
+    start_increment: int
+    finish_increment: int
+    discharge_m3_s: tuple[Decimal, ...]
+
+    def __post_init__(self) -> None:
+        if (
+            not self.label.strip()
+            or type(self.start_increment) is not int
+            or type(self.finish_increment) is not int
+            or not 0 <= self.start_increment <= self.finish_increment <= 1_000_000
+            or len(self.discharge_m3_s) != self.finish_increment - self.start_increment + 1
+        ):
+            message = "Observed hydrograph requires a name and exact inclusive start/finish grid"
+            raise ValueError(message)
+        for discharge in self.discharge_m3_s:
+            _finite(discharge, "observed discharge")
+
+
+@dataclass(frozen=True, slots=True)
 class StormModel:
     """DESIGN raw temporal tokens; basis distinguishes percentages from weights.
 
@@ -529,6 +557,7 @@ class StormModel:
         PatternBasis.PERCENT_OF_DEPTH
     )
     preburst_bins: int = 0
+    observed_hydrograph: ObservedHydrograph | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -619,6 +648,20 @@ class RunModel:
         if tuple(item.identifier for item in self.catchment.subareas) != self.storm.subarea_ids:
             message = "Storm depth source order/IDs differ from catchment subarea order"
             raise ValueError(message)
+        gauges = tuple(step for step in self.catchment.controls if step.code == "7.1")
+        observed = self.storm.observed_hydrograph
+        if (gauges or observed is not None) and (
+            len(gauges) != 1
+            or observed is None
+            or gauges[0] != self.catchment.controls[-1]
+            or len(self.catchment.print_locations) != 1
+            or self.catchment.print_locations[0].label
+            or observed.start_increment > self.storm.calculation_increments
+        ):
+            message = (
+                "Observed DESIGN requires one terminal code 7.1, one intersecting observed record and no other prints"
+            )
+            raise ValueError(message)
 
 
 RorbModel = ParameterSet | CatchmentModel | StormModel | RunModel
@@ -695,7 +738,7 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
         ],
         "controls": [
             {
-                "code": int(item.code),
+                "code": item.code if isinstance(item.code, str) else int(item.code),
                 "subarea_id": item.subarea_id,
                 "reach_id": item.reach_id,
                 "print_id": item.print_id,
@@ -729,6 +772,13 @@ def _storm_data(model: StormModel) -> dict[str, Any]:
         data["pattern_basis"] = str(model.pattern_basis)
     if model.preburst_bins != 0:
         data["preburst_bins"] = model.preburst_bins
+    if (observed := model.observed_hydrograph) is not None:
+        data["observed_hydrograph"] = {
+            "label": observed.label,
+            "start_increment": observed.start_increment,
+            "finish_increment": observed.finish_increment,
+            "discharge_m3_s": [str(value) for value in observed.discharge_m3_s],
+        }
     return data
 
 
@@ -891,12 +941,9 @@ def _reach(raw: object) -> Reach:
 
 def _control(raw: object) -> ControlStep:
     record = _object(raw, {"code", "subarea_id", "reach_id", "print_id", "label"})
-    code = _integer_field(record, "code")
-    if code not in (1, 2, 3, 4, 5, 7, 11):
-        message = "Unrecognised RORB computational control code"
-        raise ValueError(message)
+    code = "7.1" if record["code"] == "7.1" else ControlCode(_integer_field(record, "code"))
     return ControlStep(
-        ControlCode(code),
+        code,
         _optional_str(record, "subarea_id"),
         _optional_str(record, "reach_id"),
         _optional_str(record, "print_id"),
@@ -935,6 +982,16 @@ def _catchment(raw: object) -> CatchmentModel:
     )
 
 
+def _observed_hydrograph(raw: object) -> ObservedHydrograph:
+    record = _object(raw, {"label", "start_increment", "finish_increment", "discharge_m3_s"})
+    return ObservedHydrograph(
+        _field_str(record, "label"),
+        _integer_field(record, "start_increment"),
+        _integer_field(record, "finish_increment"),
+        tuple(_decimal(item) for item in _items(record["discharge_m3_s"])),
+    )
+
+
 def _storm(raw: object) -> StormModel:
     fields = {
         "title",
@@ -951,8 +1008,7 @@ def _storm(raw: object) -> StormModel:
     if isinstance(raw, dict):
         if "pattern_basis" in raw:
             fields.add("pattern_basis")
-        if "preburst_bins" in raw:
-            fields.add("preburst_bins")
+        fields.update(key for key in ("preburst_bins", "observed_hydrograph") if key in raw)
     record = _object(cast("object", raw), fields)
     basis = _string(record.get("pattern_basis", "percent_of_depth"))
     if basis not in ("percent_of_depth", "relative_weights", "combined_preburst_percent"):
@@ -971,6 +1027,7 @@ def _storm(raw: object) -> StormModel:
         _integer_field(record, "burst_count"),
         PatternBasis(basis),
         _integer_field(record, "preburst_bins") if "preburst_bins" in record else 0,
+        _observed_hydrograph(record["observed_hydrograph"]) if "observed_hydrograph" in record else None,
     )
 
 

@@ -22,7 +22,7 @@ from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
 from ._cmd644.routing import NetworkSites
 from .engine_types import EngineDiagnosticFlow, EngineHydrograph, EngineStatus
 from .project_json import LoadedProject
-from .rorb_model import CatchmentModel, RoutingValue, to_json
+from .rorb_model import CatchmentModel, ObservedHydrograph, RoutingValue, to_json
 
 CMD_PROFILE = "cmd-6.44"
 CmdImplementation = Literal["reference", "numba"]
@@ -172,12 +172,12 @@ def _check_scope(loaded: LoadedProject) -> None:
         _unsupported("cmd_storm", "Only one DESIGN pluviograph, ISA and burst is characterised")
     if catchment.storages:
         _unsupported("cmd_storages", "Special storages are not characterised")
-    if not catchment.print_locations or sum(step.code == 7 for step in catchment.controls) != len(
+    if not catchment.print_locations or sum(step.code in (7, "7.1") for step in catchment.controls) != len(
         catchment.print_locations
     ):
         _unsupported("cmd_print_sites", "Every code-7 print needs a distinct explicit physical site")
-    if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code != 7) or any(
-        step.code not in (1, 2, 3, 4, 5, 7, 11) for step in catchment.controls
+    if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code not in (7, "7.1")) or any(
+        step.code not in (1, 2, 3, 4, 5, 7, 11, "7.1") for step in catchment.controls
     ):
         _unsupported("cmd_controls", "Unknown control order or non-terminal outlet")
     if storm.start_increment + len(storm.percentages) > storm.calculation_increments:
@@ -198,7 +198,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
             reach_index += 1
         else:
             length = Decimal(0)
-        control_values.append(Control(step.code, _number(length)))
+        control_values.append(Control(7 if step.code == "7.1" else step.code, _number(length)))
     if reach_index != len(run.catchment.reaches):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_reach_order", "Reach/control count differs")
     pattern = (Decimal(0),) * run.storm.start_increment + run.storm.percentages
@@ -359,7 +359,7 @@ def _checked_cmd_output(
             _INCOMPLETE_OUTPUT, "cmd_print_values", "Computed physical print contains non-finite or negative discharge"
         )
     expected_print_positions = tuple(
-        index for index, step in enumerate(loaded.run.catchment.controls, start=1) if step.code == 7
+        index for index, step in enumerate(loaded.run.catchment.controls, start=1) if step.code in (7, "7.1")
     )
     if tuple(record.control_index_one_based for record in sites.prints) != expected_print_positions:
         raise CmdBoundaryError(
@@ -374,14 +374,45 @@ def _checked_cmd_output(
         if detailed_diagnostics and full_result is not None
         else {}
     )
+    hydrographs = tuple(
+        EngineHydrograph(location.identifier, location.label, record.q)
+        for location, record in zip(print_locations, sites.prints, strict=True)
+    )
+    clock = tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1))
+    if (observed := loaded.run.storm.observed_hydrograph) is not None:
+        hydrographs = _observed_comparison(observed, hydrographs[0], diagnostics, event.n)
     return CmdComputed(
-        tuple(
-            EngineHydrograph(location.identifier, location.label, record.q)
-            for location, record in zip(print_locations, sites.prints, strict=True)
-        ),
-        tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1)),
+        hydrographs,
+        clock,
         diagnostics,
         _code11_flows(loaded, event, sites),
+    )
+
+
+def _observed_comparison(
+    observed: ObservedHydrograph, calculated: EngineHydrograph, diagnostics: dict[str, object], horizon: int
+) -> tuple[EngineHydrograph, EngineHydrograph]:
+    raw = tuple(_number(value).stored for value in observed.discharge_m3_s)
+    actual_id = f"{calculated.print_id}_actual"
+    diagnostics["observed_comparison"] = {
+        "site_id": calculated.print_id,
+        "actual_series_id": actual_id,
+        "label": observed.label,
+        "units": "m3/s",
+        "start_increment": observed.start_increment,
+        "finish_increment": observed.finish_increment,
+        "comparison_finish_increment": min(observed.finish_increment, horizon),
+        "calculation_finish_increment": horizon,
+        "source_discharge_m3_s": tuple(str(value) for value in observed.discharge_m3_s),
+        "outside_observation_on_calculation_grid": "zero_padded_cmd",
+    }
+    aligned = tuple(
+        raw[index - observed.start_increment] if observed.start_increment <= index <= observed.finish_increment else 0.0
+        for index in range(horizon + 1)
+    )
+    return (
+        EngineHydrograph(calculated.print_id, f"{observed.label} - Calculated", calculated.discharge_m3_s),
+        EngineHydrograph(actual_id, f"{observed.label} - Actual", aligned),
     )
 
 
