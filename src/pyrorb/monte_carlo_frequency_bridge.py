@@ -334,6 +334,18 @@ def _report(
         _fail("relative AEP screen must be finite and positive")
     header = _frequency_header(request)
     loaded = load_project(project)
+    preparation_metadata: dict[str, object] = {}
+    if header.production_engineering:
+        # Bind the same resolved selection to ledger verification and report
+        # provenance, including when the caller uses the stored project choice.
+        # Decimal requests retain their existing reader and reporting contract.
+        selection = loaded.project.engine if selection is None else selection
+        preparation_metadata = {
+            "preparation_profile": FLOAT64_PREPARATION,
+            "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
+            "engine": selection.engine,
+            "numerical_profile": selection.numerical_profile,
+        }
     sites = tuple(item.identifier for item in loaded.run.catchment.print_locations)
     if not sites:
         _fail("A frequency output needs at least one physical site in the existing model")
@@ -409,16 +421,7 @@ def _report(
         "schema_version": 1,
         "plan_sha256": header.plan_sha256,
         "statistical_policy_id": header.policy_id,
-        **(
-            {
-                "preparation_profile": FLOAT64_PREPARATION,
-                "representation_policy": DIRECT_RAINFALL_REPRESENTATION,
-                "engine": "python",
-                "numerical_profile": "engineering-v1",
-            }
-            if header.production_engineering
-            else {}
-        ),
+        **preparation_metadata,
         "source_effective_request": str(request.absolute()),
         "source_ledger": str(ledger.absolute()),
         "target_aeps_fractions": list(targets),

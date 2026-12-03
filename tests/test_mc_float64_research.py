@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Iterator
 from dataclasses import replace
 from decimal import Decimal
@@ -17,10 +18,11 @@ from pyrorb.arr_import import read_arr_file
 from pyrorb.arr_losses import select_legacy_preburst_loss
 from pyrorb.arr_patterns import read_pattern_file
 from pyrorb.engine_provenance import identify_implementation
-from pyrorb.engine_types import EngineSelection
+from pyrorb.engine_types import CONSERVATIVE_THETA_PROFILE, EngineSelection
 from pyrorb.monte_carlo_effective import (
     CONDITIONAL_PREBURST_POLICY,
     EffectiveMCEvent,
+    MCAllocation,
     MCInputError,
     MCPopulation,
     MCRequestHeader,
@@ -33,8 +35,9 @@ from pyrorb.monte_carlo_effective import (
     write_effective_request,
 )
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request, iter_verified_mc_results, replay_mc_event
+from pyrorb.monte_carlo_frequency_bridge import write_mc_frequency
 from pyrorb.preparation_profile import DECIMAL_PREPARATION, FLOAT64_PREPARATION
-from pyrorb.project_json import EmbeddedRun, Project, SourceFile, write_project
+from pyrorb.project_json import EmbeddedRun, Project, SourceFile, load_project, write_project
 from pyrorb.rorb_model import RunModel, from_json
 from pyrorb.single_storm import PreparedRainfallStorm
 
@@ -275,13 +278,28 @@ def test_cached_complete_storm_refuses_changed_source_tokens(tmp_path: Path, fie
         validate_effective_request(path, allow_research=True)
 
 
-@pytest.mark.parametrize(("complete", "ratio"), [(False, False), (True, False), (True, True)])
-def test_production_engineering_request_checkpoint_and_replay(tmp_path: Path, complete: bool, ratio: bool) -> None:
+@pytest.mark.parametrize(
+    ("complete", "ratio", "profile", "stored_selection"),
+    [
+        (False, False, "engineering-v1", False),
+        (True, False, "engineering-v1", False),
+        (True, True, "engineering-v1", False),
+        (False, False, CONSERVATIVE_THETA_PROFILE, False),
+        (False, False, CONSERVATIVE_THETA_PROFILE, True),
+    ],
+)
+def test_production_engineering_request_checkpoint_and_replay(
+    tmp_path: Path, complete: bool, ratio: bool, profile: str, stored_selection: bool
+) -> None:
     research, header, project = _setup(tmp_path, complete=complete, ratio=ratio)
     materialiser = replace(research, allow_research=False, production_engineering=True)
     context = materialiser.float64_context
     assert context is not None
-    production = replace(header, float64_context=context)
+    production = replace(
+        header,
+        float64_context=context,
+        strata=(MCAllocation("control", 60, "h1", Decimal(1), 2),) if not complete else header.strata,
+    )
     request = tmp_path / "production.jsonl"
     events = tuple(_draw(materialiser, ordinal) for ordinal in (1, 2))
     write_effective_request(request, production, events)
@@ -292,18 +310,47 @@ def test_production_engineering_request_checkpoint_and_replay(tmp_path: Path, co
     with pytest.raises(MCRunError, match="Direct float64 MC requires python"):
         execute_mc_request(project, request, ledger)
     assert not ledger.exists()
-    selected = EngineSelection.for_engine("python")
-    result = execute_mc_request(project, request, ledger, selection=selected)
+    selected = EngineSelection.for_engine("python", profile)
+    if stored_selection:
+        stored = tmp_path / "stored-project.json"
+        write_project(stored, replace(load_project(project).project, engine=selected))
+        project = stored
+    override = None if stored_selection else selected
+    result = execute_mc_request(project, request, ledger, selection=override)
     assert result.complete
     before = ledger.read_bytes()
-    assert execute_mc_request(project, request, ledger, selection=selected, resume=True) == result
+    assert execute_mc_request(project, request, ledger, selection=override, resume=True) == result
     assert ledger.read_bytes() == before
-    rows = tuple(iter_verified_mc_results(project, request, ledger, selection=selected))
+    if profile == CONSERVATIVE_THETA_PROFILE:
+        with pytest.raises(MCRunError):
+            execute_mc_request(project, request, ledger, selection=EngineSelection.for_engine("python"), resume=True)
+        assert ledger.read_bytes() == before
+    rows = tuple(iter_verified_mc_results(project, request, ledger, selection=override))
     assert [row["sample_id"] for row in rows] == [item.sample_id for item in events]
+    if not complete:
+        frequency = write_mc_frequency(
+            project,
+            request,
+            ledger,
+            tmp_path / "frequency",
+            target_aeps=(0.5,),
+            selection=override,
+            read_rows=iter_verified_mc_results,
+        )
+        metadata = cast("dict[str, object]", json.loads(frequency.paths[0].read_text(encoding="utf-8")))
+        assert metadata["engine"] == "python"
+        assert metadata["numerical_profile"] == profile
+        assert ledger.read_bytes() == before
     for event in events:
-        report = replay_mc_event(project, request, ledger, event.sample_id, None, selection=selected)
+        report = replay_mc_event(project, request, ledger, event.sample_id, None, selection=override)
         assert report.succeeded
         assert report.outcomes[0].effective_inputs["preparation_profile"] == "float64/1"
+        if profile == CONSERVATIVE_THETA_PROFILE:
+            assert report.outcomes[0].effective_selection == selected
+            assert report.outcomes[0].effective_inputs["routing_substeps"] == 64
+            diagnostics = report.outcomes[0].python_diagnostics
+            assert diagnostics is not None
+            assert diagnostics["routing_method"] == "conservative-theta/1"
         exported = build_mc_tuflow_rainfall(event)
         assert event.prepared_float64 is not None
         expected = (*event.prepared_float64.preburst_increments_mm, *event.prepared_float64.areal_burst_increments_mm)

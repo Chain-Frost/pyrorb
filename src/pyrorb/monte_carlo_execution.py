@@ -182,7 +182,7 @@ def _header(
     header = read_header(request_path) if request_header is None else request_header
     if header.production_engineering:
         if selection.engine != "python" or cmd_implementation != "reference":
-            message = "Direct float64 MC requires python/engineering-v1 without a CMD implementation"
+            message = "Direct float64 MC requires python with an explicit engineering profile and no CMD implementation"
             raise MCRunError(message)
     elif selection.engine != "python-cmd" or selection.numerical_profile != "cmd-6.44":
         message = "Current MC routing supports only explicitly selected python-cmd/cmd-6.44 for Decimal requests"

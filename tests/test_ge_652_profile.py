@@ -17,7 +17,7 @@ import pytest
 
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome, EngineSelection
-from pyrorb.integration import run_model
+from pyrorb.integration import run_conservative_model, run_model
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
 from pyrorb.project_json import (
@@ -41,6 +41,7 @@ from pyrorb.rorb_codec import (
 )
 from pyrorb.rorb_ge_profile import profile_graphical_catg
 from pyrorb.rorb_model import RunModel, from_json, to_json
+from pyrorb.single_storm import ConservativeStormResult
 
 _ROOT = Path(__file__).resolve().parents[1]
 _FIXTURE = (
@@ -663,3 +664,46 @@ def test_annotated_import_does_not_expand_native_cmd_execution_export_or_review(
             model_print_id="print_1",
             native_column_id="Hyd001",
         )
+
+
+def test_652_nonalphabetic_source_labels_keep_computational_area_depth_order() -> None:
+    # Rename graphical sources and corresponding annotations only. The numeric
+    # area table, source controls, and reach graph remain in traversal order.
+    source = (
+        _intermediate_652()
+        .replace("2 A 10.000004", "2 C 10.000004")
+        .replace("4 B 20.000000", "4 A 20.000000")
+        .replace("4 C 30.000000", "4 B 30.000000")
+        .replace("node 1 Sub-area A,", "node 1 Sub-area C,")
+        .replace("node 2 Sub-area B,", "node 2 Sub-area A,")
+        .replace("node 3 Sub-area C,", "node 3 Sub-area B,")
+    )
+    model = _wet_run(source)
+    model = replace(
+        model,
+        storm=replace(model.storm, depths_mm=(Decimal(11), Decimal(19), Decimal(37))),
+        parameters=replace(
+            model.parameters,
+            losses=(replace(model.parameters.losses[0], initial_loss_mm=Decimal(0), continuing=Decimal(0)),),
+        ),
+    )
+    assert tuple(area.label for area in model.catchment.subareas) == ("C", "A", "B")
+    assert tuple(area.area_km2 for area in model.catchment.subareas) == (Decimal(10), Decimal(20), Decimal(30))
+    assert model.storm.subarea_ids == ("area_1", "area_2", "area_3")
+    numerical = run_conservative_model(model, routing_substeps=64).numerical
+    assert isinstance(numerical, ConservativeStormResult)
+    first, second, third, _ = numerical.reach_balances
+    injections = (
+        first.inflow_volume_m3,
+        tuple(
+            incoming - upstream
+            for incoming, upstream in zip(second.inflow_volume_m3, first.outflow_volume_m3, strict=True)
+        ),
+        third.inflow_volume_m3,
+    )
+    for values, expected_total in zip(injections, (110000.0, 380000.0, 1110000.0), strict=True):
+        # The original-grid 60/40 pulse is represented by linear source flow:
+        # its three nonzero interval integrals are 30%, 50%, and 20% of total.
+        assert values[:3] == pytest.approx(tuple(expected_total * fraction for fraction in (0.3, 0.5, 0.2)))
+        assert values[3:] == pytest.approx((0.0,) * (len(values) - 3), abs=1e-7)
+        assert math.fsum(values) == pytest.approx(expected_total, rel=1e-9)

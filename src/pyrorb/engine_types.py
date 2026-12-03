@@ -38,6 +38,8 @@ EngineStatus = Literal[
     "incomplete_output",
     "native_execution_failed",
 ]
+CONSERVATIVE_THETA_PROFILE = "conservative-theta-64-v1"
+
 _DEFAULT_PROFILES: dict[EngineKind, str] = {
     EngineKind.PYTHON: "engineering-v1",
     EngineKind.PYTHON_CMD: "cmd-6.44",
@@ -62,12 +64,20 @@ class EngineSelection:
         if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", self.numerical_profile) is None:
             message = "Numerical profile must be a nonempty, versioned ASCII identifier"
             raise ValueError(message)
-        if self.engine == "python" and self.numerical_profile != _DEFAULT_PROFILES[EngineKind.PYTHON]:
-            message = "The current python backend implements only engineering-v1"
+        if self.engine == "python" and self.numerical_profile not in (
+            _DEFAULT_PROFILES[EngineKind.PYTHON],
+            CONSERVATIVE_THETA_PROFILE,
+        ):
+            message = f"The current python backend implements engineering-v1 or {CONSERVATIVE_THETA_PROFILE}"
             raise ValueError(message)
         if self.engine != "python" and not self.numerical_profile.startswith("cmd-"):
             message = "CMD engine requires a named cmd-<version> numerical profile"
             raise ValueError(message)
+
+    @property
+    def conservative_substeps(self) -> int | None:
+        """Return the fixed candidate resolution, never a legacy-engine fallback."""
+        return 64 if self.numerical_profile == CONSERVATIVE_THETA_PROFILE else None
 
     @classmethod
     def for_engine(cls, engine: str, numerical_profile: str | None = None) -> EngineSelection:

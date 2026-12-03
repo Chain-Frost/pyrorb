@@ -94,6 +94,9 @@ def execute_loaded_project(loaded: LoadedProject) -> ExecutedProject:
     if loaded.project.engine.engine != "python":
         message = "Legacy run_project is Python-only; use run_engine_project for selected CMD engines"
         raise ProjectError(message)
+    if loaded.project.engine.conservative_substeps is not None:
+        message = "Legacy run_project requires engineering-v1; use run_engine_project for the conservative candidate"
+        raise ProjectError(message)
     profile = _validated_profile(loaded)
     try:
         calculated = run_model(loaded.run)
