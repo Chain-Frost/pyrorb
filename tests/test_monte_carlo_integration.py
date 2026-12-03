@@ -833,7 +833,8 @@ def _check_identical_case_hydrographs(root: Path, first: dict[str, Any], repeat:
         identical = mc_execution.replay_mc_event(
             b / "project.json", b / "effective.jsonl", b / "computed.jsonl", right.sample_id, None
         )
-        assert original.succeeded and identical.succeeded
+        assert original.succeeded
+        assert identical.succeeded
         assert original.outcomes[0].hydrographs == identical.outcomes[0].hydrographs
         assert original.outcomes[0].physical_time_hours == identical.outcomes[0].physical_time_hours
 
