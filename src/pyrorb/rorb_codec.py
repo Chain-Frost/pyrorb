@@ -11,7 +11,7 @@ import importlib
 import math
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Generic, Literal, cast
@@ -660,7 +660,7 @@ _ANNOTATED_REACH_LABEL = re.compile(r"Reach\s+([0-9]+)(?:\s+node\s+([0-9]+)\s+Su
 
 def _validate_annotated_node(line: int, tokens: tuple[str, ...], count: int, *, background_645: bool) -> None:
     """Validate the bounded asset-free node record and preserve raw excess metadata."""
-    widths = (13, 14) if background_645 else (14,)
+    widths = (13, 14)
     if len(tokens) not in widths:
         message = "Uncharacterised annotated graphical node record"
         raise _problem(message, line, unsupported=True)
@@ -683,8 +683,11 @@ def _validate_annotated_node(line: int, tokens: tuple[str, ...], count: int, *, 
     if (end == 1) != (downstream == 0) or (end == 1 and (source != 0 or (background_645 and native_print != 70))):
         message = "Annotated graphical profile requires a terminal non-source node and characterised print selection"
         raise _problem(message, line, unsupported=True)
-    expected_excess = 0 if background_645 else 7 * end
-    if native_print not in (0, 70) or excess != expected_excess:
+    allowed_excess = (0,) if background_645 else (0, 1) if source else (0, 7) if end else (0,)
+    if len(tokens) == 13 and not background_645 and (not end or excess != 0):
+        message = "Unnamed annotated node requires the characterised raw-excess terminal layout"
+        raise _problem(message, line, unsupported=True)
+    if native_print not in (0, 70) or excess not in allowed_excess:
         message = "Uncharacterised annotated graphical ordinary print or excess flag"
         raise _problem(message, line, unsupported=True)
 
@@ -693,11 +696,12 @@ _AnnotatedNodes = tuple[dict[int, tuple[int, tuple[str, ...]]], dict[int, tuple[
 
 
 def _annotated_graphical_nodes(header: tuple[str, ...], *, background_645: bool) -> _AnnotatedNodes:
-    rows = _graphic_entity_rows(header, "#NODES", columns=13 if background_645 else 14)
+    rows = _graphic_entity_rows(header, "#NODES", columns=13)
     nodes: dict[int, tuple[int, tuple[str, ...]]] = {}
     points: dict[int, tuple[int, str]] = {}
     outlets: list[int] = []
     spans: list[SourceSpan] = []
+    raw_excess = not background_645 and any(tokens[5] == "1" and tokens[-2] == "1" for _, tokens in rows)
     for line, tokens in rows:
         _validate_annotated_node(line, tokens, len(rows), background_645=background_645)
         node = _integer(tokens[1], line, minimum=1)
@@ -711,7 +715,8 @@ def _annotated_graphical_nodes(header: tuple[str, ...], *, background_645: bool)
             spans.append(SourceSpan("graphical_excess_flag", line, tokens[-2]))
         if _integer(tokens[-3], line) == 70:
             following = header[line].strip() if line < len(header) else ""
-            if _integer(tokens[5], line) != 0 or not _is_node_text(following.split()):
+            unnamed_terminal = raw_excess and _integer(tokens[6], line) == 1 and following == "C"
+            if _integer(tokens[5], line) != 0 or not (_is_node_text(following.split()) or unnamed_terminal):
                 message = "Annotated ordinary prints require an attached physical location on a non-source node"
                 raise _problem(message, line, unsupported=True)
             points[node] = (line, following[1:].strip())
@@ -719,7 +724,11 @@ def _annotated_graphical_nodes(header: tuple[str, ...], *, background_645: bool)
     if len(outlets) != 1:
         message = "Annotated graphical profile requires exactly one physical terminal"
         raise _problem(message, unsupported=True)
-    counts = (1, 2) if background_645 else (2,) if outlets[0] in points else (1,)
+    counts = (1, 2) if background_645 or raw_excess else (2,) if outlets[0] in points else (1,)
+    line, terminal = nodes[outlets[0]]
+    if not (background_645 or raw_excess) and terminal[-2] != "7":
+        message = "Uncharacterised annotated graphical ordinary print or excess flag"
+        raise _problem(message, line, unsupported=True)
     if len(points) not in counts or len({label for _, label in points.values()}) != len(points):
         message = "Annotated graphical profile requires one outlet and distinct named ordinary prints"
         raise _problem(message, unsupported=True)
@@ -817,7 +826,10 @@ def _bind_annotated_graphics(
             raise _problem(message, unsupported=True)
         edge = candidate[0]
         if step.subarea_id is not None:
-            spans.append(_annotated_source_span(areas[step.subarea_id], edge, nodes[edge.start], annotation))
+            source_node = nodes[edge.start]
+            spans.append(_annotated_source_span(areas[step.subarea_id], edge, source_node, annotation))
+            if not background_645 and source_node[1][-2] == "1":
+                spans.append(SourceSpan(f"{step.subarea_id}_raw_excess_flag", source_node[0], "1"))
         elif annotation[2] is not None:
             message = "Route-only control must not declare a source node"
             raise _problem(message, edge.line, unsupported=True)
@@ -858,7 +870,12 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message, records[0][0], unsupported=True)
     explicit_types = records[0][1] == "0"
     ordinary_codes = (1, 2, 3, 4, 5, 7)
-    allowed_codes = ordinary_codes if explicit_types or annotated_graphics else (1, 3, 4, 5, 7, 11)
+    if explicit_types or annotated_graphics:
+        allowed_codes = ordinary_codes
+    elif graphical_645:
+        allowed_codes = (1, 3, 4, 5, 7, 11)
+    else:
+        allowed_codes = (1, 2, 3, 4, 5, 7, 11, 12, 14, 15)
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
     names: list[str] = []
@@ -884,7 +901,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             raise _problem(message, line_no, unsupported=True)
         parts = [part.strip() for part in raw.split(",", maxsplit=4 if explicit_types else 3)]
         label = ""
-        if code in (1, 2, 5, 11):
+        if code in (1, 2, 5, 11, 12, 15):
             if explicit_types:
                 if len(parts) < 4:
                     message = "Explicit reach needs code, type, length and -99"
@@ -922,14 +939,14 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 raise _problem(message, line_no)
             reach_id = f"reach_{len(reaches) + 1}"
             reaches.append(Reach(reach_id, length, label))
-            if code in (1, 2, 11):
+            if code in (1, 2, 11, 12):
                 area_id = f"area_{len(names) + 1}"
                 match = _AREA_NAME.search(label)
                 name = match[1] if match is not None else ""
                 names.append(name.removesuffix(",") if annotated_graphics else name)
                 controls.append(ControlStep(cast("ControlCode", code), area_id, reach_id, None, label))
             else:
-                controls.append(ControlStep(5, None, reach_id, None, label))
+                controls.append(ControlStep(cast("ControlCode", code), None, reach_id, None, label))
             spans.append(SourceSpan(f"reach_{len(reaches)}", line_no, length_token))
         else:
             if len(parts) > 2:
@@ -1024,6 +1041,13 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(str(exc)) from exc
     if node_binding is not None:
         graphical_spans = _bind_annotated_graphics(graphics, model, node_binding, background_645=background_645)
+        flag_fields = {span.field for span in graphical_spans}
+        model = replace(
+            model,
+            raw_excess_subarea_ids=tuple(
+                area.identifier for area in model.subareas if f"{area.identifier}_raw_excess_flag" in flag_fields
+            ),
+        )
         if unprinted_outlet is not None:
             line, tokens = node_binding[0][unprinted_outlet]
             graphical_spans = (*graphical_spans, SourceSpan("physical_outlet_node_id", line, tokens[1]))
@@ -1354,8 +1378,11 @@ def render_catg_with_graphics(
     if model.unprinted_outlet_node is not None:
         message = "Edited intermediate-only CATG export is unsupported; preserve the unchanged original bytes"
         raise CatgWriterLossError(message)
-    if any(step.code == 11 for step in model.controls):
-        message = "Edited code-11 CATG export is unsupported by the pinned PyRomb renderer"
+    if any(step.code in (11, 12, 14, 15) for step in model.controls):
+        message = "Edited CATG export for code-11 or extended routing diagnostics is unsupported by the pinned PyRomb renderer"
+        raise CatgWriterLossError(message)
+    if model.raw_excess_subarea_ids:
+        message = "Edited raw rainfall-excess selections cannot be written by the pinned PyRomb renderer"
         raise CatgWriterLossError(message)
     _canonical_ids(model)
     try:
@@ -1494,8 +1521,11 @@ def _as_float(value: Decimal) -> float:
 def to_s2_payload(model: RunModel) -> S2Payload:
     """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
     parameters, catchment, storm = model.parameters, model.catchment, model.storm
-    if any(step.code == 11 for step in catchment.controls):
-        message = "The independent Python engine does not implement code-11 diagnostic output"
+    if any(step.code in (11, 12, 14, 15) for step in catchment.controls):
+        message = "The independent Python engine does not implement code-11 or extended routing diagnostic output"
+        raise ValueError(message)
+    if catchment.raw_excess_subarea_ids:
+        message = "The independent Python engine does not implement selected raw rainfall-excess exports"
         raise ValueError(message)
     if parameters.num_isa != 1 or parameters.loss_model not in (1, 2) or not parameters.lumped_kc:
         message = "S2 adapter only accepts one-ISA, lumped, pervious IL/CL or IL/RoC inputs"

@@ -66,4 +66,4 @@ class Event:
     @property
     def reach_count(self) -> int:
         """Number of source and routing reaches, including the first code-11 reach."""
-        return sum(control.code in (1, 2, 5, 11) for control in self.controls)
+        return sum(control.code in (1, 2, 5, 11, 12, 15) for control in self.controls)

@@ -156,6 +156,12 @@ class NativeObservation:
 def _guard_native_effective_sources(loaded: LoadedProject) -> None:
     """Reject native capture runs that would misattribute edited source assets."""
     model = loaded.run
+    if model.catchment.raw_excess_subarea_ids:
+        message = "Native CMD 6.44 does not emit the selected RORBwin raw rainfall-excess CSV"
+        raise NativeBoundaryError(message, status="unsupported_feature", code="native_raw_excess")
+    if any(step.code in (12, 14, 15) for step in model.catchment.controls):
+        message = "Selected native adapter does not yet bind extended routing diagnostic output"
+        raise NativeBoundaryError(message, status="unsupported_feature", code="native_routing_diagnostics")
     if any(step.code == 11 for step in model.catchment.controls):
         message = "Native code-11 diagnostic capture is not yet supported by the selected adapter"
         raise NativeBoundaryError(message, status="unsupported_feature", code="native_code11_output")

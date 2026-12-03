@@ -20,7 +20,7 @@ from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, targ
 from ._cmd644.precision import UnsupportedNumericPath, store
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
 from ._cmd644.routing import NetworkSites
-from .engine_types import EngineDiagnosticFlow, EngineHydrograph, EngineStatus
+from .engine_types import EngineDiagnosticFlow, EngineHydrograph, EngineRawRainfallExcess, EngineStatus
 from .project_json import LoadedProject
 from .rorb_model import CatchmentModel, RoutingValue, to_json
 
@@ -71,6 +71,7 @@ class CmdComputed:
     physical_time_hours: tuple[str, ...]
     diagnostics: dict[str, object]
     diagnostic_flows: tuple[EngineDiagnosticFlow, ...] = ()
+    raw_rainfall_excess: tuple[EngineRawRainfallExcess, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,12 +178,27 @@ def _check_scope(loaded: LoadedProject) -> None:
     ):
         _unsupported("cmd_print_sites", "Every code-7 print needs a distinct explicit physical site")
     if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code != 7) or any(
-        step.code not in (1, 2, 3, 4, 5, 7, 11) for step in catchment.controls
+        step.code not in (1, 2, 3, 4, 5, 7, 11, 12, 14, 15) for step in catchment.controls
     ):
         _unsupported("cmd_controls", "Unknown control order or non-terminal outlet")
     if storm.start_increment + len(storm.percentages) > storm.calculation_increments:
         _unsupported("cmd_horizon", "Event calculation horizon does not include all rainfall bins")
+    _check_routing_diagnostic_scope(loaded)
+
+
+def _check_routing_diagnostic_scope(loaded: LoadedProject) -> None:
     _check_code11_scope(loaded)
+    catchment, parameters = loaded.run.catchment, loaded.run.parameters
+    if any(step.code in (12, 14, 15) for step in catchment.controls) and (
+        catchment.reach_mode != "implicit_natural"
+        or parameters.loss_model != 1
+        or any(area.impervious_fraction for area in catchment.subareas)
+        or any(reach.length_km <= 0 for reach in catchment.reaches)
+    ):
+        _unsupported(
+            "cmd_routing_diagnostic_profile",
+            "Codes 12/14/15 require positive implicit natural reaches and pervious IL/CL",
+        )
 
 
 def adapt_event(loaded: LoadedProject) -> Event:
@@ -193,7 +209,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
     control_values: list[Control] = []
     reach_index = 0
     for step in run.catchment.controls:
-        if step.code in (1, 2, 5, 11):
+        if step.reach_id is not None:
             length = run.catchment.reaches[reach_index].length_km
             reach_index += 1
         else:
@@ -292,11 +308,18 @@ def _validate_cmd_implementation(implementation: CmdImplementation, detailed_dia
 
 
 def _execute_cmd(
-    event: Event, revision: str, geometry: Geometry | None, implementation: CmdImplementation
+    event: Event,
+    revision: str,
+    geometry: Geometry | None,
+    implementation: CmdImplementation,
+    *,
+    collect_diagnostics: bool,
 ) -> CandidateResult | NetworkSites:
     """Retain full reference histories and explicit compiled physical output."""
     try:
         if implementation == "reference":
+            if not collect_diagnostics and any(step.code in (12, 14, 15) for step in event.controls):
+                return execute(event, revision, geometry=geometry, collect_diagnostics=False)
             return execute(event, revision, geometry=geometry)
         try:
             resolved_geometry = compute_geometry(event) if geometry is None else geometry
@@ -319,7 +342,8 @@ def run_cmd_model(
 ) -> CmdComputed:
     """Calculate fresh CMD events using an explicit implementation of the same profile.
 
-    Compiled execution retains full physical prints and code-11 flows, not candidate histories.
+    Compact execution omits extended diagnostic and raw excess selections.
+    The existing code-11 projection is available in both modes.
     """
 
     event = adapt_event(loaded)
@@ -328,8 +352,18 @@ def run_cmd_model(
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
     _validate_cmd_implementation(implementation, detailed_diagnostics)
+    if implementation == "numba" and loaded.run.catchment.raw_excess_subarea_ids:
+        _unsupported(
+            "cmd_compiled_raw_excess", "Selected raw rainfall excess requires the reference CMD implementation"
+        )
+    if implementation == "numba" and any(step.code in (12, 14, 15) for step in event.controls):
+        _unsupported("cmd_compiled_routing_diagnostics", "Codes 12/14/15 require the reference CMD implementation")
     result = _execute_cmd(
-        event, implementation_revision, prepared.geometry if prepared is not None else None, implementation
+        event,
+        implementation_revision,
+        prepared.geometry if prepared is not None else None,
+        implementation,
+        collect_diagnostics=detailed_diagnostics,
     )
     sites = _network_sites(result) if isinstance(result, CandidateResult) else result
     return _checked_cmd_output(
@@ -381,8 +415,58 @@ def _checked_cmd_output(
         ),
         tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1)),
         diagnostics,
-        _code11_flows(loaded, event, sites),
+        _code11_flows(loaded, event, sites)
+        + (_routing_diagnostic_flows(loaded, event, full_result) if detailed_diagnostics else ()),
+        _raw_rainfall_excess(loaded.run.catchment, full_result) if detailed_diagnostics else (),
     )
+
+
+def _raw_rainfall_excess(model: CatchmentModel, result: CandidateResult | None) -> tuple[EngineRawRainfallExcess, ...]:
+    """Project explicitly selected source flows without another loss or routing calculation."""
+    if result is None or not model.raw_excess_subarea_ids:
+        return ()
+    selected = set(model.raw_excess_subarea_ids)
+    return tuple(
+        EngineRawRainfallExcess(area.identifier, area.label, index, flow)
+        for index, (area, flow) in enumerate(zip(model.subareas, result.preparation.hydrographs, strict=True), start=1)
+        if area.identifier in selected
+    )
+
+
+def _routing_diagnostic_flows(
+    loaded: LoadedProject, event: Event, result: CandidateResult | None
+) -> tuple[EngineDiagnosticFlow, ...]:
+    """Bind only requested routing states to the original ordered control and model identities."""
+    if result is None:
+        return ()
+    model = loaded.run.catchment
+    taps = result.network.diagnostic_taps
+    expected_counts = {12: 4, 14: 2, 15: 2}
+    expected_indexes = tuple(
+        index for index, step in enumerate(model.controls, start=1) for _ in range(expected_counts.get(step.code, 0))
+    )
+    if tuple(tap.control_index for tap in taps) != expected_indexes:
+        raise CmdBoundaryError(
+            _INCOMPLETE_OUTPUT, "cmd_routing_diagnostic_order", "Missing or reordered diagnostic flows"
+        )
+    flows: list[EngineDiagnosticFlow] = []
+    for tap in taps:
+        if len(tap.q) != event.n + 1 or any(not math.isfinite(value) or value < 0 for value in tap.q):
+            raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_routing_diagnostic_values", "Invalid diagnostic flow")
+        step = model.controls[tap.control_index - 1]
+        reach_flow = tap.kind in ("reach_downstream_flow", "reach_upstream_flow")
+        flows.append(
+            EngineDiagnosticFlow(
+                f"code{int(step.code)}:{tap.control_index}:{tap.kind}",
+                tap.kind,
+                tap.control_index,
+                None if reach_flow else step.subarea_id,
+                step.reach_id if reach_flow else None,
+                tap.q,
+                branch_subarea_ids=tuple(model.subareas[index - 1].identifier for index in tap.branch_membership),
+            )
+        )
+    return tuple(flows)
 
 
 def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: CandidateResult) -> dict[str, object]:

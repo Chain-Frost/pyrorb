@@ -39,10 +39,10 @@ def _source_distances(event: Event) -> tuple[list[float], list[float]]:
     source = 0
     for control in event.controls:
         code = control.code
-        if code == 2 and active is None:
+        if code in (2, 12) and active is None:
             message = "code-2 source needs an existing running hydrograph"
             raise UnsupportedNumericPath(message)
-        if code in (1, 2, 11):
+        if code in (1, 2, 11, 12):
             if active is None:
                 active = set()
             active.add(source)
@@ -51,10 +51,10 @@ def _source_distances(event: Event) -> tuple[list[float], list[float]]:
             active = _active_sources(active)
             branches.append(active.copy())
             active = None
-        elif code == 4:
+        elif code in (4, 14):
             active = _active_sources(active)
             active.update(branches.pop())
-        if code in (1, 2, 5, 11):
+        if code in (1, 2, 5, 11, 12, 15):
             active = _active_sources(active)
             length = control.length.stored
             reach_lengths.append(length)

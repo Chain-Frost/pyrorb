@@ -30,7 +30,12 @@ class CandidateResult:
 
 
 def execute(
-    event: Event, revision: str, *, geometry: Geometry | None = None, compiled: bool = False
+    event: Event,
+    revision: str,
+    *,
+    geometry: Geometry | None = None,
+    compiled: bool = False,
+    collect_diagnostics: bool = True,
 ) -> CandidateResult:
     """Execute with optional precomputed immutable geometry and fresh event state."""
     resolved_geometry = compute_geometry(event) if geometry is None else geometry
@@ -40,7 +45,7 @@ def execute(
         preparation, network = compute_compiled(event, resolved_geometry)
     else:
         preparation = prepare(event)
-        network = route_network(event, resolved_geometry, preparation)
+        network = route_network(event, resolved_geometry, preparation, collect_diagnostics=collect_diagnostics)
     return CandidateResult(event, resolved_geometry, preparation, network, revision, not compiled)
 
 
