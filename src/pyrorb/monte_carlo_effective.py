@@ -719,8 +719,9 @@ class MCFloat64Context:
             prepared = PreparedFloat64ARF(self.area_km2, duration_min, published_coefficients(self.arf_region))
             if len(self._arf) < 128:
                 self._arf[duration_min] = prepared
-        evaluation_aep = extended_mc_arf_evaluation_aep(aep_percent) if self.extended_arf else aep_percent
-        return prepared.calculate(evaluation_aep, allow_rare_aep_extension=self.extended_arf)
+        if not self.extended_arf:
+            return prepared.calculate(aep_percent)
+        return prepared.calculate(extended_mc_arf_evaluation_aep(aep_percent), allow_rare_aep_extension=True)
 
     def prepare(
         self,
@@ -1863,8 +1864,10 @@ class PreparedARRMaterialiser:
             _fail("Missing Decimal ARF preparation")
         if self.fixed_cell is not None:
             return self._fixed_factor(prepared, aep_percent, self.fixed_cell)
-        evaluation_aep = extended_mc_arf_evaluation_aep(aep_percent) if self.extended_arf else aep_percent
-        result = prepared.arf.calculate(evaluation_aep, allow_rare_aep_extension=self.extended_arf)
+        if not self.extended_arf:
+            return prepared.arf.calculate(aep_percent)
+        evaluation_aep = extended_mc_arf_evaluation_aep(aep_percent)
+        result = prepared.arf.calculate(evaluation_aep, allow_rare_aep_extension=True)
         if evaluation_aep != aep_percent:
             # Bind the true rainfall AEP for once-only gross-storm application.
             return replace(
