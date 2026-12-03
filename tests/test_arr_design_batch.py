@@ -1522,6 +1522,79 @@ def test_native_default_refuses_unestablished_rows_and_grids() -> None:
     )
 
 
+def test_rorbwin_first_ifd_column_policy_matches_written_storms(tmp_path: Path) -> None:
+    ifd = tmp_path / "ifd.csv"
+    ifd.write_text(
+        IFD.read_text(encoding="utf-8").split("Duration,Duration in min,")[0]
+        + "Duration,Duration in min,20%,3%\n12 hour,720,62.80,88.10\n",
+        encoding="utf-8",
+    )
+    arr = tmp_path / "arr.txt"
+    arr.write_text(
+        LEGACY.read_text(encoding="utf-8")
+        .replace("AEP(%),50,1,", "AEP(%),20,1,")
+        .replace("120 (2.0),0.1 (0.001),1.0 (0.200),", "720 (12.0),0.75 (0.012),1.0 (0.200),"),
+        encoding="utf-8",
+    )
+    patterns = tmp_path / "patterns.csv"
+    burst = ",".join(["4.16"] * 23 + ["4.32"])
+    patterns.write_text(
+        "EventID,Duration,TimeStep,Region,Area,Increments\n"
+        + "".join(f"{index:04},720,30,SyntheticAreal,100,{burst}\n" for index in range(1, 11)),
+        encoding="utf-8",
+    )
+    config, data = _config(tmp_path, ifd=ifd, patterns=patterns)
+    run = from_json(MODEL.read_text(encoding="utf-8"))
+    assert isinstance(run, RunModel)
+    catchment = replace(run.catchment, subareas=(replace(run.catchment.subareas[0], area_km2=Decimal("75.10")),))
+    project = tmp_path / "first-column.json"
+    write_project(project, Project("first_ifd_column", "explicit", EmbeddedRun(replace(run, catchment=catchment))))
+    loss = {
+        "mode": "legacy_complete_storm",
+        "arr_txt": str(arr),
+        "rorbwin_default_zone": "inland",
+        "depth_basis": "ratio_x_areal_reduced_design_depth",
+        "preburst_aep_policy": "rorbwin-652-first-ifd-column/1",
+    }
+    data.update(
+        project=str(project),
+        pattern_kind="areal",
+        temporal_region="SyntheticAreal",
+        catchment_area_km2="75.10",
+        durations_min=[720],
+        aep_labels=["3%", "20%"],
+        loss=loss,
+    )
+    _write_config(config, data)
+    result = run_design_batch(config)
+    assert result.succeeded, result.effective
+    members = {row["aep_label"]: row for row in _audit(result)["members"] if row["ensemble_order"] == 1}
+    for aep, written_total, basis, prefix in (
+        ("20%", "59.99", "ratio_x_areal_reduced_design_depth", "0.03 0.02 0.01 0.05 0.01 0.02 0.03 0.03"),
+        ("3%", "82.92", "ratio_x_first_ifd_point_depth", "0.02 0.02 0.01 0.04 0.01 0.02 0.02 0.03"),
+    ):
+        member = members[aep]
+        assert member["loss"]["preburst_depth_basis"] == basis
+        assert member["loss"]["preburst_ratio_aep_percent"] == "20"
+        assert member["effective_storm"]["depths_mm"] == [written_total]
+        assert member["effective_storm"]["percentages"] == [
+            *(token for token in prefix.split() for _ in range(6)),
+            *burst.split(","),
+        ]
+    assert members["3%"]["loss"]["rainfall_basis_total_mm"] == "62.80"
+    assert Decimal(members["3%"]["rorbwin_default_preburst"]["nominal_preburst_depth_mm"]) == Decimal("0.7536")
+    with pytest.raises(DesignConfigError, match="deterministic design policy"):
+        arr_design_batch.read_arr_loss_config(config, loss)
+    del loss["preburst_aep_policy"]
+    _write_config(config, data)
+    unchanged = run_design_batch(config)
+    assert not unchanged.succeeded
+    unchanged_members = _audit(unchanged)["members"]
+    assert unchanged_members[0]["aep_label"] == "3%"
+    assert unchanged_members[0]["status"] == "input_error"
+    assert unchanged_members[1]["effective_storm"] == members["20%"]["effective_storm"]
+
+
 def test_automatic_default_deterministic_and_mc_use_same_written_storm(tmp_path: Path) -> None:
     patterns = tmp_path / "patterns.csv"
     weights = ",".join(["4.16"] * 23 + ["4.32"])

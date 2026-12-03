@@ -278,3 +278,116 @@ The Windows quality run passed at that head. The held base of #326 was still
   effective native 137.78 mm is 0.44836105 mm higher than the full-source
   prediction (+0.32648% relative to that prediction). The native arithmetic
   and its in-memory coefficient precision remain unresolved.
+
+## Continuation with isolated ARF terms and first-column preburst
+
+Assignment K's retained deterministic runs used the same SW WA coefficients
+at 24 h and 158 km² and agreed with the published equation at written
+precision. The separate Monte Carlo observation and #328 concern
+division-boundary ARF for plain bursts.
+[Deterministic evidence](https://github.com/Chain-Frost/pyrorb/issues/228#issuecomment-7370782468)
+[Division-boundary evidence](https://github.com/Chain-Frost/pyrorb/issues/228#issuecomment-7371186721)
+
+### 36 h deterministic ARF
+
+Four fresh Windows RORBwin 6.52 sessions used the original synthetic
+75.10 km² catchment, 2 h grid, 1% AEP, 144.00 mm point depth, uniform rainfall
+and first 100 km² areal temporal pattern. The reloaded source path and
+file-coefficient option were verified for each hashed derivative. The area
+override, preburst, filtering and regional losses were off. Final STM and
+report readbacks verified the event settings, Kc 10, m 0.80 and IL/CL 0.20 mm
+and 0.25 mm/h. The preview wrote the first IFD column (63.2%) with an area
+placeholder. Each control therefore used one wet solve.
+
+| Retained multiplier | Published depth (mm) | Native written (mm) | Native minus predicted interval (mm) |
+| --- | ---: | ---: | ---: |
+| None | 144.00000000 | 144.00 | −0.00500 to +0.00500 |
+| `a` only | 139.48909082 | 139.64 | +0.14591 to +0.15591 |
+| `e` only | 143.62222425 | 143.63 | +0.00278 to +0.01278 |
+| `h` only | 142.22032389 | 142.51 | +0.28468 to +0.29468 |
+| All, retained wet witness | 137.33163895 | 137.78 | +0.44336 to +0.45336 |
+
+At the displayed midpoints, the isolated deductions of 4.36, 0.37 and
+1.49 mm sum to 6.22 mm, reproducing 137.78 mm after subtraction from 144 mm.
+The `h` term accounts for about two-thirds of the discrepancy. The
+AEP-independent `a` term accounts for another 0.15 mm, ruling out an AEP
+conversion alone. With the other published operands fixed, the smaller
+`e` deduction would require a smaller area or duration. Either change
+increases the `h` deduction, whereas native decreases it. The individual
+term differences are measured. Native formula or operand handling still
+requires separate evidence. Published ARF and numerical allowances were
+retained.
+
+### 12 h first IFD column
+
+The matched 20% and retained absent 3% cases used the same model, IFD, Data
+Hub and temporal-pattern bytes, 75.10 km² area, 30 min grid, and IL/CL of
+21 mm and 2 mm/h. Both used the first IFD column's 0.012 ratio. The fresh
+20% witness wrote 59.27 mm areal burst, 0.71 mm nominal preburst and 59.99 mm
+combined. Its nominal depth agrees with 0.012 × the 20% areal depth. The
+absent 3% cell wrote 82.16 mm areal burst, 0.75 mm nominal preburst and
+82.92 mm combined. Its nominal depth agrees with 0.012 × 62.80 mm, the
+first IFD column's point depth. Using the first-column areal depth would
+produce 0.71 mm nominal.
+
+The deterministic `rorbwin-652-first-ifd-column/1` opt-in records the ratio
+cell and depth basis. It uses the unrounded event-specific areal burst to
+compute combined depth and the prefix weights relative to the burst. The
+opt-in selects the unbanded 100 km² areal ensemble at 3% using exact
+duration, bin and region. The 15% reference with a 63.2%-led IFD,
+Coastal defaults, exact ties, duration cutoff and sampled MC preburst
+remain outside this qualification.
+
+Both engines reproduced all 144 written weights and both combined depths
+from source and the isolated wheel using the one-area, one-reach projection.
+The original native Data Hub document has a trailing pattern heading and a
+requested longitude token different from the IFD's. The local legacy
+projection retained the original loss and median ratio tables and used the
+IFD's declared coordinate. The original combined document still fails direct
+import. Native inputs remain in original custody.
+
+Each routed comparison used all 201 native ordinates and matched the 34 h
+first-peak clock. Differences below are relative to the native CSV.
+
+| Engine | AEP | Max abs Q (m³/s) | Signed peak difference | Signed trapezoidal volume difference |
+| --- | ---: | ---: | ---: | ---: |
+| `python-cmd` | 20% | 0.00004907 | −0.00004608 m³/s (−0.00007561%) | +0.241 m³ (+0.00001282%) |
+| `python-cmd` | 3% | 0.00049957 | −0.000125 m³/s (−0.00011385%) | +0.602 m³ (+0.00001783%) |
+| `python` | 20% | 0.04707148 | −0.00371087 m³/s (−0.006089%) | −3,631.203 m³ (−0.193322%) |
+| `python` | 3% | 0.07967735 | +0.01078708 m³/s (+0.009825%) | −5,434.646 m³ (−0.160947%) |
+
+### Effective Coastal selection
+
+The evidence gap is a saved configuration that reopens with automatic
+Coastal timing and writes a Coastal prefix. HARC's published guidance says
+preburst settings are saved in the PAR. Its forum question on applied
+Coastal patterns has no maintainer answer. Request a minimal 6.52 saved
+PAR and emitted STM for 24 h above 75 km² with default Coastal timing,
+or confirmation of how to persist the selection in this build. The 24 h
+Coastal and Inland prefixes have distinct lengths. User-entered Coastal
+weights remain a separate timing choice.
+[HARC on PAR persistence](https://harc.com.au/forums/topic/pre-burst-inputs/)
+[HARC preburst-pattern discussion](https://harc.com.au/forums/topic/preburst-patterns/)
+
+### Software verification
+
+Windows 10 build 19045 and CPython 3.14.6 with the pinned public reader
+fixtures passed repository hygiene, Ruff lint and formatting, strict
+Pyright and 2,677 tests. The 14 skips cover optional Numba, POSIX paths
+and unavailable Windows symlink operations. The host user-site run had two
+import-environment failures involving the MCP subprocess and retired
+namespace. Both passed in the isolated source environment.
+
+The wheel was built from a Git archive to preserve the committed file bytes.
+Its external installation matched all 91 package files byte for byte and
+passed 17 focused tests. All 254 indexed
+files verified. Source and isolated wheel produced byte-identical
+complete reports for 50 original CMD cases and 19,550 printed Q ordinates,
+with 48 reporting-scalar passes and the two retained undefined zero-flow
+peak times. The two projected RORBwin comparisons also matched between
+source and wheel.
+
+- Package code SHA-256 `434d7ccb953da2c58c770885ba30d5c76ebc29b948017ca4b25b9c52d4232c72`.
+- Wheel SHA-256 `e89c49b8f1c2ab94468a42b91eb603b230e85e8c96380588322bd26ade2da212`.
+- Complete CMD reports SHA-256 `f187c8d84ddabfeca5d5bcc8f97e3dee0a3bdf0eb051b5dc44c372f033a01267`.
+- Full RORBwin comparisons SHA-256 `d9b9450b945065eb8743db3a9e779c36a9fcd162c135378ad43714d1bd52a8f8`.

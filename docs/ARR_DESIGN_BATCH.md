@@ -159,6 +159,19 @@ up to and including 75 km²). Inland supports 12 h (30 min above 75 km²),
 choice has no effect on these Jordan rows. Unsupported combinations refuse,
 including Coastal GSAM rows and positive prefixes that round entirely to zero.
 Explicit user profiles remain selectable.
+
+For deterministic 12 h Inland design, optionally set
+`loss.preburst_aep_policy` to `rorbwin-652-first-ifd-column/1`. With an exact
+median Data Hub cell, preparation multiplies its ratio by the event's areal
+burst depth. If a cell inside the 1–50% AEP range is absent, the policy uses
+the first IFD column's point depth and exact median ratio to seed preburst.
+The selected event retains its own areal burst depth. The loss audit records
+the ratio AEP, depth basis and rainfall operand. The first IFD column requires
+a percentage label and depths in mm. The opt-in admits the observed 3% event
+with the unbanded 100 km² areal pattern set. Point patterns and frequency-banded
+sets still require their published AEP bands. Omitting the option selects the
+existing exact-cell method. Saved-plan MC requires a fixed `table_aep_percent`.
+
 [Native comparisons and limitations](work/2026-12-03-rorbwin-preburst-323.md)
 Do not supply `excess_policy` in complete-storm mode: it is rejected. Preburst greater
 than storm IL is legitimate; all its rainfall remains in the sequence and may generate

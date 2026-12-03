@@ -18,7 +18,7 @@ from pyrorb.bom_ifd import BoMIFD
 LossMethod = Literal["burst_only_reduced_il", "explicit_preburst"]
 ExcessPreburstPolicy = Literal["reject", "clamp_burst_il_to_zero"]
 LOSS_POLICY_VERSION = "arr2019-legacy-loss-v2"
-PreburstDepthBasis = Literal["as_exported_depth", "ratio_x_areal_reduced_design_depth"]
+PreburstDepthBasis = Literal["as_exported_depth", "ratio_x_areal_reduced_design_depth", "ratio_x_first_ifd_point_depth"]
 MAX_EXPLICIT_PREBURST_STEPS = 512
 
 
@@ -107,7 +107,11 @@ def _validate_selected_preburst_arithmetic(selection: PreburstLossSelection) -> 
 
 def _validate_preburst_depth_basis(selection: PreburstLossSelection) -> None:
     """Keep original and ratio-derived event depth provenance distinct."""
-    if selection.depth_basis not in {"as_exported_depth", "ratio_x_areal_reduced_design_depth"}:
+    if selection.depth_basis not in {
+        "as_exported_depth",
+        "ratio_x_areal_reduced_design_depth",
+        "ratio_x_first_ifd_point_depth",
+    }:
         msg = "Unsupported preburst depth basis"
         raise ARRFormatError(msg)
     if (selection.depth_basis == "as_exported_depth") != (selection.rainfall_basis_total_mm is None):

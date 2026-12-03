@@ -10,6 +10,8 @@ from .arr_data import ARRFormatError
 
 GSAMZone = Literal["inland", "coastal"]
 POLICY = "rorbwin-652-default-preburst/1"
+FirstIFDColumnPolicy = Literal["rorbwin-652-first-ifd-column/1"]
+FIRST_IFD_COLUMN_POLICY: FirstIFDColumnPolicy = "rorbwin-652-first-ifd-column/1"
 _HUNDREDTH = Decimal("0.01")
 
 # Chronological active intervals, in percent of design burst. Retained native
@@ -87,7 +89,13 @@ class RORBwinPreburstPattern:
         return len(tokens.split()) * source_step // self._event_step(duration_min, burst_bins)
 
     def written_storm(
-        self, duration_min: int, burst_mm: Decimal, ratio: Decimal, burst_weights: tuple[Decimal, ...]
+        self,
+        duration_min: int,
+        burst_mm: Decimal,
+        ratio: Decimal,
+        burst_weights: tuple[Decimal, ...],
+        *,
+        first_column_preburst_mm: Decimal | None = None,
     ) -> tuple[Decimal, tuple[Decimal, ...], Decimal]:
         """Return effective prefix depth, written weights and written combined depth."""
         _, source_step, _, tokens = _ROWS[self.row_id]
@@ -104,7 +112,15 @@ class RORBwinPreburstPattern:
         ):
             msg = "RORBwin written storm requires exact 100% burst weights at 0.01% resolution"
             raise ARRFormatError(msg)
-        total_mm = (burst_mm * (1 + ratio)).quantize(_HUNDREDTH, rounding=ROUND_HALF_EVEN)
+        if first_column_preburst_mm is None:
+            combined_mm = burst_mm * (1 + ratio)
+        else:
+            if not first_column_preburst_mm.is_finite() or first_column_preburst_mm < 0 or burst_mm <= 0:
+                msg = "RORBwin first-column preburst requires finite nonnegative preburst and positive burst depth"
+                raise ARRFormatError(msg)
+            combined_mm = burst_mm + first_column_preburst_mm
+            ratio = first_column_preburst_mm / burst_mm
+        total_mm = combined_mm.quantize(_HUNDREDTH, rounding=ROUND_HALF_EVEN)
         if not ratio or not burst_mm:
             return Decimal(0), burst_weights, total_mm
         increments = tuple(Decimal(token) for token in tokens.split())

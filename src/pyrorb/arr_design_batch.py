@@ -68,8 +68,8 @@ from .project_batch import (
 )
 from .project_json import LoadedProject, load_project
 from .rorb_model import to_json as model_to_json
+from .rorbwin_preburst import FIRST_IFD_COLUMN_POLICY, FirstIFDColumnPolicy, GSAMZone, select_rorbwin_preburst_pattern
 from .rorbwin_preburst import POLICY as RORBWIN_PREBURST_POLICY
-from .rorbwin_preburst import GSAMZone, select_rorbwin_preburst_pattern
 from .tuflow_rainfall import PreparedRainfallBoundary, build_prepared_tuflow_rainfall
 
 DESIGN_FORMAT = "python-runoff-routing-arr2019-design"
@@ -119,6 +119,7 @@ class ARRLossConfig:
     profile: PreburstProfile | None = None
     storm_loss_source: StormLossSource | None = None
     rorbwin_default_zone: GSAMZone | None = None
+    preburst_aep_policy: FirstIFDColumnPolicy | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +175,7 @@ class DesignConfig:
     rorbwin_default_zone: GSAMZone | None = None
     calculation_horizon_min: int | None = None
     recifd: RecIFDCell | None = None
+    preburst_aep_policy: FirstIFDColumnPolicy | None = field(default=None, kw_only=True)
 
     @property
     def method_profile(self) -> str:
@@ -291,7 +293,12 @@ def _read_complete_loss(loss: dict[str, object], selected: ARRLossConfig) -> ARR
     automatic = "rorbwin_default_zone" in loss
     timing_key = "rorbwin_default_zone" if automatic else "preburst_profile"
     required = {"arr_txt", "depth_basis", timing_key}
-    if not required <= set(loss) or set(loss) - required - {"mode", "percentile", "storm_loss_source"}:
+    if not required <= set(loss) or set(loss) - required - {
+        "mode",
+        "percentile",
+        "storm_loss_source",
+        "preburst_aep_policy",
+    }:
         _fail("Complete storm requires arr_txt, depth_basis and exactly one preburst timing policy")
     basis = loss["depth_basis"]
     if basis not in ("as_exported_depth", "ratio_x_areal_reduced_design_depth"):
@@ -302,18 +309,25 @@ def _read_complete_loss(loss: dict[str, object], selected: ARRLossConfig) -> ARR
     source = loss.get("storm_loss_source", "project")
     if source not in ("project", "arr"):
         _fail("storm_loss_source must be project or arr (full storm IL/CL)")
+    if "preburst_aep_policy" in loss and (
+        loss["preburst_aep_policy"] != FIRST_IFD_COLUMN_POLICY or zone != "inland" or selected.percentile != 50
+    ):
+        _fail("The first IFD column policy requires RORBwin Inland timing and median preburst ratios")
     return replace(
         selected,
         depth_basis=basis,
         profile=None if automatic else _read_preburst_profile(loss["preburst_profile"]),
         rorbwin_default_zone=cast("GSAMZone | None", zone),
         storm_loss_source=source,
+        preburst_aep_policy=FIRST_IFD_COLUMN_POLICY if "preburst_aep_policy" in loss else None,
     )
 
 
-def read_arr_loss_config(config_path: Path, raw: object) -> ARRLossConfig:
+def read_arr_loss_config(config_path: Path, raw: object, *, deterministic_design: bool = False) -> ARRLossConfig:
     """Validate the method-specific source/preburst options separately from the axes."""
     loss = _object(raw, "loss")
+    if "preburst_aep_policy" in loss and not deterministic_design:
+        _fail("RORBwin first IFD column preburst is a deterministic design policy")
     mode = _string(loss.get("mode", "legacy_complete_storm"), "loss.mode")
     if mode not in {
         "project_il_cl",
@@ -505,7 +519,11 @@ def read_design_config(path: Path) -> DesignConfig:
     if is_recifd and (len(durations) != 1 or len(labels) != 1):
         _fail("Explicit RecIFD preparation currently requires exactly one duration/AEP cell")
     recifd = _read_recifd_source(path, source, labels[0]) if is_recifd else None
-    loss = ARRLossConfig(mode="project_il_cl") if is_recifd else read_arr_loss_config(path, source["loss"])
+    loss = (
+        ARRLossConfig(mode="project_il_cl")
+        if is_recifd
+        else read_arr_loss_config(path, source["loss"], deterministic_design=True)
+    )
     selected = EngineSelection.for_engine(
         _string(source["engine"], "engine"), _string(source["numerical_profile"], "numerical_profile")
     )
@@ -537,6 +555,7 @@ def read_design_config(path: Path) -> DesignConfig:
         rorbwin_default_zone=loss.rorbwin_default_zone,
         storm_loss_source=loss.storm_loss_source,
         recifd=recifd,
+        preburst_aep_policy=loss.preburst_aep_policy,
     )
 
 
@@ -679,6 +698,22 @@ def _profile_audit(profile: PreburstProfile | None) -> dict[str, object] | None:
     }
 
 
+def _first_ifd_preburst_aep(
+    config: DesignConfig, bom: BoMIFD, legacy: ARRDocument, duration: int, aep: Decimal
+) -> Decimal:
+    if config.preburst_aep_policy is None or duration != 720 or not 1 < aep < 50:
+        return aep
+    if config.rorbwin_default_zone != "inland" or config.catchment_area_km2 <= 75 or config.preburst_percentile != 50:
+        return aep
+    table = next((table for table in legacy.legacy_preburst if table.percentile == 50), None)
+    if table is None or duration not in table.durations_min or aep in table.aep_percent:
+        return aep
+    first = bom.probabilities[0]
+    if bom.rainfall_unit != "mm" or first.kind != "AEP_PERCENT" or first.value not in table.aep_percent:
+        _fail("RORBwin first IFD column requires point depth in mm and an exact first-column preburst ratio")
+    return first.value
+
+
 def _complete_loss_for_event(
     config: DesignConfig,
     bom: BoMIFD,
@@ -690,15 +725,27 @@ def _complete_loss_for_event(
 ) -> tuple[dict[str, object], dict[str, object], PreburstLossSelection]:
     if config.preburst_percentile is None:
         _fail("Complete storm requires a resolved preburst percentile")
+    ratio_aep = _first_ifd_preburst_aep(config, bom, legacy, duration, aep)
     selected = select_legacy_preburst_loss(
         legacy,
         duration_min=duration,
-        aep_percent=aep,
+        aep_percent=ratio_aep,
         percentile=config.preburst_percentile,
         method="explicit_preburst",
     )
     verify_legacy_bom_source_point(bom, selected, adjusted)
-    if config.preburst_depth_basis == "ratio_x_areal_reduced_design_depth":
+    if ratio_aep != aep:
+        point_depth = bom.depth_mm_at(duration, bom.probabilities[0])
+        depth = selected.preburst_ratio * point_depth
+        selected = replace(
+            selected,
+            preburst_depth_mm=depth,
+            preburst_above_storm_il_mm=max(Decimal(0), depth - selected.storm_initial_loss_mm),
+            depth_basis="ratio_x_first_ifd_point_depth",
+            rainfall_basis_total_mm=point_depth,
+            operations=(*selected.operations, "RORBWIN_ABSENT_CELL_RETAINS_FIRST_IFD_COLUMN_POINT_RATIO_DEPTH"),
+        )
+    elif config.preburst_depth_basis == "ratio_x_areal_reduced_design_depth":
         selected = derive_preburst_from_areal_rainfall(selected, adjusted)
     return _complete_loss_audit(config, selected, loaded)
 
@@ -753,6 +800,10 @@ def _complete_loss_audit(
         "policy_version": selected.policy_version,
         "operations": [*selected.operations, "COMPLETE_GROSS_RAINFALL_STORM_IL_CL_APPLIED_BY_ENGINE_ONCE"],
     }
+    if config.preburst_aep_policy is not None:
+        audit.update(
+            preburst_aep_policy=config.preburst_aep_policy, preburst_ratio_aep_percent=str(selected.aep_percent)
+        )
     return (
         {
             "initial_loss_mm": str(selected.storm_initial_loss_mm),
@@ -813,7 +864,13 @@ def _prepared_event_storm(
             pattern.duration_min, config.catchment_area_km2, config.rorbwin_default_zone
         )
         written_preburst_depth, weights, total = native_pattern.written_storm(
-            pattern.duration_min, total, selected.preburst_ratio, weights
+            pattern.duration_min,
+            total,
+            selected.preburst_ratio,
+            weights,
+            first_column_preburst_mm=(
+                selected.preburst_depth_mm if selected.depth_basis == "ratio_x_first_ifd_point_depth" else None
+            ),
         )
         preburst_bins = len(weights) - len(pattern.increments_percent)
 
@@ -1140,6 +1197,12 @@ def _select_design_ensemble(
         duration_min=duration,
         aep_percent=probability.value,
         region=config.temporal_region,
+        allow_unbanded_areal=(
+            config.preburst_aep_policy == FIRST_IFD_COLUMN_POLICY
+            and duration == 720
+            and probability.value == 3
+            and 75 < config.catchment_area_km2 < 140
+        ),
     )
 
 
