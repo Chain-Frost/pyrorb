@@ -326,7 +326,8 @@ def _prescribed_transfer(prescribed: PrescribedIO, count: int) -> tuple[float, .
     return (0.0,) * prescribed.start_increment + prescribed.discharge + (0.0,) * (count - finish)
 
 
-def _interpolate_channel_io(q: float, table: DischargeTable) -> float:
+def interpolate_channel_io(q: float, table: DischargeTable) -> float:
+    """Evaluate a stored table within its characterised native discharge domain."""
     if q <= table.discharge[0]:
         return 0.0
     upper = bisect_left(table.discharge, q)
@@ -371,7 +372,7 @@ def _requested_transfer(
         a, b, c, d = definition.a, definition.b, definition.c, definition.d
         return tuple(store(a + c * bounded_power(store(max(0.0, q - b)), d)) for q in active)
     if isinstance(definition, DischargeTable):
-        return tuple(_interpolate_channel_io(q, definition) for q in active)
+        return tuple(interpolate_channel_io(q, definition) for q in active)
     if isinstance(definition, PrescribedIO):
         return _prescribed_transfer(definition, len(active))
     message = "Channel I/O needs a transfer definition"
