@@ -12,10 +12,11 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal
 from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
+from itertools import pairwise
 from typing import Literal
 
 from ._cmd644.geometry import Geometry, compute_geometry
-from ._cmd644.models import Control, DischargeFormula, Event, NumberInput, PrescribedIO
+from ._cmd644.models import Control, DischargeFormula, DischargeTable, Event, NumberInput, PrescribedIO
 from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, target_diagnostic
 from ._cmd644.precision import UnsupportedNumericPath, store
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
@@ -185,6 +186,15 @@ def _check_scope(loaded: LoadedProject) -> None:
     _check_code11_scope(loaded)
 
 
+def _stored_io_table(
+    pairs: tuple[tuple[Decimal, Decimal], ...],
+) -> DischargeTable:
+    discharge = tuple(_number(q).stored for q, _ in pairs)
+    if any(left >= right for left, right in pairwise(discharge)):
+        _unsupported("cmd_io_table_precision", "Channel I/O discharge knots coincide after CMD storage")
+    return DischargeTable(discharge, tuple(_number(transfer).stored for _, transfer in pairs))
+
+
 def adapt_event(loaded: LoadedProject) -> Event:
     """Convert the existing public typed model once; never parse a second grammar."""
 
@@ -205,7 +215,9 @@ def adapt_event(loaded: LoadedProject) -> Event:
             channel_io = DischargeFormula(
                 *(_number(value).stored for value in (formula.a, formula.b, formula.c, formula.d))
             )
-        elif step.channel_io_type is not None:
+        elif step.channel_io_table is not None:
+            channel_io = _stored_io_table(step.channel_io_table.pairs)
+        elif step.requires_prescribed_hydrograph:
             hydrograph = next(prescribed)
             channel_io = PrescribedIO(
                 hydrograph.start_increment,

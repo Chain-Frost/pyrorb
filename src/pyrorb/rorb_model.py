@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from enum import IntEnum, StrEnum
+from itertools import pairwise
 from typing import Any, Literal, TypeVar, cast
 
 _NATIVE_CODE_T = TypeVar("_NATIVE_CODE_T", bound=IntEnum)
@@ -289,6 +290,24 @@ class ChannelIOFormula:
 
 
 @dataclass(frozen=True, slots=True)
+class ChannelIOTable:
+    """Ordered pairs of incoming discharge and requested transfer, both in m3/s."""
+
+    pairs: tuple[tuple[Decimal, Decimal], ...]
+
+    def __post_init__(self) -> None:
+        if len(self.pairs) < 2 or self.pairs[0][1] != 0:
+            message = "Channel I/O table requires at least two pairs and a zero transfer at the first point"
+            raise ValueError(message)
+        for discharge, transfer in self.pairs:
+            _finite(discharge, "Channel I/O table discharge")
+            _finite(transfer, "Channel I/O table transfer")
+        if any(left[0] >= right[0] for left, right in pairwise(self.pairs)):
+            message = "Channel I/O table discharges must strictly increase"
+            raise ValueError(message)
+
+
+@dataclass(frozen=True, slots=True)
 class ControlStep:
     code: ControlCode | Literal[1, 2, 3, 4, 5, 7, 9, 11, 19]
     subarea_id: str | None = None
@@ -297,6 +316,12 @@ class ControlStep:
     label: str = ""
     channel_io_type: Literal[0, 1] | None = None
     channel_io_formula: ChannelIOFormula | None = None
+    channel_io_table: ChannelIOTable | None = None
+
+    @property
+    def requires_prescribed_hydrograph(self) -> bool:
+        """Whether this control consumes the next supplied STM series."""
+        return self.channel_io_type is not None and self.channel_io_formula is None and self.channel_io_table is None
 
     def __post_init__(self) -> None:
         code = _native_code(self.code, ControlCode, f"Unsupported control code {self.code}")
@@ -309,12 +334,19 @@ class ControlStep:
             ):
                 message = "Channel I/O needs an inflow (1) or main-stream outflow (0) flag"
                 raise ValueError(message)
-            if self.channel_io_formula is not None and (not self.label.strip() or len(self.label) > 28):
-                message = "Discharge-formula channel I/O requires a 1 to 28 character location"
-                raise ValueError(message)
-        elif self.channel_io_type is not None or self.channel_io_formula is not None:
+            _validate_channel_io_definition(self)
+        elif any(item is not None for item in (self.channel_io_type, self.channel_io_formula, self.channel_io_table)):
             message = "Only codes 9 and 19 accept a channel I/O flag"
             raise ValueError(message)
+
+
+def _validate_channel_io_definition(step: ControlStep) -> None:
+    if step.channel_io_formula is not None and step.channel_io_table is not None:
+        message = "Channel I/O can have one discharge transfer definition"
+        raise ValueError(message)
+    if not step.requires_prescribed_hydrograph and (not step.label.strip() or len(step.label) > 28):
+        message = "Discharge-dependent channel I/O requires a 1 to 28 character location"
+        raise ValueError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -687,7 +719,7 @@ class RunModel:
         if tuple(item.identifier for item in self.catchment.subareas) != self.storm.subarea_ids:
             message = "Storm depth source order/IDs differ from catchment subarea order"
             raise ValueError(message)
-        prescribed = sum(step.code in (9, 19) and step.channel_io_formula is None for step in self.catchment.controls)
+        prescribed = sum(step.requires_prescribed_hydrograph for step in self.catchment.controls)
         if prescribed != len(self.storm.prescribed_hydrographs):
             message = "Prescribed hydrograph count differs from channel I/O controls in source order"
             raise ValueError(message)
@@ -768,6 +800,11 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
         "controls": [
             {
                 "code": int(item.code),
+                **(
+                    {"channel_io_table": [[str(q), str(transfer)] for q, transfer in item.channel_io_table.pairs]}
+                    if item.channel_io_table is not None
+                    else {}
+                ),
                 "subarea_id": item.subarea_id,
                 "reach_id": item.reach_id,
                 "print_id": item.print_id,
@@ -983,10 +1020,18 @@ def _reach(raw: object) -> Reach:
     return Reach(_field_str(record, "identifier"), _decimal(record["length_km"]), _field_str(record, "label"))
 
 
+def _discharge_pair(raw: object) -> tuple[Decimal, Decimal]:
+    values = _items(raw)
+    if len(values) != 2:
+        message = "Channel I/O table rows require a discharge and transfer pair"
+        raise ValueError(message)
+    return _decimal(values[0]), _decimal(values[1])
+
+
 def _control(raw: object) -> ControlStep:
     fields = {"code", "subarea_id", "reach_id", "print_id", "label"}
     if isinstance(raw, dict):
-        fields.update(key for key in ("channel_io_type", "channel_io_formula") if key in raw)
+        fields.update(key for key in ("channel_io_type", "channel_io_formula", "channel_io_table") if key in raw)
     record = _object(cast("object", raw), fields)
     io_type = _integer_field(record, "channel_io_type") if "channel_io_type" in record else None
     if io_type not in (None, 0, 1):
@@ -999,6 +1044,11 @@ def _control(raw: object) -> ControlStep:
             message = "Channel I/O formula requires four parameters"
             raise ValueError(message)
         formula = ChannelIOFormula(*values)
+    table = (
+        ChannelIOTable(tuple(_discharge_pair(item) for item in _items(record["channel_io_table"])))
+        if "channel_io_table" in record
+        else None
+    )
     code = _integer_field(record, "code")
     if code not in (1, 2, 3, 4, 5, 7, 9, 11, 19):
         message = "Unrecognised RORB computational control code"
@@ -1011,6 +1061,7 @@ def _control(raw: object) -> ControlStep:
         _field_str(record, "label"),
         io_type,
         formula,
+        table,
     )
 
 

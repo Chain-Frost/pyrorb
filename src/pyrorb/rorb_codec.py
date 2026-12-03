@@ -22,6 +22,7 @@ from .rorb_documents import RorbSource, decimal_number
 from .rorb_model import (
     CatchmentModel,
     ChannelIOFormula,
+    ChannelIOTable,
     ControlCode,
     ControlStep,
     DirectDepthStorm,
@@ -831,6 +832,36 @@ def _bind_annotated_graphics(
     return tuple(spans)
 
 
+def _parse_channel_io_table(
+    records: list[tuple[int, str]], count_index: int
+) -> tuple[ChannelIOTable, int, tuple[SourceSpan, ...]]:
+    count_line, raw_count = records[count_index]
+    count = _integer(raw_count.split(",", maxsplit=1)[0].strip(), count_line, minimum=2, maximum=50_000)
+    values, after, spans = _terminated(records, count_index + 1, "channel_io_discharge_transfer")
+    if len(values) != count * 2:
+        message = "Channel I/O table must contain the declared number of discharge/transfer pairs"
+        raise _problem(message, count_line)
+    try:
+        table = ChannelIOTable(tuple(zip(values[::2], values[1::2], strict=True)))
+    except ValueError as exc:
+        raise _problem(str(exc), count_line) from exc
+    return table, after - 1, (SourceSpan("channel_io_pair_count", count_line, raw_count), *spans)
+
+
+def _parse_channel_io_formula(operand: tuple[int, str]) -> tuple[ChannelIOFormula, tuple[SourceSpan, ...]]:
+    operand_line, operands = operand
+    fields = _csv(operands, operand_line)
+    if len(fields) != 5 or _number(fields[4], operand_line) != -99:
+        message = "Discharge-formula I/O needs four parameters followed by -99"
+        raise _problem(message, operand_line)
+    values = tuple(_number(value, operand_line) for value in fields[:4])
+    if min(values[0], values[2], values[3]) < 0:
+        message = "Signed or singular channel I/O formula transfers are uncharacterised"
+        raise _problem(message, operand_line, unsupported=True)
+    spans = tuple(SourceSpan("channel_io_formula", operand_line, token) for token in fields[:4])
+    return ChannelIOFormula(*values), spans
+
+
 def _parse_channel_io(
     code: Literal[9, 19], lines: tuple[str, ...], records: list[tuple[int, str]], cursor: int
 ) -> tuple[ControlStep, int, tuple[SourceSpan, ...]]:
@@ -840,8 +871,10 @@ def _parse_channel_io(
         message = "Code 9/19 expects definition, reach count, type and reuse ID"
         raise _problem(message, line)
     definition, reaches, io_type, reuse = (_integer(token.strip(), line, minimum=-1_000_000) for token in parts[1:5])
-    if definition not in (0, 1) or reaches != 0 or io_type not in (0, 1) or reuse != 0:
-        message = "Only concentrated prescribed or formula channel I/O without stored reuse is characterised"
+    if definition not in (0, 1, 3) or reaches != 0 or io_type not in (0, 1) or reuse != 0:
+        message = (
+            "Only concentrated prescribed or discharge-dependent channel I/O without stored reuse is characterised"
+        )
         raise _problem(message, line, unsupported=True)
     if definition == 0:
         if len(parts) < 6 or _number(parts[5].strip(), line) != -99:
@@ -854,27 +887,19 @@ def _parse_channel_io(
         raise _problem(message, line)
     label = lines[line].strip()
     operand_index = cursor + 1 + int(records[cursor + 1][0] == line + 1)
-    operand_line, operands = records[operand_index]
-    fields = _csv(operands, operand_line)
-    if len(fields) != 5 or _number(fields[4], operand_line) != -99:
-        message = "Discharge-formula I/O needs four parameters followed by -99"
-        raise _problem(message, operand_line)
-    values = tuple(_number(value, operand_line) for value in fields[:4])
-    if min(values[0], values[2], values[3]) < 0:
-        message = "Signed or singular channel I/O formula transfers are uncharacterised"
-        raise _problem(message, operand_line, unsupported=True)
+    if definition == 3:
+        table, last_index, table_spans = _parse_channel_io_table(records, operand_index)
+        try:
+            step = ControlStep(code, label=label, channel_io_type=io_type, channel_io_table=table)
+        except ValueError as exc:
+            raise _problem(str(exc), line + 1) from exc
+        return step, last_index, (SourceSpan("channel_io_location", line + 1, label), *table_spans)
+    formula, formula_spans = _parse_channel_io_formula(records[operand_index])
     try:
-        step = ControlStep(code, label=label, channel_io_type=io_type, channel_io_formula=ChannelIOFormula(*values))
+        step = ControlStep(code, label=label, channel_io_type=io_type, channel_io_formula=formula)
     except ValueError as exc:
         raise _problem(str(exc), line + 1) from exc
-    return (
-        step,
-        operand_index,
-        (
-            SourceSpan("channel_io_location", line + 1, label),
-            *(SourceSpan("channel_io_formula", operand_line, token) for token in fields[:4]),
-        ),
-    )
+    return step, operand_index, (SourceSpan("channel_io_location", line + 1, label), *formula_spans)
 
 
 def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- ordered control vector states

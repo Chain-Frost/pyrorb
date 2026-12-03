@@ -42,13 +42,21 @@ class DischargeFormula:
 
 
 @dataclass(frozen=True, slots=True)
+class DischargeTable:
+    """Stored knots separating the search axis from interpolated transfer."""
+
+    discharge: tuple[float, ...]
+    transfer: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Control:
     """Input-order control, with original numeric length identity."""
 
     code: int
     length: NumberInput
     io_type: Literal[0, 1] | None = None
-    io_definition: PrescribedIO | DischargeFormula | None = None
+    io_definition: PrescribedIO | DischargeFormula | DischargeTable | None = None
 
 
 @dataclass(frozen=True, slots=True)

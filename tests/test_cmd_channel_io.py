@@ -9,6 +9,9 @@ from typing import TypedDict, cast
 
 import pytest
 
+from pyrorb._cmd644.models import DischargeTable
+from pyrorb._cmd644.precision import UnsupportedNumericPath
+from pyrorb._cmd644.routing import _interpolate_channel_io
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineSelection
 from pyrorb.integration import parse_run_bytes
@@ -32,7 +35,7 @@ def _native_data(method: str) -> dict[str, NativeCase]:
     return cast("dict[str, NativeCase]", json.loads(fixture.read_text(encoding="utf-8")))
 
 
-NATIVE = _native_data("prescribed") | _native_data("formula")
+NATIVE = _native_data("prescribed") | _native_data("formula") | _native_data("table")
 
 
 def _original(case: NativeCase, filename: str) -> bytes:
@@ -126,3 +129,19 @@ def test_other_backends_explicitly_refuse_channel_io(tmp_path: Path) -> None:
     output = run_engine_project(project_file, selection=EngineSelection.for_engine("python"))
     assert output.status == "unsupported_feature"
     assert run_engine_project(project_file, cmd_implementation="numba").status == "unsupported_feature"
+
+
+def test_channel_io_table_requires_strict_input_discharge_order() -> None:
+    source = _original(NATIVE["table-valid"], "catchment.catg")
+    duplicate = source.replace(b"2,0,4,1,40,50,-99", b"2,0,2,1,40,50,-99")
+    with pytest.raises(RorbFormatError, match="strictly increase"):
+        parse_catg(duplicate)
+
+
+def test_channel_io_table_interpolates_inside_and_refuses_extrapolation() -> None:
+    table = DischargeTable((2.0, 4.0, 8.0), (0.0, 1.0, 4.0))
+    assert _interpolate_channel_io(1.0, table) == 0.0
+    assert _interpolate_channel_io(3.0, table) == 0.5
+    assert _interpolate_channel_io(8.0, table) == 4.0
+    with pytest.raises(UnsupportedNumericPath, match="outside the channel I/O table range"):
+        _interpolate_channel_io(8.5, table)

@@ -5,12 +5,13 @@ not independent native decoding. No filesystem or process effects occur in these
 """
 
 import math
+from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import pairwise
 
 from .geometry import Geometry, ReachGeometry
-from .models import Control, DischargeFormula, Event, PrescribedIO
+from .models import Control, DischargeFormula, DischargeTable, Event, PrescribedIO
 from .power import bounded_power
 from .precision import UnsupportedNumericPath, internal_store, safe64, store
 from .preparation import Preparation
@@ -325,6 +326,18 @@ def _prescribed_transfer(prescribed: PrescribedIO, count: int) -> tuple[float, .
     return (0.0,) * prescribed.start_increment + prescribed.discharge + (0.0,) * (count - finish)
 
 
+def _interpolate_channel_io(q: float, table: DischargeTable) -> float:
+    if q <= table.discharge[0]:
+        return 0.0
+    upper = bisect_left(table.discharge, q)
+    if upper == len(table.discharge):
+        message = f"Discharge {q} m3/s is outside the channel I/O table range"
+        raise UnsupportedNumericPath(message)
+    lower = upper - 1
+    fraction = (q - table.discharge[lower]) / (table.discharge[upper] - table.discharge[lower])
+    return store(table.transfer[lower] + fraction * (table.transfer[upper] - table.transfer[lower]))
+
+
 def _apply_channel_io(
     control: Control, active: tuple[float, ...] | None
 ) -> tuple[tuple[float, ...], tuple[float, ...]]:
@@ -335,6 +348,8 @@ def _apply_channel_io(
     if isinstance(definition, DischargeFormula):
         a, b, c, d = definition.a, definition.b, definition.c, definition.d
         requested = tuple(store(a + c * bounded_power(store(max(0.0, q - b)), d)) for q in active)
+    elif isinstance(definition, DischargeTable):
+        requested = tuple(_interpolate_channel_io(q, definition) for q in active)
     else:
         requested = _prescribed_transfer(definition, len(active))
     if control.io_type == 1:
