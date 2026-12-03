@@ -924,6 +924,35 @@ def test_public_design_recipe_and_relocated_input_identity(tmp_path: Path) -> No
     ]
 
 
+def _write_mixed_grid_receipt(
+    output: Path, routed: dict[str, Any], exports: list[dict[str, Any]]
+) -> None:
+    """Compare actual report and full routed arrays from source and installed wheel."""
+    receipt = os.environ.get("PYRORB_DESIGN_GRID_RECEIPT")
+    if receipt is None:
+        return
+    files = ["summary.analysis.csv", "summary.analysis.txt", "export-index.json"]
+    files.extend(export[key] for export in exports for key in ("hydrograph_csv", "gross_rainfall_csv"))
+    report: dict[str, Any] = json.loads((output / "summary.analysis.json").read_text(encoding="utf-8"))
+    # Original source locators depend on the temporary directory. Do not
+    # compare those locators or environment provenance as numerical results.
+    payload = {
+        "engineering_selection": report["engineering_selection"],
+        "critical_durations": report["critical_durations"],
+        "outcomes": [
+            {
+                key: outcome[key]
+                for key in ("event_id", "status", "physical_time_hours", "hydrographs")
+            }
+            for outcome in routed["outcomes"]
+        ],
+        "volumes": routed["volumes"],
+        "files": {name: hashlib.sha256((output / name).read_bytes()).hexdigest() for name in files},
+    }
+    with Path(receipt).open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(payload, sort_keys=True, indent=2, allow_nan=False) + "\n")
+
+
 def test_public_mixed_grid_design_recipe(tmp_path: Path) -> None:
     # Use the existing recipe, with separate synthetic sources beside the copy.
     # The explicit fixed-step preburst profile is not changed or resampled.
@@ -976,6 +1005,7 @@ def test_public_mixed_grid_design_recipe(tmp_path: Path) -> None:
         assert [row["Time_hours"] for row in hydrograph] == outcome["physical_time_hours"]
         assert [float(row["Discharge_m3_s"]) for row in hydrograph] == graph["discharge_m3_s"]
         assert (output / export["gross_rainfall_csv"]).is_file()
+    _write_mixed_grid_receipt(output, routed, exports)
 
 
 def _recifd_config(directory: Path) -> tuple[Path, dict[str, Any]]:
