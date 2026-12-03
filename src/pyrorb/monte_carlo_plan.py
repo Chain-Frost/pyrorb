@@ -801,9 +801,12 @@ LossPair = tuple[float | Decimal, float | Decimal]
 def _loss_case(raw: object) -> LossCase:
     if isinstance(raw, LossCase):
         return raw
-    if not isinstance(raw, tuple) or len(raw) != 2:
+    if not isinstance(raw, tuple):
         _fail("Each unnamed loss case must be one (IL mm, CL mm/h) tuple")
-    il, cl = cast("tuple[object, object]", raw)
+    pair = cast("tuple[object, ...]", raw)
+    if len(pair) != 2:
+        _fail("Each unnamed loss case must be one (IL mm, CL mm/h) tuple")
+    il, cl = pair
     initial = _case_decimal(il, "storm IL")
     continuing = _case_decimal(cl, "CL")
     identifier = "loss-" + _sha([str(initial), str(continuing)])

@@ -776,6 +776,8 @@ def test_public_engineering_campaign_publication_and_relocation(
 def _check_paired_campaign(root: Path, cases: list[dict[str, Any]]) -> None:
     draws: list[list[tuple[object, ...]]] = []
     peaks: list[list[object]] = []
+    effective: list[list[tuple[object, ...]]] = []
+    event_ids: set[str] = set()
     for case in cases:
         folder = (root / case["summary"]).parent
         plan = read_sample_plan(folder / "study.plan.json")
@@ -794,6 +796,16 @@ def _check_paired_campaign(root: Path, cases: list[dict[str, Any]]) -> None:
                 for sample in samples
             ]
         )
+        events = tuple(iter_effective_events(folder / "effective.jsonl"))
+        effective.append(
+            [
+                (event.rainfall_aep_percent, event.gross_depth_mm, event.arf_factor, event.event.storm)
+                for event in events
+            ]
+        )
+        for event in events:
+            assert event.event.event_id not in event_ids
+            event_ids.add(event.event.event_id)
         peaks.append(
             [
                 row["sites"]
@@ -803,7 +815,27 @@ def _check_paired_campaign(root: Path, cases: list[dict[str, Any]]) -> None:
             ]
         )
     assert draws[0] == draws[1] == draws[2]
+    assert effective[0] == effective[1] == effective[2]
     assert peaks[0] == peaks[2]
+    assert peaks[0] != peaks[1]
+    _check_identical_case_hydrographs(root, cases[0], cases[2])
+
+
+def _check_identical_case_hydrographs(root: Path, first: dict[str, Any], repeat: dict[str, Any]) -> None:
+    a = (root / first["summary"]).parent
+    b = (root / repeat["summary"]).parent
+    for left, right in zip(
+        iter_effective_events(a / "effective.jsonl"), iter_effective_events(b / "effective.jsonl"), strict=True
+    ):
+        original = mc_execution.replay_mc_event(
+            a / "project.json", a / "effective.jsonl", a / "computed.jsonl", left.sample_id, None
+        )
+        identical = mc_execution.replay_mc_event(
+            b / "project.json", b / "effective.jsonl", b / "computed.jsonl", right.sample_id, None
+        )
+        assert original.succeeded and identical.succeeded
+        assert original.outcomes[0].hydrographs == identical.outcomes[0].hydrographs
+        assert original.outcomes[0].physical_time_hours == identical.outcomes[0].physical_time_hours
 
 
 def _check_relocated_campaign(root: Path, index: dict[str, Any], tmp_path: Path) -> None:
@@ -818,6 +850,7 @@ def _check_relocated_campaign(root: Path, index: dict[str, Any], tmp_path: Path)
         assert all(event.storm_initial_loss_mm == Decimal(case["fixed_storm_il_mm"]) for event in events)
         assert all(
             event.event.losses is not None
+            and Decimal(cast("str", event.event.losses["initial_loss_mm"])) == Decimal(case["fixed_storm_il_mm"])
             and Decimal(cast("str", event.event.losses["continuing"])) == Decimal(case["continuing_loss_mm_per_hour"])
             for event in events
         )
