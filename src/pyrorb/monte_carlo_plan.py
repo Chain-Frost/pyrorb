@@ -850,6 +850,11 @@ class SamplePlan:
     prepared_ifd: _PreparedIFD | None = field(default=None, init=False, repr=False, compare=False)
     _shared_draw_id: str | None = field(default=None, init=False, repr=False, compare=False)
 
+    def __post_init__(self) -> None:
+        # The domain is a property of the stored specification, not of the
+        # optional prepared IFD cache. Reconstruction must retain the same draws.
+        object.__setattr__(self, "_shared_draw_id", _paired_draw_population_id(self.spec()))
+
     @classmethod
     def create(cls, spec: dict[str, object], *, parent_plan_id: str | None = None) -> SamplePlan:
         # Serialize/reparse: detached copies cannot mutate a frozen plan's identity.
@@ -858,7 +863,6 @@ class SamplePlan:
         if parent_plan_id is not None:
             _digest(parent_plan_id, "parent_plan_id")
         plan = cls(_json(cloned), _sha(_population_spec(cloned)), _sha(cloned), parent_plan_id)
-        object.__setattr__(plan, "_shared_draw_id", _paired_draw_population_id(cloned))
         # Direct construction or a subclass with different spec semantics retains
         # the original scalar path; only the canonical validated instance reuses.
         if cls is SamplePlan:

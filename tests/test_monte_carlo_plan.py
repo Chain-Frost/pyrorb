@@ -606,6 +606,22 @@ def test_explicit_paired_loss_list_preserves_shared_and_case_identities(tmp_path
     assert list(iter_plan_samples(SamplePlan.create(spec))) == original_draws
 
 
+def test_reconstructed_paired_and_ordinary_plans_preserve_draw_domain() -> None:
+    spec = _fixed_pair_spec()
+    ordinary = SamplePlan.create(spec)
+    paired = create_paired_loss_plans(spec, [(10.0, 1.0), (20.0, 1.0)])
+    for plan in (ordinary, *(case_plan for _, case_plan in paired)):
+        rows = list(iter_plan_samples(plan))
+        reconstructed = replace(plan)
+        direct = SamplePlan(json.dumps(plan.spec()), plan.population_id, plan.plan_id)
+        for candidate in (reconstructed, direct):
+            assert candidate.prepared_ifd is None
+            assert candidate.draw_population_id == plan.draw_population_id
+            assert candidate.to_dict() == plan.to_dict()
+            assert list(iter_plan_samples(candidate)) == rows
+            assert _common_draws(candidate) == _common_draws(plan)
+
+
 def test_paired_loss_case_validation_and_named_duplicate_values() -> None:
     spec = _fixed_pair_spec()
     a = LossCase("a", Decimal(10), Decimal(1))
