@@ -9,6 +9,7 @@ from typing import Literal, cast
 import pytest
 
 from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.rorb_codec import CatgWriterLossError, RorbFormatError, original_bytes, parse_catg, serialize_catg
 from pyrorb.rorb_model import (
@@ -190,7 +191,43 @@ def test_initial_elevation_requires_an_in_range_deficit(initial: str) -> None:
     assert error.value.status == "invalid"
 
 
-@pytest.mark.parametrize("replacement", ["0,-10000,4,1,-99\n0,-99", "0,0,4,1,-99\n2,300000,1,51,-99"])
+def test_linear_storage_projects_elevation_from_existing_volume(tmp_path: Path) -> None:
+    baseline_path = tmp_path / "linear.json"
+    _storage_project(baseline_path, _LINEAR)
+    baseline = run_engine_project(baseline_path, detailed_cmd_diagnostics=False)
+    path = tmp_path / "elevation.json"
+    _storage_project(path, _LINEAR.replace("0,-99,No H-S data", "2,300000,1,51,-99"))
+    result = run_engine_project(path, detailed_cmd_diagnostics=False)
+    assert result.status == "computed_unvalidated"
+    assert result.hydrographs == baseline.hydrographs
+    assert result.diagnostic_flows == baseline.diagnostic_flows
+    assert result.physical_time_hours == baseline.physical_time_hours
+    assert result.python_diagnostics is not None
+    assert baseline.python_diagnostics is not None
+    state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
+    baseline_state = cast("dict[str, tuple[float, ...]]", baseline.python_diagnostics["fixed_storage"])
+    assert state["volume_m3"] == baseline_state["volume_m3"]
+    assert state["elevation_m"][0] == 51
+    assert max(state["elevation_m"]) > 51
+    assert state["elevation_m"] == pytest.approx(
+        tuple(51 + volume / 300000 for volume in state["volume_m3"]), abs=0.000004, rel=0
+    )
+    compiled = run_engine_project(path, cmd_implementation="numba")
+    assert compiled.status == "unsupported_feature"
+    assert compiled.diagnostics[0].code == "cmd_compiled_storage"
+    engineering = run_engine_project(path, selection=EngineSelection.for_engine("python"))
+    assert engineering.status == "unsupported_feature"
+    assert engineering.diagnostics[0].code == "unsupported_s2_profile"
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "0,-10000,4,1,-99\n0,-99",
+        "0,0,4,1,-99\n2,300000,1.5,51,-99",
+        "0,0,4,1,-99\n1,3\n50,-10000,51,0,60,3000000,-99",
+    ],
+)
 def test_cmd_refuses_unqualified_initial_state(tmp_path: Path, replacement: str) -> None:
     path = tmp_path / "state.json"
     _storage_project(path, _LINEAR.replace("0,0,4,1,-99\n0,-99", replacement))
