@@ -672,7 +672,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             route_reach_compiled,
         )
 
-        if event.source_count and all(control.code not in (6, 16) for control in event.controls):
+        if not event.needs_ordered_compiled_routing:
             return route_network_compiled(event, geometry, preparation)
         storage_solver = route_fixed_storage_compiled
         reach_solver = partial(route_reach_compiled, allow_wet_start=True)

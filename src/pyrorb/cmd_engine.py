@@ -464,6 +464,37 @@ def _storage_rating_and_deficit(storage: Storage | None) -> tuple[StorageRating 
         raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_storage_relation", str(exc)) from exc
 
 
+def _check_channel_io_combination(run: RunModel) -> None:
+    catchment = run.catchment
+    channel_controls = tuple(step for step in catchment.controls if step.code in (9, 19))
+    if not catchment.subareas or not channel_controls:
+        return
+    explicit_reaches = any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
+    translations = tuple(step for step in catchment.controls if step.code in (8, 18))
+    if translations and (
+        not catchment.storages
+        or (
+            explicit_reaches
+            and (
+                len(translations) != 1
+                or translations[0].code != 18
+                or (translations[0].translation_increments or 0) >= 0
+            )
+        )
+    ):
+        _unsupported("cmd_channel_io_combination", "Channel I/O with these translation controls is unqualified")
+    if explicit_reaches and not all(
+        step.channel_io_reaches
+        and (
+            step.requires_prescribed_hydrograph
+            or step.channel_io_formula is not None
+            or step.channel_io_table is not None
+        )
+        for step in channel_controls
+    ):
+        _unsupported("cmd_channel_io_combination", "These channel controls with explicit reach types are unqualified")
+
+
 def adapt_event(loaded: LoadedProject) -> Event:
     """Convert the existing public typed model once; never parse a second grammar."""
 
@@ -476,15 +507,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
         and any(reach.reach_type != ReachType.NATURAL for reach in run.catchment.reaches)
     ):
         _unsupported("cmd_translation_reach_type", "Translation with extended reach types is not yet characterised")
-    if (
-        run.catchment.subareas
-        and any(step.code in (9, 19) for step in run.catchment.controls)
-        and (
-            any(step.code in (8, 18) for step in run.catchment.controls)
-            or any(reach.reach_type != ReachType.NATURAL for reach in run.catchment.reaches)
-        )
-    ):
-        _unsupported("cmd_channel_io_combination", "Channel I/O with translation or extended reaches is unqualified")
+    _check_channel_io_combination(run)
     control_values: list[Control] = []
     storages = {storage.identifier: storage for storage in run.catchment.storages}
     reach_index = 0
@@ -731,22 +754,6 @@ def run_cmd_model(
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
     _validate_cmd_implementation(event, implementation, detailed_diagnostics)
-    if (
-        implementation == "numba"
-        and loaded.run.catchment.subareas
-        and any(step.io_type is not None for step in event.controls)
-        and (
-            not loaded.run.catchment.storages
-            or any(
-                step.io_reaches and (step.io_type != 1 or not isinstance(step.io_definition, PrescribedIO))
-                for step in event.controls
-            )
-        )
-    ):
-        _unsupported(
-            "cmd_compiled_channel_io",
-            "Compiled storage networks require prescribed inflow for distributed channel controls",
-        )
     if implementation == "numba" and loaded.run.catchment.raw_excess_subarea_ids:
         _unsupported(
             "cmd_compiled_raw_excess", "Selected raw rainfall excess requires the reference CMD implementation"

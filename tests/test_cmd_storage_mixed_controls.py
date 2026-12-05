@@ -57,6 +57,14 @@ def test_native_storage_mixed_controls(tmp_path: Path, case: str, implementation
     write_project(project, Project(case, "explicit", EmbeddedRun(model)))
     output = run_engine_project(project, cmd_implementation=implementation, detailed_cmd_diagnostics=False)
     assert output.status == "computed_unvalidated", output.diagnostics
+    if implementation == "numba":
+        reference = run_engine_project(project, detailed_cmd_diagnostics=False)
+        assert output.hydrographs == reference.hydrographs
+        assert output.diagnostic_flows == reference.diagnostic_flows
+        assert output.python_diagnostics is not None
+        assert reference.python_diagnostics is not None
+        for key in ("fixed_storage", "fixed_storages"):
+            assert output.python_diagnostics.get(key) == reference.python_diagnostics.get(key)
     assert tuple(map(Decimal, output.physical_time_hours)) == tuple(
         Decimal(raw) - Decimal("0.25") for raw in native["native_clock"]
     )
@@ -75,3 +83,16 @@ def test_native_storage_mixed_controls(tmp_path: Path, case: str, implementation
         assert abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= (
             comparison.integral_rounding_bound_m3
         )
+
+
+def test_explicit_distributed_storage_still_refuses_forward_shift(tmp_path: Path) -> None:
+    native = _CASES["explicit-storage-formula-backward"]
+    catchment = native["catchment"].replace("18,-2,-99", "18,2,-99").encode()
+    model = parse_run_bytes(_PAR, catchment, native["storm"].encode()).model
+    project = tmp_path / "forward-shift.json"
+    write_project(project, Project("forward-shift", "explicit", EmbeddedRun(model)))
+
+    output = run_engine_project(project)
+
+    assert output.status == "unsupported_feature"
+    assert output.diagnostics[0].code == "cmd_channel_io_combination"

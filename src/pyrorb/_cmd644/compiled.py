@@ -872,7 +872,7 @@ def _route_buffers(event: Event, geometry: Geometry, preparation: Preparation) -
 
 def route_network_compiled(event: Event, geometry: Geometry, preparation: Preparation) -> NetworkResult:
     """Execute immutable control bindings with complete immutable reach results."""
-    if not event.source_count or any(control.code in (6, 16) for control in event.controls):
+    if event.needs_ordered_compiled_routing:
         return route_network(event, geometry, preparation, compiled=True)
     buffers = _route_buffers(event, geometry, preparation)
     plan, flows, storage, metadata = buffers.plan, buffers.flows, buffers.storage, buffers.metadata
@@ -1056,7 +1056,7 @@ def route_fixed_storage_compiled(
 def compute_compiled_sites(event: Event, geometry: Geometry) -> NetworkSites:
     """For validated engine inputs, retain full numeric routing but box only physical outputs."""
     try:
-        if not event.source_count or any(control.code in (6, 16) for control in event.controls):
+        if event.needs_ordered_compiled_routing:
             preparation, network = compute_compiled(event, geometry)
             return NetworkSites(
                 event.source_count,
