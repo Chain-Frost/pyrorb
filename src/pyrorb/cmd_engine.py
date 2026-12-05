@@ -18,6 +18,7 @@ from typing import Literal, Never
 from ._cmd644.geometry import Geometry, compute_geometry
 from ._cmd644.models import Control, DischargeFormula, DischargeTable, Event, NumberInput, PrescribedIO, StorageRating
 from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, target_diagnostic
+from ._cmd644.power import bounded_power
 from ._cmd644.precision import UnsupportedNumericPath, store
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
 from ._cmd644.routing import ChannelIOResult, NetworkSites, storage_interpolate
@@ -31,12 +32,15 @@ from .engine_types import (
 from .project_json import LoadedProject
 from .rorb_model import (
     CatchmentModel,
+    InitialStorageElevation,
+    PipeOutlet,
     ReachType,
     RoutingValue,
     RunModel,
     Storage,
     StorageElevationFormula,
     StorageElevationTable,
+    VolumeDrawdown,
     to_json,
 )
 
@@ -183,16 +187,28 @@ def _check_storage_scope(loaded: LoadedProject) -> None:
         or storage.kind not in ("parametric", "weir")
     ):
         _unsupported("cmd_storages", "CMD requires one terminal-adjacent parametric or free-weir storage")
-    if storage.drawdown is not None:
-        _unsupported("cmd_storage_initial_state", "CMD fixed storage requires zero drawdown")
+    if storage.drawdown is not None and (
+        storage.ms != 1
+        or not (
+            (isinstance(storage.drawdown, VolumeDrawdown) and relation is None)
+            or (isinstance(storage.drawdown, InitialStorageElevation) and isinstance(relation, StorageElevationTable))
+        )
+    ):
+        _unsupported(
+            "cmd_storage_initial_state", "Drawdown requires linear parametric storage and a supported relation"
+        )
     if storage.weir is not None:
         if not isinstance(relation, StorageElevationTable):
             _unsupported("cmd_weir_elevation", "Free-weir routing requires tabulated elevation-storage data")
-    elif relation is not None and (
-        not isinstance(relation, StorageElevationFormula)
-        or relation.b != 1
-        or storage.ms != 1
-        or catchment.controls[-2].code != 16
+    elif (
+        relation is not None
+        and not isinstance(storage.drawdown, InitialStorageElevation)
+        and (
+            not isinstance(relation, StorageElevationFormula)
+            or relation.b != 1
+            or storage.ms != 1
+            or catchment.controls[-2].code != 16
+        )
     ):
         _unsupported("cmd_storage_initial_state", "Parametric elevation reporting requires a linear code-16 formula")
     if storage.ms == 1 and storage.ks is not None and 2 * storage.ks < storm.timestep_hours:
@@ -267,43 +283,124 @@ def _stored_io_table(
     return DischargeTable(discharge, tuple(_number(transfer).stored for _, transfer in pairs))
 
 
+def _stored_elevation_relation(relation: StorageElevationTable) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    elevation, volume = zip(*((_number(h).stored, _number(s).stored) for h, s in relation.pairs), strict=True)
+    if any(h0 >= h1 or s0 >= s1 for (h0, s0), (h1, s1) in pairwise(zip(elevation, volume, strict=True))):
+        _unsupported("cmd_storage_elevation", "Storage elevation needs strictly increasing stored knots")
+    return elevation, volume
+
+
+def _storage_deficit(storage: Storage) -> float:
+    drawdown, relation = storage.drawdown, storage.elevation_storage
+    if isinstance(drawdown, VolumeDrawdown):
+        return _number(drawdown.volume_m3).stored
+    if isinstance(drawdown, InitialStorageElevation) and isinstance(relation, StorageElevationTable):
+        elevation, volume = _stored_elevation_relation(relation)
+        return store(-storage_interpolate(_number(drawdown.elevation_m).stored, elevation, volume))
+    return 0.0
+
+
+def _rating_levels(start: float, top: float) -> tuple[float, ...]:
+    points = [start]
+    for count, spacing in ((10, 0.10), (6, 0.25), (15, 0.50)):
+        for _ in range(count):
+            node = store(points[-1] + store(spacing))
+            if node <= points[-1]:
+                _unsupported("cmd_weir_rating", "Outlet elevation steps coincide after CMD storage")
+            if node >= top - store(0.01):
+                return (*points, top)
+            points.append(node)
+    return (*points, top)
+
+
+def _pipe_release(pipe: PipeOutlet, levels: tuple[float, ...]) -> tuple[float, ...]:
+    length, grade, invert, diameter, entrance, bend = (
+        _number(value).stored
+        for value in (
+            pipe.length_m,
+            pipe.slope_percent,
+            pipe.invert_m,
+            pipe.diameter_m,
+            pipe.entrance_loss,
+            pipe.bend_loss,
+        )
+    )
+    roughness = store(0.00015)
+    if min(length, grade) <= 0 or diameter <= 2 * roughness:
+        _unsupported("cmd_pipe_rating", "Pipe length, grade and diameter lie outside the stored roughness domain")
+    # RORB manual eqs. 2-11 to 2-14 for a circular pipe with a free downstream exit.
+    slope_factor = bounded_power(store(grade * store(0.025)), store(0.05))
+    shallow = store(1.5) * pipe.count * slope_factor * bounded_power(diameter, store(0.6))
+    deep = store(1.38) * pipe.count * slope_factor * diameter
+    friction = store(0.868) * store(math.log(diameter / (2 * roughness))) + store(1.74)
+    outlet = store(
+        diameter
+        * diameter
+        * pipe.count
+        * store(0.785)
+        * store(math.sqrt(store(19.6) / (1 + entrance + bend + length / (diameter * friction * friction))))
+    )
+    fall = length * grade * store(0.01)
+    tailwater = store(invert + diameter - fall)
+    outlet_at_full = outlet * store(math.sqrt(fall))
+    outlet_controls = False
+    release: list[float] = []
+    for level in levels:
+        head = level - invert
+        if head <= diameter * store(0.8):
+            inlet_capacity = shallow * bounded_power(store(head), store(1.9))
+        else:
+            inlet_capacity = deep * head * store(math.sqrt(head))
+        if level <= store(invert + diameter):
+            capacity = min(inlet_capacity, outlet_at_full)
+            outlet_controls |= inlet_capacity > outlet_at_full
+        else:
+            outlet_capacity = outlet * store(math.sqrt(level - tailwater))
+            outlet_controls |= outlet_capacity < inlet_capacity
+            capacity = outlet_capacity if outlet_controls else inlet_capacity
+        release.append(capacity)
+    return tuple(release)
+
+
 def _weir_rating(storage: Storage) -> StorageRating:
     weir = storage.weir
     relation = storage.elevation_storage
     if weir is None or not isinstance(relation, StorageElevationTable):
         _unsupported("cmd_weir_elevation", "Free-weir routing requires tabulated elevation-storage data")
-    elevation, volume = zip(*((_number(h).stored, _number(s).stored) for h, s in relation.pairs), strict=True)
+    elevation, volume = _stored_elevation_relation(relation)
     crest = _number(weir.crest_m).stored
+    start = crest if storage.pipe is None else _number(storage.pipe.invert_m).stored
     maximum = elevation[-1]
-    if (
-        not elevation[0] <= crest < maximum
-        or maximum - crest > 10
-        or any(h0 >= h1 or s0 >= s1 for (h0, s0), (h1, s1) in pairwise(zip(elevation, volume, strict=True)))
-    ):
-        _unsupported("cmd_weir_rating", "Free-weir rating needs increasing stored knots and up to 10 m above crest")
+    if not elevation[0] <= start <= crest < maximum or max(crest - start, maximum - crest) > 10:
+        _unsupported("cmd_weir_rating", "Outlet elevations must lie within the supported elevation-storage grid")
     factor = _number(weir.coefficient).stored * _number(weir.length_m).stored
-    height = crest
-    points = [crest]
-    for count, spacing in ((10, 0.10), (6, 0.25), (15, 0.50)):
-        for _ in range(count):
-            node = store(height + store(spacing))
-            if node <= height:
-                _unsupported("cmd_weir_rating", "Weir elevation steps coincide after CMD storage")
-            if node >= maximum - store(0.01):
-                break
-            points.append(node)
-            height = node
-        else:
-            continue
-        break
-    points.append(maximum)
+    points = _rating_levels(crest, maximum)
+    if start < crest:
+        points = _rating_levels(start, crest)[:-1] + points
     stored = tuple(storage_interpolate(h, elevation, volume) for h in points)
     if stored[0] < 0:
-        _unsupported("cmd_weir_rating", "Storage at the free-weir crest cannot be negative")
-    release = tuple(store(factor * (h - crest) * store(math.sqrt(h - crest))) for h in points)
-    if any(v0 >= v1 or q0 >= q1 for (v0, q0), (v1, q1) in pairwise(zip(stored, release, strict=True))):
-        _unsupported("cmd_weir_rating", "Weir rating knots coincide after CMD storage")
+        _unsupported("cmd_weir_rating", "Storage volume at the lowest outlet cannot be negative")
+    weir_release = tuple(factor * max(0.0, h - crest) * store(math.sqrt(max(0.0, h - crest))) for h in points)
+    if storage.pipe is None:
+        release = tuple(map(store, weir_release))
+    else:
+        release = tuple(
+            store(store(pipe_q) + weir_q)
+            for pipe_q, weir_q in zip(_pipe_release(storage.pipe, points), weir_release, strict=True)
+        )
+    if any(v0 >= v1 or q0 > q1 for (v0, q0), (v1, q1) in pairwise(zip(stored, release, strict=True))):
+        _unsupported("cmd_weir_rating", "Outlet rating needs increasing stored volumes and nondecreasing discharge")
     return StorageRating(stored, release)
+
+
+def _storage_rating_and_deficit(storage: Storage | None) -> tuple[StorageRating | None, float]:
+    if storage is None:
+        return None, 0.0
+    try:
+        rating = None if storage.weir is None else _weir_rating(storage)
+        return rating, _storage_deficit(storage)
+    except UnsupportedNumericPath as exc:
+        raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_storage_relation", str(exc)) from exc
 
 
 def adapt_event(loaded: LoadedProject) -> Event:
@@ -348,7 +445,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
             storage = storages.get(step.storage_id) if step.storage_id is not None else None
             ks = None if storage is None or storage.ks is None else _number(storage.ks)
             ms = None if storage is None or storage.ms is None else _number(storage.ms)
-            rating = None if storage is None or storage.weir is None else _weir_rating(storage)
+            rating, deficit = _storage_rating_and_deficit(storage)
             control_values.append(
                 Control(
                     step.code,
@@ -362,6 +459,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
                     storage_ks=ks,
                     storage_ms=ms,
                     storage_rating=rating,
+                    storage_deficit=deficit,
                 )
             )
     if reach_index != len(run.catchment.reaches):
@@ -654,6 +752,12 @@ def _storage_diagnostics(
     relation = source.elevation_storage
     if isinstance(relation, StorageElevationFormula):
         storage_state["elevation_m"] = _linear_storage_elevations(result.volume, relation)
+    elif isinstance(relation, StorageElevationTable):
+        elevation, volume = _stored_elevation_relation(relation)
+        try:
+            storage_state["elevation_m"] = tuple(storage_interpolate(s, volume, elevation) for s in result.volume)
+        except UnsupportedNumericPath as exc:
+            raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_storage_elevation", str(exc)) from exc
     diagnostics["fixed_storage"] = storage_state
     if event.controls[index - 1].code == 6:
         return ()

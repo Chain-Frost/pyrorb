@@ -267,14 +267,38 @@ def _linear_states(incoming: tuple[float, ...], k: float, hours: float) -> tuple
     return tuple(states)
 
 
+def _fill_deficit(
+    incoming: tuple[float, ...],
+    deficit: float,
+    seconds: float,
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Return the effective inlet and signed deficits before surcharge routing."""
+    filled = 0.0
+    signed: list[float] = []
+    for index, discharge in enumerate(incoming):
+        filled += discharge * seconds
+        remaining = deficit - filled
+        if remaining <= 0:
+            return (0.0,) * index + (store(-remaining / seconds),) + incoming[index + 1 :], tuple(signed)
+        signed.append(store(-remaining))
+    return (0.0,) * len(incoming), tuple(signed)
+
+
 def _route_linear_storage(
-    active: tuple[float, ...] | None, k: float | None, hours: float, index: int
+    active: tuple[float, ...] | None,
+    k: float | None,
+    hours: float,
+    index: int,
+    seconds: float,
+    deficit: float,
 ) -> FixedStorageResult:
     if active is None or k is None or k <= 0.0 or 2 * k < hours:
         message = "Linear storage needs a running hydrograph and positive ks with timestep no greater than 2*ks"
         raise UnsupportedNumericPath(message)
-    states = _linear_states(active, k, hours)
-    return FixedStorageResult(index, active, tuple(state.q for state in states), tuple(state.s for state in states))
+    inlet, signed_storage = (active, ()) if deficit == 0.0 else _fill_deficit(active, deficit, seconds)
+    states = _linear_states(inlet, k, hours)
+    volume = signed_storage + tuple(state.s for state in states[len(signed_storage) :])
+    return FixedStorageResult(index, active, tuple(state.q for state in states), volume)
 
 
 def _subdivide_storage(
@@ -336,7 +360,7 @@ def _route_fixed_storage(
         message = "Fixed storage requires a dry first inlet sample"
         raise UnsupportedNumericPath(message)
     if rating is None and exponent == 1:
-        return _route_linear_storage(active, k, hours, index)
+        return _route_linear_storage(active, k, hours, index, seconds, control.storage_deficit)
     if active is None or (rating is None and (k is None or k <= 0 or exponent <= 0)):
         message = "Fixed storage needs a running hydrograph and a supported positive relation"
         raise UnsupportedNumericPath(message)
