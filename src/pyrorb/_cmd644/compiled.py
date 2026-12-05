@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from array import array
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import lru_cache
 from importlib import import_module
@@ -18,11 +18,19 @@ from itertools import chain
 from typing import ParamSpec, TypeVar, cast
 
 from .geometry import Geometry, ReachGeometry
-from .models import Event
+from .models import Control, Event, PrescribedIO
 from .power import EXP_C, LOG_C, LOG_FACTOR, MAGIC, TABLE
 from .precision import UnsupportedNumericPath, store
 from .preparation import LossCrossing, Preparation
-from .routing import NetworkResult, NetworkSites, PrintResult, ReachResult
+from .routing import (
+    FixedStorageResult,
+    NetworkResult,
+    NetworkSites,
+    PrintResult,
+    ReachResult,
+    fill_storage_deficit,
+    prescribed_transfer,
+)
 
 _numpy = import_module("numpy")
 _numba = import_module("numba")
@@ -60,6 +68,7 @@ _SEPARATION = store(1e-30)
 _ADJUSTMENT = store(0.9)
 _MIN_BUDGET = store(1e-8)
 _PEAK_FACTOR = store(0.001)
+_MIN_STORAGE_STEP = store(0.003)
 
 
 @_compile
@@ -179,14 +188,62 @@ def _residual(q: float, s: float, target: float, dt: float) -> float:
     return _safe(_safe(_safe(s / dt) + _safe(q * 0.5)) - target)
 
 
+_StorageKnots = tuple[array[float], array[float]]
+
+
 @_compile
-def _from_q(q: float, target: float, a: float, dt: float, m: float) -> tuple[float, float, float]:
-    s = _internal(_safe(a * _power(q, m)))
+def _rating_lower_bound(value: float, axis: array[float]) -> int:
+    left, right = 0, len(axis)
+    while left < right:
+        middle = (left + right) // 2
+        if axis[middle] < value:
+            left = middle + 1
+        else:
+            right = middle
+    return left
+
+
+@_compile
+def _rating_value(value: float, axis: array[float], result: array[float]) -> float:
+    if value <= axis[0]:
+        return result[0]
+    upper = _rating_lower_bound(value, axis)
+    if upper == len(axis):
+        message = "Fixed storage is outside its rated range"
+        raise UnsupportedNumericPath(message)
+    if value == axis[upper]:
+        return result[upper]
+    lower = upper - 1
+    return _internal(
+        result[lower] + (result[upper] - result[lower]) * ((value - axis[lower]) / (axis[upper] - axis[lower]))
+    )
+
+
+@_compile
+def _from_q(
+    q: float,
+    target: float,
+    a: float,
+    dt: float,
+    m: float,
+    rating: _StorageKnots | None = None,
+) -> tuple[float, float, float]:
+    s = _internal(_safe(a * _power(q, m))) if rating is None else _rating_value(q, rating[1], rating[0])
     return q, s, _residual(q, s, target, dt)
 
 
 @_compile
-def _from_s(s: float, target: float, a: float, dt: float, m: float) -> tuple[float, float, float]:
+def _from_s(
+    s: float,
+    target: float,
+    a: float,
+    dt: float,
+    m: float,
+    rating: _StorageKnots | None = None,
+) -> tuple[float, float, float]:
+    if rating is not None:
+        q = _rating_value(s, rating[0], rating[1])
+        return q, s, _residual(q, s, target, dt)
     if m == 0.0:
         message = "zero-exponent inverse path is uncharacterized"
         raise UnsupportedNumericPath(message)
@@ -195,32 +252,56 @@ def _from_s(s: float, target: float, a: float, dt: float, m: float) -> tuple[flo
 
 
 @_compile
-def _step(
-    pq: float, ps: float, before: float, current: float, a: float, dt: float, budget: float, m: float, limit: int
-) -> tuple[float, float, bool]:
-    target = max(0.0, _safe(_safe(ps / dt) + _safe(_safe(_safe(before + current) - pq) * 0.5)))
+def _iterate_step(
+    pq: float,
+    ps: float,
+    before: float,
+    current: float,
+    a: float,
+    dt: float,
+    budget: float,
+    m: float,
+    limit: int,
+    rating: _StorageKnots | None,
+    discharge_first: bool,
+) -> tuple[float, float, int]:
+    floor = 0.0 if rating is None else rating[0][0] / dt
+    target = max(floor, _safe(_safe(ps / dt) + _safe(_safe(_safe(before + current) - pq) * 0.5)))
     anchor = (pq, ps, _residual(pq, ps, target, dt))
-    trial = _from_q(_internal(_safe(_safe(pq + current) * 0.5)), target, a, dt, m)
+    seed = _internal(_safe(_safe(pq + current) * 0.5))
+    if rating is not None:
+        seed = min(seed, rating[1][-1])
+    trial = _from_q(seed, target, a, dt, m, rating)
     for iteration in range(1, limit + 1):
         if abs(trial[0] - anchor[0]) < _SEPARATION:
-            trial = _from_q(_internal(_safe(trial[0] + _safe(budget * _ADJUSTMENT))), target, a, dt, m)
+            trial = _from_q(_internal(_safe(trial[0] + _safe(budget * _ADJUSTMENT))), target, a, dt, m, rating)
         denominator = _safe(trial[2] - anchor[2])
         if abs(denominator) < _SEPARATION:
-            candidate = _from_q(0.0, target, a, dt, m)
+            candidate = _from_q(0.0, target, a, dt, m, rating)
         else:
-            odd = iteration % 2 == 1
+            odd = (iteration % 2 == 1) == discharge_first
             coordinate, saved = (trial[0], anchor[0]) if odd else (trial[1], anchor[1])
             projected = _safe(coordinate - _safe(_safe(coordinate - saved) / denominator * trial[2]))
             proposal = _internal(max(0.0, projected))
-            candidate = _from_q(proposal, target, a, dt, m) if odd else _from_s(proposal, target, a, dt, m)
+            candidate = (
+                _from_q(proposal, target, a, dt, m, rating) if odd else _from_s(proposal, target, a, dt, m, rating)
+            )
         if abs(candidate[2]) < budget:
-            return candidate[0], candidate[1], True
+            return candidate[0], candidate[1], iteration
         opposite = trial[2] < 0.0 < anchor[2] or anchor[2] < 0.0 < trial[2]
         keep = _safe(candidate[2] * anchor[2]) <= 0.0 if opposite else abs(trial[2]) >= abs(anchor[2])
         if not keep:
             anchor = trial
         trial = candidate
-    return 0.0, 0.0, False
+    return 0.0, 0.0, 0
+
+
+@_compile
+def _step(
+    pq: float, ps: float, before: float, current: float, a: float, dt: float, budget: float, m: float, limit: int
+) -> tuple[float, float, bool]:
+    q, s, iterations = _iterate_step(pq, ps, before, current, a, dt, budget, m, limit, None, True)
+    return q, s, iterations != 0
 
 
 @_compile
@@ -259,6 +340,89 @@ def _linear(incoming: array[float], q: array[float], s: array[float], k: float, 
         )
         q[i] = _store(carried)
         s[i] = _store(_safe(_safe(3600.0 * k) * carried))
+
+
+@_compile
+def _flat_rating_span(discharge: float, rating: _StorageKnots) -> float:
+    volume, outflow = rating
+    first = _rating_lower_bound(discharge, outflow)
+    last = first
+    while last + 1 < len(outflow) and outflow[last + 1] == discharge:
+        last += 1
+    return volume[last] - volume[first] if last > first else 0.0
+
+
+@_compile
+def _storage_substeps(
+    pq: float,
+    ps: float,
+    before: float,
+    after: float,
+    dt: float,
+    a: float,
+    exponent: float,
+    budget: float,
+    rating: _StorageKnots | None,
+) -> tuple[float, float, bool]:
+    step, remaining = dt, 1
+    discharge_first = True
+    checked_discharge = pq
+    while remaining:
+        inflow = before + (after - before) / remaining
+        q, s, iterations = _iterate_step(pq, ps, before, inflow, a, step, budget, exponent, 50, rating, discharge_first)
+        if iterations == 0:
+            return 0.0, 0.0, False
+        if iterations % 2 == 0:
+            discharge_first = not discharge_first
+        if abs(q - checked_discharge) >= 10 * budget:
+            checked_discharge = _internal((pq + q) / 2)
+            if step / dt >= _MIN_STORAGE_STEP and (
+                rating is None or _flat_rating_span(checked_discharge, rating) <= budget * step
+            ):
+                _, midpoint_storage, _ = _from_q(checked_discharge, 0.0, a, step, exponent, rating)
+                mean_inflow = (3 * before + inflow) / 4
+                residual = (midpoint_storage - ps) * 2 / step + (checked_discharge + pq) / 2 - mean_inflow
+                if abs(residual) >= budget:
+                    remaining *= 2
+                    step /= 2
+                    continue
+        pq, ps, before = q, s, inflow
+        checked_discharge = q
+        remaining -= 1
+        while remaining and remaining % 2 == 0:
+            step *= 2
+            remaining //= 2
+    return pq, ps, True
+
+
+@_compile_network
+def _storage_into(
+    inlet: array[float],
+    outflow: array[float],
+    volume: array[float],
+    hours: float,
+    seconds: float,
+    k: float,
+    exponent: float,
+    rating: _StorageKnots | None,
+) -> int:
+    if rating is None and exponent == 1.0:
+        _linear(inlet, outflow, volume, k, hours)
+        return 0
+    budget = max(_MIN_BUDGET, max(inlet) * _PEAK_FACTOR)
+    a = _store(3600.0 * k)
+    q = 0.0
+    s = 0.0 if rating is None else rating[0][0]
+    volume[0] = s
+    for i in range(1, len(inlet)):
+        before, after = inlet[i - 1], inlet[i]
+        if before or after or q:
+            q, s, accepted = _storage_substeps(q, s, before, after, seconds, a, exponent, budget, rating)
+            if not accepted:
+                return i
+        outflow[i] = q
+        volume[i] = s
+    return 0
 
 
 @_compile
@@ -844,9 +1008,65 @@ def compute_compiled(event: Event, geometry: Geometry) -> tuple[Preparation, Net
     return preparation, network
 
 
+def _compiled_fixed_storage(event: Event, control: Control, incoming: tuple[float, ...]) -> FixedStorageResult:
+    if incoming[0] != 0:
+        message = "Fixed storage requires a dry first inlet sample"
+        raise UnsupportedNumericPath(message)
+    k = 0.0 if control.storage_ks is None else control.storage_ks.stored
+    exponent = 1.0 if control.storage_ms is None else control.storage_ms.stored
+    hours = event.h.stored
+    seconds = store(hours * 3600.0)
+    rating = control.storage_rating
+    if rating is None and (k <= 0 or exponent <= 0 or (exponent == 1 and hours > 2 * k)):
+        message = "Fixed storage needs a supported positive relation and timestep"
+        raise UnsupportedNumericPath(message)
+    knots = None if rating is None else (array("d", rating.volume), array("d", rating.discharge))
+    cease_to_flow = 0.0 if rating is None else rating.volume[0]
+    inlet, filling_volume = incoming, ()
+    if control.storage_deficit:
+        inlet, filling_volume = fill_storage_deficit(incoming, control.storage_deficit, seconds, cease_to_flow)
+    outflow = array("d", [0.0]) * len(inlet)
+    volume = array("d", [0.0]) * len(inlet)
+    failed = _storage_into(array("d", inlet), outflow, volume, hours, seconds, k, exponent, knots)
+    if failed:
+        message = f"Fixed storage sample {failed}: no candidate accepted within 50 updates"
+        raise UnsupportedNumericPath(message)
+    return FixedStorageResult(
+        len(event.controls) - 1,
+        incoming,
+        tuple(outflow),
+        filling_volume + tuple(volume[len(filling_volume) :]),
+    )
+
+
+def _compiled_storage_sites(event: Event, geometry: Geometry) -> NetworkSites:
+    control = event.controls[-2]
+    if control.code not in (6, 16) or event.controls[-1].code != 7:
+        message = "Compiled fixed storage must immediately precede the terminal print"
+        raise UnsupportedNumericPath(message)
+    if event.areas:
+        # The storage consumes the compiled prefix outlet. Keep all earlier
+        # print identities and replace the temporary terminal print.
+        prefix = replace(event, controls=(*event.controls[:-2], event.controls[-1]))
+        sites = _materialise_sites(prefix, geometry, _prepared_route_buffers(prefix, geometry))
+        storage = _compiled_fixed_storage(event, control, sites.outlet)
+        terminal = replace(sites.prints[-1], q=storage.outflow, control_index_one_based=len(event.controls))
+        return replace(sites, outlet=storage.outflow, prints=(*sites.prints[:-1], terminal), storage=storage)
+    prescribed = event.controls[0].io_definition
+    if not isinstance(prescribed, PrescribedIO) or tuple(c.code for c in event.controls) != (9, 7, control.code, 7):
+        message = "Compiled area-free storage requires a prescribed inlet and two prints"
+        raise UnsupportedNumericPath(message)
+    incoming = prescribed_transfer(prescribed, event.n + 1)
+    storage = _compiled_fixed_storage(event, control, incoming)
+    prints = (PrintResult(2, (), incoming), PrintResult(4, (), storage.outflow))
+    return NetworkSites(0, 0, storage.outflow, prints, None, None, storage)
+
+
 def compute_compiled_sites(event: Event, geometry: Geometry) -> NetworkSites:
     """For validated engine inputs, retain full numeric routing but box only physical outputs."""
     try:
+        if any(control.code in (6, 16) for control in event.controls):
+            return _compiled_storage_sites(event, geometry)
         buffers = _prepared_route_buffers(event, geometry)
     except _NUMBA_ERROR as exc:
         message = f"Numba CMD compilation/execution unavailable: {exc}"

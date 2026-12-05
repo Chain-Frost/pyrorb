@@ -267,7 +267,7 @@ def _linear_states(incoming: tuple[float, ...], k: float, hours: float) -> tuple
     return tuple(states)
 
 
-def _fill_deficit(
+def fill_storage_deficit(
     incoming: tuple[float, ...],
     deficit: float,
     seconds: float,
@@ -296,7 +296,7 @@ def _route_linear_storage(
     if active is None or k is None or k <= 0.0 or 2 * k < hours:
         message = "Linear storage needs a running hydrograph and positive ks with timestep no greater than 2*ks"
         raise UnsupportedNumericPath(message)
-    inlet, signed_storage = (active, ()) if deficit == 0.0 else _fill_deficit(active, deficit, seconds)
+    inlet, signed_storage = (active, ()) if deficit == 0.0 else fill_storage_deficit(active, deficit, seconds)
     states = _linear_states(inlet, k, hours)
     volume = signed_storage + tuple(state.s for state in states[len(signed_storage) :])
     return FixedStorageResult(index, active, tuple(state.q for state in states), volume)
@@ -390,7 +390,9 @@ def _route_fixed_storage(
     coefficient = store(3600 * k) if k is not None else 0.0
     cease_to_flow = 0.0 if rating is None else rating.volume[0]
     deficit = control.storage_deficit
-    inlet, filling_volume = (active, ()) if deficit == 0.0 else _fill_deficit(active, deficit, seconds, cease_to_flow)
+    inlet, filling_volume = (
+        (active, ()) if deficit == 0.0 else fill_storage_deficit(active, deficit, seconds, cease_to_flow)
+    )
     budget = max(internal_store(1e-8), max(inlet[1:], default=0.0) * internal_store(0.001))
     previous = _from_q(inlet[0], 0.0, coefficient, seconds, exponent, rating)
     states = [previous]
@@ -535,7 +537,7 @@ def _translate(incoming: tuple[float, ...], increments: int) -> tuple[float, ...
     return incoming[distance:] + incoming[overlap : len(incoming) - len(padding)] + padding
 
 
-def _prescribed_transfer(prescribed: PrescribedIO, count: int) -> tuple[float, ...]:
+def prescribed_transfer(prescribed: PrescribedIO, count: int) -> tuple[float, ...]:
     finish = prescribed.start_increment + len(prescribed.discharge)
     if not 0 <= prescribed.start_increment < finish <= count:
         message = "Prescribed input does not fit the calculation grid"
@@ -591,7 +593,7 @@ def _requested_transfer(
     if isinstance(definition, DischargeTable):
         return tuple(interpolate_channel_io(q, definition) for q in active)
     if isinstance(definition, PrescribedIO):
-        return _prescribed_transfer(definition, len(active))
+        return prescribed_transfer(definition, len(active))
     message = "Channel I/O needs a transfer definition"
     raise UnsupportedNumericPath(message)
 
