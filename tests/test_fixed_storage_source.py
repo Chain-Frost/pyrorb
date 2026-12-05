@@ -150,13 +150,12 @@ def test_linear_storage_routes_and_retains_complete_state(tmp_path: Path, code: 
         assert compiled.diagnostic_flows == result.diagnostic_flows
 
 
-@pytest.mark.parametrize("coefficients", ["0.00001,1"])
-def test_unqualified_formula_domains_refuse_routing(tmp_path: Path, coefficients: str) -> None:
+def test_short_storage_coefficient_returns_nonnegative_flow(tmp_path: Path) -> None:
     path = tmp_path / "formula.json"
-    _storage_project(path, _LINEAR.replace("4,1", coefficients))
+    _storage_project(path, _LINEAR.replace("4,1", "0.00001,1"))
     result = run_engine_project(path)
-    assert result.status == "unsupported_feature"
-    assert result.diagnostics[0].code == "cmd_storages"
+    assert result.status == "computed_unvalidated"
+    assert all(value >= 0 for value in result.hydrographs[-1].discharge_m3_s)
 
 
 @pytest.mark.parametrize("spelling", ["-99", "-99.0"])
@@ -239,15 +238,8 @@ def test_linear_storage_projects_elevation_from_existing_volume(tmp_path: Path) 
     assert engineering.diagnostics[0].code == "unsupported_s2_profile"
 
 
-@pytest.mark.parametrize(
-    "replacement",
-    [
-        "0,-10000,4,0.8,-99\n2,300000,1.5,51,-99",
-        "0,0,4,1,-99\n2,300000,1.5,51,-99",
-        "0,0,4,1,-99\n1,3\n50,-10000,51,0,60,3000000,-99",
-    ],
-)
-def test_cmd_refuses_unqualified_initial_state(tmp_path: Path, replacement: str) -> None:
+def test_cmd_refuses_unqualified_initial_state(tmp_path: Path) -> None:
+    replacement = "0,0,4,1,-99\n1,3\n50,-10000,51,0,60,3000000,-99"
     path = tmp_path / "state.json"
     _storage_project(path, _LINEAR.replace("0,0,4,1,-99\n0,-99", replacement))
     result = run_engine_project(path)

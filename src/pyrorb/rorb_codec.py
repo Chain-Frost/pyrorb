@@ -323,14 +323,6 @@ def _storage_elevation(
         raise _problem(str(exc), line) from exc
 
 
-def _outlet_count(token: str, line: int, kind: str) -> int:
-    count = _integer(token, line, minimum=1)
-    if count > MAX_FIXED_OUTLETS:
-        message = f"Only up to {MAX_FIXED_OUTLETS} {kind} are characterised"
-        raise _problem(message, line, unsupported=True)
-    return count
-
-
 def _free_weirs(values: tuple[Decimal, ...], coefficient: Decimal) -> tuple[FreeWeir, ...]:
     return tuple(FreeWeir(h, length, coefficient) for h, length in zip(values[::2], values[1::2], strict=True))
 
@@ -356,13 +348,13 @@ def _combined_storage(
     line: int,
     weir_count: str,
 ) -> tuple[Storage, int, tuple[SourceSpan, ...]]:
-    count = _outlet_count(weir_count, line, "weirs")
+    count = _integer(weir_count, line, minimum=1, maximum=MAX_FIXED_OUTLETS)
     outlet_line, raw = records[start]
     outlet = _storage_fields(raw)
     if len(outlet) != 2 * count + 4:
         message = "Combined storage needs weir dimensions, coefficient, pipe losses and a group count"
         raise _problem(message, outlet_line)
-    pipe_count = _outlet_count(outlet[-1], outlet_line, "pipe groups")
+    pipe_count = _integer(outlet[-1], outlet_line, minimum=1, maximum=MAX_FIXED_OUTLETS)
     values, stop, spans = _terminated(records, start + 1, "pipe_group", storage_table=True, signed=True)
     if len(values) != 5 * pipe_count or stop >= len(records):
         message = "Pipe group data must match the declared group count and contain five operands per group"
@@ -395,7 +387,7 @@ def _storage_discharge(
         if flag == 2:
             return _combined_storage(records, start, identifier, name, line, fields[2])
         if flag == 3:
-            count = _outlet_count(fields[2], line, "weirs")
+            count = _integer(fields[2], line, minimum=1, maximum=MAX_FIXED_OUTLETS)
             values, stop, spans = _terminated(records, start, "free_weir", storage_table=True, signed=True)
             if len(values) != 2 * count + 1 or stop >= len(records):
                 message = (
@@ -1255,10 +1247,16 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         allowed_codes = (1, 3, 4, 5, 7, 8, 9, 11, 18, 19)
     else:
         allowed_codes = (1, 2, 3, 4, 5, 7, 8, 9, 11, 12, 14, 15, 18, 19)
+    if empty_header and 9 not in allowed_codes:
+        allowed_codes = (*allowed_codes, 9)
     if not graphical_645 and not graphical_652:
         allowed_codes = (*allowed_codes, 6, 16)
-    if not graphical_645 and not graphical_652 and reach_mode == ReachMode.IMPLICIT_NATURAL:
-        allowed_codes = (*allowed_codes, *_GAUGING_CONTROLS)
+        if reach_mode != ReachMode.IMPLICIT_NATURAL:
+            allowed_codes = (*allowed_codes, *(code for code in (9, 19) if code not in allowed_codes))
+    if not graphical_645 and not graphical_652:
+        allowed_codes = (*allowed_codes, "7.2")
+        if reach_mode == ReachMode.IMPLICIT_NATURAL:
+            allowed_codes = (*allowed_codes, "7.1")
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
     names: list[str] = []
@@ -1368,7 +1366,8 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message, unsupported=True)
     if (
         empty_header
-        and tuple(step.code for step in controls) in ((9, 7, 5, 7), (9, 7, 6, 7), (9, 7, 16, 7))
+        and controls
+        and controls[0].requires_prescribed_hydrograph
         and not names
         and end_index == len(records)
     ):
