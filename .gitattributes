@@ -18,3 +18,7 @@
 /examples/arr-design-synthetic-ifd.csv text eol=lf
 /examples/arr-design-synthetic-patterns.csv text eol=lf
 /tests/fixtures/arr/2016-era-synthetic.txt text eol=lf
+
+# CMD uses fixed-width fields and meaningful original report bytes.
+/tests/fixtures/rorb/cmd644-gauging/** whitespace=cr-at-eol
+/tests/fixtures/rorb/cmd644-gauging/*/native.out whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof

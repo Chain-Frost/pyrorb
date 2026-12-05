@@ -561,6 +561,8 @@ def read_design_config(path: Path) -> DesignConfig:
 
 def _validate_project(config: DesignConfig, loaded: LoadedProject) -> None:
     run = loaded.run
+    if run.storm.observed_hydrograph is not None:
+        _fail("Code-7.1 observed DESIGN comparisons are not supported in generated design batches")
     area = sum((item.area_km2 for item in run.catchment.subareas), Decimal(0))
     if area != config.catchment_area_km2:
         _fail("Configured catchment area must equal the sum of project subareas; no inferred ARF area")

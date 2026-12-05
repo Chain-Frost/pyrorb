@@ -5,7 +5,7 @@ from fractions import Fraction
 from math import sqrt
 
 from ..rorb_model import ReachType
-from .models import Control, Event, PrescribedIO
+from .models import Control, Event, NumberInput, PrescribedIO
 from .precision import UnsupportedNumericPath, add53, div53, fraction, mul53, store, store_rational
 
 
@@ -35,9 +35,11 @@ class Geometry:
     weighted_total: float
     mean_distance: float
     reaches: tuple[ReachGeometry, ...]
+    interstation_distances: tuple[float, ...] = ()
+    interstation_means: tuple[float, ...] = ()
 
 
-def _source_distances(event: Event) -> tuple[list[float], list[Control]]:
+def _source_distances(event: Event) -> tuple[list[float], list[Control], list[float]]:
     """Compute C11-C13 geometry without changing the control evaluation order."""
     event.validate_code11_layout()
     distances = [0.0] * event.source_count
@@ -45,6 +47,7 @@ def _source_distances(event: Event) -> tuple[list[float], list[Control]]:
     branches: list[set[int]] = []
     reach_controls: list[Control] = []
     source = 0
+    upstream_distances: list[float] = []
     for control in event.controls:
         code = control.code
         if code in (2, 12) and active is None:
@@ -65,13 +68,19 @@ def _source_distances(event: Event) -> tuple[list[float], list[Control]]:
         elif control.reuse_io and control.io_type == 1 and active is None and not control.io_reaches:
             # A recovered branch carries flow without claiming rainfall source distance.
             active = set()
+        if code == 7 and event.downstream is not None and not upstream_distances:
+            upstream_distances = distances[: event.downstream.upstream_source_count]
         if code in (1, 2, 5, 11, 12, 15):
             active = _active_sources(active)
             length = control.length.stored
             reach_controls.append(control)
-            for index in sorted(active):
-                distances[index] = store_rational(add53(fraction(distances[index]), fraction(length)))
-    return distances, reach_controls
+            _accumulate_reach_distance(distances, active, length)
+    return distances, reach_controls, upstream_distances
+
+
+def _accumulate_reach_distance(distances: list[float], active: set[int], length: float) -> None:
+    for index in sorted(active):
+        distances[index] = store_rational(add53(fraction(distances[index]), fraction(length)))
 
 
 def _relative_delay(control: Control, inverse_mean: Fraction) -> float:
@@ -90,37 +99,64 @@ def _relative_delay(control: Control, inverse_mean: Fraction) -> float:
     return store_rational(div53(base, fraction(denominator)))
 
 
-def compute_geometry(event: Event) -> Geometry:
-    """Compute stored coefficients in the original arithmetic order."""
-    distances, reach_controls = _source_distances(event)
-    if not distances and not reach_controls:
-        return Geometry((), 0.0, 0.0, 0.0, ())
-    if not event.source_count:
-        return _area_free_geometry(event, reach_controls)
+def _weighted_distance(areas: tuple[NumberInput, ...], distances: list[float]) -> tuple[float, float, float]:
+    """Preserve the observed odd/even weighted accumulation at an area boundary."""
     if not all(x > 0 for x in distances):
         message = "nonpositive source-to-outlet distance"
         raise UnsupportedNumericPath(message)
     area_total = 0.0
-    for area in event.areas:
+    for area in areas:
         area_total = store_rational(add53(fraction(area_total), fraction(area.stored)))
     if area_total <= 0:
         message = "nonpositive total area after store"
         raise UnsupportedNumericPath(message)
-    even = event.source_count - (event.source_count % 2)
+    even = len(areas) - (len(areas) % 2)
     weighted = Fraction()
     for index in range(even):
-        weighted = add53(weighted, mul53(fraction(event.areas[index].stored), fraction(distances[index])))
+        weighted = add53(weighted, mul53(fraction(areas[index].stored), fraction(distances[index])))
     weighted_store = store_rational(weighted)
-    if even < event.source_count:
-        last_product = mul53(fraction(event.areas[-1].stored), fraction(distances[-1]))
+    if even < len(areas):
+        last_product = mul53(fraction(areas[-1].stored), fraction(distances[-1]))
         weighted_store = store_rational(add53(fraction(weighted_store), last_product))
     mean = store_rational(div53(fraction(weighted_store), fraction(area_total)))
     if mean <= 0:
         message = "nonpositive stored mean source distance"
         raise UnsupportedNumericPath(message)
+    return area_total, weighted_store, mean
+
+
+def _local_geometry(
+    event: Event, upstream: list[float], distances: list[float]
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Resolve local distances in native encounter order for the serial two-area profile."""
+    downstream = event.downstream
+    if downstream is None:
+        return (), ()
+    first_count = downstream.upstream_source_count
+    local = [*upstream, *distances[first_count:]]
+    first = _weighted_distance(event.areas[:first_count], upstream)[2]
+    second = _weighted_distance(event.areas[first_count:], local[first_count:])[2]
+    return tuple(local), (first, second)
+
+
+def compute_geometry(event: Event) -> Geometry:
+    """Compute stored coefficients in the original arithmetic order."""
+    distances, reach_controls, upstream = _source_distances(event)
+    if not distances and not reach_controls:
+        return Geometry((), 0.0, 0.0, 0.0, ())
+    if not event.source_count:
+        return _area_free_geometry(event, reach_controls)
+    area_total, weighted_store, mean = _weighted_distance(event.areas, distances)
+    local_distances, local_means = _local_geometry(event, upstream, distances)
     inverse = div53(Fraction(1), fraction(mean))
     return Geometry(
-        tuple(distances), area_total, weighted_store, mean, _reach_coefficients(event, reach_controls, inverse)
+        tuple(distances),
+        area_total,
+        weighted_store,
+        mean,
+        _reach_coefficients(event, reach_controls, inverse, local_means),
+        local_distances,
+        local_means,
     )
 
 
@@ -145,12 +181,15 @@ def _area_free_geometry(event: Event, reach_controls: list[Control]) -> Geometry
     return Geometry((), 0.0, 0.0, 0.0, reaches)
 
 
-def _reach_coefficients(event: Event, reach_controls: list[Control], inverse: Fraction) -> tuple[ReachGeometry, ...]:
+def _reach_coefficients(
+    event: Event, reach_controls: list[Control], inverse: Fraction, local_means: tuple[float, ...] = ()
+) -> tuple[ReachGeometry, ...]:
     reaches: list[ReachGeometry] = []
     for reach_id, control in enumerate(reach_controls, 1):
         length = control.length.stored
         relative = _relative_delay(control, inverse)
-        coefficient = store_rational(mul53(fraction(event.kc.stored), fraction(relative)))
+        local_relative, kc = _local_reach_coefficient_inputs(event, reach_id, length, relative, local_means)
+        coefficient = store_rational(mul53(fraction(kc), fraction(local_relative)))
         seconds = store_rational(mul53(fraction(coefficient), Fraction(3600)))
         geometry = ReachGeometry(reach_id, length, relative, coefficient, seconds, control.reach_type)
         if not geometry.copies_inflow and min(relative, coefficient, seconds) <= 0:
@@ -158,6 +197,17 @@ def _reach_coefficients(event: Event, reach_controls: list[Control], inverse: Fr
             raise UnsupportedNumericPath(message)
         reaches.append(geometry)
     return tuple(reaches)
+
+
+def _local_reach_coefficient_inputs(
+    event: Event, reach_id: int, length: float, relative: float, local_means: tuple[float, ...]
+) -> tuple[float, float]:
+    downstream = event.downstream
+    if downstream is None:
+        return relative, event.kc.stored
+    area = int(reach_id > downstream.upstream_reach_count)
+    local_relative = store_rational(div53(fraction(length), fraction(local_means[area])))
+    return local_relative, downstream.kc.stored if area else event.kc.stored
 
 
 def _active_sources(active: set[int] | None) -> set[int]:

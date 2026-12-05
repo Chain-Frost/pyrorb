@@ -44,6 +44,9 @@ class ControlCode(IntEnum):
     CHANNEL_IO_DIAGNOSTICS = 19
 
 
+FractionalControlCode = Literal["7.1", "7.2"]
+
+
 # CMD reads the operand as a real before checking that it is integral.
 MAX_FIXED_OUTLETS = 5
 MAX_TRANSLATION_INCREMENTS = 2**24
@@ -530,7 +533,7 @@ class ChannelIOTable:
 
 @dataclass(frozen=True, slots=True)
 class ControlStep:
-    code: ControlCode | Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19]
+    code: ControlCode | Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19] | FractionalControlCode
     subarea_id: str | None = None
     reach_id: str | None = None
     print_id: str | None = None
@@ -555,7 +558,11 @@ class ControlStep:
         )
 
     def __post_init__(self) -> None:
-        code = _native_code(self.code, ControlCode, f"Unsupported control code {self.code}")
+        code = (
+            self.code
+            if self.code in ("7.1", "7.2")
+            else _native_code(self.code, ControlCode, f"Unsupported control code {self.code}")
+        )
         object.__setattr__(self, "code", code)
         if (code in (6, 16)) != (self.storage_id is not None):
             message = "Only storage control code 6 or 16 requires a storage ID"
@@ -869,7 +876,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
             if prescribed_only and running is None:
                 running = set()
             running = _bind_channel_io_membership(step, running, stored_io_ids)
-        elif step.code == 7:
+        elif step.code in (7, "7.1", "7.2"):
             if (
                 running is None
                 or print_cursor >= len(prints)
@@ -895,7 +902,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
         or print_cursor != len(prints)
         or storage_cursor != len(model.storages)
         or not prints
-        or (model.unprinted_outlet_node is None and model.controls[-1].code != 7)
+        or (model.unprinted_outlet_node is None and model.controls[-1].code not in (7, "7.1"))
     ):
         message = "Unbalanced catchment vector or missing final complete outlet print"
         raise ValueError(message)
@@ -973,6 +980,29 @@ class PrescribedHydrograph:
 
 
 @dataclass(frozen=True, slots=True)
+class ObservedHydrograph:
+    """Original fixed-grid discharge in m?/s, inclusive of both endpoints."""
+
+    label: str
+    start_increment: int
+    finish_increment: int
+    discharge_m3_s: tuple[Decimal, ...]
+
+    def __post_init__(self) -> None:
+        if (
+            not self.label.strip()
+            or type(self.start_increment) is not int
+            or type(self.finish_increment) is not int
+            or not 0 <= self.start_increment <= self.finish_increment <= 1_000_000
+            or len(self.discharge_m3_s) != self.finish_increment - self.start_increment + 1
+        ):
+            message = "Observed hydrograph requires a name and exact inclusive start/finish grid"
+            raise ValueError(message)
+        for discharge in self.discharge_m3_s:
+            _finite(discharge, "observed discharge")
+
+
+@dataclass(frozen=True, slots=True)
 class StormModel:
     """DESIGN raw temporal tokens; basis distinguishes percentages from weights.
 
@@ -995,6 +1025,7 @@ class StormModel:
     )
     preburst_bins: int = 0
     prescribed_hydrographs: tuple[PrescribedHydrograph, ...] = ()
+    observed_hydrograph: ObservedHydrograph | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -1057,6 +1088,9 @@ def validate_storm(model: StormModel) -> None:
     if (model.pluviograph_count, model.isa_count, model.burst_count) not in ((0, 1, 1), (1, 1, 1)):
         message = "Only one explicit DESIGN pluviograph, ISA and burst or prescribed-only DESIGN is characterised"
         raise ValueError(message)
+    if model.observed_hydrograph is not None and (model.pluviograph_count != 1 or model.prescribed_hydrographs):
+        message = "Observed DESIGN requires rainfall and cannot also consume prescribed hydrographs"
+        raise ValueError(message)
     if model.pluviograph_count == 0:
         _validate_prescribed_only_storm(model)
     else:
@@ -1099,8 +1133,17 @@ class RunModel:
     catchment: CatchmentModel
     storm: StormModel
 
+    @property
+    def interstation_boundary(self) -> int | None:
+        """Zero-based index of the dummy gauging control in the bounded serial vector."""
+        return next((index for index, step in enumerate(self.catchment.controls) if step.code == "7.2"), None)
+
     def __post_init__(self) -> None:
-        if self.parameters.num_isa != self.storm.isa_count or self.parameters.num_bursts != self.storm.burst_count:
+        boundary = self.interstation_boundary
+        if boundary is not None:
+            _validate_interstation_profile(self, boundary)
+        expected_isa_count = self.storm.isa_count if boundary is None else 2
+        if self.parameters.num_isa != expected_isa_count or self.parameters.num_bursts != self.storm.burst_count:
             message = "Parameter ISA/burst counts differ from explicit storm mappings"
             raise ValueError(message)
         if tuple(item.identifier for item in self.catchment.subareas) != self.storm.subarea_ids:
@@ -1113,6 +1156,68 @@ class RunModel:
         if prescribed != len(self.storm.prescribed_hydrographs):
             message = "Prescribed hydrograph count differs from channel I/O controls in source order"
             raise ValueError(message)
+        _validate_observed_profile(self)
+
+
+def _validate_observed_profile(model: RunModel) -> None:
+    catchment, storm = model.catchment, model.storm
+    gauges = tuple(step for step in catchment.controls if step.code == "7.1")
+    observed = storm.observed_hydrograph
+    if (gauges or observed is not None) and (
+        len(gauges) != 1
+        or observed is None
+        or gauges[0] != catchment.controls[-1]
+        or len(catchment.print_locations) != 1
+        or catchment.print_locations[0].label
+        or observed.start_increment > storm.calculation_increments
+        or any(step.code not in (1, 2, 3, 4, 5, "7.1") for step in catchment.controls)
+        or any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
+        or catchment.raw_excess_subarea_ids
+        or storm.prescribed_hydrographs
+    ):
+        message = "Observed DESIGN requires one terminal code 7.1, one intersecting observed record and no other prints"
+        raise ValueError(message)
+
+
+def _validate_interstation_profile(model: RunModel, boundary: int) -> None:
+    """Admit a single serial dummy boundary, two nonempty areas and distributed linear IL/CL."""
+    catchment, parameters, storm = model.catchment, model.parameters, model.storm
+    codes = tuple(step.code for step in catchment.controls)
+    if (
+        catchment.reach_mode != ReachMode.IMPLICIT_NATURAL
+        or catchment.unprinted_outlet_node is not None
+        or codes[0] != 1
+        or codes[-1] != 7
+        or any(code not in (2, 5) for code in (*codes[1:boundary], *codes[boundary + 1 : -1]))
+        or 2 not in codes[boundary + 1 : -1]
+        or any(reach.length_km <= 0 for reach in catchment.reaches)
+        or any(area.impervious_fraction != 0 for area in catchment.subareas)
+        or len(catchment.print_locations) != 2
+    ):
+        message = "Code 7.2 requires one internal boundary in a positive, pervious natural serial vector"
+        raise ValueError(message)
+    names = tuple(site.label for site in catchment.print_locations)
+    if any(not name or len(name) > 28 or name != " ".join(name.split()) for name in names) or names[0].casefold() in {
+        names[1].casefold(),
+        "catchment outlet",
+    }:
+        message = "Code 7.2 and the outlet require distinct native site names"
+        raise ValueError(message)
+    if (
+        parameters.num_isa != 2
+        or parameters.lumped_kc
+        or parameters.loss_model != 1
+        or any(item.m != Decimal(1) for item in parameters.routing)
+        or storm.observed_hydrograph is not None
+        or storm.prescribed_hydrographs
+        or catchment.raw_excess_subarea_ids
+        or storm.start_increment != 0
+        or storm.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
+    ):
+        message = (
+            "Code 7.2 requires two distributed linear kc and IL/CL tuples and one supplied DESIGN percentage pattern"
+        )
+        raise ValueError(message)
 
 
 RorbModel = ParameterSet | CatchmentModel | StormModel | RunModel
@@ -1241,7 +1346,7 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
         ],
         "controls": [
             {
-                "code": int(item.code),
+                "code": item.code if isinstance(item.code, str) else int(item.code),
                 **({"channel_io_id": item.channel_io_id} if item.channel_io_id else {}),
                 **({"reuse_channel_io": True} if item.reuse_channel_io else {}),
                 **({"channel_io_reaches": item.channel_io_reaches} if item.channel_io_reaches else {}),
@@ -1312,6 +1417,13 @@ def _storm_data(model: StormModel) -> dict[str, Any]:
             }
             for item in model.prescribed_hydrographs
         ]
+    if (observed := model.observed_hydrograph) is not None:
+        data["observed_hydrograph"] = {
+            "label": observed.label,
+            "start_increment": observed.start_increment,
+            "finish_increment": observed.finish_increment,
+            "discharge_m3_s": [str(value) for value in observed.discharge_m3_s],
+        }
     return data
 
 
@@ -1489,6 +1601,17 @@ def _discharge_pair(raw: object) -> tuple[Decimal, Decimal]:
     return _decimal(values[0]), _decimal(values[1])
 
 
+def _control_code(record: dict[str, object]) -> ControlCode | FractionalControlCode:
+    raw_code = record["code"]
+    if raw_code in ("7.1", "7.2"):
+        return raw_code
+    code = _integer_field(record, "code")
+    if code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19):
+        message = "Unrecognised RORB computational control code"
+        raise ValueError(message)
+    return ControlCode(code)
+
+
 def _control(raw: object) -> ControlStep:
     fields = {"code", "subarea_id", "reach_id", "print_id", "label"}
     if isinstance(raw, dict):
@@ -1523,12 +1646,8 @@ def _control(raw: object) -> ControlStep:
         if "channel_io_table" in record
         else None
     )
-    code = _integer_field(record, "code")
-    if code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19):
-        message = "Unrecognised RORB computational control code"
-        raise ValueError(message)
     return ControlStep(
-        ControlCode(code),
+        _control_code(record),
         _optional_str(record, "subarea_id"),
         _optional_str(record, "reach_id"),
         _optional_str(record, "print_id"),
@@ -1655,6 +1774,16 @@ def _prescribed_hydrograph(raw: object) -> PrescribedHydrograph:
     )
 
 
+def _observed_hydrograph(raw: object) -> ObservedHydrograph:
+    record = _object(raw, {"label", "start_increment", "finish_increment", "discharge_m3_s"})
+    return ObservedHydrograph(
+        _field_str(record, "label"),
+        _integer_field(record, "start_increment"),
+        _integer_field(record, "finish_increment"),
+        tuple(_decimal(item) for item in _items(record["discharge_m3_s"])),
+    )
+
+
 def _storm(raw: object) -> StormModel:
     fields = {
         "title",
@@ -1675,6 +1804,8 @@ def _storm(raw: object) -> StormModel:
             fields.add("preburst_bins")
         if "prescribed_hydrographs" in raw:
             fields.add("prescribed_hydrographs")
+        if "observed_hydrograph" in raw:
+            fields.add("observed_hydrograph")
     record = _object(cast("object", raw), fields)
     basis = _string(record.get("pattern_basis", "percent_of_depth"))
     if basis not in ("percent_of_depth", "relative_weights", "combined_preburst_percent"):
@@ -1694,6 +1825,7 @@ def _storm(raw: object) -> StormModel:
         PatternBasis(basis),
         _integer_field(record, "preburst_bins") if "preburst_bins" in record else 0,
         tuple(_prescribed_hydrograph(item) for item in _items(record.get("prescribed_hydrographs", []))),
+        _observed_hydrograph(record["observed_hydrograph"]) if "observed_hydrograph" in record else None,
     )
 
 

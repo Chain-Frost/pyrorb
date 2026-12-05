@@ -16,7 +16,16 @@ from itertools import pairwise
 from typing import Literal, Never
 
 from ._cmd644.geometry import Geometry, compute_geometry
-from ._cmd644.models import Control, DischargeFormula, DischargeTable, Event, NumberInput, PrescribedIO, StorageRating
+from ._cmd644.models import (
+    Control,
+    DischargeFormula,
+    DischargeTable,
+    DownstreamInterstation,
+    Event,
+    NumberInput,
+    PrescribedIO,
+    StorageRating,
+)
 from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, target_diagnostic
 from ._cmd644.power import bounded_power
 from ._cmd644.precision import UnsupportedNumericPath, store
@@ -35,6 +44,7 @@ from .rorb_model import (
     CatchmentModel,
     FreeWeir,
     InitialStorageElevation,
+    ObservedHydrograph,
     PipeOutlet,
     ReachType,
     RoutingValue,
@@ -241,7 +251,7 @@ def _check_scope(loaded: LoadedProject) -> None:
         _unsupported("cmd_rainfall_profile", "CMD requires a supplied explicit DESIGN storm")
     if any(asset.role != "reference" for asset in loaded.project.assets):
         _unsupported("cmd_external_assets", "External storm and rainfall assets are not yet converted to CMD events")
-    if (
+    if run.interstation_boundary is None and (
         parameters.num_isa != 1
         or parameters.num_bursts != 1
         or not parameters.lumped_kc
@@ -256,12 +266,13 @@ def _check_scope(loaded: LoadedProject) -> None:
         _unsupported("cmd_storm", "Only the characterised supplied DESIGN grid is supported")
     _check_area_free_channel_scope(run)
     _check_storage_scope(loaded)
-    if not catchment.print_locations or sum(step.code == 7 for step in catchment.controls) != len(
+    if not catchment.print_locations or sum(step.code in (7, "7.1", "7.2") for step in catchment.controls) != len(
         catchment.print_locations
     ):
         _unsupported("cmd_print_sites", "Every code-7 print needs a distinct explicit physical site")
-    if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code != 7) or any(
-        step.code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19) for step in catchment.controls
+    if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code not in (7, "7.1")) or any(
+        step.code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19, "7.1", "7.2")
+        for step in catchment.controls
     ):
         _unsupported("cmd_controls", "Unknown control order or non-terminal outlet")
     if storm.start_increment + len(storm.percentages) > storm.calculation_increments:
@@ -495,7 +506,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
         if step.reach_id is not None:
             reach = run.catchment.reaches[reach_index]
             slope = None if reach.slope_percent is None else _number(reach.slope_percent)
-            control_values.append(Control(step.code, _number(reach.length_km), ReachType(reach.reach_type), slope))
+            control_values.append(Control(int(step.code), _number(reach.length_km), ReachType(reach.reach_type), slope))
             reach_index += 1
         else:
             channel_io = None
@@ -518,7 +529,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
             rating, deficit = _storage_rating_and_deficit(storage)
             control_values.append(
                 Control(
-                    step.code,
+                    7 if step.code in ("7.1", "7.2") else int(step.code),
                     _number(Decimal(0)),
                     translation_increments=step.translation_increments,
                     io_type=step.channel_io_type,
@@ -557,6 +568,23 @@ def adapt_event(loaded: LoadedProject) -> Event:
         _number(parameters.losses[0].continuing),
         run.storm.calculation_increments,
         native_loss_mode,
+        _downstream_interstation(loaded),
+    )
+
+
+def _downstream_interstation(loaded: LoadedProject) -> DownstreamInterstation | None:
+    run = loaded.run
+    if (boundary := run.interstation_boundary) is None:
+        return None
+    upstream = run.catchment.controls[:boundary]
+    routing, losses = run.parameters.routing[1], run.parameters.losses[1]
+    return DownstreamInterstation(
+        sum(step.subarea_id is not None for step in upstream),
+        sum(step.reach_id is not None for step in upstream),
+        _number(routing.kc),
+        _number(routing.m),
+        _number(losses.initial_loss_mm),
+        _number(losses.continuing),
     )
 
 
@@ -703,6 +731,8 @@ def run_cmd_model(
     """
 
     event = adapt_event(loaded)
+    if implementation == "numba" and (event.downstream is not None or loaded.run.storm.observed_hydrograph is not None):
+        _unsupported("cmd_compiled_gauging", "Fractional gauging controls require the reference CMD implementation")
     if prepared is not None and (
         prepared.catchment != loaded.run.catchment or prepared.routing != loaded.run.parameters.routing
     ):
@@ -755,7 +785,7 @@ def _checked_cmd_output(
             _INCOMPLETE_OUTPUT, "cmd_print_values", "Computed physical print contains non-finite or negative discharge"
         )
     expected_print_positions = tuple(
-        index for index, step in enumerate(loaded.run.catchment.controls, start=1) if step.code == 7
+        index for index, step in enumerate(loaded.run.catchment.controls, start=1) if step.code in (7, "7.1", "7.2")
     )
     if tuple(record.control_index_one_based for record in sites.prints) != expected_print_positions:
         raise CmdBoundaryError(
@@ -771,12 +801,18 @@ def _checked_cmd_output(
         else {}
     )
     storage_flows = _storage_diagnostics(loaded, event, sites, diagnostics)
+    hydrographs = tuple(
+        EngineHydrograph(location.identifier, location.label, record.q)
+        for location, record in zip(print_locations, sites.prints, strict=True)
+    )
+    clock = tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1))
+    if (observed := loaded.run.storm.observed_hydrograph) is not None:
+        hydrographs = _observed_comparison(observed, hydrographs[0], diagnostics, event.n)
+    if event.downstream is not None and full_result is not None:
+        diagnostics["interstation_areas"] = _interstation_diagnostics(loaded, event.downstream, full_result.geometry)
     return CmdComputed(
-        tuple(
-            EngineHydrograph(location.identifier, location.label, record.q)
-            for location, record in zip(print_locations, sites.prints, strict=True)
-        ),
-        tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1)),
+        hydrographs,
+        clock,
         diagnostics,
         _code11_flows(loaded, event, sites)
         + _translation_flows(event, full_result)
@@ -867,7 +903,7 @@ def _routing_diagnostic_flows(
         return ()
     model = loaded.run.catchment
     taps = result.network.diagnostic_taps
-    expected_counts = {12: 4, 14: 2, 15: 2}
+    expected_counts: dict[int | str, int] = {12: 4, 14: 2, 15: 2}
     expected_indexes = tuple(
         index for index, step in enumerate(model.controls, start=1) for _ in range(expected_counts.get(step.code, 0))
     )
@@ -893,6 +929,60 @@ def _routing_diagnostic_flows(
             )
         )
     return tuple(flows)
+
+
+def _interstation_diagnostics(
+    loaded: LoadedProject, downstream: DownstreamInterstation, geometry: Geometry
+) -> tuple[dict[str, object], ...]:
+    catchment, parameters = loaded.run.catchment, loaded.run.parameters
+    source_ids = tuple(item.identifier for item in catchment.subareas)
+    reach_ids = tuple(item.identifier for item in catchment.reaches)
+    sources, reaches = downstream.upstream_source_count, downstream.upstream_reach_count
+    return tuple(
+        {
+            "isa": index + 1,
+            "downstream_site_id": catchment.print_locations[index].identifier,
+            "source_ids": source_ids[source_slice],
+            "reach_ids": reach_ids[reach_slice],
+            "local_source_distances_km": geometry.interstation_distances[source_slice],
+            "local_mean_distance_km": geometry.interstation_means[index],
+            "routing_coefficients_hours": tuple(reach.coefficient for reach in geometry.reaches[reach_slice]),
+            "kc": str(parameters.routing[index].kc),
+            "m": str(parameters.routing[index].m),
+            "initial_loss_mm": str(parameters.losses[index].initial_loss_mm),
+            "continuing_loss_mm_h": str(parameters.losses[index].continuing),
+        }
+        for index, (source_slice, reach_slice) in enumerate(
+            ((slice(None, sources), slice(None, reaches)), (slice(sources, None), slice(reaches, None)))
+        )
+    )
+
+
+def _observed_comparison(
+    observed: ObservedHydrograph, calculated: EngineHydrograph, diagnostics: dict[str, object], horizon: int
+) -> tuple[EngineHydrograph, EngineHydrograph]:
+    raw = tuple(_number(value).stored for value in observed.discharge_m3_s)
+    actual_id = f"{calculated.print_id}_actual"
+    diagnostics["observed_comparison"] = {
+        "site_id": calculated.print_id,
+        "actual_series_id": actual_id,
+        "label": observed.label,
+        "units": "m3/s",
+        "start_increment": observed.start_increment,
+        "finish_increment": observed.finish_increment,
+        "comparison_finish_increment": min(observed.finish_increment, horizon),
+        "calculation_finish_increment": horizon,
+        "source_discharge_m3_s": tuple(str(value) for value in observed.discharge_m3_s),
+        "outside_observation_on_calculation_grid": "zero_padded_cmd",
+    }
+    aligned = tuple(
+        raw[index - observed.start_increment] if observed.start_increment <= index <= observed.finish_increment else 0.0
+        for index in range(horizon + 1)
+    )
+    return (
+        EngineHydrograph(calculated.print_id, f"{observed.label} - Calculated", calculated.discharge_m3_s),
+        EngineHydrograph(actual_id, f"{observed.label} - Actual", aligned),
+    )
 
 
 def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: CandidateResult) -> dict[str, object]:
@@ -952,7 +1042,7 @@ def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: Candi
     return {
         "cmd_profile": CMD_PROFILE,
         "loss_model": event.loss_model,
-        "continuing_loss_mm_h_stored": event.cl.stored if event.loss_model == 1 else None,
+        "continuing_loss_mm_h_stored": event.cl.stored if event.loss_model == 1 and event.downstream is None else None,
         "runoff_coefficient_stored": event.cl.stored if event.loss_model == 2 else None,
         "candidate_contract": CONTRACT_ID,
         "candidate_source": CANDIDATE_SOURCE,

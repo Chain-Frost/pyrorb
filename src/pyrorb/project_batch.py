@@ -901,6 +901,9 @@ def prepare_project_events(
     cmd_implementation: CmdImplementation = "reference",
 ) -> PreparedProjectEvents:
     loaded = load_project(project_path) if _loaded_project is None else _loaded_project
+    if loaded.run.storm.observed_hydrograph is not None:
+        message = "Code-7.1 observed DESIGN comparisons require a single source-bound project run, not a batch"
+        raise BatchConfigError(message)
     effective = loaded.project.engine if selection is None else selection
     if _loaded_project is not None and effective.engine == "rorb-cmd" and loaded != load_project(project_path):
         message = "Native source files differ from the validated project snapshot"

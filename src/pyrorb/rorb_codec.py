@@ -28,9 +28,11 @@ from .rorb_model import (
     ControlCode,
     ControlStep,
     DirectDepthStorm,
+    FractionalControlCode,
     FreeWeir,
     InitialStorageElevation,
     LossValue,
+    ObservedHydrograph,
     ParameterSet,
     PatternBasis,
     PipeOutlet,
@@ -66,6 +68,7 @@ Dialect = Literal[
 ]
 Status = Literal["invalid", "unsupported"]
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eEdD][+-]?[0-9]+)?\Z")
+_GAUGING_CONTROLS: tuple[FractionalControlCode, ...] = ("7.1", "7.2")
 _AREA_NAME = re.compile(r"Sub-area\s+(\S+)", re.IGNORECASE)
 
 
@@ -1251,6 +1254,8 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         allowed_codes = (1, 2, 3, 4, 5, 7, 8, 9, 11, 12, 14, 15, 18, 19)
     if not graphical_645 and not graphical_652:
         allowed_codes = (*allowed_codes, 6, 16)
+    if not graphical_645 and not graphical_652 and reach_mode == ReachMode.IMPLICIT_NATURAL:
+        allowed_codes = (*allowed_codes, *_GAUGING_CONTROLS)
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
     names: list[str] = []
@@ -1262,7 +1267,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     while cursor < len(records):
         line_no, raw = records[cursor]
         code_token = raw.split(",", maxsplit=1)[0].strip()
-        code = _integer(code_token, line_no, minimum=0)
+        code = code_token if code_token in _GAUGING_CONTROLS else _integer(code_token, line_no, minimum=0)
         if code == 0:
             if raw != "0":
                 message = "The terminating zero control must be a complete record"
@@ -1310,13 +1315,25 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 message = "Stack/print controls accept no numeric operands"
                 raise _problem(message, line_no)
             label = parts[1] if len(parts) == 2 else ""
-            if code == 7:
+            if code == "7.1":
+                # The observation supplies the station name in STM item 9.4.
+                print_id = f"print_{len(prints) + 1}"
+                prints.append(PrintLocation(print_id))
+                controls.append(ControlStep("7.1", print_id=print_id, label=label))
+            elif code in (7, "7.2"):
                 # Item 3.1 is the NEXT PHYSICAL record, not the text
                 # following a comma on the control line.
                 if line_no >= len(lines):
                     message = "Code 7 is missing its physical print-location record"
                     raise _problem(message, line_no)
                 physical_label = lines[line_no]
+                if code == "7.2" and (
+                    not physical_label.strip()
+                    or len(physical_label.strip()) > 28
+                    or _NUMBER.fullmatch(physical_label.split(",", maxsplit=1)[0].strip()) is not None
+                ):
+                    message = "Code 7.2 requires the dummy station name on the following record"
+                    raise _problem(message, line_no + 1)
                 if physical_label.strip() == "0":
                     message = "Code 7 requires a location record distinct from the zero control terminator"
                     raise _problem(message, line_no + 1)
@@ -1334,7 +1351,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 print_id = f"print_{len(prints) + 1}"
                 prints.append(PrintLocation(print_id, native_location))
                 # Inline annotation and the physical native record are distinct.
-                controls.append(ControlStep(7, None, None, print_id, label))
+                controls.append(ControlStep(code, None, None, print_id, label))
                 spans.append(SourceSpan("print_location", line_no + 1, physical_label))
             else:
                 controls.append(ControlStep(cast("ControlCode", code), None, None, None, label))
@@ -1529,8 +1546,34 @@ def _parse_prescribed_hydrographs(
     return tuple(hydrographs), tuple(source_spans)
 
 
-def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -- distinct DESIGN input contracts
-    """Strict explicit single-burst DESIGN storm reader, preserving percentages and depth tokens."""
+def _parse_observed_hydrograph(
+    records: list[tuple[int, str]], start: int
+) -> tuple[ObservedHydrograph, tuple[SourceSpan, ...]]:
+    timing, next_index, times = _terminated(records, start, "observed_time_increment")
+    line = records[start][0]
+    if len(timing) != 2 or any(not 0 <= value <= 1_000_000 or value != value.to_integral_value() for value in timing):
+        message = "One observed hydrograph requires exactly two integer endpoint increments"
+        raise _problem(message, line)
+    if next_index + 1 >= len(records):
+        message = "Missing observed station name or discharge record"
+        raise _problem(message, line)
+    name_line, name = records[next_index]
+    if len(name) > 28:
+        message = "Observed station name must fit its native 28-character field"
+        raise _problem(message, name_line)
+    values, finish, spans = _terminated(records, next_index + 1, "observed_discharge_m3_s")
+    if finish != len(records):
+        message = "Only one observed hydrograph is supported"
+        raise _problem(message, records[finish][0], unsupported=True)
+    try:
+        model = ObservedHydrograph(name, int(timing[0]), int(timing[1]), values)
+    except ValueError as exc:
+        raise _problem(str(exc), line) from exc
+    return model, (*times, SourceSpan("observed_station_name", name_line, name), *spans)
+
+
+def parse_design_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[StormModel]:  # noqa: C901 -- distinct DESIGN input contracts
+    """Read DESIGN records; the CATG control selects the meaning of a trailing flow series."""
     source = SourceDocument.from_bytes(data)
     lines = source.lines
     if len(lines) < 4 or lines[1].strip() != "DESIGN":
@@ -1543,6 +1586,9 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
     header_line, header = records[0]
     header_fields = _csv(header, header_line)
     if len(header_fields) == 3 and _number(header_fields[2], header_line) == -99:
+        if observed:
+            message = "Observed DESIGN requires rainfall records"
+            raise _problem(message, header_line)
         hydrographs, spans = _parse_prescribed_hydrographs(lines, records, 1)
         try:
             model = StormModel(
@@ -1600,7 +1646,15 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
         message = "Temporal pattern length does not match the declared rainfall-bin count"
         raise _problem(message, timing_line)
     depths, final_index, depth_spans = _terminated(records, next_index, "rainfall_depth_mm")
-    hydrographs, hydrograph_spans = _parse_prescribed_hydrographs(lines, records, final_index)
+    observation = None
+    hydrographs: tuple[PrescribedHydrograph, ...] = ()
+    if observed:
+        if final_index == len(records):
+            message = "Code 7.1 requires an observed hydrograph record"
+            raise _problem(message)
+        observation, hydrograph_spans = _parse_observed_hydrograph(records, final_index)
+    else:
+        hydrographs, hydrograph_spans = _parse_prescribed_hydrographs(lines, records, final_index)
     basis = PatternBasis.RELATIVE_WEIGHTS if relative_weights else PatternBasis.PERCENT_OF_DEPTH
     preburst_bins = 0
     preburst_spans: tuple[SourceSpan, ...] = ()
@@ -1621,6 +1675,7 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
             pattern_basis=basis,
             preburst_bins=preburst_bins,
             prescribed_hydrographs=hydrographs,
+            observed_hydrograph=observation,
         )
     except ValueError as exc:
         raise _problem(str(exc)) from exc
@@ -1808,6 +1863,9 @@ _GraphReach = tuple[int, str, int, int, float, float, Decimal]
 
 def _check_catg_renderability(model: CatchmentModel) -> None:
     """Refuse exports that the pinned writer cannot preserve."""
+    if any(step.code in _GAUGING_CONTROLS for step in model.controls):
+        message = "Edited fractional gauging CATG export is unsupported; use the unchanged original bytes"
+        raise CatgWriterLossError(message)
     if model.unprinted_outlet_node is not None:
         message = "Edited intermediate-only CATG export is unsupported; preserve the unchanged original bytes"
         raise CatgWriterLossError(message)
@@ -1942,8 +2000,15 @@ def serialize_design_stm(model: StormModel) -> bytes:
         for item in model.prescribed_hydrographs:
             lines.extend((_safe_label(item.label), ", ".join([*map(str, item.discharge_m3_s), "-99"])))
         lines.append("")
+    if (observation := model.observed_hydrograph) is not None:
+        lines[-1:] = [
+            f"{observation.start_increment},{observation.finish_increment},-99",
+            _safe_label(observation.label),
+            ", ".join([*(str(value) for value in observation.discharge_m3_s), "-99"]),
+            "",
+        ]
     result = "\n".join(lines).encode("utf-8")
-    if parse_design_stm(result).model != model:
+    if parse_design_stm(result, observed=model.observed_hydrograph is not None).model != model:
         message = "DESIGN export would alter the typed storm model"
         raise ValueError(message)
     return result
@@ -1986,9 +2051,8 @@ def _as_float(value: Decimal) -> float:
     return number
 
 
-def to_s2_payload(model: RunModel) -> S2Payload:
-    """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
-    parameters, catchment, storm = model.parameters, model.catchment, model.storm
+def _check_s2_controls(catchment: CatchmentModel) -> None:
+    """Refuse controls outside the independent engine's supported source profile."""
     if any(step.code in (8, 18) for step in catchment.controls):
         message = "The independent Python engine does not implement hydrograph translation"
         raise ValueError(message)
@@ -2004,6 +2068,15 @@ def to_s2_payload(model: RunModel) -> S2Payload:
     if catchment.raw_excess_subarea_ids:
         message = "The independent Python engine does not implement selected raw rainfall-excess exports"
         raise ValueError(message)
+    if any(step.code in _GAUGING_CONTROLS for step in catchment.controls):
+        message = "The independent Python engine does not implement fractional gauging controls"
+        raise ValueError(message)
+
+
+def to_s2_payload(model: RunModel) -> S2Payload:
+    """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
+    parameters, catchment, storm = model.parameters, model.catchment, model.storm
+    _check_s2_controls(catchment)
     if parameters.num_isa != 1 or parameters.loss_model not in (1, 2) or not parameters.lumped_kc:
         message = "S2 adapter only accepts one-ISA, lumped, pervious IL/CL or IL/RoC inputs"
         raise ValueError(message)
@@ -2021,7 +2094,7 @@ def to_s2_payload(model: RunModel) -> S2Payload:
         raise ValueError(message)
     lengths = {item.identifier: item.length_km for item in catchment.reaches}
     steps = tuple(
-        (step.code, _as_float(lengths[step.reach_id]) if step.reach_id is not None else 0.0)
+        (int(step.code), _as_float(lengths[step.reach_id]) if step.reach_id is not None else 0.0)
         for step in catchment.controls
     )
     return S2Payload(

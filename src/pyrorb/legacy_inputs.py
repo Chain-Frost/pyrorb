@@ -43,7 +43,7 @@ def parse_control_bytes(data: bytes) -> Catchment:
     # contract; the project/API adapter supports code 2 and source fractions.
     if (
         model.reach_mode != "implicit_natural"
-        or any(step.code == 2 for step in model.controls)
+        or any(step.code in (2, "7.1", "7.2") for step in model.controls)
         or any(area.impervious_fraction != 0 for area in model.subareas)
     ):
         message = "Legacy S2 fixture adapter cannot represent explicit reaches, control 2 or impervious fractions"
@@ -68,6 +68,9 @@ def parse_explicit_design_storm_bytes(data: bytes) -> Storm:
     except FormatProblem as exc:
         message = f"S1 {exc.status} DESIGN storm: {exc}"
         raise LegacyInputError(message) from exc
+    if model.observed_hydrograph is not None or model.prescribed_hydrographs:
+        message = "Legacy fixture adapter cannot represent observed or prescribed hydrographs"
+        raise LegacyInputError(message)
     if model.pattern_basis not in ("percent_of_depth", "relative_weights"):
         message = "Legacy fixture adapter cannot represent a combined preburst/burst pattern"
         raise LegacyInputError(message)
