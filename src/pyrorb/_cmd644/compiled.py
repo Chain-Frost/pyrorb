@@ -1,4 +1,4 @@
-﻿"""Opt-in Numba execution of the bounded CMD arithmetic, without candidate histories.
+"""Opt-in Numba execution of the bounded CMD arithmetic, without candidate histories.
 
 Every operation follows the reference order. Binary64 is sufficient for the p53
 operations on admitted binary32 operands (the intermediate exponent range is
