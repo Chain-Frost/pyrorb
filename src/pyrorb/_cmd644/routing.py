@@ -367,7 +367,7 @@ def _route_fixed_storage(
     k = control.storage_ks.stored if control.storage_ks is not None else None
     exponent = control.storage_ms.stored if control.storage_ms is not None else 1.0
     rating = control.storage_rating
-    if active and active[0] != 0:
+    if active and active[0] != 0 and (rating is not None or control.storage_deficit):
         message = "Fixed storage requires a dry first inlet sample"
         raise UnsupportedNumericPath(message)
     if rating is None and exponent == 1:

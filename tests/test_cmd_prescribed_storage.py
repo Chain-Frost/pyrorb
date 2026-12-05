@@ -3,7 +3,7 @@
 import json
 from decimal import Decimal
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict, cast
 
 import pytest
 
@@ -37,6 +37,7 @@ class NativeStorageCase(TypedDict):
     report_sha256: str
     outflow: str
     peak_increment: int | None
+    native_summary: NotRequired[dict[str, list[str]]]
 
 
 CASES = cast(
@@ -73,7 +74,7 @@ def test_prescribed_fixed_storage_matches_native(
     result = run_engine_project(
         project_file, cmd_implementation=implementation, detailed_cmd_diagnostics=implementation == "reference"
     )
-    assert result.status == "computed_unvalidated"
+    assert result.status == "computed_unvalidated", result.diagnostics
     assert result.control_order == (9, 7, 16, 7)
     assert tuple(map(Decimal, result.physical_time_hours)) == tuple(Decimal(i) / 2 for i in range(49))
     outflow, inflow = result.diagnostic_flows
@@ -110,6 +111,8 @@ def test_prescribed_fixed_storage_matches_native(
         if name == "drawdown-elevation":
             assert state["elevation_m"][0] == 50
             assert state["elevation_m"][3] > 51
+    if "native_summary" in case:
+        _assert_native_summary(case["native_summary"], outflow.flow_m3_s, inflow.flow_m3_s)
     _assert_advanced_storage_diagnostics(name, result, parsed.model.catchment.storages[0])
     if implementation == "numba":
         _assert_compiled_storage_matches_reference(result, project_file)
@@ -134,6 +137,16 @@ def test_prescribed_fixed_storage_matches_native(
             assert not (tmp_path / "wrong-engine.csv").exists()
 
 
+def _assert_native_summary(native: dict[str, list[str]], outflow: tuple[float, ...], inflow: tuple[float, ...]) -> None:
+    for i, series in enumerate((outflow, inflow)):
+        peak = max(series)
+        assert Decimal(series.index(peak)) / 2 == Decimal(native["time"][i])
+        for value, field in ((peak, "peak"), (1800 * sum(series), "volume")):
+            token = Decimal(native[field][i])
+            half_digit = Decimal(1).scaleb(int(token.as_tuple().exponent)) / 2
+            assert abs(Decimal(value) - token) <= half_digit
+
+
 def _assert_compiled_storage_matches_reference(result: EngineOutcome, project_file: Path) -> None:
     reference = run_engine_project(project_file, detailed_cmd_diagnostics=False)
     assert result.hydrographs == reference.hydrographs
@@ -144,6 +157,17 @@ def _assert_compiled_storage_matches_reference(result: EngineOutcome, project_fi
 
 
 def _assert_advanced_storage_diagnostics(name: str, result: EngineOutcome, storage: Storage) -> None:
+    if name == "wet-first":
+        assert result.python_diagnostics is not None
+        state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
+        assert state["volume_m3"][0] == 21600
+        assert state["inflow_m3_s"][0] == state["outflow_m3_s"][0] == 3
+    if name.startswith("six-"):
+        assert len(storage.additional_weirs) == 5
+        assert len(storage.additional_pipes) == (5 if name == "six-combined" else 0)
+    if name.startswith("max-doc-"):
+        assert len(storage.additional_weirs) == 99
+        assert len(storage.additional_pipes) == (99 if name == "max-doc-combined" else 0)
     if name.startswith("five-"):
         assert len(storage.additional_weirs) == 4
         assert len(storage.additional_pipes) == (4 if name == "five-combined" else 0)
@@ -168,18 +192,16 @@ def _assert_advanced_storage_diagnostics(name: str, result: EngineOutcome, stora
             assert state["elevation_m"][0] == (98 if name.startswith(("combined-", "weir-")) else 50)
 
 
-def test_combined_outlet_rejects_sixth_pipe_group() -> None:
+def test_combined_outlet_rejects_incorrect_pipe_group_count() -> None:
     catchment = CASES["combined"]["catchment"].replace("0.5,0.2,1", "0.5,0.2,6")
-    with pytest.raises(RorbFormatError, match="Only up to 5 pipe groups"):
+    with pytest.raises(RorbFormatError, match="Pipe group data must match the declared group count"):
         parse_catg(catchment.encode("ascii"))
 
 
-@pytest.mark.parametrize("profile", ["linear", "nonlinear", "weir"])
+@pytest.mark.parametrize("profile", ["drawdown-volume", "weir"])
 def test_prescribed_fixed_storage_refuses_wet_initial_inflow(profile: str, tmp_path: Path) -> None:
-    case = CASES["nonlinear" if profile == "linear" else profile]
+    case = CASES[profile]
     catg = case["catchment"]
-    if profile == "linear":
-        catg = catg.replace("0,0,4,0.8,-99", "0,0,4,1,-99")
     stm = case["storm"].replace("0,1,3,8,", "10,1,3,8,")
     par_file = tmp_path / "reference.par"
     par_file.write_bytes(PAR.encode("ascii"))
