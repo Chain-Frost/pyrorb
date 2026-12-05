@@ -246,3 +246,21 @@ def test_distributed_channel_io_rejects_overlap() -> None:
     duplicate = b"19,0,-1,1,0,-99\n19,1,1,0,0\nOverlap\n0.1,2,0.7,1.3,-99"
     with pytest.raises(RorbFormatError, match="reach populations overlap"):
         parse_catg(source.replace(b"19,0,-1,1,0,-99", duplicate))
+
+
+@pytest.mark.parametrize("case_id", ["lateral-formula", "lateral-table", "lateral-reuse"])
+def test_compiled_distributed_transfer_matches_native(case_id: str, tmp_path: Path) -> None:
+    pytest.importorskip("numba")
+    case = LATERAL[case_id]
+    reference = _run_native_case(case_id, case, tmp_path)
+    compiled = run_engine_project(tmp_path / "project.json", cmd_implementation="numba", detailed_cmd_diagnostics=False)
+    assert compiled.status == reference.status == "computed_unvalidated"
+    assert compiled.effective_inputs["cmd_implementation"] == "numba"
+    assert compiled.hydrographs == reference.hydrographs
+    assert compiled.physical_time_hours == reference.physical_time_hours
+    assert compiled.diagnostic_flows == reference.diagnostic_flows
+    _assert_native_series(
+        compiled,
+        case,
+        [item.flow_m3_s for item in compiled.diagnostic_flows] + [compiled.hydrographs[0].discharge_m3_s],
+    )
