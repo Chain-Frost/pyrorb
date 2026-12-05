@@ -1,0 +1,16 @@
+{
+  "weir": {
+    "catchment": "Prescribed storage precision weir\nC RORB_GE 002\nC END RORB_GE\n1\n9,0,0,1,0,-99\n7\nUpstream witness\n16\nStorage witness\n3,0,1\n100,6,1.7,-99\n1,3\n99,0\n100,5000\n110,55000,-99\n7\nDownstream witness\n0\n",
+    "storm": "Prescribed pulse\nDESIGN\n0.5,48,-99\n0,11,-99\nPrescribed inlet\n0,1,3,8,10,8,4,1,0,0,3,0,-99\n",
+    "report_sha256": "f345ee4538499691e8ebe924aed9937811cb82e23055804e91e775edf2c0418b",
+    "outflow": "0.0000 0.4608 2.3365 6.8993 9.6235 8.3814 4.8802 1.8628 0.4652 0.1144 1.9160 0.9333 0.1780 0.0538 0.0143 0.0038 0.0010 0.0003 0.0001 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000",
+    "peak_increment": 5
+  },
+  "nonlinear": {
+    "catchment": "Prescribed storage precision nonlinear\nC RORB_GE 002\nC END RORB_GE\n1\n9,0,0,1,0,-99\n7\nUpstream witness\n16\nStorage witness\n0,0,4,0.8,-99\n0,-99\n7\nDownstream witness\n0\n",
+    "storm": "Prescribed pulse\nDESIGN\n0.5,48,-99\n0,11,-99\nPrescribed inlet\n0,1,3,8,10,8,4,1,0,0,3,0,-99\n",
+    "report_sha256": "6c50139fdb2903791e66640779fd3cecec0e976321186335701c46acb4310d22",
+    "outflow": "0.0000 0.0300 0.2194 0.9036 2.1700 3.3545 3.8261 3.5743 3.0181 2.4918 2.3290 2.1830 1.8238 1.5332 1.2965 1.1022 0.9418 0.8086 0.6974 0.6041 0.5254 0.4587 0.4019 0.3533 0.3117 0.2757 0.2447 0.2177 0.1943 0.1747 0.1575 0.1423 0.1288 0.1169 0.1062 0.0967 0.0882 0.0806 0.0737 0.0676 0.0620 0.0570 0.0525 0.0484 0.0446 0.0413 0.0382 0.0354 0.0328",
+    "peak_increment": 7
+  }
+}

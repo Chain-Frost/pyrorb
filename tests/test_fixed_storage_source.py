@@ -146,7 +146,7 @@ def test_linear_storage_routes_and_retains_complete_state(tmp_path: Path, code: 
     assert compiled.diagnostics[0].code == "cmd_compiled_storage"
 
 
-@pytest.mark.parametrize("coefficients", ["4,0.8", "0.00001,1"])
+@pytest.mark.parametrize("coefficients", ["0.00001,1"])
 def test_unqualified_formula_domains_refuse_routing(tmp_path: Path, coefficients: str) -> None:
     path = tmp_path / "formula.json"
     _storage_project(path, _LINEAR.replace("4,1", coefficients))

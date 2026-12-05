@@ -51,6 +51,14 @@ class DischargeTable:
 
 
 @dataclass(frozen=True, slots=True)
+class StorageRating:
+    """Stored volume and release knots of a fixed storage."""
+
+    volume: tuple[float, ...]
+    discharge: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Control:
     """Input-order control with original reach operands or separate translation increments."""
 
@@ -65,6 +73,8 @@ class Control:
     reuse_io: bool = False
     io_reaches: int = 0
     storage_ks: NumberInput | None = None
+    storage_ms: NumberInput | None = None
+    storage_rating: StorageRating | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -27,6 +27,7 @@ from .rorb_model import (
     ControlCode,
     ControlStep,
     DirectDepthStorm,
+    FreeWeir,
     InitialStorageElevation,
     LossValue,
     ParameterSet,
@@ -247,8 +248,8 @@ def _fixed_storage(
     flag_line, raw = records[start + 2]
     fields = _storage_fields(raw)
     flag = _integer(fields[0], flag_line)
-    if flag not in (0, 1):
-        message = "Only discharge flags 0 and 1 are characterised for fixed storage source import"
+    if flag not in (0, 1, 3):
+        message = "Only discharge flags 0, 1 and 3 are characterised for fixed storage source import"
         raise _problem(message, flag_line, unsupported=True)
     if len(fields) != (5 if flag == 0 else 3):
         message = "Storage needs drawdown and its flag-specific relationship definition"
@@ -328,6 +329,15 @@ def _storage_discharge(
                 start,
                 (SourceSpan("storage_ks", line, fields[2]), SourceSpan("storage_ms", line, fields[3])),
             )
+        if flag == 3:
+            if _integer(fields[2], line) != 1:
+                message = "Only one free weir is characterised"
+                raise _problem(message, line, unsupported=True)
+            values, stop, spans = _terminated(records, start, "free_weir", storage_table=True, signed=True)
+            if len(values) != 3 or stop >= len(records):
+                message = "Free weir needs crest, length, coefficient and elevation-storage data"
+                raise _problem(message, line)
+            return Storage(identifier, "weir", name, weir=FreeWeir(*values)), stop, spans
         count = _integer(fields[2], line, minimum=2, maximum=50_000)
         values, stop, spans = _terminated(records, start, "storage_discharge", storage_table=True)
         if len(values) != 2 * count or stop >= len(records):
@@ -1136,7 +1146,8 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     if not lines:
         message = "Empty RORB_GE catchment"
         raise _problem(message)
-    end, graphics = _graphical(lines)
+    empty_header = tuple(line.strip() for line in lines[1:3]) == ("C RORB_GE 002", "C END RORB_GE")
+    end, graphics = (2, lines[:3]) if empty_header else _graphical(lines)
     graphical_645 = any(line.strip() == "C RORB_GE 6.45" for line in graphics)
     graphical_652 = any(line.strip() == "C RORB_GE 6.52" for line in graphics)
     background_645 = graphical_645 and _background_645(graphics)
@@ -1261,6 +1272,20 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message)
     if controls and controls[0].code == 11 and len(prints) != 1:
         message = "Code 11 with multiple or missing ordinary prints is not characterised"
+        raise _problem(message, unsupported=True)
+    if (
+        empty_header
+        and tuple(step.code for step in controls) in ((9, 7, 6, 7), (9, 7, 16, 7))
+        and not names
+        and end_index == len(records)
+    ):
+        try:
+            model = CatchmentModel(lines[0].strip(), (), (), tuple(controls), tuple(prints), tuple(storages))
+        except ValueError as exc:
+            raise _problem(str(exc)) from exc
+        return ParsedDocument("rorb_ge_002", source, model, tuple(spans))
+    if empty_header:
+        message = "The empty GE 002 header is supported only for prescribed fixed storage"
         raise _problem(message, unsupported=True)
     areas, next_index, area_spans = _terminated(records, end_index, "subarea_area_km2")
     spans.extend(area_spans)
@@ -1429,6 +1454,22 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
         raise _problem(message)
     header_line, header = records[0]
     header_fields = _csv(header, header_line)
+    if len(header_fields) == 3 and _number(header_fields[2], header_line) == -99:
+        hydrographs, spans = _parse_prescribed_hydrographs(lines, records, 1)
+        try:
+            model = StormModel(
+                lines[0].strip(),
+                _number(header_fields[0], header_line),
+                _integer(header_fields[1], header_line, minimum=1),
+                0,
+                (),
+                (),
+                (),
+                prescribed_hydrographs=hydrographs,
+            )
+        except ValueError as exc:
+            raise _problem(str(exc), header_line) from exc
+        return ParsedDocument("design_explicit", source, model, spans)
     if len(header_fields) != 6:
         message = "Expected six DESIGN metadata values"
         raise _problem(message, header_line)
@@ -1783,6 +1824,8 @@ def serialize_design_stm(model: StormModel) -> bytes:
         ", ".join([*(str(item) for item in model.depths_mm), "-99"]),
         "",
     ]
+    if not model.depths_mm:
+        lines = [_safe_label(model.title), "DESIGN", f"{model.timestep_hours},{model.calculation_increments},-99", ""]
     if model.prescribed_hydrographs:
         clocks = [
             str(increment)

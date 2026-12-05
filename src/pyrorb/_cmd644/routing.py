@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 from .geometry import Geometry, ReachGeometry
-from .models import Control, DischargeFormula, DischargeTable, Event, PrescribedIO
+from .models import Control, DischargeFormula, DischargeTable, Event, PrescribedIO, StorageRating
 from .power import bounded_power
 from .precision import UnsupportedNumericPath, internal_store, safe64, store
 from .preparation import Preparation
@@ -142,12 +142,35 @@ def _residual(q: float, s: float, target: float, dt: float) -> float:
     return safe64(safe64(safe64(s / dt) + safe64(q * 0.5)) - target)
 
 
-def _from_q(q: float, target: float, a: float, dt: float, m: float) -> State:
-    storage = internal_store(safe64(a * bounded_power(q, m)))
+def storage_interpolate(value: float, axis: tuple[float, ...], output: tuple[float, ...]) -> float:
+    """Interpolate stored data within its characterised range."""
+    if value <= axis[0]:
+        return output[0]
+    upper = bisect_left(axis, value)
+    if upper == len(axis):
+        message = "Fixed storage is outside its rated range"
+        raise UnsupportedNumericPath(message)
+    if value == axis[upper]:
+        return output[upper]
+    lower = upper - 1
+    return internal_store(
+        output[lower] + (output[upper] - output[lower]) * ((value - axis[lower]) / (axis[upper] - axis[lower]))
+    )
+
+
+def _from_q(q: float, target: float, a: float, dt: float, m: float, rating: StorageRating | None = None) -> State:
+    storage = (
+        internal_store(safe64(a * bounded_power(q, m)))
+        if rating is None
+        else storage_interpolate(q, rating.discharge, rating.volume)
+    )
     return State(q, storage, _residual(q, storage, target, dt))
 
 
-def _from_s(s: float, target: float, a: float, dt: float, m: float) -> State:
+def _from_s(s: float, target: float, a: float, dt: float, m: float, rating: StorageRating | None = None) -> State:
+    if rating is not None:
+        discharge = storage_interpolate(s, rating.volume, rating.discharge)
+        return State(discharge, s, _residual(discharge, s, target, dt))
     if m == 0:
         message = "zero-exponent inverse path is uncharacterized"
         raise UnsupportedNumericPath(message)
@@ -171,32 +194,40 @@ def _one_step(
     m: float,
     limit: int,
     sample: int,
+    *,
+    rating: StorageRating | None = None,
+    discharge_first: bool = True,
 ) -> tuple[State, float, tuple[CandidateRecord, ...]]:
+    minimum_target = 0.0 if rating is None else rating.volume[0] / dt
     target = max(
-        0.0,
+        minimum_target,
         safe64(safe64(previous.s / dt) + safe64(safe64(safe64(before + current) - previous.q) * 0.5)),
     )
     anchor = State(previous.q, previous.s, _residual(previous.q, previous.s, target, dt))
     seed = internal_store(safe64(safe64(previous.q + current) * 0.5))
-    trial = _from_q(seed, target, a, dt, m)
+    if rating is not None:
+        seed = min(seed, rating.discharge[-1])
+    trial = _from_q(seed, target, a, dt, m, rating)
     candidates: list[CandidateRecord] = []
     separation = internal_store(1e-30)
     adjustment = internal_store(0.9)
     for iteration in range(1, limit + 1):
         # Repeated before *every* update, including the first; preserve iteration parity.
         if abs(trial.q - anchor.q) < separation:
-            trial = _from_q(internal_store(safe64(trial.q + safe64(budget * adjustment))), target, a, dt, m)
+            trial = _from_q(internal_store(safe64(trial.q + safe64(budget * adjustment))), target, a, dt, m, rating)
         denominator = safe64(trial.r - anchor.r)
         if abs(denominator) < separation:
-            candidate = _from_q(0.0, target, a, dt, m)
+            candidate = _from_q(0.0, target, a, dt, m, rating)
             chosen_coordinate = "q-fallback"
         else:
-            odd = iteration % 2 == 1
+            odd = (iteration % 2 == 1) == discharge_first
             trial_coordinate, saved = (trial.q, anchor.q) if odd else (trial.s, anchor.s)
             projected = safe64(trial_coordinate - safe64(safe64(trial_coordinate - saved) / denominator * trial.r))
             proposal = internal_store(max(0.0, projected))
             chosen_coordinate = "q" if odd else "s"
-            candidate = _from_q(proposal, target, a, dt, m) if odd else _from_s(proposal, target, a, dt, m)
+            candidate = (
+                _from_q(proposal, target, a, dt, m, rating) if odd else _from_s(proposal, target, a, dt, m, rating)
+            )
         accepted = abs(candidate.r) < budget
         candidates.append(CandidateRecord(iteration, chosen_coordinate, trial, anchor, candidate, budget, accepted))
         if accepted:
@@ -231,6 +262,80 @@ def _route_linear_storage(
         message = "Linear storage needs a running hydrograph and positive ks with timestep no greater than 2*ks"
         raise UnsupportedNumericPath(message)
     states = _linear_states(active, k, hours)
+    return FixedStorageResult(index, active, tuple(state.q for state in states), tuple(state.s for state in states))
+
+
+def _subdivide_storage(
+    previous: State,
+    before: float,
+    after: float,
+    dt: float,
+    budget: float,
+    coefficient: float,
+    exponent: float,
+    rating: StorageRating | None,
+    sample: int,
+) -> State:
+    step, remaining = dt, 1
+    discharge_first = True
+    checked_discharge = previous.q
+    while remaining:
+        inflow = before + (after - before) / remaining
+        candidate, _, updates = _one_step(
+            previous,
+            before,
+            inflow,
+            coefficient,
+            step,
+            budget,
+            exponent,
+            50,
+            sample,
+            rating=rating,
+            discharge_first=discharge_first,
+        )
+        if len(updates) % 2 == 0:
+            discharge_first = not discharge_first
+        if abs(candidate.q - checked_discharge) >= 10 * budget:
+            checked_discharge = internal_store((previous.q + candidate.q) / 2)
+            midpoint_storage = _from_q(checked_discharge, 0.0, coefficient, step, exponent, rating).s
+            mean_inflow = (3 * before + inflow) / 4
+            residual = (midpoint_storage - previous.s) * 2 / step + (checked_discharge + previous.q) / 2 - mean_inflow
+            if abs(residual) >= budget and step / dt >= internal_store(0.003):
+                remaining *= 2
+                step /= 2
+                continue
+        previous, before = candidate, inflow
+        checked_discharge = candidate.q
+        remaining -= 1
+        while remaining and remaining % 2 == 0:
+            step *= 2
+            remaining //= 2
+    return previous
+
+
+def _route_fixed_storage(
+    active: tuple[float, ...] | None, control: Control, hours: float, seconds: float, index: int
+) -> FixedStorageResult:
+    k = control.storage_ks.stored if control.storage_ks is not None else None
+    exponent = control.storage_ms.stored if control.storage_ms is not None else 1.0
+    rating = control.storage_rating
+    if rating is None and exponent == 1:
+        return _route_linear_storage(active, k, hours, index)
+    if active is None or (rating is None and (k is None or k <= 0 or exponent <= 0)):
+        message = "Fixed storage needs a running hydrograph and a supported positive relation"
+        raise UnsupportedNumericPath(message)
+    if active[0] != 0:
+        message = "Advanced fixed storage requires a dry first inlet sample"
+        raise UnsupportedNumericPath(message)
+    coefficient = store(3600 * k) if k is not None else 0.0
+    budget = max(internal_store(1e-8), max(active[1:], default=0.0) * internal_store(0.001))
+    previous = _from_q(active[0], 0.0, coefficient, seconds, exponent, rating)
+    states = [previous]
+    for sample, (first, last) in enumerate(pairwise(active), 1):
+        if first or last or previous.q:
+            previous = _subdivide_storage(previous, first, last, seconds, budget, coefficient, exponent, rating, sample)
+        states.append(previous)
     return FixedStorageResult(index, active, tuple(state.q for state in states), tuple(state.s for state in states))
 
 
@@ -396,7 +501,7 @@ def _apply_channel_io(
     control_index: int,
 ) -> tuple[tuple[float, ...], ChannelIOResult]:
     if active is None:
-        if not control.reuse_io or control.io_type != 1:
+        if control.io_type != 1 or (not control.reuse_io and not isinstance(control.io_definition, PrescribedIO)):
             message = "Channel I/O needs a running hydrograph at this control"
             raise UnsupportedNumericPath(message)
         active = (0.0,) * count
@@ -527,9 +632,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             if control.code == 19:
                 channel_io.append(result)
         elif control.code in (6, 16):
-            storage = _route_linear_storage(
-                active, None if control.storage_ks is None else control.storage_ks.stored, event.h.stored, control_index
-            )
+            storage = _route_fixed_storage(active, control, event.h.stored, preparation.seconds, control_index)
             active = storage.outflow
         elif control.code == 7:
             if active is None:
