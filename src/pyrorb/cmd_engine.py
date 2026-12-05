@@ -840,8 +840,8 @@ def run_cmd_model(
     """
 
     event = adapt_event(loaded)
-    if implementation == "numba" and (event.interstation or loaded.run.storm.observed_hydrograph is not None):
-        _unsupported("cmd_compiled_gauging", "Fractional gauging controls require the reference CMD implementation")
+    if implementation == "numba" and loaded.run.storm.observed_hydrograph is not None:
+        _unsupported("cmd_compiled_gauging", "Actual observed gauges require the reference CMD implementation")
     if prepared is not None and (
         prepared.catchment != loaded.run.catchment or prepared.routing != loaded.run.parameters.routing
     ):
