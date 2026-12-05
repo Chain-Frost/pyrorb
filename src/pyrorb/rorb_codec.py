@@ -1327,7 +1327,13 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     ):
         try:
             model = CatchmentModel(
-                lines[0].strip(), (), tuple(reaches), tuple(controls), tuple(prints), tuple(storages), reach_mode=reach_mode
+                lines[0].strip(),
+                (),
+                tuple(reaches),
+                tuple(controls),
+                tuple(prints),
+                tuple(storages),
+                reach_mode=reach_mode,
             )
         except ValueError as exc:
             raise _problem(str(exc)) from exc
