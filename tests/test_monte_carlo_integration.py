@@ -699,6 +699,17 @@ def test_public_engineering_campaign_publication_and_relocation(
     sentinel = archive / "prior-result.json"
     sentinel.write_bytes(b"original archived result")
     campaign = tmp_path / "campaign"
+    loss_cases = tmp_path / "loss-cases.json"
+    loss_cases.write_text(
+        json.dumps(
+            [
+                {"case_id": "IL1_CL0p1", "initial_loss_mm": "1", "continuing_loss_mm_h": "0.1"},
+                {"case_id": "IL3_CL0p2", "initial_loss_mm": "3", "continuing_loss_mm_h": "0.2"},
+                {"case_id": "repeat", "initial_loss_mm": "1", "continuing_loss_mm_h": "0.1"},
+            ]
+        ),
+        encoding="utf-8",
+    )
     command = [
         sys.executable,
         str(EXAMPLES / "engineering_campaign.py"),
@@ -706,6 +717,8 @@ def test_public_engineering_campaign_publication_and_relocation(
         str(sources),
         "--output",
         str(campaign),
+        "--loss-cases",
+        str(loss_cases),
     ]
     # Fixed interpreter and public recipe; all arguments are local paths.
     completed = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)  # noqa: S603
@@ -725,8 +738,11 @@ def test_public_engineering_campaign_publication_and_relocation(
     assert [row["scenario_id"] for row in index["scenarios"]] == ["base", "near", "far"]
     assert all(row["result_kind"] == "deterministic_design" for row in index["scenarios"])
     assert all(row["scenario_id"] == "base" for row in index["mc_cases"])
-    assert len({row["population_id"] for row in index["mc_cases"]}) == 2
-    assert not any(row["common_draws_across_cases"] for row in index["mc_cases"])
+    assert [row["case_id"] for row in index["mc_cases"]] == ["IL1_CL0p1", "IL3_CL0p2", "repeat"]
+    assert len({row["population_id"] for row in index["mc_cases"]}) == 3
+    assert len({row["draw_population_id"] for row in index["mc_cases"]}) == 1
+    assert all(row["common_draws_across_cases"] and row["execution_complete"] for row in index["mc_cases"])
+    _check_paired_campaign(root, index["mc_cases"])
     hashes = index["file_sha256"]
     assert set(hashes) == {
         path.relative_to(root).as_posix()
@@ -757,6 +773,72 @@ def test_public_engineering_campaign_publication_and_relocation(
     assert all(hashlib.sha256((relocated / name).read_bytes()).hexdigest() == value for name, value in hashes.items())
 
 
+def _check_paired_campaign(root: Path, cases: list[dict[str, Any]]) -> None:
+    draws: list[list[tuple[object, ...]]] = []
+    peaks: list[list[object]] = []
+    effective: list[list[tuple[object, ...]]] = []
+    event_ids: set[str] = set()
+    for case in cases:
+        folder = (root / case["summary"]).parent
+        plan = read_sample_plan(folder / "study.plan.json")
+        samples = read_sample_records(folder / "study.samples.jsonl", plan)
+        draws.append(
+            [
+                (
+                    plan.draw_sample_id(sample.stratum_id, sample.index),
+                    sample.aep_fraction,
+                    sample.gross_ifd_depth_mm,
+                    sample.tp_event_id,
+                    sample.tp_source_order,
+                    sample.tp_uniform,
+                    sample.event_probability_weight,
+                )
+                for sample in samples
+            ]
+        )
+        events = tuple(iter_effective_events(folder / "effective.jsonl"))
+        effective.append(
+            [
+                (event.rainfall_aep_percent, event.gross_depth_mm, event.arf_factor, event.event.storm)
+                for event in events
+            ]
+        )
+        for event in events:
+            assert event.event.event_id not in event_ids
+            event_ids.add(event.event.event_id)
+        peaks.append(
+            [
+                row["sites"]
+                for row in mc_execution.iter_verified_mc_results(
+                    folder / "project.json", folder / "effective.jsonl", folder / "computed.jsonl"
+                )
+            ]
+        )
+    assert draws[0] == draws[1] == draws[2]
+    assert effective[0] == effective[1] == effective[2]
+    assert peaks[0] == peaks[2]
+    assert peaks[0] != peaks[1]
+    _check_identical_case_hydrographs(root, cases[0], cases[2])
+
+
+def _check_identical_case_hydrographs(root: Path, first: dict[str, Any], repeat: dict[str, Any]) -> None:
+    a = (root / first["summary"]).parent
+    b = (root / repeat["summary"]).parent
+    for left, right in zip(
+        iter_effective_events(a / "effective.jsonl"), iter_effective_events(b / "effective.jsonl"), strict=True
+    ):
+        original = mc_execution.replay_mc_event(
+            a / "project.json", a / "effective.jsonl", a / "computed.jsonl", left.sample_id, None
+        )
+        identical = mc_execution.replay_mc_event(
+            b / "project.json", b / "effective.jsonl", b / "computed.jsonl", right.sample_id, None
+        )
+        assert original.succeeded
+        assert identical.succeeded
+        assert original.outcomes[0].hydrographs == identical.outcomes[0].hydrographs
+        assert original.outcomes[0].physical_time_hours == identical.outcomes[0].physical_time_hours
+
+
 def _check_relocated_campaign(root: Path, index: dict[str, Any], tmp_path: Path) -> None:
     for scenario in index["scenarios"]:
         folder = (root / scenario["summary"]).parent
@@ -769,6 +851,7 @@ def _check_relocated_campaign(root: Path, index: dict[str, Any], tmp_path: Path)
         assert all(event.storm_initial_loss_mm == Decimal(case["fixed_storm_il_mm"]) for event in events)
         assert all(
             event.event.losses is not None
+            and Decimal(cast("str", event.event.losses["initial_loss_mm"])) == Decimal(case["fixed_storm_il_mm"])
             and Decimal(cast("str", event.event.losses["continuing"])) == Decimal(case["continuing_loss_mm_per_hour"])
             for event in events
         )
@@ -796,8 +879,8 @@ def _check_relocated_campaign(root: Path, index: dict[str, Any], tmp_path: Path)
         assert representative["adopted_sample_id"] in {event.sample_id for event in events}
     with (root / "MonteCarlo" / "case-summary.csv").open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
-    assert len(rows) == 4
-    assert {row["case_id"] for row in rows} == {"IL1_CL0p1", "IL3_CL0p2"}
+    assert len(rows) == 6
+    assert [row["case_id"] for row in rows] == ["IL1_CL0p1"] * 2 + ["IL3_CL0p2"] * 2 + ["repeat"] * 2
     assert {row["aep_percent"] for row in rows} == {"1.0", "2.0"}
     assert all(row["quantile_status"] == "incomplete" and row["peak_m3_s"] == "" for row in rows)
     assert all(row["sampling_status"] == "not_assessed" for row in rows)
@@ -1243,3 +1326,87 @@ def test_streamed_storm_writer_overlaps_routing_and_propagates_failure(
     monkeypatch.setattr(mc_execution, "write_effective_request", failed_write)
     with pytest.raises(OSError, match="injected writer failure"):
         run()
+
+
+def test_paired_plan_cli_and_saved_worker_resume(tmp_path: Path) -> None:
+    project, config, ifd, patterns = _fixture(tmp_path)
+    cases = tmp_path / "cases.json"
+    cases.write_text(
+        json.dumps(
+            [
+                {"case_id": "first", "initial_loss_mm": "1", "continuing_loss_mm_h": "0.1"},
+                {"case_id": "second", "initial_loss_mm": "3", "continuing_loss_mm_h": "0.1"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    directory = tmp_path / "plans"
+    assert main(["plan", str(config), str(directory), "--loss-cases", str(cases)]) == 0
+    index: list[dict[str, str]] = json.loads((directory / "index.json").read_text(encoding="utf-8"))
+    assert [row["case_id"] for row in index] == ["first", "second"]
+    assert index[0]["draw_population_id"] == index[1]["draw_population_id"]
+    assert index[0]["population_id"] != index[1]["population_id"]
+    assert main(["plan", str(config), str(directory), "--loss-cases", str(cases)]) == 2
+    _check_reordered_case_plans(config, cases, directory, index, tmp_path)
+    request = tmp_path / "effective.jsonl"
+    plan = directory / index[0]["plan"]
+    samples = directory / index[0]["samples"]
+    prepare_saved_sample_plan(
+        project,
+        plan,
+        samples,
+        request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+    )
+    reordered_request = tmp_path / "reordered-effective.jsonl"
+    prepare_saved_sample_plan(
+        project,
+        tmp_path / "reordered" / plan.name,
+        tmp_path / "reordered" / samples.name,
+        reordered_request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+    )
+    assert reordered_request.read_bytes() == request.read_bytes()
+    serial, parallel = tmp_path / "serial.jsonl", tmp_path / "parallel.jsonl"
+    assert execute_mc_request(project, request, serial, workers=1, chunk_size=1).complete
+    assert execute_mc_request(project, reordered_request, parallel, workers=2, chunk_size=2).complete
+    assert parallel.read_bytes() == serial.read_bytes()
+    lines = serial.read_bytes().splitlines(keepends=True)
+    parallel.write_bytes(b"".join(lines[:2]))
+    partial = write_mc_frequency(
+        project,
+        request,
+        parallel,
+        tmp_path / "partial",
+        target_aeps=(0.01,),
+        read_rows=mc_execution.iter_verified_mc_results,
+    )
+    assert not partial.point_results_complete
+    report = json.loads(partial.paths[0].read_bytes())
+    assert report["frequency_scopes"][0]["coverage"]["missing_mass"] == pytest.approx(0.005)
+    assert execute_mc_request(project, request, parallel, resume=True, workers=2, chunk_size=1).complete
+    assert parallel.read_bytes() == serial.read_bytes()
+    sample_id = next(iter_effective_events(request)).sample_id
+    assert mc_execution.replay_mc_event(project, request, parallel, sample_id, None).succeeded
+
+
+def _check_reordered_case_plans(
+    config: Path, cases: Path, directory: Path, index: list[dict[str, str]], root: Path
+) -> None:
+    records: list[dict[str, str]] = json.loads(cases.read_text(encoding="utf-8"))
+    records = [records[1], {"case_id": "added", "initial_loss_mm": "20", "continuing_loss_mm_h": "2.5"}, records[0]]
+    cases.write_text(json.dumps(records), encoding="utf-8")
+    reordered = root / "reordered"
+    assert main(["plan", str(config), str(reordered), "--loss-cases", str(cases)]) == 0
+    second_index: list[dict[str, str]] = json.loads((reordered / "index.json").read_bytes())
+    assert [row["case_id"] for row in second_index] == ["second", "added", "first"]
+    assert [second_index[2], second_index[0]] == index
+    for row in index:
+        for key in ("plan", "samples"):
+            assert (directory / row[key]).read_bytes() == (reordered / row[key]).read_bytes()

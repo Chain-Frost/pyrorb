@@ -15,6 +15,7 @@ from dataclasses import replace
 from decimal import Decimal, Inexact, getcontext, localcontext
 from itertools import pairwise
 from pathlib import Path
+from shutil import copyfile
 from typing import Any, cast
 
 import pytest
@@ -766,6 +767,21 @@ def test_common_horizon_and_nonmonotonic_source_labels(tmp_path: Path) -> None:
     assert all(record["tp_source_sha256"] == hashlib.sha256(patterns.read_bytes()).hexdigest() for record in records)
 
 
+def _mixed_grid_patterns(path: Path) -> Path:
+    """Author a separate synthetic control with 15- and 30-minute TP steps."""
+    lines = PATTERNS.read_text(encoding="utf-8").splitlines()
+    rows = [lines[0]]
+    for line in lines[1:]:
+        fields = line.split(",")
+        if fields[1] == "60":
+            fields[2] = "15"
+            fields[5:] = [str(Decimal(weight) / 2) for weight in fields[5:] for _ in range(2)]
+        rows.append(",".join(fields))
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("mixed_grids", [False, True])
 @pytest.mark.parametrize(
     ("peaks", "duration_offset", "status", "critical", "median_peak", "lower", "upper"),
     [
@@ -800,8 +816,10 @@ def test_engineering_median_brackets_do_not_relabel_by_rank(
     median_peak: float,
     lower: list[str],
     upper: list[str],
+    mixed_grids: bool,
 ) -> None:
-    config, _ = _config(tmp_path)
+    patterns = _mixed_grid_patterns(tmp_path / "mixed.csv") if mixed_grids else PATTERNS
+    config, _ = _config(tmp_path, patterns=patterns)
     result = run_design_batch(config, calculation_horizon_min=300)
     assert result.succeeded
     effective = _audit(result)
@@ -818,6 +836,8 @@ def test_engineering_median_brackets_do_not_relabel_by_rank(
             if volume["event_id"] == outcome["event_id"]:
                 volume["physical_trapezoidal_volume_m3"] = peak * 18000
     report = summarize_deterministic_results(effective, routed, engineering_representative="lower_middle")
+    assert all(row["comparable_across_durations"] is not mixed_grids for row in report.data["critical_durations"])
+    assert all(row["selected_duration_min"] is None for row in report.data["critical_durations"])
     for row in report.data["engineering_selection"]:
         assert row["status"] == status
         assert row["critical_durations_min"] == critical
@@ -828,6 +848,12 @@ def test_engineering_median_brackets_do_not_relabel_by_rank(
         expected_event_id = cell["lower_middle"][0]["event_id"] if status == "selected_engineering_only" else None
         assert row["adopted_event_id"] == expected_event_id
         assert row["native_selection_status"] == "unverified"
+    upper_report = summarize_deterministic_results(effective, routed, engineering_representative="upper_middle")
+    for row in upper_report.data["engineering_selection"]:
+        if status == "selected_engineering_only":
+            assert row["adopted_event_id"] == row["duration_populations"][1]["upper_middle"][0]["event_id"]
+        else:
+            assert row["adopted_event_id"] is None
 
 
 def test_public_design_recipe_and_relocated_input_identity(tmp_path: Path) -> None:
@@ -896,6 +922,85 @@ def test_public_design_recipe_and_relocated_input_identity(tmp_path: Path) -> No
         (row["event_id"], row["tp_label"], row["original_tp_id"], row["tp_source_sha256"])
         for row in effective["members"]
     ]
+
+
+def _write_mixed_grid_receipt(output: Path, routed: dict[str, Any], exports: list[dict[str, Any]]) -> None:
+    """Compare actual report and full routed arrays from source and installed wheel."""
+    receipt = os.environ.get("PYRORB_DESIGN_GRID_RECEIPT")
+    if receipt is None:
+        return
+    files = ["summary.analysis.csv", "summary.analysis.txt", "export-index.json"]
+    files.extend(export[key] for export in exports for key in ("hydrograph_csv", "gross_rainfall_csv"))
+    report: dict[str, Any] = json.loads((output / "summary.analysis.json").read_text(encoding="utf-8"))
+    # Original source locators depend on the temporary directory. Do not
+    # compare those locators or environment provenance as numerical results.
+    payload = {
+        "engineering_selection": report["engineering_selection"],
+        "critical_durations": report["critical_durations"],
+        "outcomes": [
+            {key: outcome[key] for key in ("event_id", "status", "physical_time_hours", "hydrographs")}
+            for outcome in routed["outcomes"]
+        ],
+        "volumes": routed["volumes"],
+        "files": {name: hashlib.sha256((output / name).read_bytes()).hexdigest() for name in files},
+    }
+    with Path(receipt).open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(payload, sort_keys=True, indent=2, allow_nan=False) + "\n")
+
+
+def test_public_mixed_grid_design_recipe(tmp_path: Path) -> None:
+    # Use the existing recipe, with separate synthetic sources beside the copy.
+    # The explicit fixed-step preburst profile is not changed or resampled.
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    script = sources / "deterministic_design_workflow.py"
+    for name in (script.name, MODEL.name, IFD.name, "arr-complete-storm-config.json"):
+        copyfile(EXAMPLES / name, sources / name)
+    _mixed_grid_patterns(sources / PATTERNS.name)
+    output = tmp_path / "workflow"
+    process = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            str(script),
+            str(output),
+            "--initial-loss-mm",
+            "3",
+            "--continuing-loss-mm-per-hour",
+            "2",
+            "--representative",
+            "upper_middle",
+            "--loss-mode",
+            "project_il_cl",
+        ],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert process.returncode == 0, process.stdout + process.stderr
+    report: dict[str, Any] = json.loads((output / "summary.analysis.json").read_text(encoding="utf-8"))
+    routed: dict[str, Any] = json.loads((output / "design.json").read_text(encoding="utf-8"))
+    exports: list[dict[str, Any]] = json.loads((output / "export-index.json").read_text(encoding="utf-8"))
+    assert all(not row["comparable_across_durations"] for row in report["critical_durations"])
+    assert all(row["selected_duration_min"] is None for row in report["critical_durations"])
+    outcomes = {row["event_id"]: row for row in routed["outcomes"]}
+    assert len(outcomes) == routed["completed_event_count"] == 20
+    assert {len(row["physical_time_hours"]) for row in outcomes.values()} == {11, 21}
+    assert all(Decimal(row["physical_time_hours"][-1]) == 5 for row in outcomes.values())
+    selection = report["engineering_selection"]
+    assert all(row["status"] == "selected_engineering_only" for row in selection)
+    assert len(exports) == 2
+    adopted = next(row for row in exports if row["adopted"])
+    assert adopted["event_id"] == selection[0]["adopted_event_id"]
+    for export in exports:
+        outcome = outcomes[export["event_id"]]
+        graph = next(graph for graph in outcome["hydrographs"] if graph["print_id"] == export["site_id"])
+        with (output / export["hydrograph_csv"]).open(encoding="utf-8") as handle:
+            hydrograph = list(csv.DictReader(handle))
+        assert [row["Time_hours"] for row in hydrograph] == outcome["physical_time_hours"]
+        assert [float(row["Discharge_m3_s"]) for row in hydrograph] == graph["discharge_m3_s"]
+        assert (output / export["gross_rainfall_csv"]).is_file()
+    _write_mixed_grid_receipt(output, routed, exports)
 
 
 def _recifd_config(directory: Path) -> tuple[Path, dict[str, Any]]:

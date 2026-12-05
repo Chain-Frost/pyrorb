@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+from collections.abc import Sequence
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -23,7 +24,15 @@ from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import sha256_file
 from pyrorb.monte_carlo_execution import execute_mc_request, iter_verified_mc_results
 from pyrorb.monte_carlo_frequency_bridge import write_mc_frequency
-from pyrorb.monte_carlo_plan import SamplePlan, ifd_from_bom, write_sample_plan
+from pyrorb.monte_carlo_plan import (
+    LossCase,
+    LossPair,
+    SamplePlan,
+    create_paired_loss_plans,
+    ifd_from_bom,
+    read_loss_cases,
+    write_sample_plan,
+)
 from pyrorb.monte_carlo_representative import write_mc_representative
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.rorb_model import RunModel, from_json
@@ -35,7 +44,10 @@ SCENARIOS = (
     ("near", "CCNear", "engineering-synthetic-near-ifd.csv"),
     ("far", "CCFar", "engineering-synthetic-far-ifd.csv"),
 )
-LOSSES = (("IL1_CL0p1", "1", "0.1"), ("IL3_CL0p2", "3", "0.2"))
+LOSSES = (
+    LossCase("IL1_CL0p1", Decimal(1), Decimal("0.1")),
+    LossCase("IL3_CL0p2", Decimal(3), Decimal("0.2")),
+)
 PATTERNS = "arr-design-synthetic-patterns.csv"
 
 
@@ -102,59 +114,56 @@ def _design(stage: Path, sources: Path, scenario: tuple[str, str, str]) -> dict[
     }
 
 
-def _plan(directory: Path, il: str, cl: str) -> SamplePlan:
-    ifd = directory / "ifd.csv"
-    return SamplePlan.create(
-        {
-            "schema_version": 1,
-            "policy": {"id": "monte-carlo-statistics", "version": "1", "status": "reviewed"},
-            "scenario_id": "base",
-            "duration_min": 60,
-            "sources": {
-                "ifd": sha256_file(ifd),
-                "temporal_patterns": sha256_file(directory / "patterns.csv"),
+def _plan_spec(ifd: Path, patterns: Path) -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "policy": {"id": "monte-carlo-statistics", "version": "1", "status": "reviewed"},
+        "scenario_id": "base",
+        "duration_min": 60,
+        "sources": {
+            "ifd": sha256_file(ifd),
+            "temporal_patterns": sha256_file(patterns),
+        },
+        "rng": {
+            "algorithm": "hmac-sha256-53-v1",
+            "derivation": "canonical-json-domain-separated-v1",
+            "root_seed": 42,
+        },
+        "within_stratum": "uniform_aep_mass_v1",
+        "strata": [
+            {"id": "h1", "aep_lower": "0.01", "aep_upper": "0.02", "probability_mass": "0.01", "count": 6},
+        ],
+        "ifd": ifd_from_bom(read_bom_ifd_csv(ifd), 60),
+        "tp_bins": [
+            {
+                "id": "rare",
+                "aep_lower": "0.01",
+                "aep_upper": "0.02",
+                "choices": [
+                    {"event_id": "0001", "source_order": 1, "probability": "0.5"},
+                    {"event_id": "0002", "source_order": 2, "probability": "0.5"},
+                ],
             },
-            "rng": {
-                "algorithm": "hmac-sha256-53-v1",
-                "derivation": "canonical-json-domain-separated-v1",
-                "root_seed": 42,
-            },
-            "within_stratum": "uniform_aep_mass_v1",
-            "strata": [
-                {"id": "h1", "aep_lower": "0.01", "aep_upper": "0.02", "probability_mass": "0.01", "count": 6},
-            ],
-            "ifd": ifd_from_bom(read_bom_ifd_csv(ifd), 60),
-            "tp_bins": [
-                {
-                    "id": "rare",
-                    "aep_lower": "0.01",
-                    "aep_upper": "0.02",
-                    "choices": [
-                        {"event_id": "0001", "source_order": 1, "probability": "0.5"},
-                        {"event_id": "0002", "source_order": 2, "probability": "0.5"},
-                    ],
-                },
-            ],
-            "loss": {"mode": "fixed_storm_il", "storm_il_mm": il},
-            "fixed_parameters": [
-                {"name": "kc", "value": "0.5", "unit": "RORB_coefficient"},
-                {"name": "m", "value": "1", "unit": "dimensionless"},
-                {"name": "continuing", "value": cl, "unit": "mm/h"},
-            ],
-            "arf_policy": "catchment-wide-once-after-sampling-by-event-owner",
-            "preburst_policy": "storm-IL-before-one-time-preburst-adjustment-by-event-owner",
-            "joint_policy": "conditional-tp-on-aep__independent-storm-il-v1",
-        }
-    )
+        ],
+        "loss": {"mode": "fixed_storm_il", "storm_il_mm": "1"},
+        "fixed_parameters": [
+            {"name": "kc", "value": "0.5", "unit": "RORB_coefficient"},
+            {"name": "m", "value": "1", "unit": "dimensionless"},
+            {"name": "continuing", "value": "0.1", "unit": "mm/h"},
+        ],
+        "arf_policy": "catchment-wide-once-after-sampling-by-event-owner",
+        "preburst_policy": "storm-IL-before-one-time-preburst-adjustment-by-event-owner",
+        "joint_policy": "conditional-tp-on-aep__independent-storm-il-v1",
+    }
 
 
-def _mc(stage: Path, sources: Path, case: tuple[str, str, str]) -> dict[str, object]:
-    case_id, il, cl = case
-    folder = f"MonteCarlo/{case_id}"
+def _mc(stage: Path, sources: Path, case: LossCase, plan: SamplePlan) -> dict[str, object]:
+    case_id = case.case_id
+    il, cl = str(case.initial_loss_mm), str(case.continuing_loss_mm_h)
+    folder = f"MonteCarlo/case-{case_id}"
     directory = stage / folder
     _inputs(directory, sources, SCENARIOS[0][2], il, cl)
     project, request, ledger = (directory / name for name in ("project.json", "effective.jsonl", "computed.jsonl"))
-    plan = _plan(directory, il, cl)
     plan_path, samples = write_sample_plan(directory / "study", plan)
     prepare_saved_sample_plan(
         project,
@@ -167,9 +176,6 @@ def _mc(stage: Path, sources: Path, case: tuple[str, str, str]) -> dict[str, obj
         dry_tail_min=120,
     )
     execution = execute_mc_request(project, request, ledger, selection=ENGINE)
-    if not execution.complete:
-        msg = f"MC execution incomplete: {case_id}"
-        raise ValueError(msg)
     frequency = write_mc_frequency(
         project,
         request,
@@ -180,17 +186,20 @@ def _mc(stage: Path, sources: Path, case: tuple[str, str, str]) -> dict[str, obj
         read_rows=iter_verified_mc_results,
     )
     # Actual bracket replay is part of this new campaign, NOT read-only frequency reporting.
-    write_mc_representative(
-        project,
-        plan_path,
-        samples,
-        request,
-        ledger,
-        directory / "representatives",
-        site_id="print_1",
-        adopt="upper",
-        selection=ENGINE,
-    )
+    representative = None
+    if execution.complete:
+        write_mc_representative(
+            project,
+            plan_path,
+            samples,
+            request,
+            ledger,
+            directory / "representatives",
+            site_id="print_1",
+            adopt="upper",
+            selection=ENGINE,
+        )
+        representative = f"{folder}/representatives/export-index.json"
     return {
         "scenario_id": "base",
         "result_kind": "monte_carlo_loss_sensitivity",
@@ -199,13 +208,18 @@ def _mc(stage: Path, sources: Path, case: tuple[str, str, str]) -> dict[str, obj
         "case_id": case_id,
         "fixed_storm_il_mm": il,
         "continuing_loss_mm_per_hour": cl,
-        "common_draws_across_cases": False,
+        "common_draws_across_cases": True,
+        "draw_population_id": plan.draw_population_id,
         "population_id": plan.population_id,
+        "execution_complete": execution.complete,
+        "recorded_events": execution.recorded,
+        "expected_events": execution.expected,
+        "status_counts": execution.status_counts,
         "plan_id": plan.plan_id,
         "point_results_complete": frequency.point_results_complete,
         "ifd": f"{folder}/ifd.csv",
         "summary": f"{folder}/frequency.json",
-        "representatives": f"{folder}/representatives/export-index.json",
+        "representatives": representative,
     }
 
 
@@ -215,6 +229,7 @@ def _frequency_table(stage: Path, cases: list[dict[str, object]]) -> None:
         "case_id",
         "fixed_storm_il_mm",
         "continuing_loss_mm_per_hour",
+        "draw_population_id",
         "plan_id",
         "site_id",
         "aep_percent",
@@ -255,6 +270,7 @@ def _frequency_table(stage: Path, cases: list[dict[str, object]]) -> None:
                             case["case_id"],
                             case["fixed_storm_il_mm"],
                             case["continuing_loss_mm_per_hour"],
+                            case["draw_population_id"],
                             scope["plan_id"],
                             scope["physical_site_id"],
                             target["aep"] * 100,
@@ -283,11 +299,12 @@ def _frequency_table(stage: Path, cases: list[dict[str, object]]) -> None:
                     )
 
 
-def run_campaign(sources: Path, output: Path) -> Path:
+def run_campaign(sources: Path, output: Path, loss_cases: Sequence[LossCase | LossPair] = LOSSES) -> Path:
     """Reserve a fresh root; publish only this completed synthetic campaign."""
     sources, output = sources.absolute(), output.absolute()
     names = ("synthetic-run.json", PATTERNS, *(scenario[2] for scenario in SCENARIOS))
     original = {name: sha256_file(sources / name) for name in names}
+    plans = create_paired_loss_plans(_plan_spec(sources / SCENARIOS[0][2], sources / PATTERNS), loss_cases)
     # No pre-existing root, even an empty directory or an archive, is adopted.
     output.mkdir(exist_ok=False)
     stage = output / ".staging"
@@ -295,8 +312,12 @@ def run_campaign(sources: Path, output: Path) -> Path:
     (stage / "gis").mkdir()
     (stage / "_archive").mkdir()
     scenarios = [_design(stage, sources, scenario) for scenario in SCENARIOS]
-    cases = [_mc(stage, sources, case) for case in LOSSES]
+    cases = [_mc(stage, sources, case, plan) for case, plan in plans]
     _frequency_table(stage, cases)
+    _json_file(stage / "MonteCarlo" / "case-index.json", cases)
+    if not all(case["execution_complete"] for case in cases):
+        msg = "MC case execution incomplete; see staged case index, ledgers and frequency reports"
+        raise ValueError(msg)
     if original != {name: sha256_file(sources / name) for name in names}:
         msg = "Synthetic source bytes changed during calculation; publication refused"
         raise ValueError(msg)
@@ -331,8 +352,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sources", type=Path, required=True, help="directory of bundled synthetic input files")
     parser.add_argument("--output", type=Path, required=True, help="new campaign directory with an existing parent")
+    parser.add_argument("--loss-cases", type=Path, help="ordered JSON list of fixed IL/CL case records")
     args = parser.parse_args()
-    run_campaign(args.sources, args.output)
+    cases = LOSSES if args.loss_cases is None else read_loss_cases(args.loss_cases)
+    run_campaign(args.sources, args.output, cases)
     return 0
 
 
