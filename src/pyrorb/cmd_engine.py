@@ -675,9 +675,9 @@ def _validate_cmd_implementation(event: Event, implementation: CmdImplementation
         translations = tuple(control for control in event.controls if control.code in (8, 18))
         if translations and (
             not any(control.code in (6, 16) for control in event.controls)
-            or any((control.translation_increments or 0) <= 0 for control in translations)
+            or any(not control.translation_increments for control in translations)
         ):
-            _unsupported("cmd_compiled_translation", "Compiled translation requires fixed storage and a forward shift")
+            _unsupported("cmd_compiled_translation", "Compiled translation requires fixed storage and a nonzero shift")
     if implementation == "numba" and detailed_diagnostics:
         raise CmdBoundaryError(
             _UNSUPPORTED_FEATURE, "cmd_compiled_diagnostics", "Compiled CMD requires compact diagnostics"
@@ -735,9 +735,18 @@ def run_cmd_model(
         implementation == "numba"
         and loaded.run.catchment.subareas
         and any(step.io_type is not None for step in event.controls)
-        and (not loaded.run.catchment.storages or any(step.io_reaches for step in event.controls))
+        and (
+            not loaded.run.catchment.storages
+            or any(
+                step.io_reaches and (step.io_type != 1 or not isinstance(step.io_definition, PrescribedIO))
+                for step in event.controls
+            )
+        )
     ):
-        _unsupported("cmd_compiled_channel_io", "Compiled channel I/O requires concentrated flows in a storage network")
+        _unsupported(
+            "cmd_compiled_channel_io",
+            "Compiled storage networks require prescribed inflow for distributed channel controls",
+        )
     if implementation == "numba" and loaded.run.catchment.raw_excess_subarea_ids:
         _unsupported(
             "cmd_compiled_raw_excess", "Selected raw rainfall excess requires the reference CMD implementation"
