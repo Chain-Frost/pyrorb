@@ -230,7 +230,8 @@ def _check_routing_diagnostic_scope(loaded: LoadedProject) -> None:
     _check_code11_scope(loaded)
     catchment, parameters = loaded.run.catchment, loaded.run.parameters
     if (catchment.raw_excess_subarea_ids or any(step.code in (12, 14, 15) for step in catchment.controls)) and (
-        catchment.storages or any(step.code in (8, 9, 18, 19) for step in catchment.controls)
+        catchment.storages
+        or any(step.code in (8, 9, 18, 19) for step in catchment.controls)
         or any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
     ):
         _unsupported("cmd_diagnostic_combination", "Extended diagnostic combinations are unqualified")

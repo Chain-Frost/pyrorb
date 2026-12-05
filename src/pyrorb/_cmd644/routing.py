@@ -612,7 +612,9 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     if active is None or stack or next_source != event.source_count:
         message = "event not complete"
         raise UnsupportedNumericPath(message)
-    return NetworkResult(tuple(reaches), active, tuple(prints), tuple(translations), tuple(channel_io), storage, tuple(taps))
+    return NetworkResult(
+        tuple(reaches), active, tuple(prints), tuple(translations), tuple(channel_io), storage, tuple(taps)
+    )
 
 
 def _validate_reach_input(incoming: tuple[float, ...], limit: int, *, allow_wet_start: bool) -> None:
