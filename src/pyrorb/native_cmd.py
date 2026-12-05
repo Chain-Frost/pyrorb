@@ -568,6 +568,9 @@ def _native_observed_pair(
 
 def run_native_cmd(loaded: LoadedProject, config: NativeConfiguration, project_path: Path) -> NativeObservation:
     """Isolated capture with a strict S0 manifest/S1 report gate; never infer internal state."""
+    if loaded.run.storm.additional_observed_hydrographs:
+        message = "The file-backed CMD adapter requires one observed gauge"
+        raise NativeBoundaryError(message, status="unsupported_feature", code="native_observed_gauges")
     source = _preflight(loaded, config)
     # Only the temporary specification is deleted; S0 records persist in exclusive directories.
     with TemporaryDirectory(prefix="runoff-routing-cmd-") as temporary:
