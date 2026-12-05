@@ -45,6 +45,7 @@ class ControlCode(IntEnum):
 
 
 # CMD reads the operand as a real before checking that it is integral.
+MAX_FIXED_OUTLETS = 5
 MAX_TRANSLATION_INCREMENTS = 2**24
 
 

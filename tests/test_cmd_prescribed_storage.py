@@ -7,10 +7,12 @@ from typing import TypedDict, cast
 
 import pytest
 
+from pyrorb.cmd_engine import CmdImplementation
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome
 from pyrorb.integration import parse_run_bytes
 from pyrorb.parity_metrics import assess_printed_parity
+from pyrorb.project_batch import main as project_batch_main
 from pyrorb.project_json import import_rorb_project, write_project
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import Storage, from_json, to_json
@@ -44,7 +46,14 @@ CASES = cast(
 
 
 @pytest.mark.parametrize("name", tuple(CASES))
-def test_prescribed_fixed_storage_matches_native(name: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("implementation", ["reference", "numba"])
+def test_prescribed_fixed_storage_matches_native(
+    name: str,
+    implementation: CmdImplementation,
+    tmp_path: Path,
+) -> None:
+    if implementation == "numba":
+        pytest.importorskip("numba")
     case = CASES[name]
     catg = case["catchment"].encode("ascii")
     stm = case["storm"].encode("ascii")
@@ -63,7 +72,9 @@ def test_prescribed_fixed_storage_matches_native(name: str, tmp_path: Path) -> N
     project_file = tmp_path / "project.json"
     project = import_rorb_project(project_file, identifier=name, rainfall_profile="legacy-rorb", parameters=par_file)
     write_project(project_file, project)
-    result = run_engine_project(project_file)
+    result = run_engine_project(
+        project_file, cmd_implementation=implementation, detailed_cmd_diagnostics=implementation == "reference"
+    )
     assert result.status == "computed_unvalidated"
     assert result.control_order == (9, 7, 16, 7)
     assert tuple(map(Decimal, result.physical_time_hours)) == tuple(Decimal(i) / 2 for i in range(49))
@@ -102,9 +113,45 @@ def test_prescribed_fixed_storage_matches_native(name: str, tmp_path: Path) -> N
             assert state["elevation_m"][0] == 50
             assert state["elevation_m"][3] > 51
     _assert_advanced_storage_diagnostics(name, result, parsed.model.catchment.storages[0])
+    if implementation == "numba":
+        _assert_compiled_storage_matches_reference(result, project_file)
+        if name == "five-combined":
+            assert (
+                project_batch_main([str(project_file), str(tmp_path / "report"), "--cmd-implementation", "numba"]) == 0
+            )
+            assert (tmp_path / "report.csv").is_file()
+            assert (
+                project_batch_main(
+                    [
+                        str(project_file),
+                        str(tmp_path / "wrong-engine"),
+                        "--engine",
+                        "python",
+                        "--cmd-implementation",
+                        "numba",
+                    ]
+                )
+                == 2
+            )
+            assert not (tmp_path / "wrong-engine.csv").exists()
+
+
+def _assert_compiled_storage_matches_reference(result: EngineOutcome, project_file: Path) -> None:
+    reference = run_engine_project(project_file, detailed_cmd_diagnostics=False)
+    assert result.hydrographs == reference.hydrographs
+    assert result.diagnostic_flows == reference.diagnostic_flows
+    assert result.python_diagnostics is not None
+    assert reference.python_diagnostics is not None
+    assert result.python_diagnostics["fixed_storage"] == reference.python_diagnostics["fixed_storage"]
 
 
 def _assert_advanced_storage_diagnostics(name: str, result: EngineOutcome, storage: Storage) -> None:
+    if name.startswith("five-"):
+        assert len(storage.additional_weirs) == 4
+        assert len(storage.additional_pipes) == (4 if name == "five-combined" else 0)
+        assert result.python_diagnostics is not None
+        state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
+        assert max(state["elevation_m"]) > max(float(weir.crest_m) for weir in storage.additional_weirs)
     if name.startswith("multiple-"):
         assert len(storage.additional_weirs) == 1
         if name.startswith("multiple-combined"):
@@ -113,19 +160,19 @@ def _assert_advanced_storage_diagnostics(name: str, result: EngineOutcome, stora
             assert result.python_diagnostics is not None
             state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
             assert max(state["elevation_m"]) > float(storage.additional_weirs[0].crest_m)
-    if name.startswith(("nonlinear-drawdown-", "combined-drawdown-")):
+    if name.startswith(("nonlinear-drawdown-", "combined-drawdown-", "weir-drawdown-", "tabulated-drawdown-")):
         assert result.python_diagnostics is not None
         state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
-        cease_to_flow = 5000 if name.startswith("combined-") else 0
+        cease_to_flow = 5000 if name.startswith(("combined-", "weir-")) else 0
         assert state["volume_m3"][0] == cease_to_flow - 10000
         assert state["volume_m3"][2] < cease_to_flow < state["volume_m3"][3]
         if name.endswith("-elevation"):
-            assert state["elevation_m"][0] == (98 if name.startswith("combined-") else 50)
+            assert state["elevation_m"][0] == (98 if name.startswith(("combined-", "weir-")) else 50)
 
 
-def test_combined_outlet_rejects_third_pipe_group() -> None:
-    catchment = CASES["combined"]["catchment"].replace("0.5,0.2,1", "0.5,0.2,3")
-    with pytest.raises(RorbFormatError, match="Only up to two pipe groups"):
+def test_combined_outlet_rejects_sixth_pipe_group() -> None:
+    catchment = CASES["combined"]["catchment"].replace("0.5,0.2,1", "0.5,0.2,6")
+    with pytest.raises(RorbFormatError, match="Only up to 5 pipe groups"):
         parse_catg(catchment.encode("ascii"))
 
 
