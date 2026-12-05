@@ -135,6 +135,9 @@ class MCRunSummary:
 
 def _project_subset(loaded: LoadedProject) -> None:
     run = loaded.run
+    if run.storm.observed_hydrograph is not None:
+        message = "Code-7.1 observed DESIGN comparisons are not supported in Monte Carlo execution"
+        raise MCRunError(message)
     if (
         run.parameters.num_isa != 1
         or run.parameters.loss_model != 1

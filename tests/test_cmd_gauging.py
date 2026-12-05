@@ -10,6 +10,8 @@ import pytest
 from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.integration import RunInputError, parse_run_bytes
+from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request
+from pyrorb.project_batch import BatchConfigError, ProjectEvent, run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.regression_metrics import token_interval
 from pyrorb.rorb_codec import RorbFormatError, parse_design_stm, serialize_design_stm
@@ -169,3 +171,20 @@ def test_dummy_design_refuses_lumped_routing() -> None:
     lumped = b"\n".join(line for line in par.splitlines() if line != b"ISA 2    :8,1")
     with pytest.raises(RunInputError, match="distributed linear"):
         parse_run_bytes(lumped.replace(b"Lumped kc:F", b"Lumped kc:T"), catg, storm)
+
+
+def test_observed_design_refuses_unqualified_event_workflows(tmp_path: Path) -> None:
+    run = parse_run_bytes(*((OBSERVED / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
+    project = tmp_path / "observed.json"
+    write_project(project, Project("gauge", "explicit", EmbeddedRun(run)))
+    outcome = run_engine_project(project)
+    assert outcome.status == "computed_unvalidated"
+    assert tuple(graph.print_id for graph in outcome.hydrographs) == ("print_1", "print_1_actual")
+    with pytest.raises(BatchConfigError, match="Code-7.1 observed DESIGN comparisons"):
+        run_project_events(project, (ProjectEvent("generated"),))
+    request = tmp_path / "unused-request.jsonl"
+    ledger = tmp_path / "mc-ledger.jsonl"
+    with pytest.raises(MCRunError, match="Code-7.1 observed DESIGN comparisons"):
+        execute_mc_request(project, request, ledger)
+    assert not request.exists()
+    assert not ledger.exists()
