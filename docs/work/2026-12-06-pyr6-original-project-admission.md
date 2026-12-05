@@ -61,6 +61,20 @@ Authored tests cover LF/CRLF, three print layouts, byte/JSON preservation, full 
 hydrograph and clock equivalence against the corresponding ordinary authored graph,
 negative grammar/graph cases and native-engine refusal. No private fixtures.
 
+## Retained saved-PAR dependency rejoin
+
+Re-read the pinned 174 PAR / 594 STM / 47 CATG ledgers at the H evidence revision,
+checking gzip CRC and size. 172 recognised saved-PAR locators, two unknown; 32
+expose fixed-layout inactive reference candidates. Literal locator joins yield zero.
+Using the previously documented investigative drive mapping (not authorised runtime
+relocation), 31 have CATG candidates, six have STM candidates and six have both.
+All six CATGs are admitted in the historical H receipt; two STMs are typed and four
+remain historically rejected. None of the six joint pairs points to the new profile;
+one additional single CATG reference does. The prior two mode-3 pairs and four
+mode-2 pairs require independent saved-mode, source and selector qualification.
+No selector activity or historical effective input is inferred. This rejoin uses
+retained dispositions, not current parser execution.
+
 ## Remaining qualification
 
 Potential admission gain is three locators (29/47 if all previous admissions survive);

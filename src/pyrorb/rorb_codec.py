@@ -895,7 +895,9 @@ def _validate_annotated_node(
 _AnnotatedNodes = tuple[dict[int, tuple[int, tuple[str, ...]]], dict[int, tuple[int, str]], int, tuple[SourceSpan, ...]]
 
 
-def _annotated_graphical_nodes(header: tuple[str, ...], *, background_645: bool, reference_652: bool) -> _AnnotatedNodes:
+def _annotated_graphical_nodes(
+    header: tuple[str, ...], *, background_645: bool, reference_652: bool
+) -> _AnnotatedNodes:
     rows = _graphic_entity_rows(header, "#NODES", columns=13)
     nodes: dict[int, tuple[int, tuple[str, ...]]] = {}
     points: dict[int, tuple[int, str]] = {}
