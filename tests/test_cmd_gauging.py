@@ -466,6 +466,7 @@ class NativeInterstationControls(TypedDict):
     series: dict[str, str]
     parameters: NotRequired[str]
     scalars: NotRequired[dict[str, tuple[str, str, str]]]
+    native_clock: NotRequired[list[str]]
 
 
 _ISA_CONTROLS = cast(
@@ -489,6 +490,8 @@ def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
     result = run_engine_project(path)
     assert result.status == "computed_unvalidated", result.diagnostics
     assert tuple(map(Decimal, result.physical_time_hours)) == tuple(Decimal(i) / 2 for i in range(21))
+    if (clock := native.get("native_clock")) is not None:
+        assert tuple(map(Decimal, result.physical_time_hours)) == tuple(Decimal(raw) - Decimal("0.5") for raw in clock)
     actual = {flow.print_id: flow.discharge_m3_s for flow in result.hydrographs}
     actual.update((flow.series_id, flow.flow_m3_s) for flow in result.diagnostic_flows)
     assert actual.keys() == native["series"].keys()
@@ -509,7 +512,14 @@ def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "case", ["isa-mixed-reaches", "isa-mixed-reaches-linear-holdout", "isa-terminal-storage", "isa-branch"]
+    "case",
+    [
+        "isa-mixed-reaches",
+        "isa-mixed-reaches-linear-holdout",
+        "isa-terminal-storage",
+        "isa-branch",
+        "isa-cross-boundary-inflow",
+    ],
 )
 def test_compiled_interstation_control_combinations(tmp_path: Path, case: str) -> None:
     pytest.importorskip("numba")
@@ -529,3 +539,13 @@ def test_compiled_interstation_control_combinations(tmp_path: Path, case: str) -
     assert compiled.hydrographs == reference.hydrographs
     assert compiled.physical_time_hours == reference.physical_time_hours
     assert compiled.diagnostic_flows == reference.diagnostic_flows
+
+
+@pytest.mark.parametrize("control", ["19,0,1,1,0,-99", "19,0,3,1,0,-99", "19,0,2,0,0,-99", "9,0,2,1,0,-99"])
+def test_interstation_refuses_other_distributed_transfers(control: str) -> None:
+    native = _ISA_CONTROLS["isa-cross-boundary-inflow"]
+    catchment = native["catchment"].replace("19,0,2,1,0,-99", control)
+    parameters = native.get("parameters")
+    assert parameters is not None
+    with pytest.raises(RunInputError, match="concentrated channel flows"):
+        parse_run_bytes(parameters.encode(), catchment.encode(), native["storm"].encode())

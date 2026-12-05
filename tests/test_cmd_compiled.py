@@ -17,7 +17,7 @@ from typing import Any, cast
 import pytest
 
 from pyrorb._cmd644.geometry import Geometry, ReachGeometry, compute_geometry
-from pyrorb._cmd644.models import Control, Event, NumberInput, PrescribedIO
+from pyrorb._cmd644.models import Control, Event, NumberInput
 from pyrorb._cmd644.power import bounded_power
 from pyrorb._cmd644.precision import UnsupportedNumericPath, store
 from pyrorb._cmd644.preparation import Preparation, prepare
@@ -25,7 +25,7 @@ from pyrorb._cmd644.routing import NetworkResult, NetworkSites, route_network, r
 from pyrorb.cmd_engine import adapt_event
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome, EngineSelection
-from pyrorb.integration import RunInputError, parse_run_bytes
+from pyrorb.integration import parse_run_bytes
 from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, load_project, project_to_json
 from pyrorb.rorb_model import RunModel
 
@@ -355,7 +355,7 @@ def _mixed_control_event(tmp_path: Path, par: bytes, catg: bytes, stm: bytes) ->
 
 @pytest.mark.parametrize("shifts", [(2,), (2, -4), (10,)])
 def test_pyr6_shift_kernel_prediction(tmp_path: Path, shifts: tuple[int, ...]) -> None:
-    """Software-only discriminator below the unqualified public adapter boundary."""
+    """Compare full routing states after loading the translated storage profile."""
     fixture = ROOT / "tests/fixtures/cmd-storage-mixed-controls.json"
     cases = cast("dict[str, dict[str, str]]", json.loads(fixture.read_text(encoding="utf-8")))
     native = cases["explicit-storage-formula-backward"]
@@ -373,9 +373,9 @@ ISA 1    :0,0
 """
     base = _mixed_control_event(tmp_path, par, native["catchment"].encode(), native["storm"].encode())
     (position,) = (i for i, control in enumerate(base.controls) if control.code == 18)
-    controls = tuple(replace(base.controls[position], translation_increments=shift) for shift in shifts)
-    # These synthetic internal events are not source-bound native comparison receipts.
-    event = replace(base, controls=(*base.controls[:position], *controls, *base.controls[position + 1 :]))
+    records = "\n".join(f"18,{shift},-99" for shift in shifts)
+    catg = native["catchment"].replace("18,-2,-99", records)
+    event = _mixed_control_event(tmp_path, par, catg.encode(), native["storm"].encode())
     geometry = compute_geometry(event)
     preparation = prepare(event)
     reference = route_network(event, geometry, preparation)
@@ -392,13 +392,14 @@ ISA 1    :0,0
     )
     before = reference.prints[0].q
     assert len(before) == 17
-    assert before[2] > 0 and before[-1] > 0
+    assert before[2] > 0
+    assert before[-1] > 0
     first = reference.translations[0]
     assert first.before == before
     if shifts == (10,):
         assert first.after == (0.0,) * 7 + before[7:10] + before[:7]
     else:
-        assert first.after == (0.0, 0.0) + before[:-2]
+        assert first.after == (0.0, 0.0, *before[:-2])
     if len(shifts) == 2:
         second = reference.translations[1]
         assert second.before == first.after
@@ -418,8 +419,10 @@ ISA 1    :0,0
 def test_pyr6_interstation_transfer_kernel_prediction(tmp_path: Path) -> None:
     """Exercise one shared lateral allocation across a real two-area partition."""
     fixture = ROOT / "tests/fixtures/rorb/cmd644-gauging/dummy-design"
-    par = (fixture / "model.par").read_text(encoding="utf-8").replace(
-        "ISA 1    :2,1\nISA 2    :8,1", "ISA 1    :2,0.8\nISA 2    :8,0.9"
+    par = (
+        (fixture / "model.par")
+        .read_text(encoding="utf-8")
+        .replace("ISA 1    :2,1\nISA 2    :8,1", "ISA 1    :2,0.8\nISA 2    :8,0.9")
     )
     catg = (
         (fixture / "model.catg")
@@ -435,21 +438,9 @@ def test_pyr6_interstation_transfer_kernel_prediction(tmp_path: Path) -> None:
     assert tuple(area.end_reach for area in base.interstation) == (2, 4)
     assert tuple(area.m.stored for area in base.interstation) == (store(0.8), store(0.9))
 
-    # The exact prospective source remains refused at cross-document validation.
     mixed_catg = catg.replace("2,2,3,0.15,-99", "19,0,2,1,0,-99\n2,2,3,0.15,-99")
     mixed_stm = stm + "2,5,-99\nExternal\n0,2,1,0,-99\n"
-    with pytest.raises(RunInputError, match="concentrated channel flows"):
-        parse_run_bytes(par.encode(), mixed_catg.encode(), mixed_stm.encode())
-
-    # Test only the internal composition; do not relax the production source gate.
-    transfer = Control(
-        19, NumberInput("0", 0.0, 0.0), io_type=1, io_definition=PrescribedIO(2, (0, 2, 1, 0)), io_reaches=2
-    )
-    event = replace(
-        base,
-        controls=(base.controls[0], transfer, *base.controls[1:]),
-        interstation=tuple(replace(area, end_control=area.end_control + 1) for area in base.interstation),
-    )
+    event = _mixed_control_event(tmp_path, par.encode(), mixed_catg.encode(), mixed_stm.encode())
     geometry = compute_geometry(event)
     preparation = prepare(event)
     reference = route_network(event, geometry, preparation)

@@ -85,7 +85,10 @@ def test_native_storage_mixed_controls(tmp_path: Path, case: str, implementation
         )
 
 
-@pytest.mark.parametrize("shifts", ["18,2,-99", "18,2,-99\n18,-4,-99", "18,10,-99"])
+@pytest.mark.parametrize(
+    "shifts",
+    ["18,0,-99", "18,17,-99", "18,-4,-99\n18,2,-99", "18,2,-99\n18,4,-99", "8,2,-99"],
+)
 @pytest.mark.parametrize("implementation", ["reference", "numba"])
 def test_explicit_distributed_storage_still_refuses_unqualified_shifts(
     tmp_path: Path, shifts: str, implementation: CmdImplementation
