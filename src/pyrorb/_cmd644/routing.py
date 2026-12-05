@@ -268,7 +268,8 @@ def fill_storage_deficit(
         filled += discharge * seconds
         remaining = deficit - filled
         if remaining <= 0:
-            return (0.0,) * index + (store(-remaining / seconds),) + incoming[index + 1 :], tuple(filling_volume)
+            excess = 0.0 if remaining == 0.0 else store(-remaining / seconds)
+            return (0.0,) * index + (excess,) + incoming[index + 1 :], tuple(filling_volume)
         filling_volume.append(store(cease_to_flow - remaining))
     return (0.0,) * len(incoming), tuple(filling_volume)
 

@@ -159,6 +159,21 @@ def test_unqualified_formula_domains_refuse_routing(tmp_path: Path, coefficients
     assert result.diagnostics[0].code == "cmd_storages"
 
 
+@pytest.mark.parametrize("spelling", ["-99", "-99.0"])
+@pytest.mark.parametrize("tabulated", [False, True])
+def test_drawdown_deficit_can_equal_terminator(spelling: str, tabulated: bool) -> None:
+    source = (
+        _SOURCE.replace("1,0,3", f"1,{spelling},3")
+        if tabulated
+        else _LINEAR.replace("0,0,4,1,-99", f"0,{spelling},4,1,-99,End S-Q formula")
+    )
+    raw = source.encode("ascii")
+    parsed = parse_catg(raw)
+    assert parsed.model.storages[0].drawdown == VolumeDrawdown(Decimal(99))
+    assert original_bytes(parsed) == raw
+    assert from_json(to_json(parsed.model)) == parsed.model
+
+
 def test_drawdown_and_elevation_source_round_trips() -> None:
     volume_source = _LINEAR.replace("0,0,4,1", "0,-10000,4,1")
     table_source = _LINEAR.replace("0,0,4,1", "0,50,4,1").replace(
