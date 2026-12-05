@@ -83,3 +83,16 @@ def test_native_storage_mixed_controls(tmp_path: Path, case: str, implementation
         assert abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= (
             comparison.integral_rounding_bound_m3
         )
+
+
+def test_explicit_distributed_storage_still_refuses_forward_shift(tmp_path: Path) -> None:
+    native = _CASES["explicit-storage-formula-backward"]
+    catchment = native["catchment"].replace("18,-2,-99", "18,2,-99").encode()
+    model = parse_run_bytes(_PAR, catchment, native["storm"].encode()).model
+    project = tmp_path / "forward-shift.json"
+    write_project(project, Project("forward-shift", "explicit", EmbeddedRun(model)))
+
+    output = run_engine_project(project)
+
+    assert output.status == "unsupported_feature"
+    assert output.diagnostics[0].code == "cmd_channel_io_combination"

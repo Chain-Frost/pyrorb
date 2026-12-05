@@ -470,7 +470,18 @@ def _check_channel_io_combination(run: RunModel) -> None:
     if not catchment.subareas or not channel_controls:
         return
     explicit_reaches = any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
-    if any(step.code in (8, 18) for step in catchment.controls) and (not catchment.storages or explicit_reaches):
+    translations = tuple(step for step in catchment.controls if step.code in (8, 18))
+    if translations and (
+        not catchment.storages
+        or (
+            explicit_reaches
+            and (
+                len(translations) != 1
+                or translations[0].code != 18
+                or (translations[0].translation_increments or 0) >= 0
+            )
+        )
+    ):
         _unsupported("cmd_channel_io_combination", "Channel I/O with these translation controls is unqualified")
     if explicit_reaches and not all(
         step.channel_io_reaches

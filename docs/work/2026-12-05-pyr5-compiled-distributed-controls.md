@@ -14,9 +14,10 @@ reference outcomes retain the same storage and translation contracts.
 The mixed witness group includes formula and table outflow below
 fixed storage, a retained prescribed transfer across an unlined and
 a lined reach below storage, explicit reach-type formula outflow
-below storage, and formula outflow with a subsequent backward shift.
+below storage, and formula outflow with a subsequent backward shift
+in both natural and explicit reach-type networks.
 An explicit-type discharge-table holdout has no storage. The mixed
-group accounts for 646 native ordinates and the explicit table
+group accounts for 816 native ordinates and the explicit table
 holdout adds 85. Each applicable printed grid and scalar agrees
 on both backends. The exact output identities, source model inputs,
 and original report digests are in the maintained fixtures.
@@ -25,9 +26,24 @@ CMD 6.44 executable SHA-256
 
 This admits channel records in GE 002 explicit reach-type grammar.
 The supported explicit combinations are distributed prescribed,
-formula and tabulated transfers. A natural network combines storage,
-formula outflow and backward translation through the shared traversal.
-Explicit-type translation with lateral controls and distinct
-interstation-area combinations remain outside the witnessed scope.
+formula and tabulated transfers. The mixed natural witness combines
+storage, formula outflow and backward translation through the shared
+traversal. The explicit-type
+holdout applies a two-increment backward shift after formula transfer
+across lined and unlined reaches, then routes through a lined reach
+(1.2 km, 0.18 percent slope). It matches all 170 native ordinates in
+both backends and their physical and reported time grids. At the final
+outlet, maximum and RMS errors are 0.00004768 and 0.00002552 m3/s
+(0.00110 and 0.00059 percent of the native peak). The peak and
+trapezoidal volume differences are -0.00001283 m3/s and -0.1274 m3
+(-0.00029 and -0.00037 percent), respectively. The first peak remains
+at zero-based index 4. The original report SHA-256 is
+`508da5b6449c71b1a99b1e45aa7302898715c175a215766c9c3f1e8e3cf1162f`.
+
+The admission boundary for explicit types with distributed channel
+controls and translation is fixed storage with one backward code-18
+shift. Forward or repeated shifts in this explicit-type combination,
+and distinct interstation-area combinations, remain outside the
+witnessed scope.
 Coordinator integration needs combined checks with the pending ISA
 and formula-storage substep branches.
