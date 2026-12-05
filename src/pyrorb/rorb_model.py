@@ -1046,7 +1046,7 @@ def validate_storm(model: StormModel) -> None:
         message = "Storm horizon must cover all defined rainfall intervals"
         raise ValueError(message)
     if (model.pluviograph_count, model.isa_count, model.burst_count) not in ((0, 1, 1), (1, 1, 1)):
-        message = "Only the characterised supplied DESIGN grid is supported"
+        message = "Only one explicit DESIGN pluviograph, ISA and burst or prescribed-only DESIGN is characterised"
         raise ValueError(message)
     if model.pluviograph_count == 0:
         _validate_prescribed_only_storm(model)
