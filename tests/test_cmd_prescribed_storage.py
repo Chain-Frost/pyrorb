@@ -170,6 +170,30 @@ def _assert_advanced_storage_diagnostics(name: str, result: EngineOutcome, stora
             assert state["elevation_m"][0] == (98 if name.startswith(("combined-", "weir-")) else 50)
 
 
+@pytest.mark.parametrize("implementation", ["reference", "numba"])
+def test_prescribed_storage_drawdown_fills_exactly_on_sample(implementation: CmdImplementation, tmp_path: Path) -> None:
+    if implementation == "numba":
+        pytest.importorskip("numba")
+    case = CASES["drawdown-volume"]
+    (tmp_path / "catchment.catg").write_text(case["catchment"].replace("-10000", "-1800"), encoding="ascii")
+    (tmp_path / "storm.stm").write_text(case["storm"], encoding="ascii")
+    par_file = tmp_path / "reference.par"
+    par_file.write_text(PAR, encoding="ascii")
+    project_file = tmp_path / "project.json"
+    project = import_rorb_project(
+        project_file, identifier="exact-fill", rainfall_profile="legacy-rorb", parameters=par_file
+    )
+    write_project(project_file, project)
+    result = run_engine_project(project_file, cmd_implementation=implementation, detailed_cmd_diagnostics=False)
+    assert result.status == "computed_unvalidated"
+    assert result.python_diagnostics is not None
+    state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
+    assert state["volume_m3"][:2] == (-1800.0, 0.0)
+    assert state["outflow_m3_s"][:2] == (0.0, 0.0)
+    assert state["volume_m3"][2] > 0.0
+    assert state["outflow_m3_s"][2] > 0.0
+
+
 def test_combined_outlet_rejects_sixth_pipe_group() -> None:
     catchment = CASES["combined"]["catchment"].replace("0.5,0.2,1", "0.5,0.2,6")
     with pytest.raises(RorbFormatError, match="Only up to 5 pipe groups"):

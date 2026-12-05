@@ -235,11 +235,13 @@ def _terminated(
     raise _problem(message)
 
 
-def _storage_fields(raw: str) -> list[str]:
+def _storage_fields(raw: str, *, data_prefix_fields: int = 0) -> list[str]:
+    separator = r"\s*,\s*|\s+"
+    parts = re.split(separator, raw, maxsplit=data_prefix_fields) if data_prefix_fields else [raw]
     # Table 5-2 permits whitespace separators and a comma annotation after -99.
-    data = re.split(r"(?<![^,\s])-99\s*,", raw, maxsplit=1)
+    data = re.split(r"(?<![^,\s])-99\s*,", parts[-1], maxsplit=1)
     record = data[0] if len(data) == 1 else f"{data[0]}-99"
-    return re.split(r"\s*,\s*|\s+", record.removesuffix(",").strip())
+    return [*parts[:-1], *re.split(separator, record.removesuffix(",").strip())]
 
 
 def _fixed_storage(
@@ -251,7 +253,8 @@ def _fixed_storage(
         raise _problem(message, control_line)
     name_line, name = records[start + 1]
     flag_line, raw = records[start + 2]
-    fields = _storage_fields(raw)
+    # The discharge flag and signed drawdown precede any terminator.
+    fields = _storage_fields(raw, data_prefix_fields=2)
     flag = _integer(fields[0], flag_line)
     if flag not in (0, 1, 2, 3):
         message = "Only discharge flags 0, 1, 2 and 3 are characterised for fixed storage source import"
