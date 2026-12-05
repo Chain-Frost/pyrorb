@@ -197,6 +197,7 @@ def test_observed_record_is_not_a_prescribed_inlet() -> None:
     with pytest.raises(RunInputError, match="observed hydrograph record"):
         parse_run_bytes(par, catg, storm.split(b"2,22,-99", 1)[0])
 
+
 def test_file_backed_observed_design_import_and_reopen(tmp_path: Path) -> None:
     expected = parse_run_bytes(
         *((OBSERVED / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
