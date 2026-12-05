@@ -1,9 +1,10 @@
 """Bounded original CMD comparison from a synthetic, source-bound gauge."""
 
+import json
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
-from typing import cast
+from typing import TypedDict, cast
 
 import pytest
 
@@ -11,6 +12,7 @@ from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.integration import RunInputError, parse_run_bytes
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request
+from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_batch import BatchConfigError, ProjectEvent, run_project_events
 from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, import_rorb_project, load_project, write_project
 from pyrorb.regression_metrics import token_interval
@@ -272,3 +274,43 @@ def test_distributed_nonlinear_interstation_areas(
             assert len(reported) == 3
             lower, upper = token_interval(str(reported[i]["token"]))
             assert lower <= value <= upper
+
+
+class NativeInterstationControls(TypedDict):
+    catchment: str
+    storm: str
+    report_sha256: str
+    series: dict[str, str]
+
+
+_ISA_CONTROLS = cast(
+    "dict[str, NativeInterstationControls]",
+    json.loads((Path(__file__).parent / "fixtures/cmd-interstation-controls.json").read_text(encoding="utf-8")),
+)
+
+
+@pytest.mark.parametrize("case", tuple(_ISA_CONTROLS))
+def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
+    native = _ISA_CONTROLS[case]
+    par = (DUMMY.with_name("isa-three") / "model.par").read_bytes()
+    model = parse_run_bytes(par, native["catchment"].encode(), native["storm"].encode()).model
+    path = tmp_path / "isa-controls.json"
+    write_project(path, Project(case, "explicit", EmbeddedRun(model)))
+    result = run_engine_project(path)
+    assert result.status == "computed_unvalidated", result.diagnostics
+    assert tuple(map(Decimal, result.physical_time_hours)) == tuple(Decimal(i) / 2 for i in range(21))
+    actual = {flow.print_id: flow.discharge_m3_s for flow in result.hydrographs}
+    actual.update((flow.series_id, flow.flow_m3_s) for flow in result.diagnostic_flows)
+    assert actual.keys() == native["series"].keys()
+    for name, expected in native["series"].items():
+        comparison = assess_printed_parity(actual[name], expected.split(), dt_hours=0.5)
+        if (case, name) == ("isa-mixed-reaches", "print_1"):
+            # One retained rounded native ordinate differs. Keep the adverse result visible.
+            assert not comparison.within_print_budget
+            assert comparison.matching_samples == 20
+        else:
+            assert comparison.within_print_budget
+        assert comparison.predicted_peak_index == comparison.native_peak_index
+        assert abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= (
+            comparison.integral_rounding_bound_m3
+        )
