@@ -147,6 +147,22 @@ def _check_code11_scope(loaded: LoadedProject) -> None:
         )
 
 
+def _check_area_free_scope(run: RunModel) -> None:
+    """Restrict the area-free profile to the observed linear routing law."""
+    if run.catchment.subareas:
+        return
+    routing = run.parameters.routing[0]
+    loss = run.parameters.losses[0]
+    if (
+        routing.m != 1
+        or run.parameters.loss_model != 1
+        or loss.initial_loss_mm != 0
+        or loss.continuing != 0
+        or run.storm.timestep_hours > 2 * routing.kc * run.catchment.reaches[0].length_km
+    ):
+        _unsupported("cmd_area_free_profile", "Area-free routing requires linear m=1, zero losses and dt <= 2 kc L")
+
+
 def _check_scope(loaded: LoadedProject) -> None:
     """Reject every input dimension not present in the qualified event path."""
 
@@ -169,8 +185,9 @@ def _check_scope(loaded: LoadedProject) -> None:
         _unsupported("cmd_parameters", "Only lumped kc, one ISA/burst and pervious IL/CL or IL/RoC are implemented")
     if parameters.loss_model == 2 and parameters.losses[0].continuing > Decimal(1):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_runoff_coefficient", "Runoff coefficient must not exceed 1")
-    if (storm.pluviograph_count, storm.isa_count, storm.burst_count) != (1, 1, 1):
-        _unsupported("cmd_storm", "Only one DESIGN pluviograph, ISA and burst is characterised")
+    if (storm.pluviograph_count, storm.isa_count, storm.burst_count) != (int(bool(catchment.subareas)), 1, 1):
+        _unsupported("cmd_storm", "Only the characterised supplied DESIGN grid is supported")
+    _check_area_free_scope(run)
     if catchment.storages:
         _unsupported("cmd_storages", "Special storages are not characterised")
     if not catchment.print_locations or sum(step.code == 7 for step in catchment.controls) != len(
@@ -249,7 +266,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_reach_order", "Reach/control count differs")
     pattern = (Decimal(0),) * run.storm.start_increment + run.storm.percentages
     weights = tuple(_number(value) for value in pattern)
-    if not any(weight.stored > 0 for weight in weights):
+    if run.catchment.subareas and not any(weight.stored > 0 for weight in weights):
         _unsupported("cmd_zero_pattern", "All rainfall pattern weights vanished after CMD storage")
     parameters = run.parameters
     native_loss_mode: Literal[1, 2] = 1 if parameters.loss_model == 1 else 2
@@ -596,7 +613,15 @@ def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: Candi
             else {}
         ),
         "source_distances_km_stored": result.geometry.distances,
-        "mean_distance_km_stored": result.geometry.mean_distance,
+        "mean_distance_km_stored": result.geometry.mean_distance if event.source_count else None,
+        **(
+            {
+                "relative_delay_basis": "reach_length",
+                "relative_delays": tuple(reach.relative_delay for reach in result.geometry.reaches),
+            }
+            if not event.source_count
+            else {}
+        ),
         "reaches": per_reach,
         "native_reporting_and_physical_conservation": "not_assessed_for_this_public_source_or_wheel",
     }

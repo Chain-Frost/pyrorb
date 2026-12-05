@@ -468,7 +468,8 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
 
         return route_network_compiled(event, geometry, preparation)
     event.validate_code11_layout()
-    active: tuple[float, ...] | None = None
+    # No rainfall sources: initialise only the flow accumulator for the prescribed inlet.
+    active: tuple[float, ...] | None = None if event.source_count else (0.0,) * (event.n + 1)
     members: tuple[int, ...] = ()
     stack: list[tuple[tuple[float, ...], tuple[int, ...]]] = []
     reaches: list[ReachResult] = []

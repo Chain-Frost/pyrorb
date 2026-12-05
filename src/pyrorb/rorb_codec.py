@@ -314,6 +314,10 @@ def _graphical(lines: tuple[str, ...]) -> tuple[int, tuple[str, ...]]:
     end = boundaries[0]
     header = lines[: end + 1]
     version = versions[0][1].split()[-1]
+    # The observed computational-only GE 002 source has no graphical sections.
+    # parse_catg admits this header only with the bounded area-free control vector.
+    if version == "002" and end == 2 and versions[0][0] == 1:
+        return end, header
     if version in ("6.45", "6.52"):
         _validate_graphical_sections(header, version)
     for section in ("#NODES", "#REACHES", "#STORAGES", "#INFLOW/OUTFLOW"):
@@ -1136,6 +1140,17 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     if controls and controls[0].code == 11 and len(prints) != 1:
         message = "Code 11 with multiple or missing ordinary prints is not characterised"
         raise _problem(message, unsupported=True)
+    if len(graphics) == 3:
+        if names or end_index != len(records):
+            message = "Computational-only GE 002 is characterised only without subarea records"
+            raise _problem(message, unsupported=True)
+        try:
+            area_free = CatchmentModel(
+                lines[0].strip(), (), tuple(reaches), tuple(controls), tuple(prints), reach_mode=reach_mode
+            )
+        except ValueError as exc:
+            raise _problem(str(exc)) from exc
+        return ParsedDocument("rorb_ge_002", source, area_free, tuple(spans), graphics)
     areas, next_index, area_spans = _terminated(records, end_index, "subarea_area_km2")
     spans.extend(area_spans)
     if next_index >= len(records):
@@ -1289,6 +1304,43 @@ def _parse_prescribed_hydrographs(
     return tuple(hydrographs), tuple(source_spans)
 
 
+def _parse_area_free_design(
+    source: SourceDocument, records: list[tuple[int, str]], header_fields: list[str]
+) -> ParsedDocument[StormModel]:
+    """Read the observed three-field DESIGN grid followed immediately by inlet data."""
+    header_line = records[0][0]
+    dt = _number(header_fields[0], header_line)
+    horizon = _integer(header_fields[1], header_line, minimum=1)
+    if _number(header_fields[2], header_line) != -99:
+        message = "Prescribed-only DESIGN grid must terminate with -99"
+        raise _problem(message, header_line)
+    hydrographs, spans = _parse_prescribed_hydrographs(source.lines, records, 1)
+    try:
+        model = StormModel(
+            source.lines[0].strip(),
+            dt,
+            horizon,
+            0,
+            (),
+            (),
+            (),
+            pluviograph_count=0,
+            prescribed_hydrographs=hydrographs,
+        )
+    except ValueError as exc:
+        raise _problem(str(exc), header_line) from exc
+    return ParsedDocument(
+        "design_explicit",
+        source,
+        model,
+        (
+            SourceSpan("timestep_hours", header_line, header_fields[0]),
+            SourceSpan("calculation_increments", header_line, header_fields[1]),
+            *spans,
+        ),
+    )
+
+
 def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -- distinct DESIGN input contracts
     """Strict explicit single-burst DESIGN storm reader, preserving percentages and depth tokens."""
     source = SourceDocument.from_bytes(data)
@@ -1302,6 +1354,8 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
         raise _problem(message)
     header_line, header = records[0]
     header_fields = _csv(header, header_line)
+    if len(header_fields) == 3:
+        return _parse_area_free_design(source, records, header_fields)
     if len(header_fields) != 6:
         message = "Expected six DESIGN metadata values"
         raise _problem(message, header_line)
@@ -1653,6 +1707,8 @@ def serialize_design_stm(model: StormModel) -> bytes:
         ", ".join([*(str(item) for item in model.depths_mm), "-99"]),
         "",
     ]
+    if model.pluviograph_count == 0:
+        lines = [_safe_label(model.title), "DESIGN", f"{model.timestep_hours},{model.calculation_increments},-99", ""]
     if model.prescribed_hydrographs:
         clocks = [
             str(increment)

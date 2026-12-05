@@ -538,11 +538,31 @@ def _validate_distributed_channel_io(model: CatchmentModel) -> None:
             raise ValueError(message)
 
 
+def _validate_area_free_catchment(model: CatchmentModel) -> None:
+    """One evidenced prescribed inlet, natural reach and two physical prints."""
+    inlet = model.controls[0]
+    if (
+        tuple(step.code for step in model.controls) != (9, 7, 5, 7)
+        or inlet.channel_io_type != 1
+        or not inlet.requires_prescribed_hydrograph
+        or inlet.channel_io_id
+        or inlet.channel_io_reaches
+        or model.reach_mode != ReachMode.IMPLICIT_NATURAL
+        or len(model.reaches) != 1
+        or model.reaches[0].length_km <= 0
+        or model.unprinted_outlet_node is not None
+    ):
+        message = "Area-free routing requires one concentrated prescribed inlet, one natural reach and two prints"
+        raise ValueError(message)
+
+
 def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit stack-machine validation
     """Validate the supported stack machine and one-to-one source/reach identity order."""
-    if not model.title.strip() or not model.subareas or not model.reaches or not model.controls:
-        message = "Catchment requires a title, subareas, reaches and controls"
+    if not model.title.strip() or not model.reaches or not model.controls:
+        message = "Catchment requires a title, reaches and controls"
         raise ValueError(message)
+    if not model.subareas:
+        _validate_area_free_catchment(model)
     if model.storages:
         message = "Special storages are not supported by the characterised catchment subset"
         raise ValueError(message)
@@ -572,7 +592,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     reaches = tuple(reach.identifier for reach in model.reaches)
     prints = tuple(point.identifier for point in model.print_locations)
     area_cursor = reach_cursor = print_cursor = 0
-    running: set[str] | None = None
+    running: set[str] | None = None if model.subareas else set()
     stack: list[set[str]] = []
     stored_io_ids: set[int] = set()
     for step in model.controls:
@@ -797,6 +817,26 @@ def _validate_pattern_basis(model: StormModel) -> None:
         raise ValueError(message)
 
 
+def _validate_area_free_storm(model: StormModel) -> None:
+    """The prescribed-only DESIGN profile has no rainfall arrays or pluviograph."""
+    if (
+        (model.isa_count, model.burst_count) != (1, 1)
+        or model.start_increment != 0
+        or model.percentages
+        or model.depths_mm
+        or model.subarea_ids
+        or model.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
+        or model.preburst_bins != 0
+        or len(model.prescribed_hydrographs) != 1
+    ):
+        message = "Area-free DESIGN requires one prescribed hydrograph and no rainfall records"
+        raise ValueError(message)
+    inlet = model.prescribed_hydrographs[0]
+    if inlet.start_increment != 0 or inlet.discharge_m3_s[0] != 0:
+        message = "The characterised area-free inlet starts at zero discharge and elapsed increment zero"
+        raise ValueError(message)
+
+
 def validate_storm(model: StormModel) -> None:
     if not model.title.strip():
         message = "Storm title is required"
@@ -817,6 +857,16 @@ def validate_storm(model: StormModel) -> None:
     ):
         message = "Storm horizon must cover all defined rainfall intervals"
         raise ValueError(message)
+    if model.pluviograph_count == 0:
+        _validate_area_free_storm(model)
+    else:
+        _validate_rainfall_storm(model)
+    if any(item.finish_increment > model.calculation_increments for item in model.prescribed_hydrographs):
+        message = "Prescribed hydrograph extends beyond the calculation horizon"
+        raise ValueError(message)
+
+
+def _validate_rainfall_storm(model: StormModel) -> None:
     if (model.pluviograph_count, model.isa_count, model.burst_count) != (1, 1, 1):
         message = "Only one explicit DESIGN pluviograph, ISA and burst is characterised"
         raise ValueError(message)
@@ -831,9 +881,6 @@ def validate_storm(model: StormModel) -> None:
     _validate_pattern_basis(model)
     for depth in model.depths_mm:
         _finite(depth, "storm rainfall depth")
-    if any(item.finish_increment > model.calculation_increments for item in model.prescribed_hydrographs):
-        message = "Prescribed hydrograph extends beyond the calculation horizon"
-        raise ValueError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -850,6 +897,9 @@ class RunModel:
             raise ValueError(message)
         if tuple(item.identifier for item in self.catchment.subareas) != self.storm.subarea_ids:
             message = "Storm depth source order/IDs differ from catchment subarea order"
+            raise ValueError(message)
+        if bool(self.catchment.subareas) != bool(self.storm.pluviograph_count):
+            message = "Area-free catchment requires a prescribed-only DESIGN storm"
             raise ValueError(message)
         prescribed = sum(step.requires_prescribed_hydrograph for step in self.catchment.controls)
         if prescribed != len(self.storm.prescribed_hydrographs):
