@@ -78,3 +78,24 @@ def test_prescribed_fixed_storage_matches_native(name: str, tmp_path: Path) -> N
     assert (
         abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= comparison.integral_rounding_bound_m3
     )
+
+
+@pytest.mark.parametrize("profile", ("linear", "nonlinear", "weir"))
+def test_prescribed_fixed_storage_refuses_wet_initial_inflow(profile: str, tmp_path: Path) -> None:
+    case = CASES["nonlinear" if profile == "linear" else profile]
+    catg = case["catchment"]
+    if profile == "linear":
+        catg = catg.replace("0,0,4,0.8,-99", "0,0,4,1,-99")
+    stm = case["storm"].replace("0,1,3,8,", "10,1,3,8,")
+    par_file = tmp_path / "reference.par"
+    par_file.write_bytes(PAR.encode("ascii"))
+    (tmp_path / "catchment.catg").write_bytes(catg.encode("ascii"))
+    (tmp_path / "storm.stm").write_bytes(stm.encode("ascii"))
+    project_file = tmp_path / "project.json"
+    project = import_rorb_project(project_file, identifier=profile, rainfall_profile="legacy-rorb", parameters=par_file)
+    write_project(project_file, project)
+    result = run_engine_project(project_file)
+    assert result.status == "numerical_error"
+    assert result.diagnostics[0].code == "cmd_arithmetic"
+    assert "dry first inlet sample" in result.diagnostics[0].message
+    assert not result.hydrographs
