@@ -20,8 +20,8 @@ from ._cmd644.models import (
     Control,
     DischargeFormula,
     DischargeTable,
-    DownstreamInterstation,
     Event,
+    InterstationArea,
     NumberInput,
     PrescribedIO,
     StorageRating,
@@ -568,24 +568,35 @@ def adapt_event(loaded: LoadedProject) -> Event:
         _number(parameters.losses[0].continuing),
         run.storm.calculation_increments,
         native_loss_mode,
-        _downstream_interstation(loaded),
+        _interstation_areas(loaded),
     )
 
 
-def _downstream_interstation(loaded: LoadedProject) -> DownstreamInterstation | None:
+def _interstation_areas(loaded: LoadedProject) -> tuple[InterstationArea, ...]:
     run = loaded.run
-    if (boundary := run.interstation_boundary) is None:
-        return None
-    upstream = run.catchment.controls[:boundary]
-    routing, losses = run.parameters.routing[1], run.parameters.losses[1]
-    return DownstreamInterstation(
-        sum(step.subarea_id is not None for step in upstream),
-        sum(step.reach_id is not None for step in upstream),
-        _number(routing.kc),
-        _number(routing.m),
-        _number(losses.initial_loss_mm),
-        _number(losses.continuing),
-    )
+    boundaries = run.interstation_boundaries
+    if not boundaries:
+        return ()
+    controls = run.catchment.controls
+    starts = (0, *(index + 1 for index in boundaries))
+    stops = (*boundaries, len(controls) - 1)
+    areas: list[InterstationArea] = []
+    sources = reaches = 0
+    for start, stop, routing, losses in zip(starts, stops, run.parameters.routing, run.parameters.losses, strict=True):
+        sources += sum(step.subarea_id is not None for step in controls[start:stop])
+        reaches += sum(step.reach_id is not None for step in controls[start:stop])
+        areas.append(
+            InterstationArea(
+                stop,
+                sources,
+                reaches,
+                _number(routing.kc),
+                _number(routing.m),
+                _number(losses.initial_loss_mm),
+                _number(losses.continuing),
+            )
+        )
+    return tuple(areas)
 
 
 def _network_sites(result: CandidateResult) -> NetworkSites:
@@ -731,7 +742,7 @@ def run_cmd_model(
     """
 
     event = adapt_event(loaded)
-    if implementation == "numba" and (event.downstream is not None or loaded.run.storm.observed_hydrograph is not None):
+    if implementation == "numba" and (event.interstation or loaded.run.storm.observed_hydrograph is not None):
         _unsupported("cmd_compiled_gauging", "Fractional gauging controls require the reference CMD implementation")
     if prepared is not None and (
         prepared.catchment != loaded.run.catchment or prepared.routing != loaded.run.parameters.routing
@@ -808,8 +819,8 @@ def _checked_cmd_output(
     clock = tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1))
     if (observed := loaded.run.storm.observed_hydrograph) is not None:
         hydrographs = _observed_comparison(observed, hydrographs[0], diagnostics, event.n)
-    if event.downstream is not None and full_result is not None:
-        diagnostics["interstation_areas"] = _interstation_diagnostics(loaded, event.downstream, full_result.geometry)
+    if event.interstation and full_result is not None:
+        diagnostics["interstation_areas"] = _interstation_diagnostics(loaded, event.interstation, full_result.geometry)
     return CmdComputed(
         hydrographs,
         clock,
@@ -932,12 +943,13 @@ def _routing_diagnostic_flows(
 
 
 def _interstation_diagnostics(
-    loaded: LoadedProject, downstream: DownstreamInterstation, geometry: Geometry
+    loaded: LoadedProject, areas: tuple[InterstationArea, ...], geometry: Geometry
 ) -> tuple[dict[str, object], ...]:
     catchment, parameters = loaded.run.catchment, loaded.run.parameters
     source_ids = tuple(item.identifier for item in catchment.subareas)
     reach_ids = tuple(item.identifier for item in catchment.reaches)
-    sources, reaches = downstream.upstream_source_count, downstream.upstream_reach_count
+    source_bounds = (0, *(area.end_source for area in areas))
+    reach_bounds = (0, *(area.end_reach for area in areas))
     return tuple(
         {
             "isa": index + 1,
@@ -952,9 +964,9 @@ def _interstation_diagnostics(
             "initial_loss_mm": str(parameters.losses[index].initial_loss_mm),
             "continuing_loss_mm_h": str(parameters.losses[index].continuing),
         }
-        for index, (source_slice, reach_slice) in enumerate(
-            ((slice(None, sources), slice(None, reaches)), (slice(sources, None), slice(reaches, None)))
-        )
+        for index in range(len(areas))
+        for source_slice in (slice(source_bounds[index], source_bounds[index + 1]),)
+        for reach_slice in (slice(reach_bounds[index], reach_bounds[index + 1]),)
     )
 
 
@@ -1042,7 +1054,7 @@ def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: Candi
     return {
         "cmd_profile": CMD_PROFILE,
         "loss_model": event.loss_model,
-        "continuing_loss_mm_h_stored": event.cl.stored if event.loss_model == 1 and event.downstream is None else None,
+        "continuing_loss_mm_h_stored": event.cl.stored if event.loss_model == 1 and not event.interstation else None,
         "runoff_coefficient_stored": event.cl.stored if event.loss_model == 2 else None,
         "candidate_contract": CONTRACT_ID,
         "candidate_source": CANDIDATE_SOURCE,

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import pairwise
 from math import sqrt
 
 from ..rorb_model import ReachType
@@ -47,8 +48,9 @@ def _source_distances(event: Event) -> tuple[list[float], list[Control], list[fl
     branches: list[set[int]] = []
     reach_controls: list[Control] = []
     source = 0
-    upstream_distances: list[float] = []
-    for control in event.controls:
+    local_distances: list[float] = []
+    boundary_ends = {area.end_control: area.end_source for area in event.interstation}
+    for index, control in enumerate(event.controls):
         code = control.code
         if code in (2, 12) and active is None:
             message = "code-2 source needs an existing running hydrograph"
@@ -68,14 +70,14 @@ def _source_distances(event: Event) -> tuple[list[float], list[Control], list[fl
         elif control.reuse_io and control.io_type == 1 and active is None and not control.io_reaches:
             # A recovered branch carries flow without claiming rainfall source distance.
             active = set()
-        if code == 7 and event.downstream is not None and not upstream_distances:
-            upstream_distances = distances[: event.downstream.upstream_source_count]
+        if boundary_ends and index in boundary_ends:
+            local_distances.extend(distances[len(local_distances) : boundary_ends[index]])
         if code in (1, 2, 5, 11, 12, 15):
             active = _active_sources(active)
             length = control.length.stored
             reach_controls.append(control)
             _accumulate_reach_distance(distances, active, length)
-    return distances, reach_controls, upstream_distances
+    return distances, reach_controls, local_distances
 
 
 def _accumulate_reach_distance(distances: list[float], active: set[int], length: float) -> None:
@@ -125,29 +127,24 @@ def _weighted_distance(areas: tuple[NumberInput, ...], distances: list[float]) -
     return area_total, weighted_store, mean
 
 
-def _local_geometry(
-    event: Event, upstream: list[float], distances: list[float]
-) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    """Resolve local distances in native encounter order for the serial two-area profile."""
-    downstream = event.downstream
-    if downstream is None:
-        return (), ()
-    first_count = downstream.upstream_source_count
-    local = [*upstream, *distances[first_count:]]
-    first = _weighted_distance(event.areas[:first_count], upstream)[2]
-    second = _weighted_distance(event.areas[first_count:], local[first_count:])[2]
-    return tuple(local), (first, second)
+def _local_geometry(event: Event, distances: list[float]) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Compute a distance-weighted mean for each local source population."""
+    bounds = (0, *(area.end_source for area in event.interstation))
+    means = tuple(
+        _weighted_distance(event.areas[start:stop], distances[start:stop])[2] for start, stop in pairwise(bounds)
+    )
+    return tuple(distances), means
 
 
 def compute_geometry(event: Event) -> Geometry:
     """Compute stored coefficients in the original arithmetic order."""
-    distances, reach_controls, upstream = _source_distances(event)
+    distances, reach_controls, local = _source_distances(event)
     if not distances and not reach_controls:
         return Geometry((), 0.0, 0.0, 0.0, ())
     if not event.source_count:
         return _area_free_geometry(event, reach_controls)
     area_total, weighted_store, mean = _weighted_distance(event.areas, distances)
-    local_distances, local_means = _local_geometry(event, upstream, distances)
+    local_distances, local_means = _local_geometry(event, local)
     inverse = div53(Fraction(1), fraction(mean))
     return Geometry(
         tuple(distances),
@@ -202,12 +199,11 @@ def _reach_coefficients(
 def _local_reach_coefficient_inputs(
     event: Event, reach_id: int, length: float, relative: float, local_means: tuple[float, ...]
 ) -> tuple[float, float]:
-    downstream = event.downstream
-    if downstream is None:
+    if not event.interstation:
         return relative, event.kc.stored
-    area = int(reach_id > downstream.upstream_reach_count)
-    local_relative = store_rational(div53(fraction(length), fraction(local_means[area])))
-    return local_relative, downstream.kc.stored if area else event.kc.stored
+    index, area = next((index, area) for index, area in enumerate(event.interstation) if reach_id <= area.end_reach)
+    local_relative = store_rational(div53(fraction(length), fraction(local_means[index])))
+    return local_relative, area.kc.stored
 
 
 def _active_sources(active: set[int] | None) -> set[int]:
