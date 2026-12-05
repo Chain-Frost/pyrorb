@@ -1,0 +1,15 @@
+# BEGIN
+Cat file :model.catg
+Stm file :event.stm
+Lumped kc:F
+Verbosity:3
+Lossmodel:1
+Num ISA  :3
+ISA 1    :2,0.8
+ISA 2    :8,0.9
+ISA 3    :3,1
+Num burst:1
+ISA 1    :2,1
+ISA 2    :12,4
+ISA 3    :4,2
+# END

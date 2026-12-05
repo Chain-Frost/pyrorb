@@ -465,25 +465,26 @@ def _check_native_capture_inputs(
         or inputs["catchment"]["source_fingerprint"]["sha256"] != source.catchment.sha256
         or inputs["storm"]["source_fingerprint"]["sha256"] != source.storm.sha256
         or Decimal(str(settings["timestep_hours"])) != loaded.run.storm.timestep_hours
-        or settings["isa_mapping"] != [1, 2]
+        or settings["isa_mapping"] != list(range(1, effective.num_isa + 1))
         or settings["burst_mapping"] != [1]
     ):
-        message = "Captured inputs differ from the expected two interstation areas and effective settings"
+        message = "Captured inputs differ from the expected interstation areas and effective settings"
         raise ValueError(message)
 
 
 def _check_interstation_report(
     loaded: LoadedProject, source: RorbSource, config: NativeConfiguration, manifest: Path
 ) -> None:
-    """Bind both physical output labels and the two separately echoed parameter rows."""
+    """Bind physical output labels and all separately echoed parameter rows."""
     model = loaded.run
     document = checked_canonical_report(source)
     columns = bind_output_site_columns(document)
-    dummy, outlet = model.catchment.print_locations
+    *gauges, outlet = model.catchment.print_locations
+    mapping = dict(config.print_columns)
     expected = {
-        dict(config.print_columns)[dummy.identifier]: f"Calc. hyd. for ungauged interstation site at: {dummy.label}",
-        dict(config.print_columns)[outlet.identifier]: f"Calculated hydrograph,  {outlet.label}",
+        mapping[gauge.identifier]: f"Calc. hyd. for ungauged interstation site at: {gauge.label}" for gauge in gauges
     }
+    expected[mapping[outlet.identifier]] = f"Calculated hydrograph,  {outlet.label}"
     try:
         table = document.section("interstation_losses")
     except StopIteration as exc:
@@ -494,7 +495,7 @@ def _check_interstation_report(
     if (
         {item.column: item.description for item in columns} != expected
         or not table.valid
-        or tuple(row["area"] for row in table.rows) != (dummy.label, "Catchment outlet")
+        or tuple(row["area"] for row in table.rows) != (*(gauge.label for gauge in gauges), "Catchment outlet")
         or not {"kc", "m", "IL", "CL"}.issubset(table.columns)
     ):
         message = "Native interstation areas or physical print locations do not match the source"
