@@ -1462,8 +1462,40 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     return ParsedDocument(dialect, source, model, (*graphical_spans, *spans), graphics)
 
 
+def _preburst_reference_depth(
+    lines: tuple[str, ...], depths: tuple[Decimal, ...], first_depth_line: int
+) -> tuple[Decimal, tuple[SourceSpan, ...]]:
+    if len(set(depths)) == 1:
+        return depths[0], ()
+    # The spatial annotations corroborate the split at catchment scale. The ordered
+    # sub-area totals remain the sole depth operands for routing.
+    layout = re.compile(r"C\s+Spatial pattern\s*:\s*(.*)", re.IGNORECASE)
+    layouts = [match[1] for raw in lines if (match := layout.fullmatch(raw.strip()))]
+    if len(layouts) != 1 or layouts[0].casefold() != "non-uniform":
+        message = "Combined pre-burst spatial depths require a unique Non-uniform spatial pattern annotation"
+        raise _problem(message, first_depth_line, unsupported=True)
+    average = re.compile(
+        r"C\s+Sub-area rainfall depths\s*\(areally weighted average depth\s*=\s*(\S+)\s+mm\)",
+        re.IGNORECASE,
+    )
+    matches = [(n, match[1]) for n, raw in enumerate(lines, 1) if (match := average.fullmatch(raw.strip()))]
+    if len(matches) != 1 or matches[0][0] != first_depth_line - 1:
+        message = "Combined pre-burst spatial depths require a unique areally weighted average above the depth record"
+        raise _problem(message, first_depth_line, unsupported=True)
+    line_number, token = matches[0]
+    depth = _number(token, line_number)
+    if not min(depths) <= depth <= max(depths):
+        message = "Combined pre-burst areally weighted average is outside the supplied sub-area depth range"
+        raise _problem(message, line_number, unsupported=True)
+    return depth, (SourceSpan("preburst_areally_weighted_depth_mm", line_number, token),)
+
+
 def _original_combined_preburst(
-    lines: tuple[str, ...], dt: Decimal, percentages: tuple[Decimal, ...], depths: tuple[Decimal, ...]
+    lines: tuple[str, ...],
+    dt: Decimal,
+    percentages: tuple[Decimal, ...],
+    depths: tuple[Decimal, ...],
+    depth_line: int,
 ) -> tuple[int, tuple[SourceSpan, ...]]:
     """Admit only generator-evidenced pre-burst + 100% burst, not arbitrary >100%."""
     annotations: list[SourceSpan] = []
@@ -1488,21 +1520,25 @@ def _original_combined_preburst(
         values.append(_number(lexeme, line_number))
         annotations.append(SourceSpan("preburst_" + label.lower().replace(" ", "_"), line_number, lexeme))
     duration_h, burst_depth, preburst_depth = values
-    if dt <= 0 or duration_h <= 0 or duration_h / dt != (duration_h / dt).to_integral_value():
+    duration_line = annotations[0].line
+    if dt <= 0 or duration_h <= 0:
         message = "Original design-burst duration is not an exact positive count of storm increments"
-        raise _problem(message, unsupported=True)
-    burst_bins = int(duration_h / dt)
-    split = len(percentages) - burst_bins
-    if split < 1 or burst_bins < 1 or not depths or len(set(depths)) != 1:
-        message = "Combined pre-burst timing or uniform rainfall depths are not characterised"
-        raise _problem(message, unsupported=True)
+        raise _problem(message, duration_line, unsupported=True)
+    if duration_h >= dt * len(percentages):
+        message = "Original design-burst duration leaves no pre-burst increments"
+        raise _problem(message, duration_line, unsupported=True)
+    burst_bins, off_grid = divmod(duration_h, dt)
+    if off_grid:
+        message = "Original design-burst duration is not an exact positive count of storm increments"
+        raise _problem(message, duration_line, unsupported=True)
+    split = len(percentages) - int(burst_bins)
     prefix = sum(percentages[:split], Decimal(0))
     suffix = sum(percentages[split:], Decimal(0))
     total = prefix + suffix
     if prefix <= 0 or abs(suffix - Decimal(100)) > Decimal("0.05") or total <= 0:
         message = "Combined storm must have a positive pre-burst and an independent 100% design burst"
         raise _problem(message, unsupported=True)
-    depth = depths[0]
+    depth, depth_spans = _preburst_reference_depth(lines, depths, depth_line)
     if (
         preburst_depth <= 0
         or burst_depth <= 0
@@ -1512,7 +1548,7 @@ def _original_combined_preburst(
     ):
         message = "Original pre-burst/burst depths do not reconcile with the recorded nonunit pattern"
         raise _problem(message, unsupported=True)
-    return split, tuple(annotations)
+    return split, (*annotations, *depth_spans)
 
 
 def _parse_prescribed_hydrographs(
@@ -1675,7 +1711,7 @@ def parse_design_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[S
     if not relative_weights and abs(sum(percentages, Decimal(0)) - Decimal(100)) > Decimal("0.05"):
         # Source annotations must independently prove the split. A nonunit
         # pattern without its original pre-burst+burst identity is rejected.
-        preburst_bins, preburst_spans = _original_combined_preburst(lines, dt, percentages, depths)
+        preburst_bins, preburst_spans = _original_combined_preburst(lines, dt, percentages, depths, depth_spans[0].line)
         basis = PatternBasis.COMBINED_PREBURST_PERCENT
     try:
         model = StormModel(

@@ -23,23 +23,40 @@ from pyrorb.project_batch import (
     load_event_request,
     run_project_events,
 )
-from pyrorb.project_json import EmbeddedRun, Project, load_project, write_project
-from pyrorb.rorb_codec import FormatProblem, parse_catg, parse_design_stm, serialize_design_stm
+from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, import_rorb_project, load_project, write_project
+from pyrorb.rorb_codec import (
+    FormatProblem,
+    original_bytes,
+    parse_catg,
+    parse_design_stm,
+    serialize_cmd_par,
+    serialize_design_stm,
+)
 from pyrorb.rorb_model import LossValue, ParameterSet, RoutingValue, RunModel, StormModel
 from pyrorb.tuflow_rainfall import RainfallExportError, build_prepared_tuflow_rainfall
 
 GROSS = ((Decimal(2), Decimal(0), Decimal(4), Decimal(6)), (Decimal(4), Decimal(0), Decimal(8), Decimal(12)))
 
+CATG = (
+    b"AUTHORED TWO SOURCE\nC RORB_GE 002\n"
+    b"C #NODES\nC 0\nC #REACHES\nC 0\nC #STORAGES\nC 0\n"
+    b"C #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n1\n"
+    b"1,3,-99,Reach A Sub-area A\n3\n1,3,-99,Reach B Sub-area B\n4\n"
+    b"7,PRINT outlet\nPRINT outlet\n0\nC Sub Area Data\n1,3,-99\n"
+    b"C Impervious Fraction Data\n0,-99\n"
+)
+SPATIAL_STM = (
+    b"AUTHORED COMBINED\nDESIGN\n"
+    b"C Storm duration: 1 hour\nC Spatial pattern: Non-uniform\n"
+    b"C ARF*BurDepth(mm): 17.5\nC Pre-burst depth(mm): 3.5\n"
+    b"C Embedded burst filtering applied\n"
+    b"0.5,12,1,1,1,-99\n0,4\nTemporal pattern (% of depth)\n20,0,40,60,-99\n"
+    b"C Sub-area rainfall depths (areally weighted average depth = 21.00 mm)\n12,24,-99\n"
+)
+
 
 def _model() -> RunModel:
-    catchment = parse_catg(
-        b"AUTHORED TWO SOURCE\nC RORB_GE 002\n"
-        b"C #NODES\nC 0\nC #REACHES\nC 0\nC #STORAGES\nC 0\n"
-        b"C #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n1\n"
-        b"1,3,-99,Reach A Sub-area A\n3\n1,3,-99,Reach B Sub-area B\n4\n"
-        b"7,PRINT outlet\nPRINT outlet\n0\nC Sub Area Data\n1,3,-99\n"
-        b"C Impervious Fraction Data\n0,-99\n"
-    ).model
+    catchment = parse_catg(CATG).model
     parameters = ParameterSet(
         "authored.catg",
         "authored.stm",
@@ -171,6 +188,52 @@ def test_nonuniform_annotations_do_not_silently_admit_spatial_source(annotations
     )
     with pytest.raises(FormatProblem):
         parse_design_stm(raw)
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+def test_supplied_combined_spatial_project_recovers_and_routes_original_stm(tmp_path: Path, newline: bytes) -> None:
+    raw = SPATIAL_STM.replace(b"\n", newline)
+    document = parse_design_stm(raw)
+    expected = _model()
+    assert document.dialect == "design_preburst_combined"
+    assert document.model == expected.storm
+    assert original_bytes(document) == raw
+    assert next(
+        span.source_text for span in document.source_map if span.field == "preburst_areally_weighted_depth_mm"
+    ) == ("21.00")
+
+    (tmp_path / "authored.catg").write_bytes(CATG)
+    (tmp_path / "authored.stm").write_bytes(raw)
+    par = tmp_path / "authored.par"
+    par.write_bytes(serialize_cmd_par(expected.parameters))
+    manifest = tmp_path / "imported.json"
+    project = import_rorb_project(manifest, identifier="spatial", rainfall_profile="legacy-rorb", parameters=par)
+    write_project(manifest, project)
+    assert load_project(manifest).run == expected
+    assert isinstance(project.model_source, LegacyRunFiles)
+    assert (tmp_path / project.model_source.storm.path).read_bytes() == raw
+    outcome = run_engine_project(manifest)
+    assert outcome.status == "computed_unvalidated", outcome.diagnostics
+    assert tuple(map(Decimal, outcome.physical_time_hours)) == tuple(Decimal(i) / 2 for i in range(13))
+    assert outcome.hydrographs[0].discharge_m3_s[2] > 0
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "message"),
+    [
+        (b"1 hour", b"0.75 hour", "exact positive count"),
+        (b"1 hour", b"2 hours", "leaves no pre-burst"),
+        (b"0.5,12,", b"0.5,3,", "horizon must cover"),
+        (b"20,0,40,60", b"0,0,55.56,77.88", "positive pre-burst"),
+        (b"Non-uniform", b"Uniform", "Non-uniform spatial pattern"),
+        (b"21.00 mm)", b"25.00 mm)", "outside the supplied sub-area"),
+        (b"21.00 mm)", b"21.00 mm)\nC detached annotation", "above the depth record"),
+        (b"17.5", b"17.52", "do not reconcile"),
+    ],
+)
+def test_combined_spatial_stm_refuses_unbound_timing_or_depths(before: bytes, after: bytes, message: str) -> None:
+    with pytest.raises(FormatProblem, match=message):
+        parse_design_stm(SPATIAL_STM.replace(before, after))
 
 
 def test_spatial_gross_export_refuses_wrong_dimensions_and_shifted_clock() -> None:
