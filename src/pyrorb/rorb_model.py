@@ -478,14 +478,30 @@ class Storage:
     def _validate_initial_elevation(self) -> None:
         if not isinstance(self.drawdown, InitialStorageElevation):
             return
-        if not isinstance(self.elevation_storage, StorageElevationTable):
-            message = "Initial elevation requires a characterised elevation-storage table"
+        relation = self.elevation_storage
+        initial = self.drawdown.elevation_m
+        if isinstance(relation, StorageElevationFormula):
+            if initial < relation.zero_storage_elevation_m:
+                message = "Initial elevation is below the elevation-storage formula datum"
+                raise ValueError(message)
+            if self.weir is not None:
+                outlet = self.weir.crest_m if self.pipe is None else self.pipe.invert_m
+                below_cease_to_flow = initial < outlet
+            elif self.storage_discharge:
+                storage = relation.a * (initial - relation.zero_storage_elevation_m) ** relation.b
+                below_cease_to_flow = storage < self.storage_discharge[0][0]
+            else:
+                below_cease_to_flow = False
+        elif isinstance(relation, StorageElevationTable):
+            cease_to_flow_m3 = self.storage_discharge[0][0] if self.storage_discharge else Decimal(0)
+            if self.weir is not None:
+                outlet = self.weir.crest_m if self.pipe is None else self.pipe.invert_m
+                cease_to_flow_m3 = relation.volume_at(outlet)
+            below_cease_to_flow = relation.volume_at(initial) < cease_to_flow_m3
+        else:
+            message = "Initial elevation requires an elevation-storage relation"
             raise TypeError(message)
-        cease_to_flow_m3 = self.storage_discharge[0][0] if self.storage_discharge else Decimal(0)
-        if self.weir is not None:
-            datum = self.weir.crest_m if self.pipe is None else self.pipe.invert_m
-            cease_to_flow_m3 = self.elevation_storage.volume_at(datum)
-        if self.elevation_storage.volume_at(self.drawdown.elevation_m) >= cease_to_flow_m3:
+        if not below_cease_to_flow:
             message = "Initial elevation must represent storage below cease-to-flow"
             raise ValueError(message)
 
@@ -1297,7 +1313,8 @@ def _pipe_data(pipe: PipeOutlet) -> dict[str, object]:
     }
 
 
-def _storage_data(item: Storage) -> dict[str, object]:
+def storage_data(item: Storage) -> dict[str, object]:
+    """Return the supplied storage and outlet definitions with exact decimal tokens."""
     data: dict[str, object] = {"identifier": item.identifier, "kind": item.kind, "label": item.label}
     if item.kind == "parametric":
         data.update(ks=str(item.ks), ms=str(item.ms))
@@ -1387,7 +1404,7 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
             for item in model.controls
         ],
         "print_locations": [{"identifier": item.identifier, "label": item.label} for item in model.print_locations],
-        "storages": [_storage_data(item) for item in model.storages],
+        "storages": [storage_data(item) for item in model.storages],
         **({"reach_mode": str(model.reach_mode)} if model.reach_mode != "implicit_natural" else {}),
         **({"unprinted_outlet_node": model.unprinted_outlet_node} if model.unprinted_outlet_node is not None else {}),
         **({"raw_excess_subarea_ids": list(model.raw_excess_subarea_ids)} if model.raw_excess_subarea_ids else {}),

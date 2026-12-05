@@ -1,5 +1,6 @@
 """Immutable typed computational event and domain errors."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -76,6 +77,13 @@ class Control:
     storage_ms: NumberInput | None = None
     storage_rating: StorageRating | None = None
     storage_deficit: float = 0.0
+    storage_rating_for_inflow: Callable[[tuple[float, ...]], StorageRating] | None = None
+
+    def resolve_storage_rating(self, incoming: tuple[float, ...]) -> StorageRating | None:
+        # Generate an inflow-dependent rating after the storage inlet is known.
+        return (
+            self.storage_rating if self.storage_rating_for_inflow is None else self.storage_rating_for_inflow(incoming)
+        )
 
 
 @dataclass(frozen=True, slots=True)

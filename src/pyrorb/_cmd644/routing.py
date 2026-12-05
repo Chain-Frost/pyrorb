@@ -212,8 +212,10 @@ def _one_step(
     *,
     rating: StorageRating | None = None,
     discharge_first: bool = True,
+    storage_interval_seconds: float | None = None,
 ) -> tuple[State, float, tuple[CandidateRecord, ...]]:
-    minimum_target = 0.0 if rating is None else rating.volume[0] / dt
+    # The fixed-storage table floor is established before the substep loop.
+    minimum_target = 0.0 if rating is None else rating.volume[0] / (storage_interval_seconds or dt)
     target = max(
         minimum_target,
         safe64(safe64(previous.s / dt) + safe64(safe64(safe64(before + current) - previous.q) * 0.5)),
@@ -226,7 +228,8 @@ def _one_step(
     candidates: list[CandidateRecord] = []
     separation = internal_store(1e-30)
     adjustment = internal_store(0.9)
-    for iteration in range(1, limit + 1):
+    attempt_limit = limit if storage_interval_seconds is None else limit + 1
+    for iteration in range(1, attempt_limit + 1):
         # Repeated before *every* update, including the first; preserve iteration parity.
         if abs(trial.q - anchor.q) < separation:
             trial = _from_q(internal_store(safe64(trial.q + safe64(budget * adjustment))), target, a, dt, m, rating)
@@ -249,6 +252,14 @@ def _one_step(
             return candidate, target, tuple(candidates)
         anchor = _choose_anchor(trial, anchor, candidate)
         trial = candidate
+    if storage_interval_seconds is not None:
+        last = candidates[-1]
+        discharge = internal_store(safe64((last.trial.q + last.candidate.q) * 0.5))
+        fallback = _from_q(discharge, target, a, dt, m, rating)
+        candidates.append(
+            CandidateRecord(attempt_limit + 1, "limit-midpoint", last.trial, last.anchor, fallback, budget, False)
+        )
+        return fallback, target, tuple(candidates)
     message = f"sample {sample}: no candidate accepted within {limit} updates"
     raise UnsupportedNumericPath(message)
 
@@ -357,10 +368,12 @@ def _subdivide_storage(
             sample,
             rating=rating,
             discharge_first=discharge_first,
+            storage_interval_seconds=dt,
         )
-        if len(updates) % 2 == 0:
+        used_limit_fallback = not updates[-1].accepted
+        if (len(updates) - int(used_limit_fallback)) % 2 == 0:
             discharge_first = not discharge_first
-        if abs(candidate.q - checked_discharge) >= 10 * budget:
+        if not used_limit_fallback and abs(candidate.q - checked_discharge) >= 10 * budget:
             checked_discharge = internal_store((previous.q + candidate.q) / 2)
             if step / dt >= internal_store(0.003) and _midpoint_requires_halving(
                 checked_discharge, previous, before, inflow, step, budget, coefficient, exponent, rating
@@ -382,7 +395,7 @@ def _route_fixed_storage(
 ) -> FixedStorageResult:
     k = control.storage_ks.stored if control.storage_ks is not None else None
     exponent = control.storage_ms.stored if control.storage_ms is not None else 1.0
-    rating = control.storage_rating
+    rating = None if active is None else control.resolve_storage_rating(active)
     if rating is None and exponent == 1:
         return _route_linear_storage(active, k, hours, index, seconds, control.storage_deficit)
     if active is None or (rating is None and (k is None or k <= 0 or exponent <= 0)):

@@ -238,14 +238,8 @@ def test_linear_storage_projects_elevation_from_existing_volume(tmp_path: Path) 
     assert engineering.diagnostics[0].code == "unsupported_s2_profile"
 
 
-@pytest.mark.parametrize(
-    "replacement",
-    [
-        "0,-10000,4,0.8,-99\n2,300000,1.5,51,-99",
-        "0,0,4,1,-99\n1,3\n50,-10000,51,0,60,3000000,-99",
-    ],
-)
-def test_cmd_refuses_unqualified_initial_state(tmp_path: Path, replacement: str) -> None:
+def test_cmd_refuses_unqualified_initial_state(tmp_path: Path) -> None:
+    replacement = "0,0,4,1,-99\n1,3\n50,-10000,51,0,60,3000000,-99"
     path = tmp_path / "state.json"
     _storage_project(path, _LINEAR.replace("0,0,4,1,-99\n0,-99", replacement))
     result = run_engine_project(path)
