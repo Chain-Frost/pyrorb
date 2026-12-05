@@ -55,10 +55,11 @@ def _effective_excess(after: float, allowance: Fraction, coefficient: float, mod
     return store_rational(max(Fraction(), sub53(fraction(after), allowance)))
 
 
-def _source_loss_parameters(event: Event, source_index: int, allowance: Fraction) -> tuple[float, Fraction]:
-    downstream = event.downstream
-    if downstream is not None and source_index > downstream.upstream_source_count:
-        return downstream.il.stored, mul53(fraction(downstream.cl.stored), fraction(event.h.stored))
+def source_loss_parameters(event: Event, source_index: int, allowance: Fraction) -> tuple[float, Fraction]:
+    """Resolve the initial loss and per-step continuing loss for one source."""
+    if event.interstation:
+        area = next(area for area in event.interstation if source_index <= area.end_source)
+        return area.il.stored, mul53(fraction(area.cl.stored), fraction(event.h.stored))
     return event.il.stored, allowance
 
 
@@ -116,7 +117,7 @@ def prepare(event: Event) -> Preparation:
     ):
         flow_scale = mul53(mul53(Fraction(1000), fraction(area.stored)), reciprocal_duration)
         pervious = _pervious_fraction(impervious, source_index)
-        initial_loss, source_allowance = _source_loss_parameters(event, source_index, allowance)
+        initial_loss, source_allowance = source_loss_parameters(event, source_index, allowance)
         remaining = mul53(pervious, fraction(initial_loss))
         effective_allowance = mul53(source_allowance, pervious)
         crossed = False
