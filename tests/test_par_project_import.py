@@ -16,6 +16,7 @@ import pytest
 
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome, EngineSelection
+from pyrorb.integration import prepare_model_gross_rainfall
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
 from pyrorb.project_json import (
@@ -33,12 +34,14 @@ from pyrorb.rorb_model import (
     ControlStep,
     LossValue,
     ParameterSet,
+    PatternBasis,
     PrintLocation,
     Reach,
     RoutingValue,
     RunModel,
     StormModel,
     SubArea,
+    from_json,
     to_json,
 )
 from pyrorb.rorb_par import inspect_par_bytes, read_par_file
@@ -96,10 +99,25 @@ def _inputs(
     return par_path, cat_path, storm_path, run
 
 
-def _import(target: Path, par: Path, **kwargs: Path) -> None:
+def _import(
+    target: Path,
+    par: Path,
+    *,
+    catchment: Path | None = None,
+    storm: Path | None = None,
+    base_directory: Path | None = None,
+) -> None:
     write_project(
         target,
-        import_rorb_project(target, identifier="example", rainfall_profile="legacy-rorb", parameters=par, **kwargs),
+        import_rorb_project(
+            target,
+            identifier="example",
+            rainfall_profile="legacy-rorb",
+            parameters=par,
+            catchment=catchment,
+            storm=storm,
+            base_directory=base_directory,
+        ),
     )
 
 
@@ -112,6 +130,65 @@ def test_par_bytes_recognise_cmd_and_inspect_without_following_references(tmp_pa
     assert parsed.parameters.catchment_reference == run.parameters.catchment_reference
     assert parsed.source.sha256 == hashlib.sha256(par.read_bytes()).hexdigest()
     assert read_par_file(par).source.path == par.absolute()
+
+
+def test_direct_design_import_reopens_and_routes_with_selected_engine(tmp_path: Path) -> None:
+    par, _, stm, model = _inputs(tmp_path / "inputs")
+    direct = b"Uniform storm\r\nDESIGN\r\n0.5,10,1,1,0,-99\r\n0,4\r\nPluviograph 1\r\n32.0,0,16,16,-99\r\n"
+    stm.write_bytes(direct)
+    project = tmp_path / "direct.json"
+    assert main(["import-rorb", "direct", "explicit", str(par), str(project), "--engine", "python"]) == 0
+    loaded = load_project(project)
+    storm = loaded.run.storm
+    selection = EngineSelection.for_engine("python")
+    assert loaded.project.engine == selection
+    exported = to_json(loaded.run)
+    assert loaded.run == loaded.original_run == from_json(exported)
+    assert json.loads(exported)["units"]["interval_depth"] == "mm"
+    assert "temporal_pattern" not in json.loads(exported)["units"]
+    assert storm.pattern_basis == PatternBasis.DIRECT_INTERVAL_DEPTH
+    assert storm.interval_depths_mm == (Decimal("32.0"), Decimal(0), Decimal(16), Decimal(16))
+    assert storm.percentages == storm.depths_mm == ()
+    assert (storm.start_increment, storm.calculation_increments, storm.timestep_hours) == (0, 10, Decimal("0.5"))
+    assert prepare_model_gross_rainfall(loaded.run)[0] == ((32.0, 0.0, 16.0, 16.0),)
+    assert isinstance(loaded.project.model_source, LegacyRunFiles)
+    assert (project.parent / loaded.project.model_source.storm.path).read_bytes() == stm.read_bytes() == direct
+
+    actual = run_engine_project(project)
+    assert actual.stored_selection == actual.effective_selection == selection
+    assert actual.selection_source == "project"
+    assert actual.status == "computed_unvalidated"
+    assert len(actual.physical_time_hours) == 11
+    assert actual.physical_time_hours[-1] == "5.0"
+    assert max(actual.hydrographs[0].discharge_m3_s) > 0
+
+    weighted = replace(
+        model.storm, percentages=(Decimal(50), Decimal(0), Decimal(25), Decimal(25)), depths_mm=(Decimal(64),)
+    )
+    stm.write_bytes(serialize_design_stm(weighted))
+    weighted_path = tmp_path / "weighted.json"
+    _import(weighted_path, par)
+    assert load_project(weighted_path).run.storm == weighted
+    expected = run_engine_project(weighted_path, selection=selection)
+    assert actual.hydrographs == expected.hydrographs
+    assert actual.physical_time_hours == expected.physical_time_hours
+
+    for engine, code in (("python-cmd", "cmd_direct_depth_stm"), ("rorb-cmd", "native_direct_depth_stm")):
+        result = run_engine_project(project, selection=EngineSelection.for_engine(engine))
+        assert result.status == "unsupported_feature"
+        assert result.effective_selection.engine == engine
+        assert result.diagnostics[0].code == code
+        assert not result.hydrographs
+
+
+def test_direct_design_import_refuses_trailing_records_before_staging(tmp_path: Path) -> None:
+    par, _, stm, _ = _inputs(tmp_path / "inputs")
+    stm.write_bytes(b"Uniform storm\nDESIGN\n0.5,4,1,1,0,-99\n0,1\nPluviograph 1\n4,-99\n9,-99\n")
+    project = tmp_path / "refused.json"
+    with pytest.raises(ProjectError, match="Trailing records after the direct DESIGN rainfall depths"):
+        _import(project, par)
+    assert not project.exists()
+    assert not (tmp_path / "sources").exists()
 
 
 def test_genuine_capture_layout_recognised_only_as_deferred_rorbwin() -> None:

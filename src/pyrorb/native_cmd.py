@@ -157,9 +157,17 @@ class NativeObservation:
     prepared_package_sha256: str | None = None
 
 
+def guard_native_rainfall(loaded: LoadedProject) -> None:
+    """Check native rainfall applicability independently of executable availability."""
+    if loaded.run.storm.interval_depths_mm:
+        message = "rorb-cmd has no qualified direct interval-depth DESIGN STM profile"
+        raise NativeBoundaryError(message, status="unsupported_feature", code="native_direct_depth_stm")
+
+
 def _guard_native_effective_sources(loaded: LoadedProject) -> None:
     """Reject native capture runs that would misattribute edited source assets."""
     model = loaded.run
+    guard_native_rainfall(loaded)
     if any(step.code in (8, 18) for step in model.catchment.controls):
         message = "Hydrograph translation is supported by the python-cmd reference implementation"
         raise NativeBoundaryError(message, status="unsupported_feature", code="native_translation")

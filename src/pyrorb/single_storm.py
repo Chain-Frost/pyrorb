@@ -385,8 +385,6 @@ def _storm_rainfalls(catchment: Catchment, storm: Storm | PreparedRainfallStorm)
     ):
         message = "Calculation horizon must cover all rainfall bins."
         raise RoutingDomainError(message)
-    if isinstance(storm, PreparedRainfallStorm):
-        return _prepared_storm_rainfalls(catchment, storm)
     return represented_storm_rainfalls(catchment, storm)
 
 
@@ -412,8 +410,12 @@ def _prepared_storm_rainfalls(catchment: Catchment, storm: PreparedRainfallStorm
     return (storm.rainfall_mm,) * storm.subarea_count
 
 
-def represented_storm_rainfalls(catchment: Catchment, storm: Storm) -> tuple[tuple[float, ...], ...]:
-    """Materialise the validated common source pattern once for each ordered depth."""
+def represented_storm_rainfalls(
+    catchment: Catchment, storm: Storm | PreparedRainfallStorm
+) -> tuple[tuple[float, ...], ...]:
+    """Materialise gross interval rainfall in catchment source order."""
+    if isinstance(storm, PreparedRainfallStorm):
+        return _prepared_storm_rainfalls(catchment, storm)
     if len(storm.depths_mm) != len(catchment.areas_km2):
         message = "Each subarea must have one rainfall depth."
         raise RoutingDomainError(message)
