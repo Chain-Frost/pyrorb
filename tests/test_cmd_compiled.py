@@ -88,6 +88,21 @@ def test_iteration_limit_refusal_and_copy() -> None:
         assert copied.s == (0.0,) * len(incoming)
 
 
+@pytest.mark.parametrize("exponent", [0.8, 1.0])
+def test_wet_reach_starts_in_equilibrium(exponent: float) -> None:
+    incoming = (2.0, 5.0, 3.0, 0.0)
+    geometry = ReachGeometry(1, 1.0, 1.0, 2.0, 7200.0)
+    for route in (route_reach, route_reach_compiled):
+        with pytest.raises(UnsupportedNumericPath, match="initial zero"):
+            route(incoming, geometry, 900.0, (1,), exponent=exponent, hours=0.25)
+
+    expected = route_reach(incoming, geometry, 900.0, (1,), exponent=exponent, hours=0.25, allow_wet_start=True)
+    actual = route_reach_compiled(incoming, geometry, 900.0, (1,), exponent=exponent, hours=0.25, allow_wet_start=True)
+    assert actual == replace(expected, states=(), steps=())
+    assert actual.q[0] == incoming[0]
+    assert actual.s[0] > 0.0
+
+
 def test_multireach_full_state_and_loss_equivalence() -> None:
     namespace = runpy.run_path(str(ROOT / "repo-scripts" / "benchmark_cmd_compiled.py"))
     authored = cast("Callable[[], Event]", namespace["authored_event"])
