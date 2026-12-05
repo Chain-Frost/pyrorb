@@ -13,14 +13,14 @@ from decimal import Decimal
 from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
 from itertools import pairwise
-from typing import Literal
+from typing import Literal, Never
 
 from ._cmd644.geometry import Geometry, compute_geometry
-from ._cmd644.models import Control, DischargeFormula, DischargeTable, Event, NumberInput, PrescribedIO
+from ._cmd644.models import Control, DischargeFormula, DischargeTable, Event, NumberInput, PrescribedIO, StorageRating
 from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, target_diagnostic
 from ._cmd644.precision import UnsupportedNumericPath, store
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
-from ._cmd644.routing import ChannelIOResult, NetworkSites
+from ._cmd644.routing import ChannelIOResult, NetworkSites, storage_interpolate
 from .engine_types import (
     DiagnosticFlowKind,
     EngineDiagnosticFlow,
@@ -29,7 +29,16 @@ from .engine_types import (
     EngineStatus,
 )
 from .project_json import LoadedProject
-from .rorb_model import CatchmentModel, ReachType, RoutingValue, RunModel, StorageElevationFormula, to_json
+from .rorb_model import (
+    CatchmentModel,
+    ReachType,
+    RoutingValue,
+    RunModel,
+    Storage,
+    StorageElevationFormula,
+    StorageElevationTable,
+    to_json,
+)
 
 CMD_PROFILE = "cmd-6.44"
 CmdImplementation = Literal["reference", "numba"]
@@ -100,7 +109,7 @@ def prepare_cmd_model(loaded: LoadedProject) -> PreparedCmdModel:
     return PreparedCmdModel(loaded.run.catchment, loaded.run.parameters.routing, geometry)
 
 
-def _unsupported(code: str, description: str) -> None:
+def _unsupported(code: str, description: str) -> Never:
     raise CmdBoundaryError(_UNSUPPORTED_FEATURE, code, description)
 
 
@@ -158,7 +167,7 @@ def _check_storage_scope(loaded: LoadedProject) -> None:
     catchment = loaded.run.catchment
     if not catchment.storages:
         return
-    if any(step.code in (8, 9, 18, 19) for step in catchment.controls) or any(
+    if any(step.code in (8, 18, 19) or (step.code == 9 and catchment.subareas) for step in catchment.controls) or any(
         reach.reach_type != ReachType.NATURAL for reach in catchment.reaches
     ):
         _unsupported(
@@ -167,25 +176,27 @@ def _check_storage_scope(loaded: LoadedProject) -> None:
     storage = catchment.storages[0]
     storm = loaded.run.storm
     relation = storage.elevation_storage
-    if storage.drawdown is not None or (
-        relation is not None
-        and (not isinstance(relation, StorageElevationFormula) or relation.b != 1 or catchment.controls[-2].code != 16)
-    ):
-        _unsupported(
-            "cmd_storage_initial_state", "CMD elevation reporting requires a linear code-16 formula and zero drawdown"
-        )
     if (
         len(catchment.storages) != 1
         or catchment.controls[-2].storage_id != storage.identifier
         or catchment.controls[-1].code != 7
-        or storage.kind != "parametric"
-        or storage.ms != 1
-        or storage.ks is None
-        or 2 * storage.ks < storm.timestep_hours
+        or storage.kind not in ("parametric", "weir")
     ):
-        _unsupported(
-            "cmd_storages", "CMD storage routing requires one terminal-adjacent linear formula with dt <= 2*ks"
-        )
+        _unsupported("cmd_storages", "CMD requires one terminal-adjacent parametric or free-weir storage")
+    if storage.drawdown is not None:
+        _unsupported("cmd_storage_initial_state", "CMD fixed storage requires zero drawdown")
+    if storage.weir is not None:
+        if not isinstance(relation, StorageElevationTable):
+            _unsupported("cmd_weir_elevation", "Free-weir routing requires tabulated elevation-storage data")
+    elif relation is not None and (
+        not isinstance(relation, StorageElevationFormula)
+        or relation.b != 1
+        or storage.ms != 1
+        or catchment.controls[-2].code != 16
+    ):
+        _unsupported("cmd_storage_initial_state", "Parametric elevation reporting requires a linear code-16 formula")
+    if storage.ms == 1 and storage.ks is not None and 2 * storage.ks < storm.timestep_hours:
+        _unsupported("cmd_storages", "Linear fixed storage requires dt <= 2*ks")
 
 
 def _check_scope(loaded: LoadedProject) -> None:
@@ -256,6 +267,45 @@ def _stored_io_table(
     return DischargeTable(discharge, tuple(_number(transfer).stored for _, transfer in pairs))
 
 
+def _weir_rating(storage: Storage) -> StorageRating:
+    weir = storage.weir
+    relation = storage.elevation_storage
+    if weir is None or not isinstance(relation, StorageElevationTable):
+        _unsupported("cmd_weir_elevation", "Free-weir routing requires tabulated elevation-storage data")
+    elevation, volume = zip(*((_number(h).stored, _number(s).stored) for h, s in relation.pairs), strict=True)
+    crest = _number(weir.crest_m).stored
+    maximum = elevation[-1]
+    if (
+        not elevation[0] <= crest < maximum
+        or maximum - crest > 10
+        or any(h0 >= h1 or s0 >= s1 for (h0, s0), (h1, s1) in pairwise(zip(elevation, volume, strict=True)))
+    ):
+        _unsupported("cmd_weir_rating", "Free-weir rating needs increasing stored knots and up to 10 m above crest")
+    factor = _number(weir.coefficient).stored * _number(weir.length_m).stored
+    height = crest
+    points = [crest]
+    for count, spacing in ((10, 0.10), (6, 0.25), (15, 0.50)):
+        for _ in range(count):
+            node = store(height + store(spacing))
+            if node <= height:
+                _unsupported("cmd_weir_rating", "Weir elevation steps coincide after CMD storage")
+            if node >= maximum - store(0.01):
+                break
+            points.append(node)
+            height = node
+        else:
+            continue
+        break
+    points.append(maximum)
+    stored = tuple(storage_interpolate(h, elevation, volume) for h in points)
+    if stored[0] < 0:
+        _unsupported("cmd_weir_rating", "Storage at the free-weir crest cannot be negative")
+    release = tuple(store(factor * (h - crest) * store(math.sqrt(h - crest))) for h in points)
+    if any(v0 >= v1 or q0 >= q1 for (v0, q0), (v1, q1) in pairwise(zip(stored, release, strict=True))):
+        _unsupported("cmd_weir_rating", "Weir rating knots coincide after CMD storage")
+    return StorageRating(stored, release)
+
+
 def adapt_event(loaded: LoadedProject) -> Event:
     """Convert the existing public typed model once; never parse a second grammar."""
 
@@ -271,7 +321,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
     ):
         _unsupported("cmd_channel_io_combination", "Channel I/O with translation or extended reaches is unqualified")
     control_values: list[Control] = []
-    storage_coefficients = {storage.identifier: storage.ks for storage in run.catchment.storages}
+    storages = {storage.identifier: storage for storage in run.catchment.storages}
     reach_index = 0
     prescribed = iter(run.storm.prescribed_hydrographs)
     for step in run.catchment.controls:
@@ -295,7 +345,10 @@ def adapt_event(loaded: LoadedProject) -> Event:
                     hydrograph.start_increment,
                     tuple(_number(value).stored for value in hydrograph.discharge_m3_s),
                 )
-            coefficient = storage_coefficients.get(step.storage_id) if step.storage_id is not None else None
+            storage = storages.get(step.storage_id) if step.storage_id is not None else None
+            ks = None if storage is None or storage.ks is None else _number(storage.ks)
+            ms = None if storage is None or storage.ms is None else _number(storage.ms)
+            rating = None if storage is None or storage.weir is None else _weir_rating(storage)
             control_values.append(
                 Control(
                     step.code,
@@ -306,14 +359,16 @@ def adapt_event(loaded: LoadedProject) -> Event:
                     io_id=step.channel_io_id,
                     reuse_io=step.reuse_channel_io,
                     io_reaches=step.channel_io_reaches,
-                    storage_ks=None if coefficient is None else _number(coefficient),
+                    storage_ks=ks,
+                    storage_ms=ms,
+                    storage_rating=rating,
                 )
             )
     if reach_index != len(run.catchment.reaches):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_reach_order", "Reach/control count differs")
     pattern = (Decimal(0),) * run.storm.start_increment + run.storm.percentages
     weights = tuple(_number(value) for value in pattern)
-    if not any(weight.stored > 0 for weight in weights):
+    if run.catchment.subareas and not any(weight.stored > 0 for weight in weights):
         _unsupported("cmd_zero_pattern", "All rainfall pattern weights vanished after CMD storage")
     parameters = run.parameters
     native_loss_mode: Literal[1, 2] = 1 if parameters.loss_model == 1 else 2
