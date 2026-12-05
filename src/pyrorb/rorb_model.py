@@ -1603,7 +1603,7 @@ def _discharge_pair(raw: object) -> tuple[Decimal, Decimal]:
 def _control_code(record: dict[str, object]) -> ControlCode | FractionalControlCode:
     raw_code = record["code"]
     if raw_code in ("7.1", "7.2"):
-        return cast("FractionalControlCode", raw_code)
+        return raw_code
     code = _integer_field(record, "code")
     if code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19):
         message = "Unrecognised RORB computational control code"

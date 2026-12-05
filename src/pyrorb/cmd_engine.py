@@ -887,7 +887,7 @@ def _routing_diagnostic_flows(
         return ()
     model = loaded.run.catchment
     taps = result.network.diagnostic_taps
-    expected_counts = {12: 4, 14: 2, 15: 2}
+    expected_counts: dict[int | str, int] = {12: 4, 14: 2, 15: 2}
     expected_indexes = tuple(
         index for index, step in enumerate(model.controls, start=1) for _ in range(expected_counts.get(step.code, 0))
     )
