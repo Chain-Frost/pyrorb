@@ -179,6 +179,14 @@ def _check_code11_scope(loaded: LoadedProject) -> None:
         )
 
 
+def _uses_reporting_elevation_table(storage: Storage) -> bool:
+    """Identify the witnessed tables used only to report water elevation."""
+    return isinstance(storage.elevation_storage, StorageElevationTable) and (
+        (storage.kind == "tabulated" and storage.drawdown is None)
+        or (storage.ms == 1 and isinstance(storage.drawdown, VolumeDrawdown))
+    )
+
+
 def _check_storage_scope(loaded: LoadedProject) -> None:
     catchment = loaded.run.catchment
     if not catchment.storages:
@@ -199,24 +207,18 @@ def _check_storage_scope(loaded: LoadedProject) -> None:
         or storage.kind not in ("parametric", "tabulated", "weir")
     ):
         _unsupported("cmd_storages", "CMD requires one terminal-adjacent fixed storage")
-    if isinstance(storage.drawdown, VolumeDrawdown) and storage.weir is None and relation is not None:
-        _unsupported(
-            "cmd_storage_initial_state", "Volume drawdown for non-outlet storage requires no elevation relation"
-        )
     if storage.weir is not None:
         if not isinstance(relation, StorageElevationTable):
             _unsupported("cmd_weir_elevation", "Free-weir routing requires tabulated elevation-storage data")
-    elif (
-        relation is not None
-        and not isinstance(storage.drawdown, InitialStorageElevation)
-        and (
-            not isinstance(relation, StorageElevationFormula)
-            or relation.b != 1
-            or storage.ms != 1
-            or catchment.controls[-2].code != 16
+    elif relation is not None and not isinstance(storage.drawdown, InitialStorageElevation):
+        linear_formula = (
+            isinstance(relation, StorageElevationFormula)
+            and relation.b == 1
+            and storage.ms == 1
+            and storage.drawdown is None
         )
-    ):
-        _unsupported("cmd_storage_initial_state", "Parametric elevation reporting requires a linear code-16 formula")
+        if catchment.controls[-2].code != 16 or not (linear_formula or _uses_reporting_elevation_table(storage)):
+            _unsupported("cmd_storage_initial_state", "Unqualified fixed-storage elevation reporting profile")
     if storage.ms == 1 and storage.ks is not None and 2 * storage.ks < storm.timestep_hours:
         _unsupported("cmd_storages", "Linear fixed storage requires dt <= 2*ks")
 
@@ -864,6 +866,10 @@ def _storage_diagnostics(
         elevation, volume = _stored_elevation_relation(relation)
         if all(volume[0] <= s <= volume[-1] for s in result.volume):
             storage_state["elevation_m"] = tuple(storage_interpolate(s, volume, elevation) for s in result.volume)
+        elif _uses_reporting_elevation_table(source):
+            raise CmdBoundaryError(
+                _NUMERICAL_ERROR, "cmd_storage_elevation", "Fixed storage state is outside its elevation table"
+            )
     diagnostics["fixed_storage"] = storage_state
     if event.controls[index - 1].code == 6:
         return ()
