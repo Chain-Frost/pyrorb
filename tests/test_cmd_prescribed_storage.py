@@ -231,6 +231,38 @@ def test_prescribed_storage_drawdown_fills_exactly_on_sample(implementation: Cmd
     assert state["outflow_m3_s"][2] > 0.0
 
 
+@pytest.mark.parametrize(("name", "initial_elevation"), [("tabulated-kink", 51.0), ("drawdown-volume", 50.0)])
+def test_reporting_elevation_table_projects_full_storage_state(
+    name: str, initial_elevation: float, tmp_path: Path
+) -> None:
+    case = CASES[name]
+    par_file = tmp_path / "reference.par"
+    par_file.write_text(PAR, encoding="ascii")
+    (tmp_path / "storm.stm").write_text(case["storm"], encoding="ascii")
+    catchment_path = tmp_path / "catchment.catg"
+    for last_volume in (3000000, 1):
+        catg = case["catchment"].replace("\n0,-99\n7\n", f"\n1,3\n50,-10000,51,0,60,{last_volume},-99\n7\n")
+        assert catg != case["catchment"]
+        catchment_path.write_text(catg, encoding="ascii")
+        destination = tmp_path / f"project-{last_volume}.json"
+        project = import_rorb_project(destination, identifier=name, rainfall_profile="legacy-rorb", parameters=par_file)
+        write_project(destination, project)
+        result = run_engine_project(destination, detailed_cmd_diagnostics=False)
+        if last_volume == 1:
+            assert result.status == "numerical_error"
+            assert result.diagnostics[0].code == "cmd_storage_elevation"
+            assert not result.hydrographs
+            continue
+        assert result.status == "computed_unvalidated"
+        assert result.python_diagnostics is not None
+        state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
+        assert state["elevation_m"][0] == initial_elevation
+        assert state["elevation_m"] == pytest.approx(
+            tuple(51 + s / (10000 if s < 0 else 3000000 / 9) for s in state["volume_m3"])
+        )
+        assert assess_printed_parity(state["outflow_m3_s"], case["outflow"].split(), dt_hours=0.5).within_print_budget
+
+
 def test_combined_outlet_rejects_incorrect_pipe_group_count() -> None:
     catchment = CASES["combined"]["catchment"].replace("0.5,0.2,1", "0.5,0.2,6")
     with pytest.raises(RorbFormatError, match="Pipe group data must match the declared group count"):
