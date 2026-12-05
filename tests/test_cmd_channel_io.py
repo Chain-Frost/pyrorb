@@ -223,6 +223,7 @@ def _assert_routing_balance(output: EngineOutcome, external_volume: float) -> No
         ("lateral-formula", ("reach_2", "reach_3"), -1),
         ("lateral-baseflow", ("reach_2", "reach_3"), 1),
         ("lateral-table", ("reach_2", "reach_3"), -1),
+        ("lateral-explicit-table", ("reach_2", "reach_3"), -1),
         ("lateral-reuse", (None, "reach_2", "reach_3"), 1),
         ("lateral-confluence", ("reach_2", "reach_3", "reach_4"), 1),
     ],
@@ -248,7 +249,7 @@ def test_distributed_channel_io_rejects_overlap() -> None:
         parse_catg(source.replace(b"19,0,-1,1,0,-99", duplicate))
 
 
-@pytest.mark.parametrize("case_id", ["lateral-formula", "lateral-table", "lateral-reuse"])
+@pytest.mark.parametrize("case_id", ["lateral-formula", "lateral-table", "lateral-reuse", "lateral-explicit-table"])
 def test_compiled_distributed_transfer_matches_native(case_id: str, tmp_path: Path) -> None:
     pytest.importorskip("numba")
     case = LATERAL[case_id]

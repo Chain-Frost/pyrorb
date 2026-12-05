@@ -11,20 +11,23 @@ outflow and identified reuse across two reaches. The original fixtures
 bind 289 printed tokens across those three witnesses. The compiled and
 reference outcomes retain the same storage and translation contracts.
 
-Two additional wet CMD 6.44 models apply formula or table outflow to
-two reaches downstream of a fixed storage. The retained explicit-type
-CATG witness applies a prescribed transfer to an unlined then lined
-reach downstream of storage. For the three mixed cases each backend
-matches all 357 native ordinates and applicable scalar rounding
-intervals, with physical timestamps and named transfer identities.
-The recorded original native report digests are in the mixed-control
-fixture. CMD 6.44 executable SHA-256
+The mixed witness group includes formula and table outflow below
+fixed storage, a retained prescribed transfer across an unlined and
+a lined reach below storage, explicit reach-type formula outflow
+below storage, and formula outflow with a subsequent backward shift.
+An explicit-type discharge-table holdout has no storage. The mixed
+group accounts for 646 native ordinates and the explicit table
+holdout adds 85. Each applicable printed grid and scalar agrees
+on both backends. The exact output identities, source model inputs,
+and original report digests are in the maintained fixtures.
+CMD 6.44 executable SHA-256
 `10999ca29f9516c6a7abd26df37cafd433a1cd4ae70d7ac61aa7213845c5ab6f`.
 
-This admits channel records in the GE 002 explicit reach-type grammar,
-with computation qualified for the witnessed distributed prescribed
-inflow and fixed storage. Extended reach types with non-prescribed
-transfers and channel transfers combined with translation remain
-unqualified. The active PYR5 interstation stack remains separate from
-this author branch; coordinator integration needs combined checks.
-
+This admits channel records in GE 002 explicit reach-type grammar.
+The supported explicit combinations are distributed prescribed,
+formula and tabulated transfers. A natural network combines storage,
+formula outflow and backward translation through the shared traversal.
+Explicit-type translation with lateral controls and distinct
+interstation-area combinations remain outside the witnessed scope.
+Coordinator integration needs combined checks with the pending ISA
+and formula-storage substep branches.

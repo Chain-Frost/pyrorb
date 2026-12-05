@@ -469,14 +469,17 @@ def _check_channel_io_combination(run: RunModel) -> None:
     channel_controls = tuple(step for step in catchment.controls if step.code in (9, 19))
     if not catchment.subareas or not channel_controls:
         return
-    if any(step.code in (8, 18) for step in catchment.controls):
-        _unsupported("cmd_channel_io_combination", "Channel I/O with translation is unqualified")
-    if any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches) and not (
-        catchment.storages
-        and all(
-            step.channel_io_reaches and step.channel_io_type == 1 and step.requires_prescribed_hydrograph
-            for step in channel_controls
+    explicit_reaches = any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
+    if any(step.code in (8, 18) for step in catchment.controls) and (not catchment.storages or explicit_reaches):
+        _unsupported("cmd_channel_io_combination", "Channel I/O with these translation controls is unqualified")
+    if explicit_reaches and not all(
+        step.channel_io_reaches
+        and (
+            step.requires_prescribed_hydrograph
+            or step.channel_io_formula is not None
+            or step.channel_io_table is not None
         )
+        for step in channel_controls
     ):
         _unsupported("cmd_channel_io_combination", "These channel controls with explicit reach types are unqualified")
 
