@@ -25,6 +25,7 @@ from ._cmd644.routing import ChannelIOResult, NetworkSites, storage_interpolate
 from .engine_types import DiagnosticFlowKind, EngineDiagnosticFlow, EngineHydrograph, EngineStatus
 from .project_json import LoadedProject
 from .rorb_model import (
+    MAX_FIXED_OUTLETS,
     CatchmentModel,
     FreeWeir,
     InitialStorageElevation,
@@ -178,14 +179,14 @@ def _check_storage_scope(loaded: LoadedProject) -> None:
         len(catchment.storages) != 1
         or catchment.controls[-2].storage_id != storage.identifier
         or catchment.controls[-1].code != 7
-        or storage.kind not in ("parametric", "weir")
+        or storage.kind not in ("parametric", "tabulated", "weir")
     ):
-        _unsupported("cmd_storages", "CMD requires one terminal-adjacent parametric or free-weir storage")
+        _unsupported("cmd_storages", "CMD requires one terminal-adjacent fixed storage")
     if isinstance(storage.drawdown, VolumeDrawdown) and storage.weir is None and relation is not None:
-        _unsupported("cmd_storage_initial_state", "Parametric volume drawdown requires no elevation relation")
+        _unsupported(
+            "cmd_storage_initial_state", "Volume drawdown for non-outlet storage requires no elevation relation"
+        )
     if storage.weir is not None:
-        if storage.drawdown is not None and storage.pipe is None:
-            _unsupported("cmd_storage_initial_state", "Drawdown with weir-only discharge is unqualified")
         if not isinstance(relation, StorageElevationTable):
             _unsupported("cmd_weir_elevation", "Free-weir routing requires tabulated elevation-storage data")
     elif (
@@ -366,8 +367,8 @@ def _weir_rating(storage: Storage) -> StorageRating:
     elevation, volume = _stored_elevation_relation(relation)
     weirs = (weir, *storage.additional_weirs)
     pipes = () if storage.pipe is None else (storage.pipe, *storage.additional_pipes)
-    if len(weirs) > 2 or len(pipes) > 2:
-        _unsupported("cmd_weir_rating", "Only up to two weirs or pipe groups are characterised")
+    if len(weirs) > MAX_FIXED_OUTLETS or len(pipes) > MAX_FIXED_OUTLETS:
+        _unsupported("cmd_weir_rating", "Only up to five weirs or pipe groups are characterised")
     crests = tuple(_number(item.crest_m).stored for item in weirs)
     inverts = tuple(_number(item.invert_m).stored for item in pipes)
     if any(item.coefficient != weir.coefficient for item in weirs) or (
@@ -401,11 +402,24 @@ def _weir_rating(storage: Storage) -> StorageRating:
     return StorageRating(stored, release)
 
 
+def _tabulated_storage_rating(storage: Storage) -> StorageRating:
+    volume, discharge = zip(
+        *((_number(s).stored, _number(q).stored) for s, q in storage.storage_discharge), strict=True
+    )
+    if any(s0 >= s1 or q0 >= q1 for (s0, q0), (s1, q1) in pairwise(zip(volume, discharge, strict=True))):
+        _unsupported("cmd_storage_rating", "Stored volume and discharge knots must both increase strictly")
+    return StorageRating(volume, discharge)
+
+
 def _storage_rating_and_deficit(storage: Storage | None) -> tuple[StorageRating | None, float]:
     if storage is None:
         return None, 0.0
     try:
-        rating = None if storage.weir is None else _weir_rating(storage)
+        rating = None
+        if storage.kind == "tabulated":
+            rating = _tabulated_storage_rating(storage)
+        elif storage.weir is not None:
+            rating = _weir_rating(storage)
         return rating, _storage_deficit(storage, rating)
     except UnsupportedNumericPath as exc:
         raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_storage_relation", str(exc)) from exc
@@ -633,14 +647,16 @@ def run_cmd_model(
     """
 
     event = adapt_event(loaded)
-    if implementation == "numba" and loaded.run.catchment.storages:
-        _unsupported("cmd_compiled_storage", "Compiled CMD does not implement fixed storage routing")
     if prepared is not None and (
         prepared.catchment != loaded.run.catchment or prepared.routing != loaded.run.parameters.routing
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
     _validate_cmd_implementation(event, implementation, detailed_diagnostics)
-    if implementation == "numba" and any(step.io_type is not None for step in event.controls):
+    if (
+        implementation == "numba"
+        and not loaded.run.catchment.storages
+        and any(step.io_type is not None for step in event.controls)
+    ):
         _unsupported("cmd_compiled_channel_io", "Channel I/O requires the reference implementation")
     result = _execute_cmd(
         event, implementation_revision, prepared.geometry if prepared is not None else None, implementation
