@@ -742,23 +742,25 @@ def _validate_raw_excess_selection(model: CatchmentModel) -> None:
 
 
 def _is_prescribed_only_catchment(model: CatchmentModel) -> bool:
-    """Recognise the bounded channel-only and fixed-storage-only vectors."""
+    """Recognise ordered area-free networks driven by prescribed inflows."""
     if model.subareas or not model.controls:
         return False
     inlet = model.controls[0]
     if not inlet.requires_prescribed_hydrograph or inlet.channel_io_type != 1 or inlet.channel_io_reaches:
         return False
-    codes = tuple(step.code for step in model.controls)
-    if codes in ((9, 7, 6, 7), (9, 7, 16, 7)):
-        return not model.reaches and len(model.storages) == 1
     return (
-        codes == (9, 7, 5, 7)
-        and not inlet.channel_io_id
-        and not model.storages
-        and model.reach_mode == ReachMode.IMPLICIT_NATURAL
-        and len(model.reaches) == 1
-        and model.reaches[0].length_km > 0
+        all(step.code in (3, 4, 5, 6, 7, 8, 9, 16, 18) for step in model.controls)
+        and all(
+            step.requires_prescribed_hydrograph
+            and step.channel_io_type == 1
+            and not step.channel_io_reaches
+            and not step.channel_io_id
+            for step in model.controls
+            if step.code == 9
+        )
+        and all(reach.length_km > 0 for reach in model.reaches)
         and model.unprinted_outlet_node is None
+        and bool(model.reaches or model.storages)
     )
 
 
@@ -1103,11 +1105,11 @@ def validate_storm(model: StormModel) -> None:
 def _validate_prescribed_only_storm(model: StormModel) -> None:
     """No rainfall records; inlet timing and initial flow are method-specific."""
     if (
-        len(model.prescribed_hydrographs) != 1
+        not model.prescribed_hydrographs
         or any((model.percentages, model.depths_mm, model.subarea_ids, model.start_increment, model.preburst_bins))
         or model.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
     ):
-        message = "Prescribed-only DESIGN requires one prescribed hydrograph and no rainfall records"
+        message = "Prescribed-only DESIGN requires prescribed hydrographs and no rainfall records"
         raise ValueError(message)
 
 

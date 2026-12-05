@@ -1255,8 +1255,12 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         allowed_codes = (1, 3, 4, 5, 7, 8, 9, 11, 18, 19)
     else:
         allowed_codes = (1, 2, 3, 4, 5, 7, 8, 9, 11, 12, 14, 15, 18, 19)
+    if empty_header and 9 not in allowed_codes:
+        allowed_codes = (*allowed_codes, 9)
     if not graphical_645 and not graphical_652:
         allowed_codes = (*allowed_codes, 6, 16)
+        if reach_mode != ReachMode.IMPLICIT_NATURAL:
+            allowed_codes = (*allowed_codes, *(code for code in (9, 19) if code not in allowed_codes))
     if not graphical_645 and not graphical_652 and reach_mode == ReachMode.IMPLICIT_NATURAL:
         allowed_codes = (*allowed_codes, *_GAUGING_CONTROLS)
     controls: list[ControlStep] = []
@@ -1368,7 +1372,8 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message, unsupported=True)
     if (
         empty_header
-        and tuple(step.code for step in controls) in ((9, 7, 5, 7), (9, 7, 6, 7), (9, 7, 16, 7))
+        and controls
+        and controls[0].requires_prescribed_hydrograph
         and not names
         and end_index == len(records)
     ):

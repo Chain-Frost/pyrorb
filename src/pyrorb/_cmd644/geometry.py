@@ -44,7 +44,7 @@ def _source_distances(event: Event) -> tuple[list[float], list[Control], list[fl
     """Compute C11-C13 geometry without changing the control evaluation order."""
     event.validate_code11_layout()
     distances = [0.0] * event.source_count
-    active: set[int] | None = None if event.source_count else set()
+    active: set[int] | None = None
     branches: list[set[int]] = []
     reach_controls: list[Control] = []
     source = 0
@@ -67,7 +67,12 @@ def _source_distances(event: Event) -> tuple[list[float], list[Control], list[fl
         elif code in (4, 14):
             active = _active_sources(active)
             active.update(branches.pop())
-        elif control.reuse_io and control.io_type == 1 and active is None and not control.io_reaches:
+        elif (
+            active is None
+            and control.io_type == 1
+            and not control.io_reaches
+            and (control.reuse_io or (not event.source_count and isinstance(control.io_definition, PrescribedIO)))
+        ):
             # A recovered branch carries flow without claiming rainfall source distance.
             active = set()
         if boundary_ends and index in boundary_ends:
@@ -160,20 +165,21 @@ def compute_geometry(event: Event) -> Geometry:
 def _area_free_geometry(event: Event, reach_controls: list[Control]) -> Geometry:
     """R1 Eq. 2-4: kr is the length factor, not length divided by dav."""
     if (
-        tuple(control.code for control in event.controls) != (9, 7, 5, 7)
-        or event.controls[0].io_type != 1
+        event.controls[0].io_type != 1
         or not isinstance(event.controls[0].io_definition, PrescribedIO)
         or event.weights
         or event.depths
         or event.impervious
-        or event.m.stored != 1
-        or len(reach_controls) != 1
-        or reach_controls[0].reach_type != ReachType.NATURAL
-        or reach_controls[0].length.stored <= 0
+        or any(control.length.stored <= 0 for control in reach_controls)
     ):
         message = "Uncharacterised area-free CMD geometry"
         raise UnsupportedNumericPath(message)
     reaches = _reach_coefficients(event, reach_controls, Fraction(1))
+    if event.m.stored == 1 and any(
+        event.h.stored > 2 * reach.coefficient for reach in reaches if not reach.copies_inflow
+    ):
+        message = "Area-free linear reaches require dt <= 2 kc times relative delay"
+        raise UnsupportedNumericPath(message)
     # There is no physical area-weighted mean; the zero is an internal absent sentinel.
     return Geometry((), 0.0, 0.0, 0.0, reaches)
 
