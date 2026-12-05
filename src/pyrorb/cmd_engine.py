@@ -190,7 +190,6 @@ def _check_storage_scope(loaded: LoadedProject) -> None:
             "cmd_storage_combination", "Storage with translation, channel I/O or extended reaches is unqualified"
         )
     storage = catchment.storages[0]
-    storm = loaded.run.storm
     relation = storage.elevation_storage
     if (
         len(catchment.storages) != 1
@@ -217,8 +216,6 @@ def _check_storage_scope(loaded: LoadedProject) -> None:
         )
     ):
         _unsupported("cmd_storage_initial_state", "Parametric elevation reporting requires a linear code-16 formula")
-    if storage.ms == 1 and storage.ks is not None and 2 * storage.ks < storm.timestep_hours:
-        _unsupported("cmd_storages", "Linear fixed storage requires dt <= 2*ks")
 
 
 def _check_area_free_channel_scope(run: RunModel) -> None:

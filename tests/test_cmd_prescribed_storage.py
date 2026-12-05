@@ -115,6 +115,7 @@ def test_prescribed_fixed_storage_matches_native(
             assert state["elevation_m"][3] > 51
     if "native_summary" in case:
         _assert_native_summary(case["native_summary"], outflow.flow_m3_s, inflow.flow_m3_s)
+    _assert_wet_inlet_storage_state(name, result)
     _assert_advanced_storage_diagnostics(name, result, parsed.model.catchment.storages[0])
     if implementation == "numba":
         _assert_compiled_storage_matches_reference(result, project_file)
@@ -158,12 +159,24 @@ def _assert_compiled_storage_matches_reference(result: EngineOutcome, project_fi
     assert result.python_diagnostics["fixed_storage"] == reference.python_diagnostics["fixed_storage"]
 
 
-def _assert_advanced_storage_diagnostics(name: str, result: EngineOutcome, storage: Storage) -> None:
+def _assert_wet_inlet_storage_state(name: str, result: EngineOutcome) -> None:
     if name == "wet-first":
         assert result.python_diagnostics is not None
         state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
         assert state["volume_m3"][0] == 21600
         assert state["inflow_m3_s"][0] == state["outflow_m3_s"][0] == 3
+    if name.startswith("wet-start-"):
+        assert result.python_diagnostics is not None
+        state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
+        if name == "wet-start-drawdown":
+            assert state["volume_m3"][:2] == (-4600, -2800)
+            assert state["outflow_m3_s"][:2] == (0, 0)
+        else:
+            assert state["outflow_m3_s"][0] == state["inflow_m3_s"][0] == 3
+            assert state["volume_m3"][0] > 0
+
+
+def _assert_advanced_storage_diagnostics(name: str, result: EngineOutcome, storage: Storage) -> None:
     if name.startswith("six-"):
         assert len(storage.additional_weirs) == 5
         assert len(storage.additional_pipes) == (5 if name == "six-combined" else 0)
@@ -224,20 +237,19 @@ def test_combined_outlet_rejects_incorrect_pipe_group_count() -> None:
         parse_catg(catchment.encode("ascii"))
 
 
-@pytest.mark.parametrize("profile", ["drawdown-volume", "weir"])
-def test_prescribed_fixed_storage_refuses_wet_initial_inflow(profile: str, tmp_path: Path) -> None:
-    case = CASES[profile]
-    catg = case["catchment"]
-    stm = case["storm"].replace("0,1,3,8,", "10,1,3,8,")
+def test_prescribed_fixed_storage_refuses_first_inflow_above_rating(tmp_path: Path) -> None:
+    case = CASES["wet-start-table"]
+    storm = case["storm"].replace("3,1,3,8,", "100,1,3,8,")
+    (tmp_path / "catchment.catg").write_text(case["catchment"], encoding="ascii")
+    (tmp_path / "storm.stm").write_text(storm, encoding="ascii")
     par_file = tmp_path / "reference.par"
-    par_file.write_bytes(PAR.encode("ascii"))
-    (tmp_path / "catchment.catg").write_bytes(catg.encode("ascii"))
-    (tmp_path / "storm.stm").write_bytes(stm.encode("ascii"))
+    par_file.write_text(PAR, encoding="ascii")
     project_file = tmp_path / "project.json"
-    project = import_rorb_project(project_file, identifier=profile, rainfall_profile="legacy-rorb", parameters=par_file)
+    project = import_rorb_project(
+        project_file, identifier="above-rating", rainfall_profile="legacy-rorb", parameters=par_file
+    )
     write_project(project_file, project)
     result = run_engine_project(project_file)
     assert result.status == "numerical_error"
-    assert result.diagnostics[0].code == "cmd_arithmetic"
-    assert "dry first inlet sample" in result.diagnostics[0].message
+    assert "outside its rated range" in result.diagnostics[0].message
     assert not result.hydrographs

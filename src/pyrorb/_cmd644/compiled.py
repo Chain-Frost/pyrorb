@@ -1019,10 +1019,7 @@ def _compiled_fixed_storage(event: Event, control: Control, incoming: tuple[floa
     hours = event.h.stored
     seconds = store(hours * 3600.0)
     rating = control.storage_rating
-    if incoming[0] != 0 and (rating is not None or control.storage_deficit):
-        message = "Fixed storage requires a dry first inlet sample"
-        raise UnsupportedNumericPath(message)
-    if rating is None and (k <= 0 or exponent <= 0 or (exponent == 1 and hours > 2 * k)):
+    if rating is None and (k <= 0 or exponent <= 0):
         message = "Fixed storage needs a supported positive relation and timestep"
         raise UnsupportedNumericPath(message)
     knots = None if rating is None else (array("d", rating.volume), array("d", rating.discharge))

@@ -294,8 +294,8 @@ def _route_linear_storage(
     seconds: float,
     deficit: float,
 ) -> FixedStorageResult:
-    if active is None or k is None or k <= 0.0 or 2 * k < hours:
-        message = "Linear storage needs a running hydrograph and positive ks with timestep no greater than 2*ks"
+    if active is None or k is None or k <= 0.0:
+        message = "Linear storage needs a running hydrograph and positive ks"
         raise UnsupportedNumericPath(message)
     inlet, signed_storage = (active, ()) if deficit == 0.0 else fill_storage_deficit(active, deficit, seconds)
     states = _linear_states(inlet, k, hours)
@@ -380,9 +380,6 @@ def _route_fixed_storage(
     k = control.storage_ks.stored if control.storage_ks is not None else None
     exponent = control.storage_ms.stored if control.storage_ms is not None else 1.0
     rating = control.storage_rating
-    if active and active[0] != 0 and (rating is not None or control.storage_deficit):
-        message = "Fixed storage requires a dry first inlet sample"
-        raise UnsupportedNumericPath(message)
     if rating is None and exponent == 1:
         return _route_linear_storage(active, k, hours, index, seconds, control.storage_deficit)
     if active is None or (rating is None and (k is None or k <= 0 or exponent <= 0)):
