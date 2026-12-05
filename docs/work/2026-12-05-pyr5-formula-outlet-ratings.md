@@ -25,25 +25,24 @@ formula domain. The signed state is still preserved. Peak storage and
 water level use the applicable calculated state rather than any
 reconstruction of a native trajectory.
 
-The reference and Numba paths agree exactly on the inlet, outlet,
-storage and calculated elevations in all five cases. The first four
-match 196/196 printed outflows and the deep case matches 47/49.
-Every printed inlet matches. All five match native reported peak
-discharge, first-peak time, inclusive volume and rounded peak storage
-and elevation. The retained deep discrepancy is on the recession
-at elapsed 4.50 h and 6.00 h. Native prints 0.0049 m^3/s at both
-points. Python emits 0.00455643 and zero respectively. The largest
-absolute difference, 0.0049 m^3/s, is about 0.0102% of native peak.
-The signed trapezoidal volume difference is -9.546 m^3 versus the
-existing 4.32 m^3 print rounding envelope. Deep-grid equivalence
-remains open. A further wet discriminator supplied the 33 generated
-knots as an explicit native tabulated rating. CMD reproduced the entire
-generated-outlet report grid, including both recession tokens. Both
-Python backends retained the same two differences with the explicit
-table. This isolates the remaining mismatch to rating use or routing
-rather than the generated knot values for this witness. Original
-explicit-table report SHA-256
+The reference and Numba paths agree exactly on inlet, outlet,
+storage and calculated elevations. All seven retained comparisons
+match 343/343 printed outflow and 343/343 inlet ordinates. The five
+formula and drawdown witnesses match rounded native peak storage and
+elevation as well as the printed discharge and volume summaries.
+
+The deep case originally missed two recession tokens at elapsed
+4.50 and 6.00 h. An explicit native table of the 33 generated
+knots reproduced both native 0.0049 m^3/s tokens and the rest of
+the grid. Its original report SHA-256 is
 `e36af9ad4d4cfe5a86b505e45a726e061a86e3667055d30deafe740b2263239a`.
+Translating all volumes so the first knot is zero, with discharge
+knots and inflow fixed, changes those two native tokens to 0.0046
+and 0.0000. The zero-offset native report SHA-256 is
+`ce7e064242ed4be3373ec6cd6c9ee0785dfe1f3aaace8896d048b2a3502e2a35`.
+The storage-specific target floor and iteration-limit fallback
+resolve both differences. The native print tolerance remains
+0.00005 m^3/s.
 
 | Witness | Max / RMS Q error (m^3/s) | Max / RMS (% of native peak) | Peak delta (m^3/s, %) | Trapezoid delta (m^3, %) | Elapsed first peak (h) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -51,7 +50,9 @@ explicit-table report SHA-256
 | formula-combined | 4.55779e-05 / 2.736741e-05 | 9.49021e-05 / 5.69843e-05 | +6.97021e-06, +1.45134e-05 | -0.319641, -8.5699e-05 | 2.50 |
 | formula-volume-drawdown | 4.986401e-05 / 2.946682e-05 | 0.00138553 / 0.000818773 | +3.25047e-05, +0.000903183 | -0.260785, -0.000411063 | 3.00 |
 | formula-elevation-drawdown | 4.821798e-05 / 2.433126e-05 | 0.000562453 / 0.000283819 | +1.11267e-05, +0.000129791 | +0.525195, +0.000805116 | 2.50 |
-| formula-deep-grid | 0.0049 / 0.0007018875 | 0.0102084 / 0.00146228 | -5.43213e-07, -1.1317e-06 | -9.545715, -0.00254488 | 2.50 |
+| formula-deep-grid | 4.841919e-05 / 1.583815e-05 | 0.000100874 / 0.0000329964 | -5.43213e-07, -1.1317e-06 | -0.036057, -0.00000961279 | 2.50 |
+| deep-explicit-table-discriminator | 4.841919e-05 / 1.583815e-05 | 0.000100874 / 0.0000329964 | -5.43213e-07, -1.1317e-06 | -0.036057, -0.00000961279 | 2.50 |
+| deep-zero-offset-table-discriminator | 4.841919e-05 / 1.666714e-05 | 0.000100874 / 0.0000347235 | -5.43213e-07, -1.1317e-06 | -0.181971, -0.0000485146 | 2.50 |
 
 The fixture records the original report hashes and native scalar
 and hydrograph tokens. The audit of internal calculated substeps

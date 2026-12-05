@@ -10,20 +10,19 @@ the routing routine for a supplied parametric relation, a supplied
 S-Q table, and a generated outlet table. The reader and basin code
 store the working coefficients and tabulated operands as binary32.
 A generated formula volume uses stored head above datum and the
-native real-power operation. The observed branch entry and rounded
-native endpoints constrain these inputs. They do not determine every
-native intermediate state, accepted substep or low-flow termination
-branch. The deep-grid explicit-table discriminator preserved the
-same native recession output with the candidate-generated knots.
+native real-power operation. The inspected tabulated route forms its lower target once from
+the first storage volume and the full output interval. It then
+retains that target through shorter working increments. The limit
+branch averages the last two discharge estimates, obtains storage
+from the selected rating, and carries that state without the
+normal midpoint subdivision test. Matching the effective interval
+and limit fallback together reproduces two previously adverse dry
+recession ordinates. A wet discriminator that translated the
+storage datum to zero also matches all 49 native outflow tokens.
 
-For the largest Python deep-grid residual, the accepted 900-second
-dry step released 343.021 m^3 while storage fell by 222.861 m^3 from
-570.429 to the 347.568 m^3 lower rating knot. The excess of 120.160 m^3
-is consistent with the minimum-target clamp in the current Python
-step solve. The pinned machine path also forms a lower target from
-the first tabulated volume divided by the working duration before
-iteration. This establishes the structural clamp. Native substep
-fluxes and its exact low-flow acceptance sequence remain unobserved.
+This establishes branch arithmetic and output agreement for the
+tested profiles. Complete native substep fluxes and internal
+volumes remain unobserved.
 
 The Python audit intercepted iteration results and subdivision
 decisions at execution time. It kept the actual accepted start/end
@@ -44,7 +43,15 @@ rows are retained in the local evidence.
 | Combined generated outlets | 97 / 49 | 56.25 | 77.904 | +479.313 |
 | Nonlinear parametric, volume drawdown | 87 / 40 | 112.5 | 16.391 | +106.106 |
 | Formula outlet, elevation drawdown | 118 / 75 | 28.125 | 8.515 | -47.128 |
-| Deep outlet holdout, recession and second pulse | 40 / 28 | 56.25 | 120.160 | -29.637 |
+| Deep outlet holdout, recession and second pulse | 40 / 27 | 56.25 | 202.273 | +208.686 |
+
+The deep case uses the limit estimate at two 900-second dry steps.
+The larger independently integrated release was 455.930 m^3.
+Storage fell 253.657 m^3 in the same accepted step, giving the
++202.273 m^3 residual. Its output endpoint agrees with CMD.
+The calculated active event residual is +208.686 m^3 (0.0557%
+of its 374,400 m^3 inlet). Avoid treating the iteration-limit
+estimate as proof of discrete or scientific conservation.
 
 The drawdown phase consumes inflow by the existing CMD-style bin rule
 before routing the remainder. For the 4,100 m^3 signed deficit this

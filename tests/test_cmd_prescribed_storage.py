@@ -41,7 +41,6 @@ class NativeStorageCase(TypedDict):
     peak_increment: int | None
     native_summary: NotRequired[dict[str, list[str]]]
     peak_storage_elevation: NotRequired[tuple[str, str]]
-    outside_print_indices: NotRequired[list[int]]
 
 
 CASES = cast(
@@ -137,27 +136,15 @@ def test_prescribed_fixed_storage_matches_native(
 
 def _assert_native_outflow(case: NativeStorageCase, outflow: tuple[float, ...]) -> None:
     comparison = assess_printed_parity(outflow, case["outflow"].split(), dt_hours=0.5)
-    outside = case.get("outside_print_indices")
-    if outside is None:
-        assert comparison.within_print_budget
-    else:
-        assert not comparison.within_print_budget
-        outside_indices = [
-            index
-            for index, (value, token) in enumerate(zip(outflow, case["outflow"].split(), strict=True))
-            if not assess_printed_parity((value,), (token,), dt_hours=0.5).within_print_budget
-        ]
-        assert outside_indices == outside
+    assert comparison.within_print_budget, comparison
     if case["peak_increment"] is None:
         assert max(outflow) == 0
     else:
         assert comparison.predicted_peak_index + 1 == case["peak_increment"]
         assert comparison.predicted_peak_index == comparison.native_peak_index
-    integral_error = comparison.predicted_integral_m3 - comparison.native_integral_m3
-    if outside is None:
-        assert abs(integral_error) <= comparison.integral_rounding_bound_m3
-    else:
-        assert integral_error < -comparison.integral_rounding_bound_m3
+    assert (
+        abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= comparison.integral_rounding_bound_m3
+    )
 
 
 def _assert_storage_elevation(tokens: tuple[str, str], result: EngineOutcome) -> None:

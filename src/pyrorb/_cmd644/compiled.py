@@ -265,15 +265,17 @@ def _iterate_step(
     limit: int,
     rating: _StorageKnots | None,
     discharge_first: bool,
-) -> tuple[float, float, int]:
-    floor = 0.0 if rating is None else rating[0][0] / dt
+    storage_interval_seconds: float,
+) -> tuple[float, float, int, bool]:
+    floor = 0.0 if rating is None else rating[0][0] / (storage_interval_seconds or dt)
     target = max(floor, _safe(_safe(ps / dt) + _safe(_safe(_safe(before + current) - pq) * 0.5)))
     anchor = (pq, ps, _residual(pq, ps, target, dt))
     seed = _internal(_safe(_safe(pq + current) * 0.5))
     if rating is not None:
         seed = min(seed, rating[1][-1])
     trial = _from_q(seed, target, a, dt, m, rating)
-    for iteration in range(1, limit + 1):
+    attempt_limit = limit if storage_interval_seconds == 0.0 else limit + 1
+    for iteration in range(1, attempt_limit + 1):
         if abs(trial[0] - anchor[0]) < _SEPARATION:
             trial = _from_q(_internal(_safe(trial[0] + _safe(budget * _ADJUSTMENT))), target, a, dt, m, rating)
         denominator = _safe(trial[2] - anchor[2])
@@ -288,20 +290,24 @@ def _iterate_step(
                 _from_q(proposal, target, a, dt, m, rating) if odd else _from_s(proposal, target, a, dt, m, rating)
             )
         if abs(candidate[2]) < budget:
-            return candidate[0], candidate[1], iteration
+            return candidate[0], candidate[1], iteration, False
+        if storage_interval_seconds and iteration == attempt_limit:
+            discharge = _internal(_safe((trial[0] + candidate[0]) * 0.5))
+            q, s, _ = _from_q(discharge, target, a, dt, m, rating)
+            return q, s, iteration, True
         opposite = trial[2] < 0.0 < anchor[2] or anchor[2] < 0.0 < trial[2]
         keep = _safe(candidate[2] * anchor[2]) <= 0.0 if opposite else abs(trial[2]) >= abs(anchor[2])
         if not keep:
             anchor = trial
         trial = candidate
-    return 0.0, 0.0, 0
+    return 0.0, 0.0, 0, False
 
 
 @_compile
 def _step(
     pq: float, ps: float, before: float, current: float, a: float, dt: float, budget: float, m: float, limit: int
 ) -> tuple[float, float, bool]:
-    q, s, iterations = _iterate_step(pq, ps, before, current, a, dt, budget, m, limit, None, True)
+    q, s, iterations, _ = _iterate_step(pq, ps, before, current, a, dt, budget, m, limit, None, True, 0.0)
     return q, s, iterations != 0
 
 
@@ -370,12 +376,14 @@ def _storage_substeps(
     checked_discharge = pq
     while remaining:
         inflow = before + (after - before) / remaining
-        q, s, iterations = _iterate_step(pq, ps, before, inflow, a, step, budget, exponent, 50, rating, discharge_first)
+        q, s, iterations, used_limit_fallback = _iterate_step(
+            pq, ps, before, inflow, a, step, budget, exponent, 50, rating, discharge_first, dt
+        )
         if iterations == 0:
             return 0.0, 0.0, False
         if iterations % 2 == 0:
             discharge_first = not discharge_first
-        if abs(q - checked_discharge) >= 10 * budget:
+        if not used_limit_fallback and abs(q - checked_discharge) >= 10 * budget:
             checked_discharge = _internal((pq + q) / 2)
             if step / dt >= _MIN_STORAGE_STEP and (
                 rating is None or _flat_rating_span(checked_discharge, rating) <= budget * step
