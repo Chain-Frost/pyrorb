@@ -2,6 +2,7 @@
 
 **Combined integration:** [#400](https://github.com/Chain-Frost/pyrorb/pull/400) collects PYR4/PYR5. Component results below remain revision-specific; final combined qualification is pending.
 
+- [PYR6-C mixed routing control prediction plan](2026-12-06-pyr6-mixed-routing-controls.md) — #396/#397, software-only preparation; no new native observation or admission.
 - [Fixed-storage profiles](2026-12-05-pyr5-fixed-storage.md), [nonlinear elevation reporting](2026-12-05-pyr5-storage-elevation-power.md), [formula ratings/drawdown](2026-12-05-pyr5-formula-outlet-ratings.md) and [nonlinear substep audit](2026-12-05-pyr5-nonlinear-storage-continuity.md) — retain printed agreement and measured physical residuals separately.
 - [Area-free river/reservoir networks](2026-12-05-pyr5-river-reservoir.md), [mixed storage controls](2026-12-05-pyr5-mixed-storage-controls.md), [lateral flow/backward shift](2026-12-05-pyr5-storage-lateral-shift.md) and [compiled distributed controls](2026-12-05-pyr5-compiled-distributed-controls.md) — bounded combinations and explicit exclusions.
 - [Local ISA routing](2026-12-05-pyr5-interstation-areas.md), [mixed ISA controls](2026-12-05-pyr5-interstation-controls.md), [compiled ISA](2026-12-05-pyr5-compiled-interstation.md) and [coefficient rounding correction](2026-12-05-pyr5-isa-coefficient-rounding.md) — preserve earlier adverse findings alongside the corrected cases.
