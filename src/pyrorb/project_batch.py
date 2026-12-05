@@ -1235,6 +1235,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--events", type=Path, help="versioned JSON explicit-event request; default: stored event")
     parser.add_argument("--engine", choices=("python", "python-cmd", "rorb-cmd"))
     parser.add_argument("--numerical-profile")
+    parser.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
     parser.add_argument("--native-config", type=Path)
     parser.add_argument("--wheel-artifact", type=Path)
     try:
@@ -1255,6 +1256,11 @@ def main(argv: list[str] | None = None) -> int:
             if options.engine is not None
             else None
         )
+        if options.cmd_implementation == "numba":
+            effective = selected if selected is not None else load_project(options.project).project.engine
+            if effective.engine != "python-cmd":
+                print("The Numba CMD implementation requires the python-cmd engine", file=sys.stderr)
+                return 2
         native = NativeConfiguration.from_file(options.native_config) if options.native_config is not None else None
         requested = (
             load_event_request(options.events)
@@ -1268,6 +1274,7 @@ def main(argv: list[str] | None = None) -> int:
             selection_source="cli_override",
             native_config=native,
             wheel_artifact=options.wheel_artifact,
+            cmd_implementation=options.cmd_implementation,
         )
         write_batch_results(prefix, report)
     except (BatchConfigError, ProjectError, OSError, ValueError, TypeError) as exc:

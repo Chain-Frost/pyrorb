@@ -104,13 +104,13 @@ def _storage_project(path: Path, source: str) -> None:
     write_project(path, project)
 
 
-def test_python_cmd_refuses_table_storage_before_computation(tmp_path: Path) -> None:
+def test_python_cmd_refuses_ambiguous_table_storage_before_computation(tmp_path: Path) -> None:
     path = tmp_path / "storage.json"
     _storage_project(path, _SOURCE)
     result = run_engine_project(path)
     assert result.status == "unsupported_feature"
     assert not result.hydrographs
-    assert result.diagnostics[0].code == "cmd_storages"
+    assert result.diagnostics[0].code == "cmd_storage_rating"
 
 
 _LINEAR = _SOURCE.replace("1,0,3\n0 0 100 2\n100,10,-99,End S-Q table", "0,0,4,1,-99")
@@ -142,8 +142,12 @@ def test_linear_storage_routes_and_retains_complete_state(tmp_path: Path, code: 
         ("storage_outflow", "storage_inflow") if code == 16 else ()
     )
     compiled = run_engine_project(path, cmd_implementation="numba", detailed_cmd_diagnostics=False)
-    assert compiled.status == "unsupported_feature"
-    assert compiled.diagnostics[0].code == "cmd_compiled_storage"
+    if compiled.status == "unavailable_engine":
+        assert compiled.diagnostics[0].code == "cmd_compiled_dependency"
+    else:
+        assert compiled.status == "computed_unvalidated"
+        assert compiled.hydrographs == result.hydrographs
+        assert compiled.diagnostic_flows == result.diagnostic_flows
 
 
 @pytest.mark.parametrize("coefficients", ["0.00001,1"])
@@ -214,7 +218,7 @@ def test_linear_storage_projects_elevation_from_existing_volume(tmp_path: Path) 
     )
     compiled = run_engine_project(path, cmd_implementation="numba")
     assert compiled.status == "unsupported_feature"
-    assert compiled.diagnostics[0].code == "cmd_compiled_storage"
+    assert compiled.diagnostics[0].code == "cmd_compiled_diagnostics"
     engineering = run_engine_project(path, selection=EngineSelection.for_engine("python"))
     assert engineering.status == "unsupported_feature"
     assert engineering.diagnostics[0].code == "unsupported_s2_profile"
