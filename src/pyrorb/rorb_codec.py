@@ -906,6 +906,7 @@ def _translation_control(
         cursor,
     )
 
+
 def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- ordered control vector states
     """Read characterised graphical CATG and its ordered ordinary-reach computation vector."""
     source = SourceDocument.from_bytes(data)

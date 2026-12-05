@@ -182,10 +182,6 @@ def _check_scope(loaded: LoadedProject) -> None:
         _unsupported("cmd_controls", "Unknown control order or non-terminal outlet")
     if storm.start_increment + len(storm.percentages) > storm.calculation_increments:
         _unsupported("cmd_horizon", "Event calculation horizon does not include all rainfall bins")
-    if any(step.code in (8, 18) for step in catchment.controls) and any(
-        reach.reach_type != ReachType.NATURAL for reach in catchment.reaches
-    ):
-        _unsupported("cmd_translation_reach_type", "Translation with extended reach types is not yet characterised")
     _check_code11_scope(loaded)
 
 
@@ -194,6 +190,10 @@ def adapt_event(loaded: LoadedProject) -> Event:
 
     _check_scope(loaded)
     run = loaded.run
+    if any(step.code in (8, 18) for step in run.catchment.controls) and any(
+        reach.reach_type != ReachType.NATURAL for reach in run.catchment.reaches
+    ):
+        _unsupported("cmd_translation_reach_type", "Translation with extended reach types is not yet characterised")
     control_values: list[Control] = []
     reach_index = 0
     for step in run.catchment.controls:
