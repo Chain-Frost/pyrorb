@@ -22,7 +22,7 @@ from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
 from ._cmd644.routing import NetworkSites
 from .engine_types import EngineDiagnosticFlow, EngineHydrograph, EngineStatus
 from .project_json import LoadedProject
-from .rorb_model import CatchmentModel, RoutingValue, to_json
+from .rorb_model import CatchmentModel, RoutingValue, StorageElevationFormula, to_json
 
 CMD_PROFILE = "cmd-6.44"
 CmdImplementation = Literal["reference", "numba"]
@@ -146,6 +146,34 @@ def _check_code11_scope(loaded: LoadedProject) -> None:
         )
 
 
+def _check_storage_scope(loaded: LoadedProject) -> None:
+    catchment = loaded.run.catchment
+    if not catchment.storages:
+        return
+    storage = catchment.storages[0]
+    storm = loaded.run.storm
+    relation = storage.elevation_storage
+    if storage.drawdown is not None or (
+        relation is not None
+        and (not isinstance(relation, StorageElevationFormula) or relation.b != 1 or catchment.controls[-2].code != 16)
+    ):
+        _unsupported(
+            "cmd_storage_initial_state", "CMD elevation reporting requires a linear code-16 formula and zero drawdown"
+        )
+    if (
+        len(catchment.storages) != 1
+        or catchment.controls[-2].storage_id != storage.identifier
+        or catchment.controls[-1].code != 7
+        or storage.kind != "parametric"
+        or storage.ms != 1
+        or storage.ks is None
+        or 2 * storage.ks < storm.timestep_hours
+    ):
+        _unsupported(
+            "cmd_storages", "CMD storage routing requires one terminal-adjacent linear formula with dt <= 2*ks"
+        )
+
+
 def _check_scope(loaded: LoadedProject) -> None:
     """Reject every input dimension not present in the qualified event path."""
 
@@ -170,14 +198,13 @@ def _check_scope(loaded: LoadedProject) -> None:
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_runoff_coefficient", "Runoff coefficient must not exceed 1")
     if (storm.pluviograph_count, storm.isa_count, storm.burst_count) != (1, 1, 1):
         _unsupported("cmd_storm", "Only one DESIGN pluviograph, ISA and burst is characterised")
-    if catchment.storages:
-        _unsupported("cmd_storages", "Special storages are not characterised")
+    _check_storage_scope(loaded)
     if not catchment.print_locations or sum(step.code == 7 for step in catchment.controls) != len(
         catchment.print_locations
     ):
         _unsupported("cmd_print_sites", "Every code-7 print needs a distinct explicit physical site")
     if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code != 7) or any(
-        step.code not in (1, 2, 3, 4, 5, 7, 11) for step in catchment.controls
+        step.code not in (1, 2, 3, 4, 5, 6, 7, 11, 16) for step in catchment.controls
     ):
         _unsupported("cmd_controls", "Unknown control order or non-terminal outlet")
     if storm.start_increment + len(storm.percentages) > storm.calculation_increments:
@@ -191,6 +218,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
     _check_scope(loaded)
     run = loaded.run
     control_values: list[Control] = []
+    storage_coefficients = {storage.identifier: storage.ks for storage in run.catchment.storages}
     reach_index = 0
     for step in run.catchment.controls:
         if step.code in (1, 2, 5, 11):
@@ -198,7 +226,10 @@ def adapt_event(loaded: LoadedProject) -> Event:
             reach_index += 1
         else:
             length = Decimal(0)
-        control_values.append(Control(step.code, _number(length)))
+        coefficient = storage_coefficients.get(step.storage_id) if step.storage_id is not None else None
+        control_values.append(
+            Control(step.code, _number(length), None if coefficient is None else _number(coefficient))
+        )
     if reach_index != len(run.catchment.reaches):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_reach_order", "Reach/control count differs")
     pattern = (Decimal(0),) * run.storm.start_increment + run.storm.percentages
@@ -237,6 +268,7 @@ def _network_sites(result: CandidateResult) -> NetworkSites:
         network.prints,
         sources[0] if sources else None,
         network.reaches[0] if network.reaches else None,
+        network.storage,
     )
 
 
@@ -323,6 +355,8 @@ def run_cmd_model(
     """
 
     event = adapt_event(loaded)
+    if implementation == "numba" and loaded.run.catchment.storages:
+        _unsupported("cmd_compiled_storage", "Compiled CMD does not implement fixed storage routing")
     if prepared is not None and (
         prepared.catchment != loaded.run.catchment or prepared.routing != loaded.run.parameters.routing
     ):
@@ -374,6 +408,7 @@ def _checked_cmd_output(
         if detailed_diagnostics and full_result is not None
         else {}
     )
+    storage_flows = _storage_diagnostics(loaded, event, sites, diagnostics)
     return CmdComputed(
         tuple(
             EngineHydrograph(location.identifier, location.label, record.q)
@@ -381,8 +416,47 @@ def _checked_cmd_output(
         ),
         tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1)),
         diagnostics,
-        _code11_flows(loaded, event, sites),
+        (*_code11_flows(loaded, event, sites), *storage_flows),
     )
+
+
+def _storage_diagnostics(
+    loaded: LoadedProject, event: Event, sites: NetworkSites, diagnostics: dict[str, object]
+) -> tuple[EngineDiagnosticFlow, ...]:
+    if not loaded.run.catchment.storages:
+        return ()
+    source = loaded.run.catchment.storages[0]
+    result = sites.storage
+    if result is None or any(len(series) != event.n + 1 for series in (result.inflow, result.outflow, result.volume)):
+        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_storage_state", "Computed fixed-storage state is incomplete")
+    index = result.control_index_one_based
+    storage_state: dict[str, object] = {
+        "storage_id": source.identifier,
+        "control_index_one_based": index,
+        "inflow_m3_s": result.inflow,
+        "outflow_m3_s": result.outflow,
+        "volume_m3": result.volume,
+    }
+    relation = source.elevation_storage
+    if isinstance(relation, StorageElevationFormula):
+        storage_state["elevation_m"] = _linear_storage_elevations(result.volume, relation)
+    diagnostics["fixed_storage"] = storage_state
+    if event.controls[index - 1].code == 6:
+        return ()
+    return (
+        EngineDiagnosticFlow(f"{source.identifier}_outflow", "storage_outflow", index, None, None, result.outflow),
+        EngineDiagnosticFlow(f"{source.identifier}_inflow", "storage_inflow", index, None, None, result.inflow),
+    )
+
+
+def _linear_storage_elevations(volume: tuple[float, ...], relation: StorageElevationFormula) -> tuple[float, ...]:
+    """Project storage onto the supplied linear elevation datum."""
+    coefficient = _number(relation.a).stored
+    datum = _number(relation.zero_storage_elevation_m).stored
+    try:
+        return tuple(store(datum + sample / coefficient) for sample in volume)
+    except UnsupportedNumericPath as exc:
+        raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_storage_elevation", str(exc)) from exc
 
 
 def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: CandidateResult) -> dict[str, object]:

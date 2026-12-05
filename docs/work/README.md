@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Fixed storage initial state (#340)](2026-12-04-fixed-storage-initial-state.md) — shared typed drawdown and H–S relations, including wet native fill evidence and an unresolved crossing procedure.
+- [Linear parametric fixed storage (#336)](2026-12-04-parametric-storage.md) — code-6/16 fixed linear routing and matched CMD 6.44 wet observations.
 - [Fixed storage source admission (#337)](2026-12-04-fixed-storage-source.md) — bounded code-6/16 source round trips and adverse wet CMD evidence for unresolved timestep treatment.
 - [Native areal sampling (#189)](2026-12-03-issue189-native-areal-sampling.md) — bounded finite division geometry and explicit ARF/loss/TP context; separate annual qualification.
 - [CMD division-edge ARF and MC workflows (#324)](2026-12-03-issue324-division-arf.md) — shared CMD preparation, saved native execution and Python in-memory simulation; exact component evidence retained.
