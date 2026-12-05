@@ -112,6 +112,12 @@ class Event:
     loss_model: Literal[1, 2] = 1
     interstation: tuple[InterstationArea, ...] = ()
 
+    def reach_exponent(self, reach_id: int) -> float:
+        """Return the stored exponent for an original one-based reach index."""
+        if self.interstation:
+            return next(area.m.stored for area in self.interstation if reach_id <= area.end_reach)
+        return self.m.stored
+
     def validate_code11_layout(self) -> None:
         """Do not reinterpret arbitrary diagnostic placement in the internal kernel."""
         codes = tuple(control.code for control in self.controls)

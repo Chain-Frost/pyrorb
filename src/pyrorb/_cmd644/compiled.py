@@ -21,7 +21,7 @@ from .geometry import Geometry, ReachGeometry
 from .models import Control, Event, PrescribedIO
 from .power import EXP_C, LOG_C, LOG_FACTOR, MAGIC, TABLE
 from .precision import UnsupportedNumericPath, store
-from .preparation import LossCrossing, Preparation
+from .preparation import LossCrossing, Preparation, source_loss_parameters
 from .routing import (
     FixedStorageResult,
     NetworkResult,
@@ -626,6 +626,7 @@ def prepare_compiled(event: Event) -> Preparation:
     denominator, duration, allowance = _prepare_header(
         weights, event.n, event.h.stored, event.cl.stored, event.loss_model
     )
+    base_allowance = Fraction(allowance)
     all_rain: list[tuple[float, ...]] = []
     all_post: list[tuple[float, ...]] = []
     all_excess: list[tuple[float, ...]] = []
@@ -633,16 +634,17 @@ def prepare_compiled(event: Event) -> Preparation:
     crossings: list[LossCrossing] = []
     for i, (area, depth, impervious) in enumerate(zip(event.areas, event.depths, event.impervious, strict=True), 1):
         _validate_impervious(impervious.stored, i)
+        initial_loss, source_allowance = source_loss_parameters(event, i, base_allowance)
         rain, post, excess, flow, crossing, remaining, equality = _source(
             weights,
             event.n,
             denominator,
             1.0 / duration,
-            allowance,
+            float(source_allowance),
             area.stored,
             depth.stored,
             impervious.stored,
-            event.il.stored,
+            initial_loss,
             event.cl.stored,
             event.loss_model,
         )
@@ -659,7 +661,7 @@ def prepare_compiled(event: Event) -> Preparation:
         tuple(all_flows),
         tuple(crossings),
         duration,
-        Fraction(allowance),
+        base_allowance,
     )
 
 
@@ -748,7 +750,6 @@ def _network_into(
     source_count: int,
     horizon: int,
     seconds: float,
-    exponent: float,
     hours: float,
 ) -> tuple[int, int]:
     values = _numpy.frombuffer(flows, dtype=_numpy.float64).reshape((-1, horizon))
@@ -765,11 +766,11 @@ def _network_into(
                 values[left],
                 out,
                 stores[right],
-                coefficients[right * 3],
-                coefficients[right * 3 + 1],
-                coefficients[right * 3 + 2] != 0.0,
+                coefficients[right * 4],
+                coefficients[right * 4 + 1],
+                coefficients[right * 4 + 2] != 0.0,
                 seconds,
-                exponent,
+                coefficients[right * 4 + 3],
                 hours,
                 True,
                 50,
@@ -820,7 +821,12 @@ def _allocate_network(
         (
             value
             for reach in geometry.reaches[:reach_count]
-            for value in (reach.coefficient, reach.coefficient_seconds, float(reach.copies_inflow))
+            for value in (
+                reach.coefficient,
+                reach.coefficient_seconds,
+                float(reach.copies_inflow),
+                event.reach_exponent(reach.reach_id),
+            )
         ),
     )
     flows = source_flows if source_flows is not None else array("d", [0.0]) * (event.source_count * horizon)
@@ -854,7 +860,6 @@ def _route_buffers(event: Event, geometry: Geometry, preparation: Preparation) -
         event.source_count,
         horizon,
         preparation.seconds,
-        event.m.stored,
         event.h.stored,
     )
     if failed_sample:
@@ -914,7 +919,6 @@ def _prepare_route_into(
     weights: array[float],
     horizon: int,
     hours: float,
-    exponent: float,
     il: float,
     cl: float,
     mode: int,
@@ -929,13 +933,13 @@ def _prepare_route_into(
         )
         for j in range(horizon):
             flows[i * horizon + j] = flow[j]
-    return _network_into(
-        operations, coefficients, flows, storage, metadata, source_count, horizon, duration, exponent, hours
-    )
+    return _network_into(operations, coefficients, flows, storage, metadata, source_count, horizon, duration, hours)
 
 
 def _prepared_route_buffers(event: Event, geometry: Geometry) -> _NetworkBuffers:
-    """Run the shared source and reach kernels without boxing intermediate series."""
+    """Run source preparation and routing, retaining local losses when present."""
+    if event.interstation:
+        return _route_buffers(event, geometry, prepare_compiled(event))
     plan = _resolve_plan(event)
     # The engine adapter has already validated the complete input model and controls.
     sources = array(
@@ -953,7 +957,6 @@ def _prepared_route_buffers(event: Event, geometry: Geometry) -> _NetworkBuffers
         array("d", (weight.stored for weight in event.weights)),
         event.n + 1,
         event.h.stored,
-        event.m.stored,
         event.il.stored,
         event.cl.stored,
         event.loss_model,
