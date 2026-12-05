@@ -17,12 +17,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, cast
 
+from .integration import parse_run_bytes
 from .project_json import MAX_SOURCE_BYTES, LegacyRunFiles, LoadedProject, SourceFile, load_project, project_to_dict
 from .rorb_codec import (
     FormatProblem,
     parse_catg,
-    parse_cmd_par,
-    parse_design_stm,
     serialize_cmd_par,
     serialize_design_stm,
 )
@@ -147,10 +146,16 @@ def _original_inputs(loaded: LoadedProject, project_path: Path) -> _OriginalInpu
     catchment = _read_pinned(directory, files.catchment)
     storm = _read_pinned(directory, files.storm)
     try:
-        run = RunModel(parse_cmd_par(parameters).model, parse_catg(catchment).model, parse_design_stm(storm).model)
+        run = parse_run_bytes(parameters, catchment, storm).model
     except (FormatProblem, TypeError, ValueError) as exc:
         message = f"Native CMD sources are not the characterised three-file model: {exc}"
         raise NativeExportError(message) from exc
+    if run.storm.observed_hydrograph is not None or run.interstation_boundary is not None:
+        message = "Generated native package export does not support fractional gauging controls"
+        raise NativeExportError(message)
+    if run.catchment.storages:
+        message = "Native special-storage package export has not been qualified"
+        raise NativeExportError(message)
     return _OriginalInputs(files, parameters, catchment, storm, run)
 
 
@@ -191,11 +196,11 @@ def _role_record(
 def _reparse_staged(event_dir: Path, cat_name: str, intended: RunModel) -> None:
     """Prove the actual staged PAR/CATG/STM recover the selected effective model."""
     try:
-        recovered = RunModel(
-            parse_cmd_par((event_dir / "model.par").read_bytes()).model,
-            parse_catg((event_dir / cat_name).read_bytes()).model,
-            parse_design_stm((event_dir / "storm.stm").read_bytes()).model,
-        )
+        recovered = parse_run_bytes(
+            (event_dir / "model.par").read_bytes(),
+            (event_dir / cat_name).read_bytes(),
+            (event_dir / "storm.stm").read_bytes(),
+        ).model
     except (OSError, FormatProblem, TypeError, ValueError) as exc:
         message = f"Emitted CMD inputs do not reparse: {exc}"
         raise NativeExportError(message) from exc

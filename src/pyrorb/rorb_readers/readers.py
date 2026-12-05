@@ -79,6 +79,9 @@ def read_rorb_bytes(  # noqa: C901 - one bounded dispatch retains source evidenc
     elif first == "RORBWin CSV Output File":
         doc.kind = "hydrograph_csv"
         read_csv(doc)
+    elif first in ("RORBWin CSV Rainfall Excess Output File", "PyRORB CSV Rainfall Excess Output File"):
+        doc.kind = "rainfall_excess_csv"
+        read_csv(doc)
     elif first == "RORBWin Output File":
         doc.kind = "standard_output"
         read_output(doc)

@@ -103,7 +103,7 @@ def parse_run_bytes(par: bytes, catg: bytes, stm: bytes) -> ParsedRun:
         error = RunInputError(cast("InputStatus", exc.status), exc.code, str(exc), role="catchment", line=exc.line)
         raise error from exc
     try:
-        storm = parse_design_stm(stm)
+        storm = parse_design_stm(stm, observed=any(step.code == "7.1" for step in catchment.model.controls))
     except FormatProblem as exc:
         error = RunInputError(cast("InputStatus", exc.status), exc.code, str(exc), role="storm", line=exc.line)
         raise error from exc
