@@ -200,14 +200,9 @@ def _check_storage_relation(storage: Storage, code: int | str) -> None:
         if not isinstance(relation, StorageElevationTable):
             _unsupported("cmd_weir_elevation", "Free-weir routing requires tabulated elevation-storage data")
     elif relation is not None and not isinstance(storage.drawdown, InitialStorageElevation):
-        linear_formula = (
-            isinstance(relation, StorageElevationFormula)
-            and relation.b == 1
-            and storage.ms == 1
-            and storage.drawdown is None
-        )
-        if code != 16 or not (linear_formula or _uses_reporting_elevation_table(storage)):
-            _unsupported("cmd_storage_initial_state", "Unqualified fixed-storage elevation reporting profile")
+        formula = isinstance(relation, StorageElevationFormula) and storage.drawdown is None
+        if code != 16 or not (formula or _uses_reporting_elevation_table(storage)):
+            _unsupported("cmd_storage_initial_state", "Elevation reporting requires a supported code-16 relation")
 
 
 def _check_area_free_channel_scope(run: RunModel) -> None:
@@ -904,7 +899,7 @@ def _storage_state(source: Storage, result: FixedStorageResult) -> dict[str, obj
     }
     relation = source.elevation_storage
     if isinstance(relation, StorageElevationFormula):
-        storage_state["elevation_m"] = _linear_storage_elevations(result.volume, relation)
+        storage_state["elevation_m"] = _formula_storage_elevations(result.volume, relation)
     elif isinstance(relation, StorageElevationTable):
         elevation, volume = _stored_elevation_relation(relation)
         if all(volume[0] <= s <= volume[-1] for s in result.volume):
@@ -916,12 +911,18 @@ def _storage_state(source: Storage, result: FixedStorageResult) -> dict[str, obj
     return storage_state
 
 
-def _linear_storage_elevations(volume: tuple[float, ...], relation: StorageElevationFormula) -> tuple[float, ...]:
-    """Project storage onto the supplied linear elevation datum."""
+def _formula_storage_elevations(volume: tuple[float, ...], relation: StorageElevationFormula) -> tuple[float, ...]:
+    """Invert the supplied storage?elevation law for reporting."""
     coefficient = _number(relation.a).stored
     datum = _number(relation.zero_storage_elevation_m).stored
+    order = _number(relation.b).stored
+    if coefficient <= 0 or order <= 0:
+        raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_storage_elevation", "Stored elevation formula must be positive")
     try:
-        return tuple(store(datum + sample / coefficient) for sample in volume)
+        if order == 1:
+            return tuple(store(datum + sample / coefficient) for sample in volume)
+        exponent = store(1 / order)
+        return tuple(store(datum + bounded_power(store(sample / coefficient), exponent)) for sample in volume)
     except UnsupportedNumericPath as exc:
         raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_storage_elevation", str(exc)) from exc
 

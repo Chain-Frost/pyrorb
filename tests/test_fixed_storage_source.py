@@ -242,7 +242,6 @@ def test_linear_storage_projects_elevation_from_existing_volume(tmp_path: Path) 
     "replacement",
     [
         "0,-10000,4,0.8,-99\n2,300000,1.5,51,-99",
-        "0,0,4,1,-99\n2,300000,1.5,51,-99",
         "0,0,4,1,-99\n1,3\n50,-10000,51,0,60,3000000,-99",
     ],
 )

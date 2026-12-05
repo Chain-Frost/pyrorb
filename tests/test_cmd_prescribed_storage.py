@@ -2,6 +2,7 @@
 
 import json
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
@@ -14,6 +15,7 @@ from pyrorb.integration import parse_run_bytes
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_batch import main as project_batch_main
 from pyrorb.project_json import import_rorb_project, write_project
+from pyrorb.regression_metrics import token_interval
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import Storage, from_json, to_json
 
@@ -38,6 +40,7 @@ class NativeStorageCase(TypedDict):
     outflow: str
     peak_increment: int | None
     native_summary: NotRequired[dict[str, list[str]]]
+    peak_storage_elevation: NotRequired[tuple[str, str]]
 
 
 CASES = cast(
@@ -115,7 +118,7 @@ def test_prescribed_fixed_storage_matches_native(
             assert state["elevation_m"][3] > 51
     if "native_summary" in case:
         _assert_native_summary(case["native_summary"], outflow.flow_m3_s, inflow.flow_m3_s)
-    _assert_wet_inlet_storage_state(name, result)
+    _assert_storage_initial_and_peak_state(name, case, result)
     _assert_advanced_storage_diagnostics(name, result, parsed.model.catchment.storages[0])
     if implementation == "numba":
         _assert_compiled_storage_matches_reference(result, project_file)
@@ -140,6 +143,15 @@ def test_prescribed_fixed_storage_matches_native(
             assert not (tmp_path / "wrong-engine.csv").exists()
 
 
+def _assert_storage_elevation(tokens: tuple[str, str], result: EngineOutcome) -> None:
+    assert result.python_diagnostics is not None
+    state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
+    assert state["elevation_m"][0] == 65
+    for field, token in zip(("volume_m3", "elevation_m"), tokens, strict=True):
+        low, high = token_interval(token)
+        assert low <= Fraction(max(state[field])) <= high
+
+
 def _assert_native_summary(native: dict[str, list[str]], outflow: tuple[float, ...], inflow: tuple[float, ...]) -> None:
     for i, series in enumerate((outflow, inflow)):
         peak = max(series)
@@ -159,7 +171,9 @@ def _assert_compiled_storage_matches_reference(result: EngineOutcome, project_fi
     assert result.python_diagnostics["fixed_storage"] == reference.python_diagnostics["fixed_storage"]
 
 
-def _assert_wet_inlet_storage_state(name: str, result: EngineOutcome) -> None:
+def _assert_storage_initial_and_peak_state(name: str, case: NativeStorageCase, result: EngineOutcome) -> None:
+    if "peak_storage_elevation" in case:
+        _assert_storage_elevation(case["peak_storage_elevation"], result)
     if name == "wet-first":
         assert result.python_diagnostics is not None
         state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
