@@ -4,7 +4,7 @@ import json
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict, cast
 
 import pytest
 
@@ -18,6 +18,7 @@ from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, import_ror
 from pyrorb.regression_metrics import token_interval
 from pyrorb.rorb_codec import RorbFormatError, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_documents import RorbSource
+from pyrorb.rorb_model import RunModel
 from pyrorb.rorb_out import checked_canonical_report, inspect_output
 from pyrorb.rorb_readers.output_reader import bind_output_site_columns
 
@@ -281,6 +282,8 @@ class NativeInterstationControls(TypedDict):
     storm: str
     report_sha256: str
     series: dict[str, str]
+    parameters: NotRequired[str]
+    scalars: NotRequired[dict[str, tuple[str, str, str]]]
 
 
 _ISA_CONTROLS = cast(
@@ -289,11 +292,16 @@ _ISA_CONTROLS = cast(
 )
 
 
+def _interstation_control_model(native: NativeInterstationControls) -> RunModel:
+    params = native.get("parameters")
+    par = (DUMMY.with_name("isa-three") / "model.par").read_bytes() if params is None else params.encode()
+    return parse_run_bytes(par, native["catchment"].encode(), native["storm"].encode()).model
+
+
 @pytest.mark.parametrize("case", tuple(_ISA_CONTROLS))
 def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
     native = _ISA_CONTROLS[case]
-    par = (DUMMY.with_name("isa-three") / "model.par").read_bytes()
-    model = parse_run_bytes(par, native["catchment"].encode(), native["storm"].encode()).model
+    model = _interstation_control_model(native)
     path = tmp_path / "isa-controls.json"
     write_project(path, Project(case, "explicit", EmbeddedRun(model)))
     result = run_engine_project(path)
@@ -304,30 +312,32 @@ def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
     assert actual.keys() == native["series"].keys()
     for name, expected in native["series"].items():
         comparison = assess_printed_parity(actual[name], expected.split(), dt_hours=0.5)
-        if (case, name) == ("isa-mixed-reaches", "print_1"):
-            # One retained rounded native ordinate differs. Keep the adverse result visible.
-            assert not comparison.within_print_budget
-            assert comparison.matching_samples == 20
-        else:
-            assert comparison.within_print_budget
+        assert comparison.within_print_budget, (case, name, comparison)
         assert comparison.predicted_peak_index == comparison.native_peak_index
         assert abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= (
             comparison.integral_rounding_bound_m3
         )
+        if (scalars := native.get("scalars", {}).get(name)) is not None:
+            peak, elapsed, volume = scalars
+            bounds = token_interval(peak), token_interval(volume)
+            values = max(actual[name]), 1800 * sum(actual[name])
+            assert Decimal(comparison.predicted_peak_index) / 2 == Decimal(elapsed)
+            for value, (lower, upper) in zip(values, bounds, strict=True):
+                assert lower <= Fraction(value) <= upper
 
 
-@pytest.mark.parametrize("case", ["isa-mixed-reaches", "isa-terminal-storage", "isa-branch"])
+@pytest.mark.parametrize(
+    "case", ["isa-mixed-reaches", "isa-mixed-reaches-linear-holdout", "isa-terminal-storage", "isa-branch"]
+)
 def test_compiled_interstation_control_combinations(tmp_path: Path, case: str) -> None:
     pytest.importorskip("numba")
     case_dir = DUMMY.with_name("isa-three")
-    par = (case_dir / "model.par").read_bytes()
     if case == "isa-branch":
         fixture = case_dir.with_name(case)
         par, catchment, storm = ((fixture / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
+        run = parse_run_bytes(par, catchment, storm).model
     else:
-        native = _ISA_CONTROLS[case]
-        catchment, storm = native["catchment"].encode(), native["storm"].encode()
-    run = parse_run_bytes(par, catchment, storm).model
+        run = _interstation_control_model(_ISA_CONTROLS[case])
     path = tmp_path / f"{case}.json"
     write_project(path, Project(case, "explicit", EmbeddedRun(run)))
     reference = run_engine_project(path, detailed_cmd_diagnostics=False)
