@@ -17,10 +17,7 @@ from pyrorb.project_json import import_rorb_project, write_project
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import from_json, to_json
 
-CATG = (
-    b"Linear channel test\nC RORB_GE 002\nC END RORB_GE\n1\n"
-    b"9,0,0,1,0,-99\n7\nInlet\n5,4,-99\n7\nOutlet\n0\n"
-)
+CATG = b"Linear channel test\nC RORB_GE 002\nC END RORB_GE\n1\n9,0,0,1,0,-99\n7\nInlet\n5,4,-99\n7\nOutlet\n0\n"
 STM = b"Test hydrograph\nDESIGN\n1,48,-99\n0,4,-99\nInlet pulse\n0,8,16,8,0,-99\n"
 PAR = (
     b"# BEGIN\nCat file :channel.catg\nStm file :flow.stm\nLumped kc:T\n"
@@ -82,9 +79,7 @@ def test_linear_channel_full_horizon(tmp_path: Path) -> None:
     reaches = cast("list[dict[str, tuple[float, ...]]]", diagnostics["reaches"])
     storage = reaches[0]["S_m3_stored"]
     assert storage == pytest.approx(tuple(7200 * q for q in outlet), abs=0.01)
-    assert _physical_volume(inlet) - _physical_volume(outlet) - (storage[-1] - storage[0]) == pytest.approx(
-        0, abs=0.02
-    )
+    assert _physical_volume(inlet) - _physical_volume(outlet) - (storage[-1] - storage[0]) == pytest.approx(0, abs=0.02)
     receipt = os.environ.get("PYRORB_AREA_FREE_CHANNEL_RECEIPT")
     if receipt is not None:
         Path(receipt).write_text(
