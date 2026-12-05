@@ -186,7 +186,7 @@ def bind_project_inputs_with_dialect(
 ) -> tuple[RunModel, Dialect]:
     """Bind immutable inputs and retain their catchment wire dialect for engine admission."""
     catchment = parse_catg(catchment_data)
-    storm = parse_design_stm(storm_data).model
+    storm = parse_design_stm(storm_data, observed=any(step.code == "7.1" for step in catchment.model.controls)).model
     if source_kind == "rorbwin_saved_par" and len(catchment.model.subareas) != 5:
         message = "Saved RORBwin supplied DESIGN profile requires the characterised five-subarea catchment"
         raise ValueError(message)
