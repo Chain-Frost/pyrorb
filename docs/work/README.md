@@ -161,6 +161,8 @@
 
 ## Retained diagnostic/reference evidence
 
+- [PYR4-G routing diagnostics and selected raw rainfall excess](2026-12-04-pyr4-g-routing-diagnostics.md) - matched CMD 6.44 code 12/14/15 wet control and retained RORBwin 6.52 raw excess export.
+
 - [ARR2019 ARF precision qualification (#192)](2026-11-25-issue192-arr2019-arf-qualification.md) - retained native header and written-input precision, independent published controls, and explicit internal-ARF/effective-rainfall limitations (bounded #192 closed under owner decision; internal native ARF/effective inputs not assessed).
 - [Four original CMD profile admission decisions](2026-11-15-four-profile-admission-review.md) - original native IL/RoC and m-boundary profiles; source/wheel printed-Q study, honest pending scalar and physical-site acceptance.
 

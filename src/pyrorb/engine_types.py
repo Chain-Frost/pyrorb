@@ -152,6 +152,8 @@ DiagnosticFlowKind = Literal[
     "channel_io_transfer_flow",
     "storage_outflow",
     "storage_inflow",
+    "confluence_running_flow",
+    "confluence_stored_flow",
 ]
 
 
@@ -164,6 +166,18 @@ class EngineDiagnosticFlow:
     control_index_one_based: int
     subarea_id: str | None
     reach_id: str | None
+    flow_m3_s: tuple[float, ...]
+    units: Literal["m3/s"] = "m3/s"
+    branch_subarea_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class EngineRawRainfallExcess:
+    """Selected, unrouted subarea flux on the physical event grid."""
+
+    subarea_id: str
+    subarea_label: str
+    computational_order: int
     flow_m3_s: tuple[float, ...]
     units: Literal["m3/s"] = "m3/s"
 
@@ -203,6 +217,7 @@ class EngineOutcome:
     numerical_acceptance: Literal["unassessed"] = "unassessed"
     native_parity_status: Literal["not_assessed"] = "not_assessed"
     diagnostic_flows: tuple[EngineDiagnosticFlow, ...] = ()
+    raw_rainfall_excess: tuple[EngineRawRainfallExcess, ...] = ()
 
     def __post_init__(self) -> None:
         try:
@@ -217,11 +232,22 @@ class EngineOutcome:
         """Typed project status; JSON still writes the established native string."""
         return ResultStatus(self.status)
 
+    def to_dict(self) -> dict[str, object]:
+        """Preserve the existing result fields for events without extended diagnostics."""
+        payload = asdict(self)
+        if not self.raw_rainfall_excess:
+            del payload["raw_rainfall_excess"]
+        payload["diagnostic_flows"] = tuple(
+            {key: value for key, value in asdict(flow).items() if key != "branch_subarea_ids" or value}
+            for flow in self.diagnostic_flows
+        )
+        return payload
+
     def to_json(self) -> str:
         """Full result with original native clock tokens and explicit nulls for missing internals."""
         return (
             json.dumps(
-                {**asdict(self), "calculation_status": self.calculation_status},
+                {**self.to_dict(), "calculation_status": self.calculation_status},
                 indent=2,
                 sort_keys=True,
                 allow_nan=False,

@@ -36,6 +36,9 @@ class ControlCode(IntEnum):
     TRANSLATE = 8
     CHANNEL_IO = 9
     SOURCE_DIAGNOSTICS = 11
+    ADD_SOURCE_DIAGNOSTICS = 12
+    JOIN_BRANCH_DIAGNOSTICS = 14
+    ROUTE_REACH_DIAGNOSTICS = 15
     ROUTE_STORAGE_DIAGNOSTICS = 16
     TRANSLATION_DIAGNOSTICS = 18
     CHANNEL_IO_DIAGNOSTICS = 19
@@ -527,7 +530,7 @@ class ChannelIOTable:
 
 @dataclass(frozen=True, slots=True)
 class ControlStep:
-    code: ControlCode | Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 16, 18, 19]
+    code: ControlCode | Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19]
     subarea_id: str | None = None
     reach_id: str | None = None
     print_id: str | None = None
@@ -634,6 +637,7 @@ class CatchmentModel:
     # Explicit terminal identity for the characterised GE 6.52 intermediate-only profile.
     # None retains the original final-code-7 contract.
     unprinted_outlet_node: int | None = None
+    raw_excess_subarea_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         try:
@@ -654,7 +658,7 @@ def _validate_code11_layout(model: CatchmentModel) -> None:
         model.reach_mode != "implicit_natural"
         or codes[0] != 11
         or codes.count(11) != 1
-        or 2 in codes
+        or any(code in (2, 12, 14, 15) for code in codes)
         or codes.count(7) != 1
         or codes[-1] != 7
     ):
@@ -706,7 +710,7 @@ def _bind_channel_io_membership(step: ControlStep, running: set[str] | None, sto
 def _validate_distributed_channel_io(model: CatchmentModel) -> None:
     reached = end = 0
     for step in model.controls:
-        if step.code in (1, 2, 5, 11):
+        if step.code in (1, 2, 5, 11, 12, 15):
             reached += 1
         count = step.channel_io_reaches
         if not count:
@@ -721,6 +725,13 @@ def _validate_distributed_channel_io(model: CatchmentModel) -> None:
         if not any(reach.length_km > 0 for reach in model.reaches[reached:end]):
             message = "Distributed channel I/O requires positive total reach length"
             raise ValueError(message)
+
+
+def _validate_raw_excess_selection(model: CatchmentModel) -> None:
+    selected = set(model.raw_excess_subarea_ids)
+    if model.raw_excess_subarea_ids != tuple(area.identifier for area in model.subareas if area.identifier in selected):
+        message = "Raw rainfall-excess selections must be distinct known subareas in computational order"
+        raise ValueError(message)
 
 
 def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit stack-machine validation
@@ -748,6 +759,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     _validate_code11_layout(model)
     _validate_unprinted_outlet(model)
     _validate_distributed_channel_io(model)
+    _validate_raw_excess_selection(model)
     # The natural-reach stack semantics do not depend on the source wire encoding.
     # CATG dialect-specific admission (including implicit code 2) belongs to the reader.
     zero_reaches = {reach.identifier for reach in model.reaches if reach.length_km == 0}
@@ -775,7 +787,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     stack: list[set[str]] = []
     stored_io_ids: set[int] = set()
     for step in model.controls:
-        if step.code in (1, 2, 11):
+        if step.code in (1, 2, 11, 12):
             if (
                 area_cursor >= len(areas)
                 or reach_cursor >= len(reaches)
@@ -785,7 +797,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
             ):
                 message = f"Code {step.code} must consume the next subarea and reach exactly once"
                 raise ValueError(message)
-            if step.code == 2 and running is None:
+            if step.code in (2, 12) and running is None:
                 message = "Code 2 needs a running hydrograph before adding another source"
                 raise ValueError(message)
             # Adjacent code-1 sources in legacy cases also accumulate. Code 3
@@ -800,7 +812,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
                 running.add(next_area)
             area_cursor += 1
             reach_cursor += 1
-        elif step.code == 5:
+        elif step.code in (5, 15):
             if (
                 running is None
                 or reach_cursor >= len(reaches)
@@ -827,7 +839,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
                 raise ValueError(message)
             stack.append(set(running))
             running = None
-        elif step.code == 4:
+        elif step.code in (4, 14):
             if (
                 running is None
                 or not stack
@@ -1244,6 +1256,7 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
         "storages": [_storage_data(item) for item in model.storages],
         **({"reach_mode": str(model.reach_mode)} if model.reach_mode != "implicit_natural" else {}),
         **({"unprinted_outlet_node": model.unprinted_outlet_node} if model.unprinted_outlet_node is not None else {}),
+        **({"raw_excess_subarea_ids": list(model.raw_excess_subarea_ids)} if model.raw_excess_subarea_ids else {}),
     }
 
 
@@ -1487,7 +1500,7 @@ def _control(raw: object) -> ControlStep:
         else None
     )
     code = _integer_field(record, "code")
-    if code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 16, 18, 19):
+    if code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19):
         message = "Unrecognised RORB computational control code"
         raise ValueError(message)
     return ControlStep(
@@ -1593,7 +1606,7 @@ def _storage(raw: object) -> Storage:
 def _catchment(raw: object) -> CatchmentModel:
     fields = {"title", "subareas", "reaches", "controls", "print_locations", "storages"}
     if isinstance(raw, dict):
-        fields.update(key for key in ("reach_mode", "unprinted_outlet_node") if key in raw)
+        fields.update(key for key in ("reach_mode", "unprinted_outlet_node", "raw_excess_subarea_ids") if key in raw)
     record = _object(cast("object", raw), fields)
     mode = _string(record.get("reach_mode", "implicit_natural"))
     return CatchmentModel(
@@ -1605,6 +1618,7 @@ def _catchment(raw: object) -> CatchmentModel:
         tuple(_storage(item) for item in _items(record["storages"])),
         ReachMode(mode),
         _integer_field(record, "unprinted_outlet_node") if "unprinted_outlet_node" in record else None,
+        tuple(_string(item) for item in _items(record.get("raw_excess_subarea_ids", []))),
     )
 
 
