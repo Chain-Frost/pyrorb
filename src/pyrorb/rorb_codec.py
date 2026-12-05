@@ -1576,11 +1576,15 @@ def _parse_observed_hydrograph(
 
 
 def parse_design_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[StormModel]:  # noqa: C901 -- distinct DESIGN input contracts
-    """Read DESIGN records; the CATG control selects the meaning of a trailing flow series."""
+    """Read supplied storms and terminal-gauge observations on their original grid."""
     source = SourceDocument.from_bytes(data)
     lines = source.lines
-    if len(lines) < 4 or lines[1].strip() != "DESIGN":
-        message = "Only title followed by an explicit DESIGN storm is supported"
+    if len(lines) < 4:
+        message = "Missing explicit storm records"
+        raise _problem(message, unsupported=True)
+    mode = lines[1].strip()
+    if mode not in ("DESIGN", "FIT", "TEST") or (not observed and mode != "DESIGN"):
+        message = "Requires an explicit DESIGN storm or a FIT/TEST storm with a terminal observed gauge"
         raise _problem(message, unsupported=True)
     records = _raw_records(lines, 2)
     if len(records) < 4:
@@ -1679,6 +1683,7 @@ def parse_design_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[S
             preburst_bins=preburst_bins,
             prescribed_hydrographs=hydrographs,
             observed_hydrograph=observation,
+            mode=mode,
         )
     except ValueError as exc:
         raise _problem(str(exc)) from exc
@@ -1954,7 +1959,7 @@ def serialize_catg(model: CatchmentModel) -> bytes:
 
 
 def serialize_design_stm(model: StormModel) -> bytes:
-    """Export supported DESIGN records, keeping generator history distinct."""
+    """Export supplied storm records, preserving the observed-event mode."""
     model.__post_init__()
     _canonical_ids(model)
     annotations: list[str] = []
@@ -1981,7 +1986,7 @@ def serialize_design_stm(model: StormModel) -> bytes:
         ]
     lines = [
         _safe_label(model.title),
-        "DESIGN",
+        model.mode,
         *annotations,
         f"{model.timestep_hours},{model.calculation_increments},1,1,1,-99",
         f"{model.start_increment},{len(model.percentages)}",

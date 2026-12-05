@@ -11,11 +11,13 @@ from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.integration import RunInputError, parse_run_bytes
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request
+from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_batch import BatchConfigError, ProjectEvent, run_project_events
 from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, import_rorb_project, load_project, write_project
 from pyrorb.regression_metrics import token_interval
 from pyrorb.rorb_codec import RorbFormatError, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_documents import RorbSource
+from pyrorb.rorb_model import from_json, to_json
 from pyrorb.rorb_out import checked_canonical_report, inspect_output
 from pyrorb.rorb_readers.output_reader import bind_output_site_columns
 
@@ -73,7 +75,7 @@ def test_observed_design_source_and_native_comparison(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("mode", [b"FIT", b"TEST"])
-def test_observed_design_parser_refuses_other_modes(mode: bytes) -> None:
+def test_fit_and_test_require_an_observed_binding(mode: bytes) -> None:
     storm = (OBSERVED / "event.stm").read_bytes()
     with pytest.raises(RorbFormatError, match="explicit DESIGN") as failure:
         parse_design_stm(storm.replace(b"DESIGN", mode))
@@ -217,3 +219,49 @@ def test_file_backed_observed_design_import_and_reopen(tmp_path: Path) -> None:
     assert result.status == "computed_unvalidated"
     assert tuple(graph.print_id for graph in result.hydrographs) == ("print_1", "print_1_actual")
     assert result.hydrographs[1].discharge_m3_s[:5] == (0, 0, 0, 1, 3)
+
+
+@pytest.mark.parametrize("case", ["observe-fit", "observe-test", "observe-fit-holdout", "observe-test-holdout"])
+def test_observed_fit_and_test_balance_full_observed_volume(tmp_path: Path, case: str) -> None:
+    fixture = OBSERVED.with_name(case)
+    parsed = parse_run_bytes(*((fixture / name).read_bytes() for name in ("model.par", "model.catg", "event.stm")))
+    run = parsed.model
+    assert run.storm.mode == case.split("-")[1].upper()
+    assert from_json(to_json(run)) == run
+    assert parse_design_stm(serialize_design_stm(run.storm), observed=True).model == run.storm
+    target = tmp_path / "observed.json"
+    write_project(target, Project(case, "explicit", EmbeddedRun(run)))
+    result = run_engine_project(target)
+    assert result.status == "computed_unvalidated", result.diagnostics
+    assert result.python_diagnostics is not None
+    assert tuple(series.print_id for series in result.hydrographs) == ("print_1", "print_1_actual")
+    observed = run.storm.observed_hydrograph
+    assert observed is not None
+    loss = cast("dict[str, float]", result.python_diagnostics["observed_loss_fit"])
+    assert loss["continuing_loss_mm_h_stored"] != float(run.parameters.losses[0].continuing)
+    assert loss["full_observed_volume_m3"] == 1800 * sum(observed.discharge_m3_s)
+    source = RorbSource.read(fixture / "native.out")
+    report = inspect_output(source).hydrographs
+    assert report is not None
+    assert len(report.rows) == 21
+    stats = cast("dict[str, object]", result.python_diagnostics["observed_fit_statistics"])
+    document = checked_canonical_report(source)
+    for i, graph in enumerate(result.hydrographs):
+        comparison = assess_printed_parity(
+            graph.discharge_m3_s, [str(row.values[i]) for row in report.rows], dt_hours=0.5
+        )
+        assert comparison.within_print_budget
+        assert comparison.predicted_peak_index == comparison.native_peak_index
+        assert abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= (
+            comparison.integral_rounding_bound_m3
+        )
+        fields = cast("dict[str, float]", stats["actual" if i else "calculated"])
+        for family, name in (
+            ("Peak discharge", "peak_m3_s"),
+            ("Time to peak", "time_to_peak_hours"),
+            ("Volume", "native_inclusive_volume_m3"),
+            ("Time to centroid", "time_to_centroid_hours"),
+        ):
+            rows = [row for row in document.section("reported_scalars").rows if row["family"] == family]
+            low, high = token_interval(str(rows[i]["token"]))
+            assert low <= Fraction(fields[name]) <= high
