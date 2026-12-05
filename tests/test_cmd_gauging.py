@@ -12,7 +12,7 @@ from pyrorb.engine_execution import run_engine_project
 from pyrorb.integration import RunInputError, parse_run_bytes
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request
 from pyrorb.project_batch import BatchConfigError, ProjectEvent, run_project_events
-from pyrorb.project_json import EmbeddedRun, Project, write_project
+from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, import_rorb_project, load_project, write_project
 from pyrorb.regression_metrics import token_interval
 from pyrorb.rorb_codec import RorbFormatError, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_documents import RorbSource
@@ -196,3 +196,23 @@ def test_observed_record_is_not_a_prescribed_inlet() -> None:
         parse_design_stm(storm)
     with pytest.raises(RunInputError, match="observed hydrograph record"):
         parse_run_bytes(par, catg, storm.split(b"2,22,-99", 1)[0])
+
+def test_file_backed_observed_design_import_and_reopen(tmp_path: Path) -> None:
+    expected = parse_run_bytes(
+        *((OBSERVED / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
+    ).model
+    target = tmp_path / "observed.json"
+    project = import_rorb_project(
+        target,
+        identifier="observed",
+        rainfall_profile="legacy-rorb",
+        parameters=OBSERVED / "model.par",
+    )
+    write_project(target, project)
+    reopened = load_project(target)
+    assert isinstance(reopened.project.model_source, LegacyRunFiles)
+    assert reopened.run == expected
+    result = run_engine_project(target)
+    assert result.status == "computed_unvalidated"
+    assert tuple(graph.print_id for graph in result.hydrographs) == ("print_1", "print_1_actual")
+    assert result.hydrographs[1].discharge_m3_s[:5] == (0, 0, 0, 1, 3)

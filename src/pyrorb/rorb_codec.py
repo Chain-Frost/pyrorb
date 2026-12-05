@@ -20,6 +20,7 @@ from typing_extensions import TypeVar
 
 from .rorb_documents import RorbSource, decimal_number
 from .rorb_model import (
+    MAX_FIXED_OUTLETS,
     MAX_TRANSLATION_INCREMENTS,
     CatchmentModel,
     ChannelIOFormula,
@@ -321,8 +322,8 @@ def _storage_elevation(
 
 def _outlet_count(token: str, line: int, kind: str) -> int:
     count = _integer(token, line, minimum=1)
-    if count > 2:
-        message = f"Only up to two {kind} are characterised"
+    if count > MAX_FIXED_OUTLETS:
+        message = f"Only up to {MAX_FIXED_OUTLETS} {kind} are characterised"
         raise _problem(message, line, unsupported=True)
     return count
 
