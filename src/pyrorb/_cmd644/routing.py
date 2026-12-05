@@ -91,6 +91,7 @@ class ChannelIOResult:
     control_index_one_based: int
     downstream: tuple[float, ...]
     transfer: tuple[float, ...]
+    reach_index_one_based: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,6 +390,49 @@ def _apply_transfer(
     return downstream, actual
 
 
+@dataclass(frozen=True, slots=True)
+class LateralIO:
+    """A single reach's half-length share of the active channel transfer."""
+
+    control: Control
+    control_index: int
+    half_share: float
+
+
+def _lateral_reaches(event: Event, geometry: Geometry) -> dict[int, LateralIO]:
+    lateral: dict[int, LateralIO] = {}
+    reach_index = 0
+    for control_index, control in enumerate(event.controls, 1):
+        if control.code in (1, 2, 5, 11):
+            reach_index += 1
+        if not control.io_reaches:
+            continue
+        end = (
+            event.reach_count if control.io_reaches == -1 else min(reach_index + control.io_reaches, event.reach_count)
+        )
+        population = geometry.reaches[reach_index:end]
+        total = 0.0
+        for reach in population:
+            total = store(total + reach.length_km)
+        if total <= 0 or reach_index >= end:
+            message = "Invalid distributed channel I/O reach population"
+            raise UnsupportedNumericPath(message)
+        for reach in population:
+            if reach.reach_id in lateral:
+                message = "Distributed channel I/O reach populations overlap"
+                raise UnsupportedNumericPath(message)
+            lateral[reach.reach_id] = LateralIO(control, control_index, store(reach.length_km / total / 2))
+    return lateral
+
+
+def _apply_lateral_half(
+    lateral: LateralIO, active: tuple[float, ...], saved: dict[int, tuple[float, ...]]
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    requested = _requested_transfer(lateral.control, active, saved)
+    half = tuple(store(q * lateral.half_share) for q in requested)
+    return _apply_transfer(active, half, inflow=lateral.control.io_type == 1)
+
+
 def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/print control cases
     event: Event, geometry: Geometry, preparation: Preparation, *, compiled: bool = False
 ) -> NetworkResult:
@@ -405,6 +449,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     prints: list[PrintResult] = []
     channel_io: list[ChannelIOResult] = []
     saved_io: dict[int, tuple[float, ...]] = {}
+    lateral_reaches = _lateral_reaches(event, geometry) if any(c.io_reaches for c in event.controls) else {}
     next_source = 0
     next_reach = 0
     for control_index, control in enumerate(event.controls, start=1):
@@ -427,7 +472,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             members = ()
         elif control.code == 4:
             active, members = _join_branch(active, members, stack)
-        elif control.code in (9, 19):
+        elif control.code in (9, 19) and not control.io_reaches:
             active, result = _apply_channel_io(control, active, saved_io, event.n + 1, control_index)
             if control.code == 19:
                 channel_io.append(result)
@@ -442,11 +487,21 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
                 raise UnsupportedNumericPath(message)
             geom = geometry.reaches[next_reach]
             next_reach += 1
+            lateral = lateral_reaches.get(next_reach)
+            before = ()
+            if lateral is not None:
+                active, before = _apply_lateral_half(lateral, active, saved_io)
             reached = route_reach(
                 active, geom, preparation.seconds, members, exponent=event.m.stored, hours=event.h.stored
             )
             reaches.append(reached)
             active = reached.q
+            if lateral is not None:
+                active, after = _apply_lateral_half(lateral, active, saved_io)
+                if lateral.control.code == 19:
+                    channel_io.append(
+                        ChannelIOResult(lateral.control_index, active, _add_stored(before, after), next_reach)
+                    )
     if active is None or stack or next_source != event.source_count:
         message = "event not complete"
         raise UnsupportedNumericPath(message)

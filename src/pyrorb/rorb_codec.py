@@ -871,11 +871,11 @@ def _parse_channel_io(
         message = "Code 9/19 expects definition, reach count, type and reuse ID"
         raise _problem(message, line)
     definition, reaches, io_type, reuse = (_integer(token.strip(), line, minimum=-1_000_000) for token in parts[1:5])
-    if definition not in (0, 1, 2, 3) or reaches != 0 or io_type not in (-1, 0, 1):
-        message = "Only concentrated channel I/O is characterised"
+    if definition not in (0, 1, 2, 3) or reaches < -1 or io_type not in (-1, 0, 1):
+        message = "Uncharacterised channel I/O definition, type or number of reaches"
         raise _problem(message, line, unsupported=True)
     try:
-        return _parse_channel_io_definition(code, lines, records, cursor, (definition, io_type, reuse), parts)
+        return _parse_channel_io_definition(code, lines, records, cursor, (definition, io_type, reuse, reaches), parts)
     except ValueError as exc:
         if isinstance(exc, RorbFormatError):
             raise
@@ -887,10 +887,10 @@ def _parse_channel_io_definition(
     lines: tuple[str, ...],
     records: list[tuple[int, str]],
     cursor: int,
-    header: tuple[int, Literal[-1, 0, 1], int],
+    header: tuple[int, Literal[-1, 0, 1], int, int],
     parts: list[str],
 ) -> tuple[ControlStep, int, tuple[SourceSpan, ...]]:
-    definition, io_type, reuse = header
+    definition, io_type, reuse, reaches = header
     line = records[cursor][0]
     if definition in (0, 2):
         if len(parts) < 6 or _number(parts[5].strip(), line) != -99:
@@ -898,7 +898,12 @@ def _parse_channel_io_definition(
             raise _problem(message, line)
         label = parts[6].strip() if len(parts) == 7 else ""
         step = ControlStep(
-            code, label=label, channel_io_type=io_type, channel_io_id=reuse, reuse_channel_io=definition == 2
+            code,
+            label=label,
+            channel_io_type=io_type,
+            channel_io_id=reuse,
+            reuse_channel_io=definition == 2,
+            channel_io_reaches=reaches,
         )
         return step, cursor, ()
 
@@ -909,10 +914,24 @@ def _parse_channel_io_definition(
     operand_index = cursor + 1 + int(records[cursor + 1][0] == line + 1)
     if definition == 3:
         table, last_index, table_spans = _parse_channel_io_table(records, operand_index)
-        step = ControlStep(code, label=label, channel_io_type=io_type, channel_io_table=table, channel_io_id=reuse)
+        step = ControlStep(
+            code,
+            label=label,
+            channel_io_type=io_type,
+            channel_io_table=table,
+            channel_io_id=reuse,
+            channel_io_reaches=reaches,
+        )
         return step, last_index, (SourceSpan("channel_io_location", line + 1, label), *table_spans)
     formula, formula_spans = _parse_channel_io_formula(records[operand_index])
-    step = ControlStep(code, label=label, channel_io_type=io_type, channel_io_formula=formula, channel_io_id=reuse)
+    step = ControlStep(
+        code,
+        label=label,
+        channel_io_type=io_type,
+        channel_io_formula=formula,
+        channel_io_id=reuse,
+        channel_io_reaches=reaches,
+    )
     return step, operand_index, (SourceSpan("channel_io_location", line + 1, label), *formula_spans)
 
 

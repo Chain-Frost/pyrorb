@@ -54,7 +54,7 @@ def _source_distances(event: Event) -> tuple[list[float], list[float]]:
         elif code == 4:
             active = _active_sources(active)
             active.update(branches.pop())
-        elif control.reuse_io and control.io_type == 1 and active is None:
+        elif control.reuse_io and control.io_type == 1 and active is None and not control.io_reaches:
             # A recovered branch carries flow without claiming rainfall source distance.
             active = set()
         if code in (1, 2, 5, 11):

@@ -59,6 +59,7 @@ class Control:
     io_definition: PrescribedIO | DischargeFormula | DischargeTable | None = None
     io_id: int = 0
     reuse_io: bool = False
+    io_reaches: int = 0
 
 
 @dataclass(frozen=True, slots=True)

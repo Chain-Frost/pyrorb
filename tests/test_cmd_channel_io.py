@@ -4,6 +4,7 @@ import json
 import math
 from decimal import Decimal
 from hashlib import sha256
+from itertools import pairwise
 from pathlib import Path
 from typing import TypedDict, cast
 
@@ -118,12 +119,6 @@ def test_invalid_prescribed_input(old: bytes, new: bytes) -> None:
         parse_design_stm(native_input.replace(old, new))
 
 
-def test_distributed_stays_outside_concentrated_slice() -> None:
-    original = _original(NATIVE["inflow"], "catchment.catg")
-    with pytest.raises(RorbFormatError, match="Only concentrated"):
-        parse_catg(original.replace(b"19,0,0,1,0,-99", b"19,0,-1,1,0,-99"))
-
-
 def test_other_backends_explicitly_refuse_channel_io(tmp_path: Path) -> None:
     case = NATIVE["inflow"]
     for name in case["inputs"]:
@@ -185,9 +180,69 @@ def test_flag_two_recovered_branch_matches_wet_diversion(
     assert tuple(a + b for a, b in zip(first, second, strict=True)) == pytest.approx(reaches[3]["inflows_m3_s_stored"])
     sites = cast("tuple[dict[str, object], ...]", details["channel_io_sites"])
     assert [(row["location"], row["hydrograph_id"]) for row in sites] == [("Split", 23), ("Split", 23)]
+    _assert_routing_balance(output, 0)
 
 
 def test_flag_two_requires_prior_source_identity() -> None:
     source = _original(DIVERSION["diversion-0"], "catchment.catg")
     with pytest.raises(RorbFormatError, match="Unresolved channel I/O hydrograph ID 24"):
         parse_catg(source.replace(b"19,2,0,1,23,-99", b"19,2,0,1,24,-99"))
+
+
+LATERAL = _native_data("distributed")
+
+
+def _physical_volume(values: tuple[float, ...]) -> float:
+    return 450 * math.fsum(left + right for left, right in pairwise(values))
+
+
+def _assert_routing_balance(output: EngineOutcome, external_volume: float) -> None:
+    details = output.python_diagnostics
+    assert details is not None
+    reaches = cast("list[dict[str, tuple[float, ...]]]", details["reaches"])
+    source_ordinates = cast("tuple[tuple[float, ...], ...]", details["source_inflow_m3_s_stored"])
+    source_volume = math.fsum(_physical_volume(values) for values in source_ordinates)
+    outlet_volume = _physical_volume(output.hydrographs[-1].discharge_m3_s)
+    deltas = tuple(reach["S_m3_stored"][-1] - reach["S_m3_stored"][0] for reach in reaches)
+    reach_residual = math.fsum(
+        _physical_volume(reach["inflows_m3_s_stored"]) - _physical_volume(reach["Q_m3_s_stored"]) - delta
+        for reach, delta in zip(reaches, deltas, strict=True)
+    )
+    # The network balance may retain the legacy reach kernel's residual, but
+    # all external transfers and branch joins must account for the difference.
+    residual = source_volume + external_volume - outlet_volume - math.fsum(deltas)
+    assert residual == pytest.approx(reach_residual, abs=0.02)
+
+
+@pytest.mark.parametrize(
+    ("case_id", "reach_ids", "sign"),
+    [
+        ("lateral-prescribed", ("reach_2", "reach_3"), 1),
+        ("lateral-count-exceeds-remaining", ("reach_2", "reach_3"), 1),
+        ("lateral-outflow", ("reach_2",), -1),
+        ("lateral-formula", ("reach_2", "reach_3"), -1),
+        ("lateral-baseflow", ("reach_2", "reach_3"), 1),
+        ("lateral-table", ("reach_2", "reach_3"), -1),
+        ("lateral-reuse", (None, "reach_2", "reach_3"), 1),
+        ("lateral-confluence", ("reach_2", "reach_3", "reach_4"), 1),
+    ],
+)
+def test_distributed_channel_io_matches_every_native_reach(
+    case_id: str, reach_ids: tuple[str | None, ...], sign: int, tmp_path: Path
+) -> None:
+    case = LATERAL[case_id]
+    output = _run_native_case(case_id, case, tmp_path)
+    assert output.status == "computed_unvalidated"
+    assert tuple(item.reach_id for item in output.diagnostic_flows) == tuple(
+        reach_id for reach_id in reach_ids for _ in range(2)
+    )
+    series = [item.flow_m3_s for item in output.diagnostic_flows] + [output.hydrographs[0].discharge_m3_s]
+    _assert_native_series(output, case, series)
+    _assert_routing_balance(output, sign * math.fsum(_physical_volume(q) for q in series[1:-1:2]))
+
+
+def test_distributed_channel_io_rejects_overlap() -> None:
+    source = _original(LATERAL["lateral-prescribed"], "catchment.catg")
+    duplicate = b"19,0,-1,1,0,-99\n19,1,1,0,0\nOverlap\n0.1,2,0.7,1.3,-99"
+    with pytest.raises(RorbFormatError, match="reach populations overlap"):
+        parse_catg(source.replace(b"19,0,-1,1,0,-99", duplicate))
