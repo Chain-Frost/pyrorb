@@ -154,7 +154,9 @@ def _check_storage_scope(loaded: LoadedProject) -> None:
     if any(step.code in (8, 9, 18, 19) for step in catchment.controls) or any(
         reach.reach_type != ReachType.NATURAL for reach in catchment.reaches
     ):
-        _unsupported("cmd_storage_combination", "Storage with translation, channel I/O or extended reaches is unqualified")
+        _unsupported(
+            "cmd_storage_combination", "Storage with translation, channel I/O or extended reaches is unqualified"
+        )
     storage = catchment.storages[0]
     storm = loaded.run.storm
     relation = storage.elevation_storage
