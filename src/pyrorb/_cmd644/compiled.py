@@ -18,11 +18,19 @@ from itertools import chain
 from typing import ParamSpec, TypeVar, cast
 
 from .geometry import Geometry, ReachGeometry
-from .models import Event
+from .models import Control, Event
 from .power import EXP_C, LOG_C, LOG_FACTOR, MAGIC, TABLE
 from .precision import UnsupportedNumericPath, store
-from .preparation import LossCrossing, Preparation
-from .routing import NetworkResult, NetworkSites, PrintResult, ReachResult
+from .preparation import LossCrossing, Preparation, prepare, source_loss_parameters
+from .routing import (
+    FixedStorageResult,
+    NetworkResult,
+    NetworkSites,
+    PrintResult,
+    ReachResult,
+    fill_storage_deficit,
+    route_network,
+)
 
 _numpy = import_module("numpy")
 _numba = import_module("numba")
@@ -60,6 +68,7 @@ _SEPARATION = store(1e-30)
 _ADJUSTMENT = store(0.9)
 _MIN_BUDGET = store(1e-8)
 _PEAK_FACTOR = store(0.001)
+_MIN_STORAGE_STEP = store(0.003)
 
 
 @_compile
@@ -179,14 +188,63 @@ def _residual(q: float, s: float, target: float, dt: float) -> float:
     return _safe(_safe(_safe(s / dt) + _safe(q * 0.5)) - target)
 
 
+# array.array is not a runtime generic on all supported Python versions.
+_StorageKnots = tuple["array[float]", "array[float]"]
+
+
 @_compile
-def _from_q(q: float, target: float, a: float, dt: float, m: float) -> tuple[float, float, float]:
-    s = _internal(_safe(a * _power(q, m)))
+def _rating_lower_bound(value: float, axis: array[float]) -> int:
+    left, right = 0, len(axis)
+    while left < right:
+        middle = (left + right) // 2
+        if axis[middle] < value:
+            left = middle + 1
+        else:
+            right = middle
+    return left
+
+
+@_compile
+def _rating_value(value: float, axis: array[float], result: array[float]) -> float:
+    if value <= axis[0]:
+        return result[0]
+    upper = _rating_lower_bound(value, axis)
+    if upper == len(axis):
+        message = "Fixed storage is outside its rated range"
+        raise UnsupportedNumericPath(message)
+    if value == axis[upper]:
+        return result[upper]
+    lower = upper - 1
+    return _internal(
+        result[lower] + (result[upper] - result[lower]) * ((value - axis[lower]) / (axis[upper] - axis[lower]))
+    )
+
+
+@_compile
+def _from_q(
+    q: float,
+    target: float,
+    a: float,
+    dt: float,
+    m: float,
+    rating: _StorageKnots | None = None,
+) -> tuple[float, float, float]:
+    s = _internal(_safe(a * _power(q, m))) if rating is None else _rating_value(q, rating[1], rating[0])
     return q, s, _residual(q, s, target, dt)
 
 
 @_compile
-def _from_s(s: float, target: float, a: float, dt: float, m: float) -> tuple[float, float, float]:
+def _from_s(
+    s: float,
+    target: float,
+    a: float,
+    dt: float,
+    m: float,
+    rating: _StorageKnots | None = None,
+) -> tuple[float, float, float]:
+    if rating is not None:
+        q = _rating_value(s, rating[0], rating[1])
+        return q, s, _residual(q, s, target, dt)
     if m == 0.0:
         message = "zero-exponent inverse path is uncharacterized"
         raise UnsupportedNumericPath(message)
@@ -195,40 +253,72 @@ def _from_s(s: float, target: float, a: float, dt: float, m: float) -> tuple[flo
 
 
 @_compile
-def _step(
-    pq: float, ps: float, before: float, current: float, a: float, dt: float, budget: float, m: float, limit: int
-) -> tuple[float, float, bool]:
-    target = max(0.0, _safe(_safe(ps / dt) + _safe(_safe(_safe(before + current) - pq) * 0.5)))
+def _iterate_step(
+    pq: float,
+    ps: float,
+    before: float,
+    current: float,
+    a: float,
+    dt: float,
+    budget: float,
+    m: float,
+    limit: int,
+    rating: _StorageKnots | None,
+    discharge_first: bool,
+    storage_interval_seconds: float,
+) -> tuple[float, float, int, bool]:
+    floor = 0.0 if rating is None else rating[0][0] / (storage_interval_seconds or dt)
+    target = max(floor, _safe(_safe(ps / dt) + _safe(_safe(_safe(before + current) - pq) * 0.5)))
     anchor = (pq, ps, _residual(pq, ps, target, dt))
-    trial = _from_q(_internal(_safe(_safe(pq + current) * 0.5)), target, a, dt, m)
-    for iteration in range(1, limit + 1):
+    seed = _internal(_safe(_safe(pq + current) * 0.5))
+    if rating is not None:
+        seed = min(seed, rating[1][-1])
+    trial = _from_q(seed, target, a, dt, m, rating)
+    attempt_limit = limit if storage_interval_seconds == 0.0 else limit + 1
+    for iteration in range(1, attempt_limit + 1):
         if abs(trial[0] - anchor[0]) < _SEPARATION:
-            trial = _from_q(_internal(_safe(trial[0] + _safe(budget * _ADJUSTMENT))), target, a, dt, m)
+            trial = _from_q(_internal(_safe(trial[0] + _safe(budget * _ADJUSTMENT))), target, a, dt, m, rating)
         denominator = _safe(trial[2] - anchor[2])
         if abs(denominator) < _SEPARATION:
-            candidate = _from_q(0.0, target, a, dt, m)
+            candidate = _from_q(0.0, target, a, dt, m, rating)
         else:
-            odd = iteration % 2 == 1
+            odd = (iteration % 2 == 1) == discharge_first
             coordinate, saved = (trial[0], anchor[0]) if odd else (trial[1], anchor[1])
             projected = _safe(coordinate - _safe(_safe(coordinate - saved) / denominator * trial[2]))
             proposal = _internal(max(0.0, projected))
-            candidate = _from_q(proposal, target, a, dt, m) if odd else _from_s(proposal, target, a, dt, m)
+            candidate = (
+                _from_q(proposal, target, a, dt, m, rating) if odd else _from_s(proposal, target, a, dt, m, rating)
+            )
         if abs(candidate[2]) < budget:
-            return candidate[0], candidate[1], True
+            return candidate[0], candidate[1], iteration, False
+        if storage_interval_seconds and iteration == attempt_limit:
+            discharge = _internal(_safe((trial[0] + candidate[0]) * 0.5))
+            q, s, _ = _from_q(discharge, target, a, dt, m, rating)
+            return q, s, iteration, True
         opposite = trial[2] < 0.0 < anchor[2] or anchor[2] < 0.0 < trial[2]
         keep = _safe(candidate[2] * anchor[2]) <= 0.0 if opposite else abs(trial[2]) >= abs(anchor[2])
         if not keep:
             anchor = trial
         trial = candidate
-    return 0.0, 0.0, False
+    return 0.0, 0.0, 0, False
+
+
+@_compile
+def _step(
+    pq: float, ps: float, before: float, current: float, a: float, dt: float, budget: float, m: float, limit: int
+) -> tuple[float, float, bool]:
+    q, s, iterations, _ = _iterate_step(pq, ps, before, current, a, dt, budget, m, limit, None, True, 0.0)
+    return q, s, iterations != 0
 
 
 @_compile
 def _nonlinear(
     incoming: array[float], q: array[float], s: array[float], a: float, dt: float, m: float, budget: float, limit: int
 ) -> int:
-    q[0] = 0.0
-    s[0] = a if m == 0.0 else 0.0
+    q[0] = incoming[0]
+    s[0] = 0.0
+    if m == 0.0 or q[0] != 0.0:
+        s[0] = a if m == 0.0 else _internal(_safe(a * _power(q[0], m)))
     for i in range(1, len(incoming)):
         before, current = incoming[i - 1], incoming[i]
         pq, ps = q[i - 1], s[i - 1]
@@ -250,9 +340,9 @@ def _linear(incoming: array[float], q: array[float], s: array[float], k: float, 
         raise UnsupportedNumericPath(message)
     inflow_factor = _safe(hours / denominator)
     retention = _safe(_safe(twice - hours) / denominator)
-    q[0] = 0.0
-    s[0] = 0.0
-    carried = 0.0
+    carried = incoming[0]
+    q[0] = carried
+    s[0] = _store(_safe(_safe(3600.0 * k) * carried))
     for i in range(1, len(incoming)):
         carried = max(
             0.0, _safe(_safe(_safe(incoming[i - 1] + incoming[i]) * inflow_factor) + _safe(carried * retention))
@@ -262,8 +352,97 @@ def _linear(incoming: array[float], q: array[float], s: array[float], k: float, 
 
 
 @_compile
-def _validate(incoming: array[float]) -> None:
-    if len(incoming) < 2 or incoming[0] != 0.0:
+def _flat_rating_span(discharge: float, rating: _StorageKnots) -> float:
+    volume, outflow = rating
+    first = _rating_lower_bound(discharge, outflow)
+    last = first
+    while last + 1 < len(outflow) and outflow[last + 1] == discharge:
+        last += 1
+    return volume[last] - volume[first] if last > first else 0.0
+
+
+@_compile
+def _storage_substeps(
+    pq: float,
+    ps: float,
+    before: float,
+    after: float,
+    dt: float,
+    a: float,
+    exponent: float,
+    budget: float,
+    rating: _StorageKnots | None,
+) -> tuple[float, float, bool]:
+    step, remaining = dt, 1
+    discharge_first = True
+    checked_discharge = pq
+    while remaining:
+        inflow = before + (after - before) / remaining
+        q, s, iterations, used_limit_fallback = _iterate_step(
+            pq, ps, before, inflow, a, step, budget, exponent, 50, rating, discharge_first, dt
+        )
+        if iterations == 0:
+            return 0.0, 0.0, False
+        if iterations % 2 == 0:
+            discharge_first = not discharge_first
+        if not used_limit_fallback and abs(q - checked_discharge) >= 10 * budget:
+            checked_discharge = _internal((pq + q) / 2)
+            if step / dt >= _MIN_STORAGE_STEP and (
+                rating is None or _flat_rating_span(checked_discharge, rating) <= budget * step
+            ):
+                _, midpoint_storage, _ = _from_q(checked_discharge, 0.0, a, step, exponent, rating)
+                mean_inflow = (3 * before + inflow) / 4
+                residual = (midpoint_storage - ps) * 2 / step + (checked_discharge + pq) / 2 - mean_inflow
+                if abs(residual) >= budget:
+                    remaining *= 2
+                    step /= 2
+                    continue
+        pq, ps, before = q, s, inflow
+        checked_discharge = q
+        remaining -= 1
+        while remaining and remaining % 2 == 0:
+            step *= 2
+            remaining //= 2
+    return pq, ps, True
+
+
+@_compile_network
+def _storage_into(
+    inlet: array[float],
+    outflow: array[float],
+    volume: array[float],
+    hours: float,
+    seconds: float,
+    k: float,
+    exponent: float,
+    rating: _StorageKnots | None,
+) -> int:
+    if rating is None and exponent == 1.0:
+        _linear(inlet, outflow, volume, k, hours)
+        return 0
+    peak = 0.0
+    for i in range(1, len(inlet)):
+        peak = max(peak, inlet[i])
+    budget = max(_MIN_BUDGET, peak * _PEAK_FACTOR)
+    a = _store(3600.0 * k)
+    q = inlet[0]
+    s = _from_q(q, 0.0, a, seconds, exponent, rating)[1]
+    outflow[0] = q
+    volume[0] = s
+    for i in range(1, len(inlet)):
+        before, after = inlet[i - 1], inlet[i]
+        if before or after or q:
+            q, s, accepted = _storage_substeps(q, s, before, after, seconds, a, exponent, budget, rating)
+            if not accepted:
+                return i
+        outflow[i] = q
+        volume[i] = s
+    return 0
+
+
+@_compile
+def _validate(incoming: array[float], allow_wet_start: bool) -> None:
+    if len(incoming) < 2 or (not allow_wet_start and incoming[0] != 0.0):
         message = "reach requires initial zero and nonempty horizon"
         raise UnsupportedNumericPath(message)
     for value in incoming:
@@ -279,14 +458,15 @@ def _reach_into(
     s: array[float],
     coefficient: float,
     coefficient_seconds: float,
-    length: float,
+    copies_inflow: bool,
     seconds: float,
     exponent: float,
     hours: float,
     has_hours: bool,
     limit: int,
+    allow_wet_start: bool,
 ) -> tuple[float, float, float, float, float, float, bool, int]:
-    _validate(incoming)
+    _validate(incoming, allow_wet_start)
     m = _store(exponent)
     if m < 0.0:
         message = "negative exponents unsupported"
@@ -299,11 +479,11 @@ def _reach_into(
         peak = max(peak, incoming[i])
     budget = max(_MIN_BUDGET, _safe(peak * _PEAK_FACTOR))
     a, dt = coefficient_seconds, seconds
-    linear = m == 1.0 and length != 0.0
+    linear = m == 1.0 and not copies_inflow
     failed = 0
-    if length == 0.0:
+    if copies_inflow:
         if k != 0.0 or a != 0.0:
-            message = "zero-length copy reach has nonzero routing coefficient"
+            message = "Copy reach has nonzero routing coefficient"
             raise UnsupportedNumericPath(message)
         for i in range(len(incoming)):
             q[i] = incoming[i]
@@ -337,6 +517,7 @@ def route_reach_compiled(
     exponent: float = 0.8,
     limit: int = 50,
     hours: float | None = None,
+    allow_wet_start: bool = False,
 ) -> ReachResult:
     """Return complete Q/S with no diagnostic State or candidate allocations."""
     if type(limit) is not int or not 1 <= limit <= 50:
@@ -351,12 +532,13 @@ def route_reach_compiled(
         s,
         geometry.coefficient,
         geometry.coefficient_seconds,
-        geometry.length_km,
+        geometry.copies_inflow,
         seconds,
         exponent,
         hours if hours is not None else 0.0,
         hours is not None,
         limit,
+        allow_wet_start,
     )
     _require_convergence(geometry.reach_id, failed, limit)
     return ReachResult(
@@ -457,10 +639,13 @@ def _validate_impervious(value: float, source_id: int) -> None:
 
 def prepare_compiled(event: Event) -> Preparation:
     """Apply the existing loss equations using ordinary p53 operations and stores."""
+    if not event.source_count:
+        return prepare(event)
     weights = array("d", (weight.stored for weight in event.weights))
     denominator, duration, allowance = _prepare_header(
         weights, event.n, event.h.stored, event.cl.stored, event.loss_model
     )
+    base_allowance = Fraction(allowance)
     all_rain: list[tuple[float, ...]] = []
     all_post: list[tuple[float, ...]] = []
     all_excess: list[tuple[float, ...]] = []
@@ -468,16 +653,17 @@ def prepare_compiled(event: Event) -> Preparation:
     crossings: list[LossCrossing] = []
     for i, (area, depth, impervious) in enumerate(zip(event.areas, event.depths, event.impervious, strict=True), 1):
         _validate_impervious(impervious.stored, i)
+        initial_loss, source_allowance = source_loss_parameters(event, i, base_allowance)
         rain, post, excess, flow, crossing, remaining, equality = _source(
             weights,
             event.n,
             denominator,
             1.0 / duration,
-            allowance,
+            float(source_allowance),
             area.stored,
             depth.stored,
             impervious.stored,
-            event.il.stored,
+            initial_loss,
             event.cl.stored,
             event.loss_model,
         )
@@ -494,7 +680,7 @@ def prepare_compiled(event: Event) -> Preparation:
         tuple(all_flows),
         tuple(crossings),
         duration,
-        Fraction(allowance),
+        base_allowance,
     )
 
 
@@ -512,6 +698,9 @@ class _NetworkPlan:
 def _network_plan(  # noqa: C901 -- mirror the ordered reference controls and branch guards
     codes: tuple[int, ...], source_count: int
 ) -> _NetworkPlan:
+    if 6 in codes or 16 in codes:
+        message = "Compiled CMD does not implement fixed storage routing"
+        raise UnsupportedNumericPath(message)
     operations: list[int] = []
     reaches: list[tuple[int, int, tuple[int, ...]]] = []
     prints: list[tuple[int, int, tuple[int, ...]]] = []
@@ -580,7 +769,6 @@ def _network_into(
     source_count: int,
     horizon: int,
     seconds: float,
-    exponent: float,
     hours: float,
 ) -> tuple[int, int]:
     values = _numpy.frombuffer(flows, dtype=_numpy.float64).reshape((-1, horizon))
@@ -597,14 +785,15 @@ def _network_into(
                 values[left],
                 out,
                 stores[right],
-                coefficients[right * 3],
-                coefficients[right * 3 + 1],
-                coefficients[right * 3 + 2],
+                coefficients[right * 4],
+                coefficients[right * 4 + 1],
+                coefficients[right * 4 + 2] != 0.0,
                 seconds,
-                exponent,
+                coefficients[right * 4 + 3],
                 hours,
                 True,
                 50,
+                False,
             )
             if failed:
                 return right, failed
@@ -630,6 +819,9 @@ class _NetworkBuffers:
 
 
 def _resolve_plan(event: Event) -> _NetworkPlan:
+    if any(control.code in (8, 18) for control in event.controls):
+        message = "Hydrograph translation requires the reference CMD implementation"
+        raise UnsupportedNumericPath(message)
     event.validate_code11_layout()
     return _network_plan(tuple(control.code for control in event.controls), event.source_count)
 
@@ -649,7 +841,12 @@ def _allocate_network(
         (
             value
             for reach in geometry.reaches[:reach_count]
-            for value in (reach.coefficient, reach.coefficient_seconds, reach.length_km)
+            for value in (
+                reach.coefficient,
+                reach.coefficient_seconds,
+                float(reach.copies_inflow),
+                event.reach_exponent(reach.reach_id),
+            )
         ),
     )
     flows = source_flows if source_flows is not None else array("d", [0.0]) * (event.source_count * horizon)
@@ -683,7 +880,6 @@ def _route_buffers(event: Event, geometry: Geometry, preparation: Preparation) -
         event.source_count,
         horizon,
         preparation.seconds,
-        event.m.stored,
         event.h.stored,
     )
     if failed_sample:
@@ -693,6 +889,8 @@ def _route_buffers(event: Event, geometry: Geometry, preparation: Preparation) -
 
 def route_network_compiled(event: Event, geometry: Geometry, preparation: Preparation) -> NetworkResult:
     """Execute immutable control bindings with complete immutable reach results."""
+    if event.needs_ordered_compiled_routing:
+        return route_network(event, geometry, preparation, compiled=True)
     buffers = _route_buffers(event, geometry, preparation)
     plan, flows, storage, metadata = buffers.plan, buffers.flows, buffers.storage, buffers.metadata
     horizon = event.n + 1
@@ -722,7 +920,7 @@ def route_network_compiled(event: Event, geometry: Geometry, preparation: Prepar
                 tuple(storage[index * horizon : (index + 1) * horizon].tolist()),
                 (),
                 (),
-                m == 1.0 and geom.length_km != 0.0,
+                m == 1.0 and not geom.copies_inflow,
             )
         )
     return NetworkResult(
@@ -743,7 +941,6 @@ def _prepare_route_into(
     weights: array[float],
     horizon: int,
     hours: float,
-    exponent: float,
     il: float,
     cl: float,
     mode: int,
@@ -758,13 +955,13 @@ def _prepare_route_into(
         )
         for j in range(horizon):
             flows[i * horizon + j] = flow[j]
-    return _network_into(
-        operations, coefficients, flows, storage, metadata, source_count, horizon, duration, exponent, hours
-    )
+    return _network_into(operations, coefficients, flows, storage, metadata, source_count, horizon, duration, hours)
 
 
 def _prepared_route_buffers(event: Event, geometry: Geometry) -> _NetworkBuffers:
-    """Run the shared source and reach kernels without boxing intermediate series."""
+    """Run source preparation and routing, retaining local losses when present."""
+    if event.interstation:
+        return _route_buffers(event, geometry, prepare_compiled(event))
     plan = _resolve_plan(event)
     # The engine adapter has already validated the complete input model and controls.
     sources = array(
@@ -782,7 +979,6 @@ def _prepared_route_buffers(event: Event, geometry: Geometry) -> _NetworkBuffers
         array("d", (weight.stored for weight in event.weights)),
         event.n + 1,
         event.h.stored,
-        event.m.stored,
         event.il.stored,
         event.cl.stored,
         event.loss_model,
@@ -821,7 +1017,7 @@ def _materialise_sites(event: Event, geometry: Geometry, buffers: _NetworkBuffer
             tuple(storage[:horizon].tolist()),
             (),
             (),
-            m == 1.0 and geom.length_km != 0.0,
+            m == 1.0 and not geom.copies_inflow,
         )
     prints = tuple(PrintResult(control, members, row(index)) for control, index, members in plan.prints)
     return NetworkSites(event.source_count, len(plan.reaches), row(plan.outlet), prints, first_source, first_reach)
@@ -838,9 +1034,53 @@ def compute_compiled(event: Event, geometry: Geometry) -> tuple[Preparation, Net
     return preparation, network
 
 
+def route_fixed_storage_compiled(
+    incoming: tuple[float, ...] | None, control: Control, hours: float, seconds: float, index: int
+) -> FixedStorageResult:
+    if incoming is None:
+        message = "Fixed storage needs a running hydrograph"
+        raise UnsupportedNumericPath(message)
+    k = 0.0 if control.storage_ks is None else control.storage_ks.stored
+    exponent = 1.0 if control.storage_ms is None else control.storage_ms.stored
+    rating = control.resolve_storage_rating(incoming)
+    if rating is None and (k <= 0 or exponent <= 0):
+        message = "Fixed storage needs a supported positive relation and timestep"
+        raise UnsupportedNumericPath(message)
+    knots = None if rating is None else (array("d", rating.volume), array("d", rating.discharge))
+    cease_to_flow = 0.0 if rating is None else rating.volume[0]
+    inlet, filling_volume = incoming, ()
+    if control.storage_deficit:
+        inlet, filling_volume = fill_storage_deficit(incoming, control.storage_deficit, seconds, cease_to_flow)
+    outflow = array("d", [0.0]) * len(inlet)
+    volume = array("d", [0.0]) * len(inlet)
+    failed = _storage_into(array("d", inlet), outflow, volume, hours, seconds, k, exponent, knots)
+    if failed:
+        message = f"Fixed storage sample {failed}: no candidate accepted within 50 updates"
+        raise UnsupportedNumericPath(message)
+    return FixedStorageResult(
+        index,
+        incoming,
+        tuple(outflow),
+        filling_volume + tuple(volume[len(filling_volume) :]),
+    )
+
+
 def compute_compiled_sites(event: Event, geometry: Geometry) -> NetworkSites:
     """For validated engine inputs, retain full numeric routing but box only physical outputs."""
     try:
+        if event.needs_ordered_compiled_routing:
+            preparation, network = compute_compiled(event, geometry)
+            return NetworkSites(
+                event.source_count,
+                len(network.reaches),
+                network.outlet,
+                network.prints,
+                preparation.hydrographs[0] if event.source_count else None,
+                network.reaches[0] if network.reaches else None,
+                network.storages,
+                network.translations,
+                network.channel_io,
+            )
         buffers = _prepared_route_buffers(event, geometry)
     except _NUMBA_ERROR as exc:
         message = f"Numba CMD compilation/execution unavailable: {exc}"

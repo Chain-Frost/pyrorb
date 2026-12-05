@@ -6,11 +6,24 @@ import re
 from .reader_types import Record, RorbDocument, Section, integer, number, validate_series
 
 
-def _interstation_losses(doc: RorbDocument, heading: int, start: int) -> None:
+def _ends_at_observed_gauges(doc: RorbDocument, boundary: int, section: Section) -> bool:
+    if doc.lines[boundary].strip() or len(section.rows) < 2:
+        return False
+    prefix = "*** Gauging station at:"
+    gauges = tuple(
+        line.strip().removeprefix(prefix).strip()
+        for line in doc.lines[boundary + 1 :]
+        if line.lstrip().startswith(prefix)
+    )
+    return gauges == tuple(item["area"] for item in section.source_tokens)
+
+
+def _interstation_losses(doc: RorbDocument, heading: int, start: int, *, routing: bool = False) -> None:
     """Read the observed IL/CL area table, including its explicit outlet and blank boundary."""
+    fields = ("kc", "m", "IL", "CL") if routing else ("IL", "CL")
     section = Section(
         "interstation_losses",
-        ["line", "area", "IL", "CL", "loss_model", "IL_unit", "CL_unit", "heading_line", "area_heading_line"],
+        ["line", "area", *fields, "loss_model", "IL_unit", "CL_unit", "heading_line", "area_heading_line"],
     )
     if any(s.name == section.name for s in doc.sections):
         doc.issue("interstation_losses", "Repeated interstation loss table is ambiguous.", start + 1, error=True)
@@ -20,14 +33,19 @@ def _interstation_losses(doc: RorbDocument, heading: int, start: int) -> None:
     seen: set[str] = set()
     line_number = start + 1
     try:
+        pattern = r"(\S+(?: \S+)*)" + r" {2,}(\S+)" * len(fields)
         for i in range(start + 1, len(doc.lines)):
             line_number = i + 1
             # Single spaces belong to printed names; multiple spaces delimit the two numeric fields.
-            match = re.fullmatch(r"(\S+(?: \S+)*) {2,}(\S+) {2,}(\S+)", doc.lines[i].strip())
+            match = re.fullmatch(pattern, doc.lines[i].strip())
             if match is None:
-                msg = "Expected an area identity and two loss values before the outlet terminator."
+                if routing and _ends_at_observed_gauges(doc, i, section):
+                    section.completeness = "terminated"
+                    return
+                msg = "Expected an area identity and its parameter values before the outlet terminator."
                 raise ValueError(msg)  # noqa: TRY301 -- retain the failing table line in the diagnostic
-            area, il, cl = match.groups()
+            area, *tokens = match.groups()
+            values = dict(zip(fields, tokens, strict=True))
             identity = area.casefold()
             if identity in seen:
                 msg = "Repeated interstation area identity."
@@ -37,8 +55,7 @@ def _interstation_losses(doc: RorbDocument, heading: int, start: int) -> None:
                 {
                     "line": i + 1,
                     "area": area,
-                    "IL": number(il),
-                    "CL": number(cl),
+                    **{key: number(token) for key, token in values.items()},
                     "loss_model": "IL/CL",
                     "IL_unit": "mm",
                     "CL_unit": "mm/h",
@@ -46,7 +63,7 @@ def _interstation_losses(doc: RorbDocument, heading: int, start: int) -> None:
                     "area_heading_line": start + 1,
                 }
             )
-            section.source_tokens.append({"area": area, "IL": il, "CL": cl})
+            section.source_tokens.append({"area": area, **values})
             if area == "Catchment outlet":
                 if len(section.rows) < 2 or i + 1 == len(doc.lines) or doc.lines[i + 1].strip():
                     msg = "Expected named area rows and a blank boundary after Catchment outlet."
@@ -96,6 +113,11 @@ def report_metadata(doc: RorbDocument) -> None:  # noqa: C901 - preserve ordered
             except ValueError as exc:
                 parameters.valid = False
                 doc.issue("routing_parameters", str(exc), i + 1, error=True)
+        if stripped.split() == ["Model", "parameters", "Kc", "m", "Initial", "loss", "(mm)", "Cont.", "loss", "(mm/h)"]:
+            if i + 1 >= len(doc.lines) or doc.lines[i + 1].strip() != "Interstation area above:":
+                doc.issue("interstation_losses", "Missing interstation area heading.", i + 1, error=True)
+            else:
+                _interstation_losses(doc, i, i + 1, routing=True)
         if stripped.startswith("Loss parameters"):
             model = (
                 "CL"
@@ -287,31 +309,43 @@ def read_batch(doc: RorbDocument) -> None:  # noqa: C901 - preserve ordered form
         runs.valid = False
 
 
-def read_csv(doc: RorbDocument) -> None:
-    """Read a signed CSV, retaining increment, source report and unmodified time axis."""
+def _csv_data_start(doc: RorbDocument, *, excess: bool) -> int | None:
     if len(doc.lines) < 3 or not doc.lines[1].startswith(
         "Refer output file for complete listing of inputs and outputs"
     ):
         doc.issue("csv_preamble", "Missing RORB CSV reference preamble.", 2, error=True)
-        return
+        return None
     preamble = doc.lines[1]
     marker = "inputs and outputs:"
     if marker in preamble:
         doc.metadata["output_reference"] = preamble.split(marker, 1)[1].removeprefix(" ").rstrip()
-    section = Section("hydrographs", [])
+    if excess and doc.lines[2].strip() != "Subarea rainfall excess in m³/s":
+        doc.issue("csv_excess_units", "Missing characterised subarea rainfall-excess units.", 3, error=True)
+        return None
+    return 3 if excess else 2
+
+
+def read_csv(doc: RorbDocument) -> None:
+    """Read signed flow CSVs, retaining increment, report reference and unmodified time axis."""
+    excess = doc.kind == "rainfall_excess_csv"
+    heading = _csv_data_start(doc, excess=excess)
+    if heading is None:
+        return
+    section = Section("rainfall_excess" if excess else "hydrographs", [])
     doc.sections.append(section)
-    reader = csv.reader(doc.lines[2:], strict=True)
+    reader = csv.reader(doc.lines[heading:], strict=True)
     try:
         columns = [s.strip() for s in next(reader)]
         section.columns = ["line", *columns]
         if columns[:2] != ["Inc", "Time (hrs)"] or len(columns) < 3 or len(set(columns)) != len(columns):
             msg = "Expected unique Inc, Time (hrs), and hydrograph columns."
             raise ValueError(msg)  # noqa: TRY301 -- caught at the CSV boundary to preserve header diagnostics
-        if any(re.fullmatch(r".+ hydrograph:\s*.*", c, re.IGNORECASE) is None for c in columns[2:]):
-            msg = "Unrecognized hydrograph column role."
+        role = r"Subarea .+" if excess else r".+ hydrograph:\s*.*"
+        if any(re.fullmatch(role, c, re.IGNORECASE) is None for c in columns[2:]):
+            msg = "Unrecognized CSV flow column role."
             raise ValueError(msg)  # noqa: TRY301 -- caught at the CSV boundary to preserve header diagnostics
         for values in reader:
-            line_number = reader.line_num + 2
+            line_number = reader.line_num + heading
             if not values:
                 continue
             try:
@@ -328,8 +362,10 @@ def read_csv(doc: RorbDocument) -> None:
         validate_series(doc, section, "Time (hrs)")
     except (ValueError, csv.Error, StopIteration) as exc:
         section.valid = False
-        doc.issue("csv_structure", str(exc), reader.line_num + 2, error=True)
+        doc.issue("csv_structure", str(exc), reader.line_num + heading, error=True)
     doc.metadata["time_unit"] = "hours"
+    if excess:
+        doc.metadata["flow_unit"] = "m3/s"
     doc.issue(
         "completion_unverified",
         "CSV has no expected record count or end marker; EOF cannot prove a complete simulation.",

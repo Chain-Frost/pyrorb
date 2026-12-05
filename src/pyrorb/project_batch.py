@@ -18,7 +18,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
 from itertools import pairwise
@@ -854,6 +854,14 @@ class PreparedProjectEvents:
             except EventConfigError as exc:
                 yield _event_failure(event_base, exc.status, exc.code, str(exc))
                 continue
+            if loaded.run.storm.observations and set(resolved.edited_fields) - {"routing"}:
+                yield _event_failure(
+                    event_base,
+                    _UNSUPPORTED_FEATURE,
+                    "observed_fit_trial_fields",
+                    "Explicit observed FIT trials only accept routing overrides",
+                )
+                continue
             effective_settings = {
                 **event_base.effective_inputs,
                 "timestep_hours": str(model.storm.timestep_hours),
@@ -902,6 +910,21 @@ def prepare_project_events(
 ) -> PreparedProjectEvents:
     loaded = load_project(project_path) if _loaded_project is None else _loaded_project
     effective = loaded.project.engine if selection is None else selection
+    run = loaded.run
+    if run.storm.observations and not (
+        run.storm.mode == "FIT"
+        and len(run.storm.observations) == 1
+        and run.parameters.lumped_kc
+        and run.parameters.num_isa == 1
+        and effective.engine == "python-cmd"
+        and cmd_implementation == "reference"
+        and _detailed_cmd_diagnostics
+    ):
+        message = (
+            "Code-7.1 observed DESIGN comparisons and other observed profiles require a single source-bound run; "
+            "ordered FIT trials require one gauge, one lumped kc/m and the reference python-cmd engine"
+        )
+        raise BatchConfigError(message)
     if _loaded_project is not None and effective.engine == "rorb-cmd" and loaded != load_project(project_path):
         message = "Native source files differ from the validated project snapshot"
         raise BatchConfigError(message)
@@ -1030,7 +1053,7 @@ class ProjectBatchReport:
             "requested_event_count": len(self.outcomes),
             "completed_event_count": sum(item.status == "computed_unvalidated" for item in self.outcomes),
             "status_counts": dict(sorted(Counter(item.status for item in self.outcomes).items())),
-            "outcomes": [asdict(item) for item in self.outcomes],
+            "outcomes": [item.to_dict() for item in self.outcomes],
             "volumes": [
                 {
                     "event_id": item.event_id,
@@ -1108,6 +1131,34 @@ class ProjectBatchReport:
             writer.writerows((*common, *row) for row in _diagnostic_csv_rows(outcome))
         return buffer.getvalue()
 
+    def to_raw_excess_csv(self, event_ordinal: int) -> str:
+        """Render one event's selected source fluxes in the observed RORBwin excess CSV layout."""
+        if not 1 <= event_ordinal <= len(self.outcomes):
+            message = "Raw rainfall-excess export requires a valid one-based event ordinal"
+            raise BatchConfigError(message)
+        outcome = self.outcomes[event_ordinal - 1]
+        selected = outcome.raw_rainfall_excess
+        if not selected:
+            message = "This event has no computed raw rainfall-excess selection"
+            raise BatchConfigError(message)
+        buffer = io.StringIO(newline="")
+        buffer.write(
+            "PyRORB CSV Rainfall Excess Output File\n"
+            "Refer output file for complete listing of inputs and outputs\n"
+            "Subarea rainfall excess in m³/s\n"
+        )
+        writer = csv.writer(buffer, lineterminator="\n")
+        labels = tuple(f"Subarea {series.subarea_label or series.subarea_id}" for series in selected)
+        if len(selected) > 1:
+            labels = tuple(
+                f"{label} ({series.computational_order})" for label, series in zip(labels, selected, strict=True)
+            )
+        writer.writerow(("Inc", "Time (hrs)", *labels))
+        step = Decimal(str(outcome.effective_inputs["timestep_hours"]))
+        for increment, values in enumerate(zip(*(series.flow_m3_s for series in selected), strict=True), start=1):
+            writer.writerow((increment, increment * step, *values))
+        return buffer.getvalue()
+
     def to_text(self) -> str:
         counts = Counter(item.status for item in self.outcomes)
         header = ["Runoff routing: explicit event results"]
@@ -1131,6 +1182,9 @@ class ProjectBatchReport:
             header.append(f"{index}. {outcome.event_id}: {outcome.status}{reason}")
             header.extend(
                 f"   Diagnostic flow {series.series_id} ({series.units})" for series in outcome.diagnostic_flows
+            )
+            header.extend(
+                f"   Raw rainfall excess {series.subarea_id} ({series.units})" for series in outcome.raw_rainfall_excess
             )
         header.append("Numerical/native parity: not assessed; physical trapezoidal volume is not CMD reported volume.")
         return "\n".join(header) + "\n"
@@ -1170,13 +1224,19 @@ def run_project_events(
 def write_batch_results(prefix: Path, report: ProjectBatchReport) -> tuple[Path, Path, Path]:
     """Exclusive-create JSON, CSV and text. Roll back only files created here."""
     paths = (Path(f"{prefix}.json"), Path(f"{prefix}.csv"), Path(f"{prefix}.txt"))
-    if len(set(paths)) != len(paths) or any(item.exists() or item.is_symlink() for item in paths):
+    selected = tuple(index for index, outcome in enumerate(report.outcomes, start=1) if outcome.raw_rainfall_excess)
+    excess_paths = tuple(
+        Path(f"{prefix}_excess.csv" if len(report.outcomes) == 1 else f"{prefix}_{index}_excess.csv")
+        for index in selected
+    )
+    all_paths = (*paths, *excess_paths)
+    if len(set(all_paths)) != len(all_paths) or any(item.exists() or item.is_symlink() for item in all_paths):
         message = "One or more batch result destinations already exist"
         raise BatchConfigError(message)
-    contents = (report.to_json(), report.to_csv(), report.to_text())
+    contents = (report.to_json(), report.to_csv(), report.to_text(), *(report.to_raw_excess_csv(i) for i in selected))
     created: list[Path] = []
     try:
-        for path, content in zip(paths, contents, strict=True):
+        for path, content in zip(all_paths, contents, strict=True):
             with path.open("xb") as stream:
                 created.append(path)
                 stream.write(content.encode("utf-8"))
@@ -1195,6 +1255,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--events", type=Path, help="versioned JSON explicit-event request; default: stored event")
     parser.add_argument("--engine", choices=("python", "python-cmd", "rorb-cmd"))
     parser.add_argument("--numerical-profile")
+    parser.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
     parser.add_argument("--native-config", type=Path)
     parser.add_argument("--wheel-artifact", type=Path)
     try:
@@ -1215,6 +1276,11 @@ def main(argv: list[str] | None = None) -> int:
             if options.engine is not None
             else None
         )
+        if options.cmd_implementation == "numba":
+            effective = selected if selected is not None else load_project(options.project).project.engine
+            if effective.engine != "python-cmd":
+                print("The Numba CMD implementation requires the python-cmd engine", file=sys.stderr)
+                return 2
         native = NativeConfiguration.from_file(options.native_config) if options.native_config is not None else None
         requested = (
             load_event_request(options.events)
@@ -1228,6 +1294,7 @@ def main(argv: list[str] | None = None) -> int:
             selection_source="cli_override",
             native_config=native,
             wheel_artifact=options.wheel_artifact,
+            cmd_implementation=options.cmd_implementation,
         )
         write_batch_results(prefix, report)
     except (BatchConfigError, ProjectError, OSError, ValueError, TypeError) as exc:

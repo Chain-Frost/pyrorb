@@ -1,0 +1,239 @@
+ RORBWin Output File
+ *******************
+ 
+ Program version 6.44 (last updated 12th March 2019)
+ Copyright Monash University and Sinclair Knight Merz
+ 
+ Date run: 05 Dec 2026 22:02
+
+ Vector file       : model.catg
+ Storm file        : event.stm
+ Output information: Flows & all input data
+
+
+ Data checks:
+ ************
+ Next data to be read & checked:
+
+ Catchment name & reach type flag
+ Control vector & storage data
+ Sub-area areas
+ Impervious flag
+ Initial storm data
+ Rainfall burst times
+ Pluviograph 1
+ Sub-area rainfalls
+ Hydrograph times
+   1 hydrograph(s) expected in data
+ Hydrograph  1
+
+ Data check completed
+
+
+
+ Data:
+ ****
+
+ PYR4 H synthetic chain                                              
+
+
+ Time data, in increments from initial time
+ Initial time: 
+ PYR4-H event                                                        
+ Time increment (hours)=  0.50
+
+                   Start   Finish
+ Rainfall times:     0        4
+
+ Hydrograph times:   2       22
+
+ End of hyeto/hydrographs:   22
+ Duration of calculations:   20
+
+
+
+ Pluviograph data (time in incs, rainfall in mm, in 
+                   increment following time shown)
+
+         1:Temporal pattern (% of depth
+   Time     1
+     0    10.00
+     1    30.00
+     2    40.00
+     3    20.00
+
+   Total 100.0
+
+
+
+ Hydrograph data (time in incs, discharges in m³/s)
+
+      1:Observed Outlet             
+ Time     1
+   0     0.00 
+   1     0.00 
+   2     0.00 
+   3     1.00 
+   4     3.00 
+   5     6.00 
+   6     9.00 
+   7    12.00 
+   8    10.00 
+   9     8.00 
+  10     7.00 
+  11     6.00 
+  12     5.00 
+  13     4.00 
+  14     3.00 
+  15     2.00 
+  16     1.00 
+  17     1.00 
+  18     1.00 
+  19     1.00 
+  20     1.00 
+  21     1.00 
+  22     0.00 
+
+ Total volumes
+  mm     14.8
+  m³ 1.48E+05
+
+
+
+ TEST   run control vector
+
+ Step  Code              Description
+   1    1     Add sub-area 'A' inflow & route thru normal storage    1
+   2    2     Add sub-area 'B' inflow & route thru normal storage    2
+   3    7.1   Print results, Observed Outlet             
+   4    0     **********End of control vector**********
+
+
+
+ Sub-area data
+
+ Sub-     Area     Dist.
+ area      km²      km*
+   A    3.00E+00  8.00E+00
+   B    7.00E+00  6.00E+00
+
+ Total 1.000E+01
+
+ For whole catchment     ; Av. Dist., km* =       6.60
+ For interstation area  1; Av. Dist., km* =       6.60; ISA Factor =   1.000
+
+ * or other function of reach properties related to travel time
+
+
+
+ Normal storage data
+
+ Storage   Length   Rel. delay      Type         Slope
+   no.       km*       time                     percent 
+   1         2.0       0.303       Natural 
+   2         6.0       0.909       Natural 
+
+ * or other function of reach properties related to travel time
+
+
+ Input of parameters:
+ ********************
+
+ PYR4 H synthetic chain                                              
+ TEST   Run
+ Initial time:
+ PYR4-H event                                                        
+ Time increment = 0.50 hours
+
+ Runoff coefficient loss model selected
+
+
+
+ Rainfall, mm, in time inc. following time shown
+ Time               Sub-
+      Catch         Area
+ Incs ment          A   B
+
+   0   5.8          4   7
+   1  17.2         12  20
+   2  23.0         16  26
+   3  11.5          8  13
+
+ Tot. 57.5         40  65
+ Pluvi. ref. no.    1   1
+
+ Runoff coeff. (pervious area) = 0.27
+
+
+
+ Rainfall-excess, mm, in time inc. following time shown
+ Time               Sub-
+      Catch         Area
+ Incs ment          A   B
+
+   0   1.0          1   1
+   1   4.6          3   5
+   2   6.1          4   7
+   3   3.1          2   3
+
+ Tot. 14.8         10  17
+
+
+
+ Routing results:
+ ****************
+ PYR4 H synthetic chain                                              
+ Initial time: 
+ PYR4-H event                                                        
+ TEST   run no.  1
+
+
+ Parameters:  kc =     3.00    m = 1.00
+
+ Loss parameters     Initial loss (mm)     Runoff coeff.
+                            2.00              0.27
+
+
+
+ *** Gauging station at: Observed Outlet                         
+
+                           Hydrograph          Error
+                          Calc.   Actual    Abs. Percent
+ Peak discharge,m³/s      9.62    12.00    -2.38 -19.9
+ Time to peak,h           2.50     3.50    -1.00 -28.6
+ Volume,m³            1.41E+05 1.46E+05-4.55E+03  -3.1
+ Av.abs.ord.err,m³/s                         2.0  50.7 over dur. of calcs
+ Time to centroid,h       3.90     4.60    -0.69 -15.1
+ Lag (c.m. to c.m.),h     2.77     3.47    -0.69 -20.0
+ Lag to peak,h            1.37     2.37    -1.00 -42.2
+
+
+ Hydrograph summary
+ ******************
+
+ Site  Description
+   01  Gauging station at: Observed Outlet - Calculated
+   02  Gauging station at: Observed Outlet - Actual
+
+ Inc    Time    Hyd001    Hyd002
+   1    0.50    0.0000    0.0000 
+   2    1.00    0.4069    0.0000 
+   3    1.50    2.5604    0.0000 
+   4    2.00    6.4972    1.0000 
+   5    2.50    9.4466    3.0000 
+   6    3.00    9.6177    6.0000 
+   7    3.50    8.4241    9.0000 
+   8    4.00    7.2491   12.0000 
+   9    4.50    6.1681   10.0000 
+  10    5.00    5.2097    8.0000 
+  11    5.50    4.3789    7.0000 
+  12    6.00    3.6686    6.0000 
+  13    6.50    3.0667    5.0000 
+  14    7.00    2.5598    4.0000 
+  15    7.50    2.1345    3.0000 
+  16    8.00    1.7787    2.0000 
+  17    8.50    1.4815    1.0000 
+  18    9.00    1.2335    1.0000 
+  19    9.50    1.0268    1.0000 
+  20   10.00    0.8547    1.0000 
+  21   10.50    0.7113    1.0000 

@@ -196,6 +196,7 @@ def _python_cmd(
         internal_quantities="python_available",
         python_diagnostics=computed.diagnostics,
         diagnostic_flows=computed.diagnostic_flows,
+        raw_rainfall_excess=computed.raw_rainfall_excess,
     )
 
 
@@ -274,6 +275,7 @@ def execute_loaded_engine(
         return _failure(base, exc.status, exc.code, str(exc), manifest=exc.manifest)
     except (OSError, ValueError, TypeError) as exc:
         return _failure(base, "native_execution_failed", "native_adapter_error", str(exc))
+    observed = loaded.run.storm.observed_hydrograph
     return replace(
         base,
         status="computed_unvalidated",
@@ -281,13 +283,29 @@ def execute_loaded_engine(
         physical_time_hours=observation.physical_time_hours,
         native_raw_increment_tokens=observation.raw_increment_tokens,
         native_raw_time_tokens=observation.raw_time_tokens,
-        native_clock_convention="cmd-6.44-observed-1-based-no-shift",
+        native_clock_convention=(
+            "cmd-6.44-gauge-table-raw-1-based-physical-0-based"
+            if observed is not None or loaded.run.interstation_boundary is not None
+            else "cmd-6.44-observed-1-based-no-shift"
+        ),
         native_executable_sha256=observation.executable_sha256,
         native_observed_version=observation.observed_version,
         native_output_sha256=observation.output_sha256,
         capture_manifest_path=observation.manifest_path,
         effective_inputs={
             **base.effective_inputs,
+            **(
+                {
+                    "observed_site": observed.label,
+                    "observed_start_increment": observed.start_increment,
+                    "observed_finish_increment": observed.finish_increment,
+                    "comparison_finish_increment": min(
+                        observed.finish_increment, loaded.run.storm.calculation_increments
+                    ),
+                }
+                if observed is not None
+                else {}
+            ),
             **(
                 {
                     "native_prepared_package_manifest": observation.prepared_package_manifest,

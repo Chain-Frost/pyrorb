@@ -59,6 +59,7 @@ jobs:
           PYRORB_MC_REPRESENTATIVE_RECEIPT: ${{ runner.temp }}/pyrorb-source-mc-representative.json
           PYRORB_RECIFD_RECEIPT: ${{ runner.temp }}/pyrorb-source-recifd.json
           PYRORB_DESIGN_GRID_RECEIPT: ${{ runner.temp }}/pyrorb-source-design-grid.json
+          PYRORB_AREA_FREE_CHANNEL_RECEIPT: ${{ runner.temp }}/pyrorb-source-area-free-channel.json
         run: python repo-scripts/check_local.py
       - name: Verify fresh source CMD 36-case regression (fail-closed)
         run: |
@@ -81,6 +82,7 @@ jobs:
           PYRORB_MC_REPRESENTATIVE_RECEIPT: ${{ runner.temp }}/pyrorb-wheel-mc-representative.json
           PYRORB_RECIFD_RECEIPT: ${{ runner.temp }}/pyrorb-wheel-recifd.json
           PYRORB_DESIGN_GRID_RECEIPT: ${{ runner.temp }}/pyrorb-wheel-design-grid.json
+          PYRORB_AREA_FREE_CHANNEL_RECEIPT: ${{ runner.temp }}/pyrorb-wheel-area-free-channel.json
         shell: pwsh
         run: |
           $target = Join-Path $env:RUNNER_TEMP 'runoff-wheel-smoke'
@@ -91,6 +93,16 @@ jobs:
           $publicDatasetTests = (Resolve-Path 'tests/test_regression_dataset.py').Path
           $publicScalarTests = (Resolve-Path 'tests/test_regression_scalars.py').Path
           $publicBatchTests = (Resolve-Path 'tests/test_project_batch.py').Path
+          $areaFreeChannelTests = (Resolve-Path 'tests/test_area_free_channel_routing.py').Path
+          $extendedRoutingTests = @(
+            'tests/test_cmd_extended_reaches.py',
+            'tests/test_cmd342_translation.py',
+            'tests/test_cmd_channel_io.py',
+            'tests/test_fixed_storage_source.py',
+            'tests/test_cmd_prescribed_storage.py',
+            'tests/test_cmd_gauging.py',
+            'tests/test_routing_diagnostic_outputs.py'
+          ) | ForEach-Object { (Resolve-Path $_).Path }
           $publicDesignTests = (Resolve-Path 'tests/test_arr_design_batch.py').Path
           $publicSummaryTests = (Resolve-Path 'tests/test_arr_result_summary.py').Path
           $s5AcceptanceTests = (Resolve-Path 'tests/test_s5_workflow_acceptance.py').Path
@@ -155,6 +167,15 @@ jobs:
             if ((Get-FileHash $sourceRecIFD).Hash -ne (Get-FileHash $wheelRecIFD).Hash) { throw 'Source and wheel RecIFD report artifacts differ' }
             Write-Host 'RecIFD source and isolated-wheel artifact inventories agree (verified path locators normalised)'
             Get-Content -LiteralPath $wheelRecIFD
+            python -m pytest "$areaFreeChannelTests" @extendedRoutingTests -q
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $sourceChannel = Join-Path $env:RUNNER_TEMP 'pyrorb-source-area-free-channel.json'
+            $wheelChannel = $env:PYRORB_AREA_FREE_CHANNEL_RECEIPT
+            if (!(Test-Path -LiteralPath $sourceChannel -PathType Leaf) -or !(Test-Path -LiteralPath $wheelChannel -PathType Leaf)) {
+              throw 'Missing source or isolated-wheel area-free channel receipt'
+            }
+            if ((Get-FileHash $sourceChannel).Hash -ne (Get-FileHash $wheelChannel).Hash) { throw 'Source and installed-wheel area-free channel results differ' }
+            Write-Host 'Exact source and isolated-wheel area-free channel clocks, flows and storage agree'
             $sourceDesign = Join-Path $env:RUNNER_TEMP 'pyrorb-source-design-grid.json'
             $wheelDesign = $env:PYRORB_DESIGN_GRID_RECEIPT
             if (!(Test-Path -LiteralPath $sourceDesign -PathType Leaf) -or !(Test-Path -LiteralPath $wheelDesign -PathType Leaf)) {
@@ -256,11 +277,15 @@ jobs:
           $source = (Resolve-Path 'src').Path
           $target = Join-Path $env:RUNNER_TEMP 'runoff-wheel-smoke'
           $kernel = (Resolve-Path 'tests/test_cmd_compiled.py').Path
+          $storage = (Resolve-Path 'tests/test_cmd_prescribed_storage.py').Path
+          $extendedReaches = (Resolve-Path 'tests/test_cmd_extended_reaches.py').Path
           $mc = (Resolve-Path 'tests/test_monte_carlo_execution.py').Path
           $completeStorm = (Resolve-Path 'tests/test_mc_complete_storm_controls.py').Path
           $checks = @(
             "${kernel}::test_multireach_full_state_and_loss_equivalence",
             "${kernel}::test_existing_public_cmd_corpus",
+            $storage,
+            $extendedReaches,
             "${mc}::test_compiled_mc_serial_spawn_resume_and_frequency",
             "${mc}::test_threaded_compiled_preserves_failure_order_and_resume",
             "${mc}::test_threaded_compiled_worker_initialisation_failure_is_resumable",

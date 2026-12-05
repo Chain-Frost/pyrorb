@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import pairwise
+from math import fsum
 
 from .models import Event, NumberInput
 from .precision import (
@@ -54,13 +56,56 @@ def _effective_excess(after: float, allowance: Fraction, coefficient: float, mod
     return store_rational(max(Fraction(), sub53(fraction(after), allowance)))
 
 
+def source_loss_parameters(event: Event, source_index: int, allowance: Fraction) -> tuple[float, Fraction]:
+    """Resolve the initial loss and per-step continuing loss for one source."""
+    if event.interstation:
+        area = next(area for area in event.interstation if source_index <= area.end_source)
+        return area.il.stored, mul53(fraction(area.cl.stored), fraction(event.h.stored))
+    return event.il.stored, allowance
+
+
+def fit_observed_losses(event: Event, observations: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
+    """Balance net observed runoff against rainfall excess for each ordered area."""
+    prepared = prepare(event)
+    bounds = (0, *(area.end_source for area in event.interstation)) if event.interstation else (0, event.source_count)
+    volumes = (0.0, *(fsum(values) * prepared.seconds for values in observations))
+    return tuple(
+        _balance_area_loss(event, prepared, start, end, downstream - upstream)
+        for (start, end), (upstream, downstream) in zip(pairwise(bounds), pairwise(volumes), strict=True)
+    )
+
+
+def _balance_area_loss(event: Event, prepared: Preparation, start: int, stop: int, target: float) -> float:
+    bins = sorted(
+        (fraction(depth), fraction(area.stored) * 1000)
+        for area, source in zip(event.areas[start:stop], prepared.after_initial[start:stop], strict=True)
+        for depth in source
+        if depth > 0
+    )
+    volume = sum((depth * scale for depth, scale in bins), Fraction())
+    if target <= 0 or target > volume:
+        message = "Observed runoff volume must be positive and at most rainfall excess after initial loss"
+        raise UnsupportedNumericPath(message)
+    if event.loss_model == 2:
+        return store_rational(fraction(target) / volume)
+    area_sum = sum((scale for _, scale in bins), Fraction())
+    for depth, scale in bins:
+        allowance = (volume - fraction(target)) / area_sum
+        if allowance <= depth:
+            return store_rational(allowance / fraction(event.h.stored))
+        volume -= depth * scale
+        area_sum -= scale
+    message = "No continuing loss satisfies the observed runoff volume"
+    raise UnsupportedNumericPath(message)
+
+
 def prepare(event: Event) -> Preparation:
     """Apply C06-C10 with separately rounded p53 operations and source ownership."""
     total = Fraction()
     for weight in event.weights:
         total = add53(total, fraction(weight.stored))
     denominator = store_rational(total)
-    if denominator <= 0:
+    if denominator <= 0 and event.source_count:
         message = "stored rainfall weight denominator nonpositive"
         raise UnsupportedNumericPath(message)
     duration = store_rational(mul53(fraction(event.h.stored), Fraction(3600)))
@@ -83,8 +128,9 @@ def prepare(event: Event) -> Preparation:
     ):
         flow_scale = mul53(mul53(Fraction(1000), fraction(area.stored)), reciprocal_duration)
         pervious = _pervious_fraction(impervious, source_index)
-        remaining = mul53(pervious, fraction(event.il.stored))
-        effective_allowance = mul53(allowance, pervious)
+        initial_loss, source_allowance = source_loss_parameters(event, source_index, allowance)
+        remaining = mul53(pervious, fraction(initial_loss))
+        effective_allowance = mul53(source_allowance, pervious)
         crossed = False
         crossing_bin: int | None = None
         equality_bins: list[int] = []

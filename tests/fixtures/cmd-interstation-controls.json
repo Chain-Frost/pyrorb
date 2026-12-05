@@ -1,0 +1,81 @@
+{
+  "isa-terminal-storage": {
+    "catchment": "PYR4 H synthetic chain\nC RORB_GE 002\nC #FILE COMMENTS\nC 0\nC #SUB-AREA AREA COMMENTS\nC 0\nC #IMPERVIOUS FRACTION COMMENTS\nC 0\nC #BACKGROUND IMAGE\nC T F\nC #NODES\nC 0\nC #REACHES\nC 0\nC #STORAGES\nC 0\nC #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n1\n1,2,-99\n2,3,-99\n7.2\nDummy Gauge\n2,6,-99\n5,4,-99\n7.2\nSecond Gauge\n2,7,-99\n5,2,-99\n16\nTerminal detention\n0,0,1,1,-99\n0,-99\n7\nOutlet\n0\n3,5,7,4,-99\n0,-99\n",
+    "storm": "PYR4-H event\nDESIGN\n0.5,20,1,1,1,-99\n0,4\nTemporal pattern (% of depth)\n10,30,40,20,-99\n40,50,65,35,-99\n",
+    "report_sha256": "9afa7ea6536f344d67cbec4451462fac998eeb08339c22cc2bb4d6cdcb315a4f",
+    "series": {
+      "print_1": "0.0000 0.9845 12.0196 36.8568 49.0529 36.4439 20.3367 11.5827 6.8873 4.2780 2.7634 1.8470 1.2716 0.8984 0.6492 0.4785 0.3590 0.2736 0.2115 0.1656 0.1311",
+      "print_2": "0.0000 0.0023 0.2181 1.6693 5.3932 10.5468 15.3285 18.8664 21.0855 22.1584 22.3299 21.8478 20.9210 19.7146 18.3445 16.9094 15.4732 14.0785 12.7529 11.5123 10.3646",
+      "storage_1_outflow": "0.0000 0.0000 0.1068 0.6802 2.0489 4.0153 6.0267 7.7645 9.2725 10.6912 12.0918 13.4653 14.7562 15.8961 16.8263 17.5075 17.9229 18.0753 17.9829 17.6739 17.1820",
+      "storage_1_inflow": "0.0000 0.0001 0.5338 2.5469 5.6569 8.2731 9.8142 10.9285 12.1401 13.4984 14.8868 16.1643 17.2208 17.9914 18.4515 18.6071 18.4849 18.1232 17.5655 16.8552 16.0332",
+      "print_3": "0.0000 0.0000 0.1068 0.6802 2.0489 4.0153 6.0267 7.7645 9.2725 10.6912 12.0918 13.4653 14.7562 15.8961 16.8263 17.5075 17.9229 18.0753 17.9829 17.6739 17.1820"
+    }
+  },
+  "isa-external-flow": {
+    "catchment": "PYR4 H synthetic chain\nC RORB_GE 002\nC #FILE COMMENTS\nC 0\nC #SUB-AREA AREA COMMENTS\nC 0\nC #IMPERVIOUS FRACTION COMMENTS\nC 0\nC #BACKGROUND IMAGE\nC T F\nC #NODES\nC 0\nC #REACHES\nC 0\nC #STORAGES\nC 0\nC #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n1\n1,2,-99\n2,3,-99\n7.2\nDummy Gauge\n2,6,-99\n19,0,0,1,0,-99\n5,4,-99\n7.2\nSecond Gauge\n2,7,-99\n5,2,-99\n7\nOutlet\n0\n3,5,7,4,-99\n0,-99\n",
+    "storm": "PYR4-H event\nDESIGN\n0.5,20,1,1,1,-99\n0,4\nTemporal pattern (% of depth)\n10,30,40,20,-99\n40,50,65,35,-99\n2,7,-99\nAdded tributary\n0,1,4,2,1,0,-99\n",
+    "report_sha256": "7fbc91725c945a640f833c2a9607eae90cd78815b322e9d029a9e4e27d51ccc9",
+    "series": {
+      "print_1": "0.0000 0.9845 12.0196 36.8568 49.0529 36.4439 20.3367 11.5827 6.8873 4.2780 2.7634 1.8470 1.2716 0.8984 0.6492 0.4785 0.3590 0.2736 0.2115 0.1656 0.1311",
+      "code19:5:channel_io_downstream_flow": "0.0000 0.0456 3.3750 16.5741 33.5289 36.7535 34.7933 31.0917 27.8102 24.5094 21.4299 18.6592 16.2136 14.0781 12.2246 10.6212 9.2366 8.0416 7.0101 6.1194 5.3495",
+      "code19:5:channel_io_transfer_flow": "0.0000 0.0000 0.0000 1.0000 4.0000 2.0000 1.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000",
+      "print_2": "0.0000 0.0023 0.2181 1.7531 5.9387 11.6144 16.5203 19.9349 21.9384 22.8333 22.8622 22.2668 21.2506 19.9738 18.5481 17.0695 15.5991 14.1778 12.8313 11.5743 10.4138",
+      "print_3": "0.0000 0.0001 0.5338 2.5491 5.6785 8.3587 10.0165 11.2714 12.6088 14.0548 15.4887 16.7763 17.8168 18.5539 18.9700 19.0766 18.9040 18.4932 17.8889 17.1359 16.2752"
+    }
+  },
+  "isa-mixed-reaches": {
+    "catchment": "PYR4 H synthetic chain\nC RORB_GE 002\nC #FILE COMMENTS\nC 0\nC #SUB-AREA AREA COMMENTS\nC 0\nC #IMPERVIOUS FRACTION COMMENTS\nC 0\nC #BACKGROUND IMAGE\nC T F\nC #NODES\nC 0\nC #REACHES\nC 0\nC #STORAGES\nC 0\nC #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n0\n1,1,2,-99\n2,2,3,0.15,-99\n7.2\nDummy Gauge\n2,1,6,-99\n5,3,4,0.2,-99\n7.2\nSecond Gauge\n2,1,7,-99\n5,1,2,-99\n7\nOutlet\n0\n3,5,7,4,-99\n0,-99\n",
+    "storm": "PYR4-H event\nDESIGN\n0.5,20,1,1,1,-99\n0,4\nTemporal pattern (% of depth)\n10,30,40,20,-99\n40,50,65,35,-99\n",
+    "report_sha256": "f648e2b152bc1fb0ec3038cf87dd52ebe63e2839471fd5049c3014c6b60e76d3",
+    "series": {
+      "print_1": "0.0000 1.8072 19.7800 52.6449 57.1219 31.2558 11.9716 5.5321 2.8508 1.6084 0.9694 0.6150 0.4066 0.2780 0.1956 0.1410 0.1039 0.0779 0.0594 0.0459 0.0360",
+      "print_2": "0.0000 0.0127 0.9667 6.5663 18.3333 29.6577 34.5160 33.9651 31.0588 27.4962 23.9937 20.8080 18.0037 15.5713 13.4756 11.6750 10.1292 8.8017 7.6606 6.6840 5.8491",
+      "print_3": "0.0000 0.0003 0.5545 2.7419 6.5150 10.6003 14.2911 17.6364 20.5244 22.6778 23.9775 24.4640 24.2664 23.5426 22.4447 21.1031 19.6227 18.0836 16.5444 15.0466 13.6185"
+    },
+    "scalars": {
+      "print_1": [
+        "57.12",
+        "2.00",
+        "3.38E+05"
+      ],
+      "print_2": [
+        "34.52",
+        "3.00",
+        "5.85E+05"
+      ],
+      "print_3": [
+        "24.46",
+        "5.50",
+        "5.73E+05"
+      ]
+    }
+  },
+  "isa-mixed-reaches-linear-holdout": {
+    "catchment": "PYR4 H synthetic chain\nC RORB_GE 002\nC #FILE COMMENTS\nC 0\nC #SUB-AREA AREA COMMENTS\nC 0\nC #IMPERVIOUS FRACTION COMMENTS\nC 0\nC #BACKGROUND IMAGE\nC T F\nC #NODES\nC 0\nC #REACHES\nC 0\nC #STORAGES\nC 0\nC #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n0\n1,1,2,-99\n2,2,3,0.15,-99\n7.2\nDummy Gauge\n2,1,6,-99\n5,3,4,0.2,-99\n7.2\nSecond Gauge\n2,1,7,-99\n5,1,2,-99\n7\nOutlet\n0\n150,250,350,200,-99\n0,-99\n",
+    "storm": "PYR4-H event\nDESIGN\n0.5,20,1,1,1,-99\n0,4\nTemporal pattern (% of depth)\n10,30,40,20,-99\n40,50,65,35,-99\n",
+    "parameters": "# BEGIN\nCat file :model.catg\nStm file :event.stm\nLumped kc:F\nVerbosity:3\nLossmodel:1\nNum ISA  :3\nISA 1    :2,1\nISA 2    :8,1\nISA 3    :3,1\nNum burst:1\nISA 1    :2,1\nISA 2    :12,4\nISA 3    :4,2\n# END\n",
+    "report_sha256": "af68c70afb603170e60b0b1c791911d6bca7ce42694eac8498f59a5004a85f0c",
+    "series": {
+      "print_1": "0.00 83.78 634.30 1591.39 2070.76 1721.38 1149.28 757.58 494.42 320.12 205.93 131.77 83.95 53.29 33.72 21.28 13.40 8.42 5.28 3.31 2.07",
+      "print_2": "0.00 0.99 38.54 199.75 499.27 810.58 1022.70 1130.51 1165.03 1150.54 1105.10 1041.63 969.01 893.17 817.87 745.43 677.14 613.64 555.15 501.63 452.89",
+      "print_3": "0.000 0.026 27.496 132.904 302.486 459.049 568.530 653.856 733.521 806.986 869.368 916.647 946.931 960.278 958.100 942.573 916.178 881.392 840.506 795.524 748.134"
+    },
+    "scalars": {
+      "print_1": [
+        "2071.",
+        "2.00",
+        "1.69E+07"
+      ],
+      "print_2": [
+        "1165.",
+        "4.00",
+        "2.59E+07"
+      ],
+      "print_3": [
+        "960.3",
+        "6.50",
+        "2.42E+07"
+      ]
+    }
+  }
+}

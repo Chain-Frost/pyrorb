@@ -30,7 +30,12 @@ class CandidateResult:
 
 
 def execute(
-    event: Event, revision: str, *, geometry: Geometry | None = None, compiled: bool = False
+    event: Event,
+    revision: str,
+    *,
+    geometry: Geometry | None = None,
+    compiled: bool = False,
+    collect_diagnostics: bool = True,
 ) -> CandidateResult:
     """Execute with optional precomputed immutable geometry and fresh event state."""
     resolved_geometry = compute_geometry(event) if geometry is None else geometry
@@ -40,7 +45,7 @@ def execute(
         preparation, network = compute_compiled(event, resolved_geometry)
     else:
         preparation = prepare(event)
-        network = route_network(event, resolved_geometry, preparation)
+        network = route_network(event, resolved_geometry, preparation, collect_diagnostics=collect_diagnostics)
     return CandidateResult(event, resolved_geometry, preparation, network, revision, not compiled)
 
 
@@ -149,11 +154,11 @@ def result_dict(result: CandidateResult) -> dict[str, Any]:
             "source_distances_km": [_stored(x) for x in geom.distances],
             "total_area_km2": _stored(geom.total_area),
             "weighted_total": _stored(geom.weighted_total),
-            "mean_distance_km": _stored(geom.mean_distance),
+            "mean_distance_km": _stored(geom.mean_distance) if event.source_count else None,
             "reaches": [asdict(item) for item in geom.reaches],
         },
         "preparation": {
-            "denominator": _stored(prep.denominator),
+            "denominator": _stored(prep.denominator) if event.source_count else None,
             "rain": [[_stored(x) for x in row] for row in prep.rain],
             "after_initial": [[_stored(x) for x in row] for row in prep.after_initial],
             "excess": [[_stored(x) for x in row] for row in prep.excess],

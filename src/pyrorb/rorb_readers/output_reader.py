@@ -121,6 +121,8 @@ CmdDiagnosticQuantity = Literal[
     "rainfall_excess_flow",
     "reach_downstream_flow",
     "reach_upstream_flow",
+    "confluence_running_flow",
+    "confluence_stored_flow",
     "calculated_flow",
 ]
 
@@ -138,24 +140,13 @@ class CmdDiagnosticColumn:
     units: Literal["m3/s"] = "m3/s"
 
 
-# Only the retained CMD 6.44 Figure 6.7 code-11 legend is characterised.
-# Do not generalise to another subarea, reach, print mode or native profile.
-_CMD_DIAGNOSTIC_LAYOUT: dict[int, tuple[str, CmdDiagnosticQuantity]] = {
-    1: ("Sub-area inflow point, sub-area A - Upstream", "subarea_upstream_flow"),
-    2: ("Sub-area inflow point, sub-area A - Rain ex.", "rainfall_excess_flow"),
-    3: ("Normal storage, reach no. 0 1 - Downstream", "reach_downstream_flow"),
-    4: ("Normal storage, reach no. 0 1 - Upstream", "reach_upstream_flow"),
-    5: ("Calculated hydrograph,", "calculated_flow"),
-}
-
-
 def _has_cmd_diagnostic_legend(document: RorbDocument) -> bool:
     """Detect the diagnostic family, even if a member of its legend is malformed."""
     return any(
         str(row.get("description")).startswith("Sub-area inflow point, sub-area ")
         or (
             document.metadata.get("program_version") == "6.44"
-            and str(row.get("description")).startswith("Normal storage, reach no.")
+            and str(row.get("description")).startswith(("Normal storage, reach no.", "Confluence at d/s end of reach"))
         )
         for section in document.sections
         if section.name == "sites"
@@ -173,8 +164,8 @@ def bind_output_site_columns(
     return _bind_site_columns(document, table_name=table_name, allow_unnamed=allow_unnamed)
 
 
-def _check_cmd_diagnostic_units(document: RorbDocument) -> None:
-    """Require the retained three discharge-summary groups, without binding their scalars."""
+def _check_cmd_diagnostic_units(document: RorbDocument, group_widths: tuple[int, ...]) -> None:
+    """Require discharge units and the legend-derived summary group widths."""
     try:
         scalars = document.section("reported_scalars")
     except StopIteration as exc:
@@ -183,15 +174,74 @@ def _check_cmd_diagnostic_units(document: RorbDocument) -> None:
     peaks = [row for row in scalars.rows if row["family"] == "Peak discharge"]
     if (
         not scalars.valid
-        or tuple(row["ordinal"] for row in peaks) != (1, 2, 1, 2, 1)
+        or tuple(row["ordinal"] for row in peaks) != tuple(i for width in group_widths for i in range(1, width + 1))
         or any(row["unit"] != "m³/s" for row in peaks)
     ):
         msg = "CMD diagnostic discharge units or summary group counts are unsupported"
         raise ValueError(msg)
 
 
+_CMD_DIAGNOSTIC_PAIRS: tuple[tuple[str, str, str, CmdDiagnosticQuantity, CmdDiagnosticQuantity], ...] = (
+    (
+        r"Sub-area inflow point, sub-area [A-Z]+",
+        "Upstream",
+        "Rain ex.",
+        "subarea_upstream_flow",
+        "rainfall_excess_flow",
+    ),
+    (
+        r"Normal storage, reach no\. [0-9]+ [0-9]+",
+        "Downstream",
+        "Upstream",
+        "reach_downstream_flow",
+        "reach_upstream_flow",
+    ),
+    (
+        r"Confluence at d/s end of reach [0-9]+ [0-9]+",
+        "This Branch",
+        "Prev. Branch",
+        "confluence_running_flow",
+        "confluence_stored_flow",
+    ),
+)
+
+
+def _cmd_legend_layout(
+    sites: tuple[HydrographSiteColumn, ...],
+) -> tuple[dict[int, CmdDiagnosticQuantity], tuple[int, ...]]:
+    descriptions = {_hyd_ordinal(site.site_id): " ".join(site.description.split()) for site in sites}
+    if set(descriptions) != set(range(1, len(sites) + 1)):
+        msg = "Unsupported CMD diagnostic legend or column population"
+        raise ValueError(msg)
+    kinds: dict[int, CmdDiagnosticQuantity] = {}
+    widths: list[int] = []
+    ordinal = 1
+    while ordinal in descriptions:
+        description = descriptions[ordinal]
+        if description == "Calculated hydrograph," or description.startswith("Calculated hydrograph, "):
+            kinds[ordinal] = "calculated_flow"
+            widths.append(1)
+            ordinal += 1
+            continue
+        heading, _, role = description.rpartition(" - ")
+        for pattern, first_label, second_label, first_kind, second_kind in _CMD_DIAGNOSTIC_PAIRS:
+            if (
+                role == first_label
+                and re.fullmatch(pattern, heading)
+                and descriptions.get(ordinal + 1) == f"{heading} - {second_label}"
+            ):
+                kinds[ordinal], kinds[ordinal + 1] = first_kind, second_kind
+                break
+        else:
+            msg = f"Unsupported CMD diagnostic legend at ordinal {ordinal}: {description}"
+            raise ValueError(msg)
+        widths.append(2)
+        ordinal += 2
+    return kinds, tuple(widths)
+
+
 def bind_cmd_diagnostic_columns(document: RorbDocument) -> tuple[CmdDiagnosticColumn, ...]:
-    """Bind only the observed five-column report legend; never establish model or native parity.
+    """Bind paired CMD discharge legends without asserting model identity or native parity.
 
     The banner and legend do not prove source control 11 or executable identity.
     Preserve the report's actual column order, raw IDs and source lines.
@@ -200,9 +250,7 @@ def bind_cmd_diagnostic_columns(document: RorbDocument) -> tuple[CmdDiagnosticCo
         msg = "CMD diagnostic output requires the characterised 6.44 report layout"
         raise ValueError(msg)
     sites = _bind_site_columns(document, allow_unnamed=True)
-    if {_hyd_ordinal(site.site_id) for site in sites} != set(_CMD_DIAGNOSTIC_LAYOUT):
-        msg = "Unsupported CMD diagnostic legend or column population"
-        raise ValueError(msg)
+    kinds, widths = _cmd_legend_layout(sites)
     table = document.section("hydrographs_1")
     step = document.metadata.get("time_increment_raw")
     if (
@@ -213,14 +261,11 @@ def bind_cmd_diagnostic_columns(document: RorbDocument) -> tuple[CmdDiagnosticCo
     ):
         msg = "CMD diagnostic output requires a complete one-based report clock"
         raise ValueError(msg)
-    _check_cmd_diagnostic_units(document)
+    _check_cmd_diagnostic_units(document, widths)
 
     result: list[CmdDiagnosticColumn] = []
     for site in sites:
-        description, kind = _CMD_DIAGNOSTIC_LAYOUT[_hyd_ordinal(site.site_id)]
-        if " ".join(site.description.split()) != description:
-            msg = f"Unsupported CMD diagnostic legend for {site.column}: {site.description}"
-            raise ValueError(msg)
+        kind = kinds[_hyd_ordinal(site.site_id)]
         if any(table.source_decimal(index, site.column) < 0 for index in range(len(table.rows))):
             msg = f"Unsupported negative CMD diagnostic flow in {site.column}"
             raise ValueError(msg)
@@ -345,16 +390,26 @@ def _reported_scalars(doc: RorbDocument) -> None:
     section = Section("reported_scalars", ["line", "family", "unit", "token", "character", "ordinal"])
     doc.sections.append(section)
     families = ("Peak discharge,", "Time to peak,", "Volume,")
+    gauge_families = ("Time to centroid,", "Lag (c.m. to c.m.),", "Lag to peak,")
+    in_gauge_summary = False
     for index, line in enumerate(doc.lines):
-        if not line.lstrip().startswith(families):
+        stripped = line.lstrip()
+        if stripped.startswith("*** "):
+            in_gauge_summary = stripped.startswith("*** Gauging station at:")
+        if not stripped.startswith(families) and not (in_gauge_summary and stripped.startswith(gauge_families)):
             continue
-        match = re.match(r"^\s*(Peak discharge|Time to peak|Volume),(\S+)\s+", line)
+        match = re.match(
+            r"^\s*(Peak discharge|Time to peak|Volume|Time to centroid|Lag \(c\.m\. to c\.m\.\)|Lag to peak),(\S+)\s+",
+            line,
+        )
         if match is None:
             doc.issue("reported_scalar_layout", "Scalar unit/value layout is unsupported.", index + 1, error=True)
             section.valid = False
             continue
         family, unit = match[1], match[2]
-        values = list(re.finditer(r"\S+", line[match.end() :]))
+        # Fixed-width actual/error fields can touch when the signed error uses the full column.
+        token_pattern = r"\S+?(?=\s|$|(?<=\d)[+-])" if in_gauge_summary else r"\S+"
+        values = list(re.finditer(token_pattern, line[match.end() :]))
         if not values:
             doc.issue("reported_scalar_values", "No reported scalar values.", index + 1, error=True)
             section.valid = False
