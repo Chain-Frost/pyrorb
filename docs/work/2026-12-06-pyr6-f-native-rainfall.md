@@ -196,3 +196,87 @@ the precise new-evidence conditions above. PYR6-A owns integration;
 PYR6-B owns original topology admission and PYR6-E owns the separate
 native MC numerical/frequency evidence continuation. No merge or
 release is requested.
+
+## PYR6-F-LOCAL follow-up — 6 December 2026
+
+The refreshed public main was `4d8967736eb2d05e6121ed679ab0617f4796ab12`,
+private main was `ee2c46b7411aa7ce54c74ca16c0c769201a8265e`, and [draft
+#401](https://github.com/Chain-Frost/pyrorb/pull/401) remained open at
+`50f6e784d6c3c282853506c665dbec2532ee2ec5`, based on that public main.
+This follow-up continues #401 under the [PYR6
+register](https://github.com/Chain-Frost/pyrorb/issues/1#issuecomment-7443707768).
+
+**Coastal and preburst.** Reopened the retained text captures associated
+with the failed Coastal requests. The 24 h override capture targets a
+75.10 km² test model. Its saved preview and generated working STM both
+have 45 hourly wet-storm weights, comprising a 21-hour Inland prefix and
+a 24-hour burst. The preview's area header reads 0.00 km², so the header
+cannot attest to the effective area. The displayed 24 h Coastal editor
+row would span 33 hours from eleven 3-hour increments. The retained 12 h
+Save As likewise contains Inland timing. HARC's general PAR guidance
+confirms where settings should persist, and the forum report on a
+display/output discrepancy still supplies no maintainer answer or
+qualifying 6.52 file pair. Automatic Coastal timing, positive duration
+cutoff, further missing-cell rules and exact ties remain open.
+[HARC PAR guidance](https://harc.com.au/forums/topic/pre-burst-inputs/)
+and [pattern discussion](https://harc.com.au/forums/topic/preburst-patterns/).
+
+**36 h ARF.** Reviewed the retained calculation-chain findings for the
+different plain-burst archive and the K3-C loading evidence. They identify
+duration branching, reciprocal ARI and float storage at their documented
+stages, but do not bind a different effective operand or calculation order
+to the 36 h deterministic isolated terms. The existing isolated evidence
+also precludes explaining them through AEP alone or one common downward
+change in area or duration. The signed native-minus-published residual
+remains +0.44836105 mm. The published ARR equation remains the selected
+published method. The next native calculation needs an evidenced
+competing rule and frozen term-level predictions.
+
+**Low IL and spatial binding.** Reused the 36 h wet receipt above, including
+the signed +0.000009580645 mm prefix-excess residual on the written basis
+and the original excess-export clock offset. Checked #294's combined
+candidate dispositions and #197/H2's supplied-storm admission and source
+traversal findings. #294's 12 combined candidates across nine CATGs still
+lack admissible original spatial binding. The authored two-area control
+and H2's wet supplied-storm observations do not supply an effective
+two-area low-IL preburst event. Requested PYR6-B's specific admission and
+source-order receipt through [#197](https://github.com/Chain-Frost/pyrorb/issues/197#issuecomment-7443767695).
+No candidate reached the native calculation gate. The two-area gross,
+excess, discharge, clock and volume comparison and joint sampled native
+preburst/loss/source state remain open.
+
+**Representative selection.** Independently rehashed all 224 paths of
+the retained #137 archive pair against their manifest sizes and SHA-256
+values (187 primary, 37 repeat). Used the existing canonical batch reader
+and exact decimal comparisons of the original printed peak tokens.
+The primary deterministic RORBwin 6.52 archive has six 10-member
+duration/AEP cells, each with a representative reference and distinct
+central peaks. All six references select the upper-middle printed peak,
+which is also the smallest peak strictly above the interpolated median.
+Scanning in ascending native TP ordinal order for the first peak above
+that median selects a different member in four of the six cells. The
+separate 24 h repeat agrees with the primary 24 h reference and is
+excluded from the six-cell denominator.
+
+The #137 source audit already binds TP EventIDs and ordinals. The
+retained project binding maps the sole native hydrograph column to the
+sole computational print. The archive preserves reported settings and
+written storms. Exact common-effective rainfall and loss state and
+independent attestation of the historical executable remain open.
+The observation distinguishes ordinal scanning at printed precision
+for this archive. Tied central peaks, missing members and cross-duration
+aggregation are unobserved in these complete per-cell references. HARC
+also documented blank representative references in an earlier mixed-bin
+case, without supplying a build-specific missing-member rule for this
+archive. Native selection remains unverified.
+[#137 source and clock audit](2026-11-15-issue137-independent-rorbwin-preflight.md)
+and [HARC representative reference discussion](https://harc.com.au/forums/topic/representative-hydrograph-missing-from-batch-out/).
+
+**Disposition.** Evidence-dependent stop. Zero new RORBwin or CMD
+calculations and zero native rule branches admitted. Native observations
+and residuals above are retained values. Windows 10 build 19045 and CPython 3.14.6 were used to check
+retained artifact integrity, report ranks, documentation links and Git
+diff hygiene. [Existing main quality](https://github.com/Chain-Frost/pyrorb/actions/runs/47554965449)
+passed on the exact public main named above. There were
+no implementation changes requiring fresh Ruff, Pyright, wheel or CMD
+regression runs. #323, #273, #152 and #8 retain their open evidence gates.
