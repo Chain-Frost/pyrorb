@@ -1687,14 +1687,8 @@ _GraphNode = tuple[int, str, float, float, int, bool, bool, Decimal, Decimal]
 _GraphReach = tuple[int, str, int, int, float, float, Decimal]
 
 
-def render_catg_with_graphics(
-    model: CatchmentModel,
-    *,
-    node_records: tuple[_GraphNode, ...] = (),
-    reach_records: tuple[_GraphReach, ...] = (),
-) -> bytes:
-    """Adapt validated ordered model records to the pinned PyRomb renderer."""
-    model.__post_init__()
+def _check_catg_renderability(model: CatchmentModel) -> None:
+    """Refuse exports that the pinned writer cannot preserve."""
     if model.unprinted_outlet_node is not None:
         message = "Edited intermediate-only CATG export is unsupported; preserve the unchanged original bytes"
         raise CatgWriterLossError(message)
@@ -1716,6 +1710,17 @@ def render_catg_with_graphics(
     if model.storages:
         message = "Edited storage CATG export is unsupported by the pinned PyRomb renderer"
         raise CatgWriterLossError(message)
+
+
+def render_catg_with_graphics(
+    model: CatchmentModel,
+    *,
+    node_records: tuple[_GraphNode, ...] = (),
+    reach_records: tuple[_GraphReach, ...] = (),
+) -> bytes:
+    """Adapt validated ordered model records to the pinned PyRomb renderer."""
+    model.__post_init__()
+    _check_catg_renderability(model)
     _canonical_ids(model)
     try:
         writer = importlib.import_module("pyromb.models.rorb")
