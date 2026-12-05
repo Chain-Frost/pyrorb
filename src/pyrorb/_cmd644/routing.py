@@ -674,7 +674,8 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
 
         if event.source_count and all(control.code not in (6, 16) for control in event.controls):
             return route_network_compiled(event, geometry, preparation)
-        storage_solver, reach_solver = route_fixed_storage_compiled, route_reach_compiled
+        storage_solver = route_fixed_storage_compiled
+        reach_solver = partial(route_reach_compiled, allow_wet_start=True)
     else:
         storage_solver, reach_solver = _route_fixed_storage, partial(route_reach, allow_wet_start=True)
     event.validate_code11_layout()

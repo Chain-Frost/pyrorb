@@ -309,8 +309,10 @@ def _step(
 def _nonlinear(
     incoming: array[float], q: array[float], s: array[float], a: float, dt: float, m: float, budget: float, limit: int
 ) -> int:
-    q[0] = 0.0
-    s[0] = a if m == 0.0 else 0.0
+    q[0] = incoming[0]
+    s[0] = 0.0
+    if m == 0.0 or q[0] != 0.0:
+        s[0] = a if m == 0.0 else _internal(_safe(a * _power(q[0], m)))
     for i in range(1, len(incoming)):
         before, current = incoming[i - 1], incoming[i]
         pq, ps = q[i - 1], s[i - 1]
@@ -332,9 +334,9 @@ def _linear(incoming: array[float], q: array[float], s: array[float], k: float, 
         raise UnsupportedNumericPath(message)
     inflow_factor = _safe(hours / denominator)
     retention = _safe(_safe(twice - hours) / denominator)
-    q[0] = 0.0
-    s[0] = 0.0
-    carried = 0.0
+    carried = incoming[0]
+    q[0] = carried
+    s[0] = _store(_safe(_safe(3600.0 * k) * carried))
     for i in range(1, len(incoming)):
         carried = max(
             0.0, _safe(_safe(_safe(incoming[i - 1] + incoming[i]) * inflow_factor) + _safe(carried * retention))
@@ -427,8 +429,8 @@ def _storage_into(
 
 
 @_compile
-def _validate(incoming: array[float]) -> None:
-    if len(incoming) < 2 or incoming[0] != 0.0:
+def _validate(incoming: array[float], allow_wet_start: bool) -> None:
+    if len(incoming) < 2 or (not allow_wet_start and incoming[0] != 0.0):
         message = "reach requires initial zero and nonempty horizon"
         raise UnsupportedNumericPath(message)
     for value in incoming:
@@ -450,8 +452,9 @@ def _reach_into(
     hours: float,
     has_hours: bool,
     limit: int,
+    allow_wet_start: bool,
 ) -> tuple[float, float, float, float, float, float, bool, int]:
-    _validate(incoming)
+    _validate(incoming, allow_wet_start)
     m = _store(exponent)
     if m < 0.0:
         message = "negative exponents unsupported"
@@ -502,6 +505,7 @@ def route_reach_compiled(
     exponent: float = 0.8,
     limit: int = 50,
     hours: float | None = None,
+    allow_wet_start: bool = False,
 ) -> ReachResult:
     """Return complete Q/S with no diagnostic State or candidate allocations."""
     if type(limit) is not int or not 1 <= limit <= 50:
@@ -522,6 +526,7 @@ def route_reach_compiled(
         hours if hours is not None else 0.0,
         hours is not None,
         limit,
+        allow_wet_start,
     )
     _require_convergence(geometry.reach_id, failed, limit)
     return ReachResult(
@@ -775,6 +780,7 @@ def _network_into(
                 hours,
                 True,
                 50,
+                False,
             )
             if failed:
                 return right, failed
