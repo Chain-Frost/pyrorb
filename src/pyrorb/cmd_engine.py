@@ -22,7 +22,7 @@ from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
 from ._cmd644.routing import NetworkSites
 from .engine_types import EngineDiagnosticFlow, EngineHydrograph, EngineStatus
 from .project_json import LoadedProject
-from .rorb_model import CatchmentModel, RoutingValue, to_json
+from .rorb_model import CatchmentModel, RoutingValue, StorageElevationFormula, to_json
 
 CMD_PROFILE = "cmd-6.44"
 CmdImplementation = Literal["reference", "numba"]
@@ -152,8 +152,14 @@ def _check_storage_scope(loaded: LoadedProject) -> None:
         return
     storage = catchment.storages[0]
     storm = loaded.run.storm
-    if storage.drawdown is not None or storage.elevation_storage is not None:
-        _unsupported("cmd_storage_initial_state", "CMD drawdown routing and elevation-state reporting are unqualified")
+    relation = storage.elevation_storage
+    if storage.drawdown is not None or (
+        relation is not None
+        and (not isinstance(relation, StorageElevationFormula) or relation.b != 1 or catchment.controls[-2].code != 16)
+    ):
+        _unsupported(
+            "cmd_storage_initial_state", "CMD elevation reporting requires a linear code-16 formula and zero drawdown"
+        )
     if (
         len(catchment.storages) != 1
         or catchment.controls[-2].storage_id != storage.identifier
@@ -424,19 +430,33 @@ def _storage_diagnostics(
     if result is None or any(len(series) != event.n + 1 for series in (result.inflow, result.outflow, result.volume)):
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_storage_state", "Computed fixed-storage state is incomplete")
     index = result.control_index_one_based
-    diagnostics["fixed_storage"] = {
+    storage_state: dict[str, object] = {
         "storage_id": source.identifier,
         "control_index_one_based": index,
         "inflow_m3_s": result.inflow,
         "outflow_m3_s": result.outflow,
         "volume_m3": result.volume,
     }
+    relation = source.elevation_storage
+    if isinstance(relation, StorageElevationFormula):
+        storage_state["elevation_m"] = _linear_storage_elevations(result.volume, relation)
+    diagnostics["fixed_storage"] = storage_state
     if event.controls[index - 1].code == 6:
         return ()
     return (
         EngineDiagnosticFlow(f"{source.identifier}_outflow", "storage_outflow", index, None, None, result.outflow),
         EngineDiagnosticFlow(f"{source.identifier}_inflow", "storage_inflow", index, None, None, result.inflow),
     )
+
+
+def _linear_storage_elevations(volume: tuple[float, ...], relation: StorageElevationFormula) -> tuple[float, ...]:
+    """Project storage onto the supplied linear elevation datum."""
+    coefficient = _number(relation.a).stored
+    datum = _number(relation.zero_storage_elevation_m).stored
+    try:
+        return tuple(store(datum + sample / coefficient) for sample in volume)
+    except UnsupportedNumericPath as exc:
+        raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_storage_elevation", str(exc)) from exc
 
 
 def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: CandidateResult) -> dict[str, object]:
