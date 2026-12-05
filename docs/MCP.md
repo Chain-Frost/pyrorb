@@ -6,7 +6,7 @@ numerical evidence, GUI or network service.
 
 ## Install and connect
 
-Use Python 3.13 or 3.14 and an environment in which the package is installed:
+Use a supported Python 3.11–3.14 and an environment in which the package is installed:
 
 ```sh
 python -m pip install -e ".[mcp]"

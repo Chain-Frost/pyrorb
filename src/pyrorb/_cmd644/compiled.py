@@ -279,7 +279,7 @@ def _reach_into(
     s: array[float],
     coefficient: float,
     coefficient_seconds: float,
-    length: float,
+    copies_inflow: bool,
     seconds: float,
     exponent: float,
     hours: float,
@@ -299,11 +299,11 @@ def _reach_into(
         peak = max(peak, incoming[i])
     budget = max(_MIN_BUDGET, _safe(peak * _PEAK_FACTOR))
     a, dt = coefficient_seconds, seconds
-    linear = m == 1.0 and length != 0.0
+    linear = m == 1.0 and not copies_inflow
     failed = 0
-    if length == 0.0:
+    if copies_inflow:
         if k != 0.0 or a != 0.0:
-            message = "zero-length copy reach has nonzero routing coefficient"
+            message = "Copy reach has nonzero routing coefficient"
             raise UnsupportedNumericPath(message)
         for i in range(len(incoming)):
             q[i] = incoming[i]
@@ -351,7 +351,7 @@ def route_reach_compiled(
         s,
         geometry.coefficient,
         geometry.coefficient_seconds,
-        geometry.length_km,
+        geometry.copies_inflow,
         seconds,
         exponent,
         hours if hours is not None else 0.0,
@@ -602,7 +602,7 @@ def _network_into(
                 stores[right],
                 coefficients[right * 3],
                 coefficients[right * 3 + 1],
-                coefficients[right * 3 + 2],
+                coefficients[right * 3 + 2] != 0.0,
                 seconds,
                 exponent,
                 hours,
@@ -633,6 +633,9 @@ class _NetworkBuffers:
 
 
 def _resolve_plan(event: Event) -> _NetworkPlan:
+    if any(control.code in (8, 18) for control in event.controls):
+        message = "Hydrograph translation requires the reference CMD implementation"
+        raise UnsupportedNumericPath(message)
     event.validate_code11_layout()
     return _network_plan(tuple(control.code for control in event.controls), event.source_count)
 
@@ -652,7 +655,7 @@ def _allocate_network(
         (
             value
             for reach in geometry.reaches[:reach_count]
-            for value in (reach.coefficient, reach.coefficient_seconds, reach.length_km)
+            for value in (reach.coefficient, reach.coefficient_seconds, float(reach.copies_inflow))
         ),
     )
     flows = source_flows if source_flows is not None else array("d", [0.0]) * (event.source_count * horizon)
@@ -725,7 +728,7 @@ def route_network_compiled(event: Event, geometry: Geometry, preparation: Prepar
                 tuple(storage[index * horizon : (index + 1) * horizon].tolist()),
                 (),
                 (),
-                m == 1.0 and geom.length_km != 0.0,
+                m == 1.0 and not geom.copies_inflow,
             )
         )
     return NetworkResult(
@@ -824,7 +827,7 @@ def _materialise_sites(event: Event, geometry: Geometry, buffers: _NetworkBuffer
             tuple(storage[:horizon].tolist()),
             (),
             (),
-            m == 1.0 and geom.length_km != 0.0,
+            m == 1.0 and not geom.copies_inflow,
         )
     prints = tuple(PrintResult(control, members, row(index)) for control, index, members in plan.prints)
     return NetworkSites(event.source_count, len(plan.reaches), row(plan.outlet), prints, first_source, first_reach)

@@ -1,0 +1,110 @@
+{
+  "table-valid": {
+    "inputs": {
+      "run.par": "# BEGIN\nCat file :catchment.catg\nStm file :storm.stm\nLumped kc:T\nVerbosity:3\nLossmodel:1\nNum ISA  :1\nISA 1    :1,0.8\nNum burst:1\nISA 1    :0,0\n# END\r\n",
+      "catchment.catg": "PYR4-F authored wet discriminator\nC RORB_GE 002\nC #NODES\nC 0\nC #REACHES\nC 0\nC #STORAGES\nC 0\nC #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n1\n1, 0.65, -99, Source reach\n19,3,0,0,0\nTable\n3\n2,0,4,1,40,50,-99\n5, 0.7, -99, Downstream reach\n7\nOutlet\n0\nC Sub Area Data\n2.75, -99\nC Impervious Fraction Data\n0, -99\r\n",
+      "storm.stm": "PYR4-F wet storm\nDESIGN\n0.25,16,1,1,1,-99\n0,4\nTemporal weights\n0.1,0.2,0.3,2.7,-99\nC Sub-area depths\n24,-99\n"
+    },
+    "sha256": {
+      "run.par": "2ac520bba5200cb2edd4cef3985dfb7420088823757cdb28b942c7ec58c532f9",
+      "catchment.catg": "939335293edd141a20377231b4d88fe1dafb31a9f1b6b959daa9112468b842c8",
+      "storm.stm": "17e7582c1e8b7075b5c7e8b66d6e7d120293326ecc26bb7a1e76ebbdb0a32882"
+    },
+    "report_sha256": "d43452a6dc333159a80e9ab1cd11e0e620ded2bedc1d304820e236dc9ce01ad3",
+    "sites": [
+      "Concentrated channel outflow at Table - Downstream",
+      "Concentrated channel outflow at Table - Outflow",
+      "Calculated hydrograph,  Outlet"
+    ],
+    "rows": [
+      "1 0.25 0.0000 0.0000 0.0000",
+      "2 0.50 0.3910 0.0000 0.0445",
+      "3 0.75 1.8331 0.0000 0.4264",
+      "4 1.00 2.9852 0.9852 1.3169",
+      "5 1.25 0.0000 24.4840 1.4022",
+      "6 1.50 0.0000 28.7298 0.7475",
+      "7 1.75 1.6224 6.1926 0.7768",
+      "8 2.00 2.4799 0.4799 1.3719",
+      "9 2.25 1.3332 0.0000 1.6353",
+      "10 2.50 0.6822 0.0000 1.3269",
+      "11 2.75 0.3817 0.0000 0.9516",
+      "12 3.00 0.2282 0.0000 0.6622",
+      "13 3.25 0.1438 0.0000 0.4608",
+      "14 3.50 0.0945 0.0000 0.3243",
+      "15 3.75 0.0643 0.0000 0.2317",
+      "16 4.00 0.0450 0.0000 0.1692",
+      "17 4.25 0.0323 0.0000 0.1254"
+    ],
+    "scalars": {
+      "Peak discharge": [
+        "2.99",
+        "28.73",
+        "1.635"
+      ],
+      "Time to peak": [
+        "0.75",
+        "1.25",
+        "2.00"
+      ],
+      "Volume": [
+        "1.11E+04",
+        "5.48E+04",
+        "1.08E+04"
+      ]
+    }
+  },
+  "table-valid-in": {
+    "inputs": {
+      "run.par": "# BEGIN\nCat file :catchment.catg\nStm file :storm.stm\nLumped kc:T\nVerbosity:3\nLossmodel:1\nNum ISA  :1\nISA 1    :1,0.8\nNum burst:1\nISA 1    :0,0\n# END\r\n",
+      "catchment.catg": "PYR4-F authored wet discriminator\nC RORB_GE 002\nC #NODES\nC 0\nC #REACHES\nC 0\nC #STORAGES\nC 0\nC #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n1\n1, 0.65, -99, Source reach\n19,3,0,1,0\nTable\n3\n2,0,4,1,40,50,-99\n5, 0.7, -99, Downstream reach\n7\nOutlet\n0\nC Sub Area Data\n2.75, -99\nC Impervious Fraction Data\n0, -99\r\n",
+      "storm.stm": "PYR4-F wet storm\nDESIGN\n0.25,16,1,1,1,-99\n0,4\nTemporal weights\n0.1,0.2,0.3,2.7,-99\nC Sub-area depths\n24,-99\n"
+    },
+    "sha256": {
+      "run.par": "2ac520bba5200cb2edd4cef3985dfb7420088823757cdb28b942c7ec58c532f9",
+      "catchment.catg": "d0fccccecdcc129c4a6d9cf4182fe82f19e79c29425c68296bd6aa8ffde7ff59",
+      "storm.stm": "17e7582c1e8b7075b5c7e8b66d6e7d120293326ecc26bb7a1e76ebbdb0a32882"
+    },
+    "report_sha256": "11b68809a25613b73077a26beae8cbfedabd63a3f57c2e0b20ae322d8c2354d3",
+    "sites": [
+      "Concentrated channel inflow  at Table - Downstream",
+      "Concentrated channel inflow  at Table - Inflow",
+      "Calculated hydrograph,  Outlet"
+    ],
+    "rows": [
+      "1 0.25 0.0000 0.0000 0.0000",
+      "2 0.50 0.3910 0.0000 0.0579",
+      "3 0.75 1.8331 0.0000 0.4389",
+      "4 1.00 4.9555 0.9852 1.8129",
+      "5 1.25 53.3650 28.8810 19.1187",
+      "6 1.50 63.3898 34.6600 48.7111",
+      "7 1.75 14.0075 6.1926 40.8628",
+      "8 2.00 3.4396 0.4799 17.0937",
+      "9 2.25 1.3332 0.0000 7.3680",
+      "10 2.50 0.6822 0.0000 3.5726",
+      "11 2.75 0.3817 0.0000 1.9356",
+      "12 3.00 0.2282 0.0000 1.1336",
+      "13 3.25 0.1438 0.0000 0.7039",
+      "14 3.50 0.0945 0.0000 0.4577",
+      "15 3.75 0.0643 0.0000 0.3089",
+      "16 4.00 0.0450 0.0000 0.2150",
+      "17 4.25 0.0323 0.0000 0.1537"
+    ],
+    "scalars": {
+      "Peak discharge": [
+        "63.39",
+        "34.66",
+        "48.71"
+      ],
+      "Time to peak": [
+        "1.25",
+        "1.25",
+        "1.25"
+      ],
+      "Volume": [
+        "1.30E+05",
+        "6.41E+04",
+        "1.30E+05"
+      ]
+    }
+  }
+}

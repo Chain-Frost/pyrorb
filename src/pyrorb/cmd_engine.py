@@ -12,17 +12,18 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal
 from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
+from itertools import pairwise
 from typing import Literal
 
 from ._cmd644.geometry import Geometry, compute_geometry
-from ._cmd644.models import Control, Event, NumberInput
+from ._cmd644.models import Control, DischargeFormula, DischargeTable, Event, NumberInput, PrescribedIO
 from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, target_diagnostic
 from ._cmd644.precision import UnsupportedNumericPath, store
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
-from ._cmd644.routing import NetworkSites
-from .engine_types import EngineDiagnosticFlow, EngineHydrograph, EngineStatus
+from ._cmd644.routing import ChannelIOResult, NetworkSites
+from .engine_types import DiagnosticFlowKind, EngineDiagnosticFlow, EngineHydrograph, EngineStatus
 from .project_json import LoadedProject
-from .rorb_model import CatchmentModel, RoutingValue, StorageElevationFormula, to_json
+from .rorb_model import CatchmentModel, ReachType, RoutingValue, RunModel, StorageElevationFormula, to_json
 
 CMD_PROFILE = "cmd-6.44"
 CmdImplementation = Literal["reference", "numba"]
@@ -150,6 +151,10 @@ def _check_storage_scope(loaded: LoadedProject) -> None:
     catchment = loaded.run.catchment
     if not catchment.storages:
         return
+    if any(step.code in (8, 9, 18, 19) for step in catchment.controls) or any(
+        reach.reach_type != ReachType.NATURAL for reach in catchment.reaches
+    ):
+        _unsupported("cmd_storage_combination", "Storage with translation, channel I/O or extended reaches is unqualified")
     storage = catchment.storages[0]
     storm = loaded.run.storm
     relation = storage.elevation_storage
@@ -204,7 +209,7 @@ def _check_scope(loaded: LoadedProject) -> None:
     ):
         _unsupported("cmd_print_sites", "Every code-7 print needs a distinct explicit physical site")
     if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code != 7) or any(
-        step.code not in (1, 2, 3, 4, 5, 6, 7, 11, 16) for step in catchment.controls
+        step.code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 16, 18, 19) for step in catchment.controls
     ):
         _unsupported("cmd_controls", "Unknown control order or non-terminal outlet")
     if storm.start_increment + len(storm.percentages) > storm.calculation_increments:
@@ -212,24 +217,68 @@ def _check_scope(loaded: LoadedProject) -> None:
     _check_code11_scope(loaded)
 
 
+def _stored_io_table(
+    pairs: tuple[tuple[Decimal, Decimal], ...],
+) -> DischargeTable:
+    discharge = tuple(_number(q).stored for q, _ in pairs)
+    if any(left >= right for left, right in pairwise(discharge)):
+        _unsupported("cmd_io_table_precision", "Channel I/O discharge knots coincide after CMD storage")
+    return DischargeTable(discharge, tuple(_number(transfer).stored for _, transfer in pairs))
+
+
 def adapt_event(loaded: LoadedProject) -> Event:
     """Convert the existing public typed model once; never parse a second grammar."""
 
     _check_scope(loaded)
     run = loaded.run
+    if any(step.code in (8, 18) for step in run.catchment.controls) and any(
+        reach.reach_type != ReachType.NATURAL for reach in run.catchment.reaches
+    ):
+        _unsupported("cmd_translation_reach_type", "Translation with extended reach types is not yet characterised")
+    if any(step.code in (9, 19) for step in run.catchment.controls) and (
+        any(step.code in (8, 18) for step in run.catchment.controls)
+        or any(reach.reach_type != ReachType.NATURAL for reach in run.catchment.reaches)
+    ):
+        _unsupported("cmd_channel_io_combination", "Channel I/O with translation or extended reaches is unqualified")
     control_values: list[Control] = []
     storage_coefficients = {storage.identifier: storage.ks for storage in run.catchment.storages}
     reach_index = 0
+    prescribed = iter(run.storm.prescribed_hydrographs)
     for step in run.catchment.controls:
         if step.code in (1, 2, 5, 11):
-            length = run.catchment.reaches[reach_index].length_km
+            reach = run.catchment.reaches[reach_index]
+            slope = None if reach.slope_percent is None else _number(reach.slope_percent)
+            control_values.append(Control(step.code, _number(reach.length_km), ReachType(reach.reach_type), slope))
             reach_index += 1
         else:
-            length = Decimal(0)
-        coefficient = storage_coefficients.get(step.storage_id) if step.storage_id is not None else None
-        control_values.append(
-            Control(step.code, _number(length), None if coefficient is None else _number(coefficient))
-        )
+            channel_io = None
+            formula = step.channel_io_formula
+            if formula is not None:
+                channel_io = DischargeFormula(
+                    *(_number(value).stored for value in (formula.a, formula.b, formula.c, formula.d))
+                )
+            elif step.channel_io_table is not None:
+                channel_io = _stored_io_table(step.channel_io_table.pairs)
+            elif step.requires_prescribed_hydrograph:
+                hydrograph = next(prescribed)
+                channel_io = PrescribedIO(
+                    hydrograph.start_increment,
+                    tuple(_number(value).stored for value in hydrograph.discharge_m3_s),
+                )
+            coefficient = storage_coefficients.get(step.storage_id) if step.storage_id is not None else None
+            control_values.append(
+                Control(
+                    step.code,
+                    _number(Decimal(0)),
+                    translation_increments=step.translation_increments,
+                    io_type=step.channel_io_type,
+                    io_definition=channel_io,
+                    io_id=step.channel_io_id,
+                    reuse_io=step.reuse_channel_io,
+                    io_reaches=step.channel_io_reaches,
+                    storage_ks=None if coefficient is None else _number(coefficient),
+                )
+            )
     if reach_index != len(run.catchment.reaches):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_reach_order", "Reach/control count differs")
     pattern = (Decimal(0),) * run.storm.start_increment + run.storm.percentages
@@ -314,9 +363,47 @@ def _code11_flows(loaded: LoadedProject, event: Event, sites: NetworkSites) -> t
     )
 
 
-def _validate_cmd_implementation(implementation: CmdImplementation, detailed_diagnostics: bool) -> None:
+def _translation_flows(event: Event, result: CandidateResult | None) -> tuple[EngineDiagnosticFlow, ...]:
+    expected = tuple(index for index, control in enumerate(event.controls, start=1) if control.code == 18)
+    translations = () if result is None else result.network.translations
+    if tuple(record.control_index_one_based for record in translations) != expected:
+        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_translation_identity", "Code-18 diagnostic order differs")
+    flows: list[EngineDiagnosticFlow] = []
+    for record in translations:
+        index = record.control_index_one_based
+        pairs: tuple[tuple[DiagnosticFlowKind, tuple[float, ...]], ...] = (
+            ("translation_after_flow", record.after),
+            ("translation_before_flow", record.before),
+        )
+        for kind, values in pairs:
+            if len(values) != event.n + 1 or any(not math.isfinite(value) or value < 0 for value in values):
+                raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_translation_values", "Invalid code-18 diagnostic grid")
+            flows.append(EngineDiagnosticFlow(f"code18:{index}:{kind}", kind, index, None, None, values))
+    return tuple(flows)
+
+
+def _code19_flows(results: tuple[ChannelIOResult, ...], catchment: CatchmentModel) -> tuple[EngineDiagnosticFlow, ...]:
+    flows: list[EngineDiagnosticFlow] = []
+    for record in results:
+        index = record.control_index_one_based
+        reach = record.reach_index_one_based
+        reach_id = catchment.reaches[reach - 1].identifier if reach is not None else None
+        prefix = f"code19:{index}:{reach_id}" if reach_id is not None else f"code19:{index}"
+        tap_values: tuple[tuple[DiagnosticFlowKind, tuple[float, ...]], ...] = (
+            ("channel_io_downstream_flow", record.downstream),
+            ("channel_io_transfer_flow", record.transfer),
+        )
+        flows.extend(
+            EngineDiagnosticFlow(f"{prefix}:{kind}", kind, index, None, reach_id, values) for kind, values in tap_values
+        )
+    return tuple(flows)
+
+
+def _validate_cmd_implementation(event: Event, implementation: CmdImplementation, detailed_diagnostics: bool) -> None:
     if implementation not in ("reference", "numba"):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_implementation", "Unknown CMD implementation")
+    if implementation == "numba" and any(control.code in (8, 18) for control in event.controls):
+        _unsupported("cmd_compiled_translation", "Hydrograph translation requires the reference CMD implementation")
     if implementation == "numba" and detailed_diagnostics:
         raise CmdBoundaryError(
             _UNSUPPORTED_FEATURE, "cmd_compiled_diagnostics", "Compiled CMD requires compact diagnostics"
@@ -361,7 +448,9 @@ def run_cmd_model(
         prepared.catchment != loaded.run.catchment or prepared.routing != loaded.run.parameters.routing
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
-    _validate_cmd_implementation(implementation, detailed_diagnostics)
+    _validate_cmd_implementation(event, implementation, detailed_diagnostics)
+    if implementation == "numba" and any(step.io_type is not None for step in event.controls):
+        _unsupported("cmd_compiled_channel_io", "Channel I/O requires the reference implementation")
     result = _execute_cmd(
         event, implementation_revision, prepared.geometry if prepared is not None else None, implementation
     )
@@ -416,8 +505,28 @@ def _checked_cmd_output(
         ),
         tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1)),
         diagnostics,
-        (*_code11_flows(loaded, event, sites), *storage_flows),
+        _code11_flows(loaded, event, sites)
+        + _translation_flows(event, full_result)
+        + (_code19_flows(full_result.network.channel_io, loaded.run.catchment) if full_result is not None else ())
+        + storage_flows,
     )
+
+
+def _channel_io_locations(run: RunModel) -> dict[int, str]:
+    prescribed = iter(run.storm.prescribed_hydrographs)
+    stored: dict[int, str] = {}
+    locations: dict[int, str] = {}
+    for index, step in enumerate(run.catchment.controls, 1):
+        if step.channel_io_type is None:
+            continue
+        if step.reuse_channel_io:
+            locations[index] = stored[step.channel_io_id]
+            continue
+        label = next(prescribed).label if step.requires_prescribed_hydrograph else step.label
+        locations[index] = label
+        if step.channel_io_id:
+            stored[step.channel_io_id] = label
+    return locations
 
 
 def _storage_diagnostics(
@@ -495,8 +604,14 @@ def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: Candi
                 "iteration_counts": tuple(len(step.candidates) for step in reach.steps),
                 "linear_routing": reach.is_linear,
                 "zero_length_terminal_copy": loaded.run.catchment.reaches[len(per_reach)].length_km == 0,
+                **(
+                    {"drowned_reach_copy": True}
+                    if loaded.run.catchment.reaches[len(per_reach)].reach_type == ReachType.DROWNED
+                    else {}
+                ),
             }
         )
+    io_locations = _channel_io_locations(loaded.run) if result.network.channel_io else {}
     source_ids = tuple(item.identifier for item in loaded.run.catchment.subareas)
     crossings = tuple(
         {
@@ -542,6 +657,22 @@ def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: Candi
         "source_rainfall_excess_mm_stored": result.preparation.excess,
         "source_inflow_m3_s_stored": result.preparation.hydrographs,
         "source_loss_crossings": crossings,
+        **(
+            {
+                "channel_io_sites": tuple(
+                    {
+                        "control_index_one_based": item.control_index_one_based,
+                        "location": io_locations[item.control_index_one_based],
+                        "io_type": event.controls[item.control_index_one_based - 1].io_type,
+                        "hydrograph_id": event.controls[item.control_index_one_based - 1].io_id,
+                        "reach_index_one_based": item.reach_index_one_based,
+                    }
+                    for item in result.network.channel_io
+                )
+            }
+            if io_locations
+            else {}
+        ),
         "source_distances_km_stored": result.geometry.distances,
         "mean_distance_km_stored": result.geometry.mean_distance,
         "reaches": per_reach,
