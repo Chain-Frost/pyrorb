@@ -211,6 +211,25 @@ def _check_storage_scope(loaded: LoadedProject) -> None:
         _unsupported("cmd_storages", "Linear fixed storage requires dt <= 2*ks")
 
 
+def _check_area_free_channel_scope(run: RunModel) -> None:
+    """Retain the bounded linear channel profile; fixed storage has its own checks."""
+    if run.catchment.subareas or not run.catchment.reaches:
+        return
+    routing = run.parameters.routing[0]
+    loss = run.parameters.losses[0]
+    inlet = run.storm.prescribed_hydrographs[0]
+    if inlet.start_increment != 0 or inlet.discharge_m3_s[0] != 0:
+        _unsupported("cmd_area_free_inlet", "Area-free channel routing requires a dry first inlet at increment zero")
+    if (
+        routing.m != 1
+        or run.parameters.loss_model != 1
+        or loss.initial_loss_mm != 0
+        or loss.continuing != 0
+        or run.storm.timestep_hours > 2 * routing.kc * run.catchment.reaches[0].length_km
+    ):
+        _unsupported("cmd_area_free_profile", "Area-free routing requires linear m=1, zero losses and dt <= 2 kc L")
+
+
 def _check_scope(loaded: LoadedProject) -> None:
     """Reject every input dimension not present in the qualified event path."""
 
@@ -233,8 +252,9 @@ def _check_scope(loaded: LoadedProject) -> None:
         _unsupported("cmd_parameters", "Only lumped kc, one ISA/burst and pervious IL/CL or IL/RoC are implemented")
     if parameters.loss_model == 2 and parameters.losses[0].continuing > Decimal(1):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_runoff_coefficient", "Runoff coefficient must not exceed 1")
-    if (storm.pluviograph_count, storm.isa_count, storm.burst_count) != (1, 1, 1):
-        _unsupported("cmd_storm", "Only one DESIGN pluviograph, ISA and burst is characterised")
+    if (storm.pluviograph_count, storm.isa_count, storm.burst_count) != (int(bool(catchment.subareas)), 1, 1):
+        _unsupported("cmd_storm", "Only the characterised supplied DESIGN grid is supported")
+    _check_area_free_channel_scope(run)
     _check_storage_scope(loaded)
     if not catchment.print_locations or sum(step.code == 7 for step in catchment.controls) != len(
         catchment.print_locations
@@ -981,7 +1001,15 @@ def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: Candi
             else {}
         ),
         "source_distances_km_stored": result.geometry.distances,
-        "mean_distance_km_stored": result.geometry.mean_distance,
+        "mean_distance_km_stored": result.geometry.mean_distance if event.source_count else None,
+        **(
+            {
+                "relative_delay_basis": "reach_length",
+                "relative_delays": tuple(reach.relative_delay for reach in result.geometry.reaches),
+            }
+            if not event.source_count and result.geometry.reaches
+            else {}
+        ),
         "reaches": per_reach,
         "native_reporting_and_physical_conservation": "not_assessed_for_this_public_source_or_wheel",
     }

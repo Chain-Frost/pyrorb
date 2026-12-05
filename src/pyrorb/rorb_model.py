@@ -734,21 +734,34 @@ def _validate_raw_excess_selection(model: CatchmentModel) -> None:
         raise ValueError(message)
 
 
+def _is_prescribed_only_catchment(model: CatchmentModel) -> bool:
+    """Recognise the bounded channel-only and fixed-storage-only vectors."""
+    if model.subareas or not model.controls:
+        return False
+    inlet = model.controls[0]
+    if not inlet.requires_prescribed_hydrograph or inlet.channel_io_type != 1 or inlet.channel_io_reaches:
+        return False
+    codes = tuple(step.code for step in model.controls)
+    if codes in ((9, 7, 6, 7), (9, 7, 16, 7)):
+        return not model.reaches and len(model.storages) == 1
+    return (
+        codes == (9, 7, 5, 7)
+        and not inlet.channel_io_id
+        and not model.storages
+        and model.reach_mode == ReachMode.IMPLICIT_NATURAL
+        and len(model.reaches) == 1
+        and model.reaches[0].length_km > 0
+        and model.unprinted_outlet_node is None
+    )
+
+
 def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit stack-machine validation
     """Validate the supported stack machine and one-to-one source/reach identity order."""
-    prescribed_storage = (
-        not model.subareas
-        and not model.reaches
-        and len(model.storages) == 1
-        and tuple(step.code for step in model.controls) in ((9, 7, 6, 7), (9, 7, 16, 7))
-        and model.controls[0].requires_prescribed_hydrograph
-        and model.controls[0].channel_io_type == 1
-        and not model.controls[0].channel_io_reaches
-    )
+    prescribed_only = _is_prescribed_only_catchment(model)
     if (
         not model.title.strip()
         or not model.controls
-        or (not prescribed_storage and (not model.subareas or not model.reaches))
+        or (not prescribed_only and (not model.subareas or not model.reaches))
     ):
         message = "Catchment requires a title, subareas, reaches and controls"
         raise ValueError(message)
@@ -853,7 +866,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
                 raise ValueError(message)
             running = stored | running
         elif step.code in (9, 19):
-            if prescribed_storage and running is None:
+            if prescribed_only and running is None:
                 running = set()
             running = _bind_channel_io_membership(step, running, stored_io_ids)
         elif step.code == 7:
@@ -1041,22 +1054,31 @@ def validate_storm(model: StormModel) -> None:
     ):
         message = "Storm horizon must cover all defined rainfall intervals"
         raise ValueError(message)
-    if (model.pluviograph_count, model.isa_count, model.burst_count) != (1, 1, 1):
-        message = "Only one explicit DESIGN pluviograph, ISA and burst is characterised"
+    if (model.pluviograph_count, model.isa_count, model.burst_count) not in ((0, 1, 1), (1, 1, 1)):
+        message = "Only one explicit DESIGN pluviograph, ISA and burst or prescribed-only DESIGN is characterised"
         raise ValueError(message)
-    _validate_storm_rainfall(model)
+    if model.pluviograph_count == 0:
+        _validate_prescribed_only_storm(model)
+    else:
+        _validate_storm_rainfall(model)
     if any(item.finish_increment > model.calculation_increments for item in model.prescribed_hydrographs):
         message = "Prescribed hydrograph extends beyond the calculation horizon"
         raise ValueError(message)
 
 
-def _validate_storm_rainfall(model: StormModel) -> None:
-    prescribed_only = bool(model.prescribed_hydrographs) and not any(
-        (model.percentages, model.depths_mm, model.subarea_ids, model.start_increment, model.preburst_bins)
-    )
-    if not prescribed_only and (
-        not model.percentages or not model.depths_mm or len(model.depths_mm) != len(model.subarea_ids)
+def _validate_prescribed_only_storm(model: StormModel) -> None:
+    """No rainfall records; inlet timing and initial flow are method-specific."""
+    if (
+        len(model.prescribed_hydrographs) != 1
+        or any((model.percentages, model.depths_mm, model.subarea_ids, model.start_increment, model.preburst_bins))
+        or model.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
     ):
+        message = "Prescribed-only DESIGN requires one prescribed hydrograph and no rainfall records"
+        raise ValueError(message)
+
+
+def _validate_storm_rainfall(model: StormModel) -> None:
+    if not model.percentages or not model.depths_mm or len(model.depths_mm) != len(model.subarea_ids):
         message = "Storm needs a pattern and one depth per ordered subarea"
         raise ValueError(message)
     _distinct(model.subarea_ids, "storm subarea")
@@ -1064,8 +1086,7 @@ def _validate_storm_rainfall(model: StormModel) -> None:
         _identity(name, "Storm subarea")
     for value in model.percentages:
         _finite(value, "temporal pattern percentage")
-    if not prescribed_only:
-        _validate_pattern_basis(model)
+    _validate_pattern_basis(model)
     for depth in model.depths_mm:
         _finite(depth, "storm rainfall depth")
 
@@ -1084,6 +1105,9 @@ class RunModel:
             raise ValueError(message)
         if tuple(item.identifier for item in self.catchment.subareas) != self.storm.subarea_ids:
             message = "Storm depth source order/IDs differ from catchment subarea order"
+            raise ValueError(message)
+        if bool(self.catchment.subareas) != bool(self.storm.pluviograph_count):
+            message = "Area-free catchment requires a prescribed-only DESIGN storm"
             raise ValueError(message)
         prescribed = sum(step.requires_prescribed_hydrograph for step in self.catchment.controls)
         if prescribed != len(self.storm.prescribed_hydrographs):

@@ -60,6 +60,8 @@ def test_prescribed_fixed_storage_matches_native(
     parsed = parse_run_bytes(PAR.encode("ascii"), catg, stm)
     assert original_bytes(parsed.catchment) == catg
     assert original_bytes(parsed.storm) == stm
+    assert parsed.model.storm.pluviograph_count == 0
+    assert parsed.model.storm.percentages == parsed.model.storm.depths_mm == parsed.model.storm.subarea_ids == ()
     assert from_json(to_json(parsed.model)) == parsed.model
     assert parse_design_stm(serialize_design_stm(parsed.model.storm)).model == parsed.model.storm
 

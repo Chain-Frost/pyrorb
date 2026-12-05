@@ -5,7 +5,7 @@ from fractions import Fraction
 from math import sqrt
 
 from ..rorb_model import ReachType
-from .models import Control, Event
+from .models import Control, Event, PrescribedIO
 from .precision import UnsupportedNumericPath, add53, div53, fraction, mul53, store, store_rational
 
 
@@ -41,7 +41,7 @@ def _source_distances(event: Event) -> tuple[list[float], list[Control]]:
     """Compute C11-C13 geometry without changing the control evaluation order."""
     event.validate_code11_layout()
     distances = [0.0] * event.source_count
-    active: set[int] | None = None
+    active: set[int] | None = None if event.source_count else set()
     branches: list[set[int]] = []
     reach_controls: list[Control] = []
     source = 0
@@ -95,6 +95,8 @@ def compute_geometry(event: Event) -> Geometry:
     distances, reach_controls = _source_distances(event)
     if not distances and not reach_controls:
         return Geometry((), 0.0, 0.0, 0.0, ())
+    if not event.source_count:
+        return _area_free_geometry(event, reach_controls)
     if not all(x > 0 for x in distances):
         message = "nonpositive source-to-outlet distance"
         raise UnsupportedNumericPath(message)
@@ -117,6 +119,33 @@ def compute_geometry(event: Event) -> Geometry:
         message = "nonpositive stored mean source distance"
         raise UnsupportedNumericPath(message)
     inverse = div53(Fraction(1), fraction(mean))
+    return Geometry(
+        tuple(distances), area_total, weighted_store, mean, _reach_coefficients(event, reach_controls, inverse)
+    )
+
+
+def _area_free_geometry(event: Event, reach_controls: list[Control]) -> Geometry:
+    """R1 Eq. 2-4: kr is the length factor, not length divided by dav."""
+    if (
+        tuple(control.code for control in event.controls) != (9, 7, 5, 7)
+        or event.controls[0].io_type != 1
+        or not isinstance(event.controls[0].io_definition, PrescribedIO)
+        or event.weights
+        or event.depths
+        or event.impervious
+        or event.m.stored != 1
+        or len(reach_controls) != 1
+        or reach_controls[0].reach_type != ReachType.NATURAL
+        or reach_controls[0].length.stored <= 0
+    ):
+        message = "Uncharacterised area-free CMD geometry"
+        raise UnsupportedNumericPath(message)
+    reaches = _reach_coefficients(event, reach_controls, Fraction(1))
+    # There is no physical area-weighted mean; the zero is an internal absent sentinel.
+    return Geometry((), 0.0, 0.0, 0.0, reaches)
+
+
+def _reach_coefficients(event: Event, reach_controls: list[Control], inverse: Fraction) -> tuple[ReachGeometry, ...]:
     reaches: list[ReachGeometry] = []
     for reach_id, control in enumerate(reach_controls, 1):
         length = control.length.stored
@@ -128,7 +157,7 @@ def compute_geometry(event: Event) -> Geometry:
             message = f"reach {reach_id}: positive coefficient underflow"
             raise UnsupportedNumericPath(message)
         reaches.append(geometry)
-    return Geometry(tuple(distances), area_total, weighted_store, mean, tuple(reaches))
+    return tuple(reaches)
 
 
 def _active_sources(active: set[int] | None) -> set[int]:

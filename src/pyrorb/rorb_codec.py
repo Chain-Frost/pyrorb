@@ -1348,17 +1348,25 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message, unsupported=True)
     if (
         empty_header
-        and tuple(step.code for step in controls) in ((9, 7, 6, 7), (9, 7, 16, 7))
+        and tuple(step.code for step in controls) in ((9, 7, 5, 7), (9, 7, 6, 7), (9, 7, 16, 7))
         and not names
         and end_index == len(records)
     ):
         try:
-            model = CatchmentModel(lines[0].strip(), (), (), tuple(controls), tuple(prints), tuple(storages))
+            model = CatchmentModel(
+                lines[0].strip(),
+                (),
+                tuple(reaches),
+                tuple(controls),
+                tuple(prints),
+                tuple(storages),
+                reach_mode=reach_mode,
+            )
         except ValueError as exc:
             raise _problem(str(exc)) from exc
         return ParsedDocument("rorb_ge_002", source, model, tuple(spans))
     if empty_header:
-        message = "The empty GE 002 header is supported only for prescribed fixed storage"
+        message = "The empty GE 002 header is supported only for prescribed channel or fixed storage"
         raise _problem(message, unsupported=True)
     areas, next_index, area_spans = _terminated(records, end_index, "subarea_area_km2")
     spans.extend(area_spans)
@@ -1545,11 +1553,21 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
                 (),
                 (),
                 (),
+                pluviograph_count=0,
                 prescribed_hydrographs=hydrographs,
             )
         except ValueError as exc:
             raise _problem(str(exc), header_line) from exc
-        return ParsedDocument("design_explicit", source, model, spans)
+        return ParsedDocument(
+            "design_explicit",
+            source,
+            model,
+            (
+                SourceSpan("timestep_hours", header_line, header_fields[0]),
+                SourceSpan("calculation_increments", header_line, header_fields[1]),
+                *spans,
+            ),
+        )
     if len(header_fields) != 6:
         message = "Expected six DESIGN metadata values"
         raise _problem(message, header_line)
