@@ -1,6 +1,7 @@
 # Current work and evidence index
 
-- [PYR4-E special-storage outlets (#339/#338)](2026-12-04-pyr4e-outlet-applicability.md) — one wet flag-3 CMD applicability witness, flag-2 source assessment and open routing-table gates.
+- [Fixed-storage outlet applicability (PYR4-E)](2026-12-04-pyr4e-outlet-applicability.md) — retained original wet witness; later bounded routing candidate under #362, general qualification open.
+
 - [Fixed-horizon CMD translation (#342)](2026-12-04-issue342-hydrograph-translation.md) — bounded author wet comparison, signed increments, diagnostic ordering and explicit unsupported profiles.
 
 - [Ordinary CMD reach types 2-4 (PYR4-B)](2026-12-04-pyr4-b-ordinary-reaches.md) - wet CMD 6.44 author comparison, source grammar and runtime boundaries.
@@ -12,6 +13,9 @@
 
 - [Prescribed channel I/O (#343)](2026-12-04-issue343-prescribed-channel-io.md) records concentrated flag 0 and five matched wet CMD 6.44 discriminators.
 
+- [Fixed storage initial state (#340)](2026-12-04-fixed-storage-initial-state.md) — shared typed drawdown and H–S relations, including wet native fill evidence and an unresolved crossing procedure.
+- [Linear parametric fixed storage (#336)](2026-12-04-parametric-storage.md) — code-6/16 fixed linear routing and matched CMD 6.44 wet observations.
+- [Fixed storage source admission (#337)](2026-12-04-fixed-storage-source.md) — bounded code-6/16 source round trips and adverse wet CMD evidence for unresolved timestep treatment.
 - [Native areal sampling (#189)](2026-12-03-issue189-native-areal-sampling.md) — bounded finite division geometry and explicit ARF/loss/TP context; separate annual qualification.
 - [CMD division-edge ARF and MC workflows (#324)](2026-12-03-issue324-division-arf.md) — shared CMD preparation, saved native execution and Python in-memory simulation; exact component evidence retained.
 - [Automatic RORBwin preburst (issue #323)](2026-12-03-rorbwin-preburst-323.md) — bounded written-storm implementation and retained native comparisons.
@@ -159,6 +163,8 @@
 
 ## Retained diagnostic/reference evidence
 
+- [PYR4-G routing diagnostics and selected raw rainfall excess](2026-12-04-pyr4-g-routing-diagnostics.md) - matched CMD 6.44 code 12/14/15 wet control and retained RORBwin 6.52 raw excess export.
+
 - [ARR2019 ARF precision qualification (#192)](2026-11-25-issue192-arr2019-arf-qualification.md) - retained native header and written-input precision, independent published controls, and explicit internal-ARF/effective-rainfall limitations (bounded #192 closed under owner decision; internal native ARF/effective inputs not assessed).
 - [Four original CMD profile admission decisions](2026-11-15-four-profile-admission-review.md) - original native IL/RoC and m-boundary profiles; source/wheel printed-Q study, honest pending scalar and physical-site acceptance.
 
@@ -180,3 +186,5 @@ Six superseded planning/implementation notes were removed from the active tree a
 - [Difference-group coverage review](2026-11-19-difference-group-review.md) — all six differing model files, eleven parameter groups and explicit remaining error-family scope.
 
 - [PR coverage against real-project findings](2026-11-19-pr-coverage-review.md) — implementation scope, exact-head CI and original-input admission checks.
+
+- [PYR4-H gauging stations (#348/#349)](2026-12-04-pyr4-h-gauging.md) — observed DESIGN comparison and bounded native workflow evidence.

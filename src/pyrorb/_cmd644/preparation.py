@@ -54,13 +54,20 @@ def _effective_excess(after: float, allowance: Fraction, coefficient: float, mod
     return store_rational(max(Fraction(), sub53(fraction(after), allowance)))
 
 
+def _source_loss_parameters(event: Event, source_index: int, allowance: Fraction) -> tuple[float, Fraction]:
+    downstream = event.downstream
+    if downstream is not None and source_index > downstream.upstream_source_count:
+        return downstream.il.stored, mul53(fraction(downstream.cl.stored), fraction(event.h.stored))
+    return event.il.stored, allowance
+
+
 def prepare(event: Event) -> Preparation:
     """Apply C06-C10 with separately rounded p53 operations and source ownership."""
     total = Fraction()
     for weight in event.weights:
         total = add53(total, fraction(weight.stored))
     denominator = store_rational(total)
-    if denominator <= 0:
+    if denominator <= 0 and event.source_count:
         message = "stored rainfall weight denominator nonpositive"
         raise UnsupportedNumericPath(message)
     duration = store_rational(mul53(fraction(event.h.stored), Fraction(3600)))
@@ -83,8 +90,9 @@ def prepare(event: Event) -> Preparation:
     ):
         flow_scale = mul53(mul53(Fraction(1000), fraction(area.stored)), reciprocal_duration)
         pervious = _pervious_fraction(impervious, source_index)
-        remaining = mul53(pervious, fraction(event.il.stored))
-        effective_allowance = mul53(allowance, pervious)
+        initial_loss, source_allowance = _source_loss_parameters(event, source_index, allowance)
+        remaining = mul53(pervious, fraction(initial_loss))
+        effective_allowance = mul53(source_allowance, pervious)
         crossed = False
         crossing_bin: int | None = None
         equality_bins: list[int] = []
