@@ -1257,8 +1257,10 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         allowed_codes = (1, 2, 3, 4, 5, 7, 8, 9, 11, 12, 14, 15, 18, 19)
     if not graphical_645 and not graphical_652:
         allowed_codes = (*allowed_codes, 6, 16)
-    if not graphical_645 and not graphical_652 and reach_mode == ReachMode.IMPLICIT_NATURAL:
-        allowed_codes = (*allowed_codes, *_GAUGING_CONTROLS)
+    if not graphical_645 and not graphical_652:
+        allowed_codes = (*allowed_codes, "7.2")
+        if reach_mode == ReachMode.IMPLICIT_NATURAL:
+            allowed_codes = (*allowed_codes, "7.1")
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
     names: list[str] = []

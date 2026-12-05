@@ -185,7 +185,7 @@ def _reach_coefficients(
     for reach_id, control in enumerate(reach_controls, 1):
         length = control.length.stored
         relative = _relative_delay(control, inverse)
-        local_relative, kc = _local_reach_coefficient_inputs(event, reach_id, length, relative, local_means)
+        local_relative, kc = _local_reach_coefficient_inputs(event, control, reach_id, relative, local_means)
         coefficient = store_rational(mul53(fraction(kc), fraction(local_relative)))
         seconds = store_rational(mul53(fraction(coefficient), Fraction(3600)))
         geometry = ReachGeometry(reach_id, length, relative, coefficient, seconds, control.reach_type)
@@ -197,12 +197,17 @@ def _reach_coefficients(
 
 
 def _local_reach_coefficient_inputs(
-    event: Event, reach_id: int, length: float, relative: float, local_means: tuple[float, ...]
+    event: Event, control: Control, reach_id: int, relative: float, local_means: tuple[float, ...]
 ) -> tuple[float, float]:
     if not event.interstation:
         return relative, event.kc.stored
     index, area = next((index, area) for index, area in enumerate(event.interstation) if reach_id <= area.end_reach)
-    local_relative = store_rational(div53(fraction(length), fraction(local_means[index])))
+    mean = fraction(local_means[index])
+    local_relative = (
+        store_rational(div53(fraction(control.length.stored), mean))
+        if control.reach_type == ReachType.NATURAL
+        else _relative_delay(control, div53(Fraction(1), mean))
+    )
     return local_relative, area.kc.stored
 
 

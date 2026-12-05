@@ -1189,15 +1189,15 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
     catchment, parameters, storm = model.catchment, model.parameters, model.storm
     codes = tuple(step.code for step in catchment.controls)
     if (
-        catchment.reach_mode != ReachMode.IMPLICIT_NATURAL
-        or catchment.unprinted_outlet_node is not None
+        catchment.unprinted_outlet_node is not None
         or codes[0] != 1
         or codes[-1] != 7
-        or any(code not in (1, 2, 3, 4, 5, "7.2") for code in codes[:-1])
+        or any(code not in (1, 2, 3, 4, 5, 6, 9, 16, 19, "7.2") for code in codes[:-1])
         or any(reach.length_km <= 0 for reach in catchment.reaches)
         or any(area.impervious_fraction != 0 for area in catchment.subareas)
+        or any(step.channel_io_reaches for step in catchment.controls)
     ):
-        message = "Code 7.2 requires a positive, pervious natural reach network with a terminal outlet"
+        message = "Code 7.2 requires positive pervious reaches and concentrated channel flows"
         raise ValueError(message)
     for start, stop in pairwise((-1, *boundaries, len(codes) - 1)):
         segment = codes[start + 1 : stop]
@@ -1218,7 +1218,6 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         or parameters.loss_model != 1
         or any(item.m <= 0 for item in parameters.routing)
         or storm.observed_hydrograph is not None
-        or storm.prescribed_hydrographs
         or catchment.raw_excess_subarea_ids
         or storm.start_increment != 0
         or storm.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
