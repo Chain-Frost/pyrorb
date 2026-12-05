@@ -191,9 +191,7 @@ def _check_stats_schema(schema: pa.Schema) -> None:
             _fail("Incompatible prepared ARR AllStats column type")
 
 
-def _check_row_order(
-    rows: list[dict[str, object]], family: str, archive: str, members: tuple[str, ...]
-) -> None:
+def _check_row_order(rows: list[dict[str, object]], family: str, archive: str, members: tuple[str, ...]) -> None:
     next_row = dict.fromkeys(members, 2)
     for row in rows:
         identity = _identity(row)
@@ -215,7 +213,8 @@ def _read_rows(
     family = "Point" if kind == "point" else "Areal"
     try:
         reader = pq.ParquetFile(pa.BufferReader(raw))
-        if not 1 <= reader.metadata.num_rows <= MAX_RESOURCE_ROWS:
+        metadata = reader.metadata
+        if metadata is None or not 1 <= metadata.num_rows <= MAX_RESOURCE_ROWS:
             _fail("Prepared ARR Parquet row population is empty or exceeds limit")
         if stats:
             _check_stats_schema(reader.schema_arrow)

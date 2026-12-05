@@ -13,10 +13,13 @@ import pyarrow.parquet as pq
 import pytest
 
 from pyrorb.arr_data import ARRFormatError
+from pyrorb.arr_design_batch import run_design_batch
 from pyrorb.arr_patterns import PatternKind, PatternSet, read_pattern_file
 from pyrorb.arr_selection import select_arr2019_ensemble
 from pyrorb.arr_storm import storm_from_bom
 from pyrorb.bom_ifd import read_bom_ifd_csv
+from pyrorb.project_json import EmbeddedRun, Project, write_project
+from pyrorb.rorb_model import RunModel, from_json
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 
@@ -55,33 +58,33 @@ def _fixture(root: Path, kind: PatternKind, *, count: int = 10) -> tuple[Path, P
         ("Combined", "Second_Increments.csv", "Second"),
         ("Other", "Other_Increments.csv", "Other"),
     ):
-        for n in range(1, count + 1):
-            rows.append(
-                {
-                    "family": family,
-                    "archive_code": archive,
-                    "source_member": member,
-                    "source_row": n + 1,
-                    "event_id": n,
-                    "duration_minutes": 60,
-                    "timestep_minutes": 30,
-                    "region": region,
-                    "aep_category": group if kind == "point" else None,
-                    "area_km2": 100.0 if kind == "areal" else None,
-                    "increments_percent": [12.5, 87.5],
-                }
-            )
-        for n in range(1, count + 2):
-            stats.append(
-                {
-                    "family": family,
-                    "archive_code": archive,
-                    "source_member": stats_name if member == increment_name else f"{region}_AllStats.csv",
-                    "source_row": n + 1,
-                    "source_Event ID": str(n),
-                    "source_Burst Loading": "extra" if n == count + 1 else "front",
-                }
-            )
+        rows.extend(
+            {
+                "family": family,
+                "archive_code": archive,
+                "source_member": member,
+                "source_row": n + 1,
+                "event_id": n,
+                "duration_minutes": 60,
+                "timestep_minutes": 30,
+                "region": region,
+                "aep_category": group if kind == "point" else None,
+                "area_km2": 100.0 if kind == "areal" else None,
+                "increments_percent": [12.5, 87.5],
+            }
+            for n in range(1, count + 1)
+        )
+        stats.extend(
+            {
+                "family": family,
+                "archive_code": archive,
+                "source_member": stats_name if member == increment_name else f"{region}_AllStats.csv",
+                "source_row": n + 1,
+                "source_Event ID": str(n),
+                "source_Burst Loading": "extra" if n == count + 1 else "front",
+            }
+            for n in range(1, count + 2)
+        )
     increments = root / "patterns.parquet"
     allstats = root / "allstats.parquet"
     _write_table(
@@ -179,9 +182,7 @@ def test_prepared_combined_component_order(tmp_path: Path) -> None:
     reference.write_text(json.dumps(data), encoding="utf-8")
     prepared = read_pattern_file(reference, kind="point")
     assert prepared.prepared is not None
-    assert [row.member for row in prepared.prepared.pattern_rows] == [source_csv.name] * 10 + [
-        "Second_Increments.csv"
-    ] * 10
+    assert [row.member for row in prepared.prepared.pattern_rows] == [source_csv.name] * 10 + ["Second_Increments.csv"] * 10
     assert _select(prepared, "point") == tuple(str(n) for n in range(1, 11))
     assert len(prepared.prepared.allstats_rows) == 22
 
@@ -214,3 +215,41 @@ def test_prepared_digest_and_containment_fail_closed(tmp_path: Path) -> None:
     reference.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ARRFormatError, match="contained relative"):
         read_pattern_file(reference, kind="point")
+
+
+def test_prepared_design_config_routes_same_rainfall(tmp_path: Path) -> None:
+    reference, source_csv, _ = _fixture(tmp_path, "point")
+    run = from_json((EXAMPLES / "synthetic-run.json").read_text(encoding="utf-8"))
+    assert isinstance(run, RunModel)
+    project = tmp_path / "project.json"
+    write_project(project, Project("arr_design_synthetic", "explicit", EmbeddedRun(run)))
+    config = tmp_path / "design.json"
+    data: dict[str, object] = {
+        "format": "python-runoff-routing-arr2019-design",
+        "schema_version": 1,
+        "project": str(project),
+        "bom_ifd": str(EXAMPLES / "arr-design-synthetic-ifd.csv"),
+        "temporal_patterns": str(source_csv),
+        "pattern_kind": "point",
+        "temporal_region": "Component",
+        "arf_region": "South-West Western Australia",
+        "catchment_area_km2": "2",
+        "durations_min": [60],
+        "aep_labels": ["1%"],
+        "dry_tail_min": 120,
+        "engine": "python-cmd",
+        "numerical_profile": "cmd-6.44",
+        "loss": {"mode": "project_il_cl"},
+    }
+    config.write_text(json.dumps(data), encoding="utf-8")
+    original = run_design_batch(config)
+    assert original.succeeded
+    source_csv.unlink()
+    data["temporal_patterns"] = str(reference)
+    config.write_text(json.dumps(data), encoding="utf-8")
+    prepared = run_design_batch(config)
+    assert prepared.succeeded
+    assert prepared.event_request["events"] == original.event_request["events"]
+    assert [outcome.hydrographs for outcome in prepared.routed.outcomes] == [
+        outcome.hydrographs for outcome in original.routed.outcomes
+    ]
