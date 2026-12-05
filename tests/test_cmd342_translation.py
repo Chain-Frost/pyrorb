@@ -271,3 +271,14 @@ def test_file_backed_translation_preserves_hashes_and_source_bytes(tmp_path: Pat
     assert dict(result.source_file_hashes)[catchment.path] == catchment.sha256
     assert result.hydrographs[1].discharge_m3_s == result.diagnostic_flows[0].flow_m3_s
     assert tuple((tmp_path / name).read_bytes() for name in names) == sources
+
+
+def test_translation_with_unqualified_extended_reach_is_explicitly_refused(tmp_path: Path) -> None:
+    source = _catg(b"18,-2,-99").replace(b"\r\n1\r\n1,1,-99", b"\r\n4\r\n1,1,-99")
+    model = parse_run_bytes(PAR, source, STM).model
+    assert from_json(to_json(model)) == model
+    target = tmp_path / "mixed.json"
+    write_project(target, Project("translation-extended-reach", "explicit", EmbeddedRun(model)))
+    result = run_engine_project(target)
+    assert result.status == "unsupported_feature"
+    assert result.diagnostics[0].code == "cmd_translation_reach_type"

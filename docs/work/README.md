@@ -1,15 +1,20 @@
 # Current work and evidence index
 
+- [Ordinary CMD reach types 2-4 (PYR4-B)](2026-12-04-pyr4-b-ordinary-reaches.md) - wet CMD 6.44 author comparison, source grammar and runtime boundaries.
+
+- [Explicit paired fixed-loss cases (#313)](2026-12-04-issue313-paired-loss-cases.md) — #354 integrated into #355 after exact component quality and reconstruction review; final combined qualification pending.
+- [K4 bounded completion (#329)](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7397314654) — retained native cohort and saved Python population; [independent receipt review](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7431722911); statistically inconclusive, no additional native launch required.
+
 - [Native areal sampling (#189)](2026-12-03-issue189-native-areal-sampling.md) — bounded finite division geometry and explicit ARF/loss/TP context; separate annual qualification.
 - [CMD division-edge ARF and MC workflows (#324)](2026-12-03-issue324-division-arf.md) — shared CMD preparation, saved native execution and Python in-memory simulation; exact component evidence retained.
 - [Automatic RORBwin preburst (issue #323)](2026-12-03-rorbwin-preburst-323.md) — bounded written-storm implementation and retained native comparisons.
 - [Native imported-IFD frequency (#190)](2026-12-03-issue190-native-frequency.md) — bounded K3-A result convention, same-ledger comparison and verified report entry points.
-- [Practical engineering integration (L, #1)](2026-12-03-practical-engineering-integration.md) — reviewed component squash merges, combined software gates, frozen J qualification and separate K science; held for owner approval.
+- [Practical engineering integration (L, #1)](2026-12-03-practical-engineering-integration.md) — reviewed component squash merges, combined software gates, frozen J qualification and separate K science; #322 merged and v26.12.4.1 published; see appended release receipt.
 - [Explicit conservative routing (#4)](2026-12-02-issue4-conservative-routing.md) — finite wet candidate and adverse resolution evidence; no persisted profile admission.
 - [Float64 complete storm (#8)](2026-12-02-issue8-float64-complete-storm.md) and [supplied spatial forcing](2026-12-02-issue8-spatial-direct-rainfall.md) — bounded I slices; original-source and science residuals retained.
 - [Test efficiency (#316)](2026-12-02-issue316-test-suite-audit.md) — reviewed measured reduction without deleted tests or weakened gates.
 
-- [GE 6.52 intermediate-only original qualification (#197)](2026-12-02-issue197-intermediate-print-admission.md) records 26/47 admissions, individual source/wheel agreement, four frozen wet events and measured physical-outlet continuity residuals. Reviewed for held integration by L; historical and final integrated acceptance remain separate.
+- [GE 6.52 intermediate-only original qualification (#197)](2026-12-02-issue197-intermediate-print-admission.md) records 26/47 admissions, individual source/wheel agreement, four frozen wet events and measured physical-outlet continuity residuals. Integrated through #322; component-specific historical and final software acceptance remain separate.
 
 - [Bounded GE 6.45 F F original admission (#197)](2026-12-02-issue197-ge645-ff-original-admission.md) — 16/47 original CATGs; source/wheel full-record agreement, five wet projected cases and both adverse cases preserved; reviewed, integrated in merged #315; main quality passed.
 
@@ -57,7 +62,7 @@
 
 - [Compact MC reporting performance (#148)](2026-11-29-issue148-compact-cmd-performance.md) — historical bounded #256 delivery; omit unused detailed report construction; subsequent acceleration #258 above.
 
-- [Automatic protected software publication (#213)](2026-11-29-issue213-automatic-publication.md) — #261 merged; historical activation receipt retained. Latest [v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1); [namespace release receipt](2026-11-29-issue266-namespace-migration.md). Final MVP separate.
+- [Automatic protected software publication (#213)](2026-11-29-issue213-automatic-publication.md) — #261 merged; historical activation receipt retained. Historical [v26.11.30.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.30.1); [namespace release receipt](2026-11-29-issue266-namespace-migration.md). Final MVP separate.
 
 - [Normal manual software release policy (#213)](2026-11-29-issue213-selected-release-policy.md) — historical manual-policy transition; superseded by reviewed #261 automatic policy.
 
@@ -85,7 +90,7 @@
 
 **Live work is tracked in the [public backlog](../BACKLOG.md) and [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1)**. This directory contains dated receipts, not a second active-owner table, capability matrix, command runner or acceptance policy. Recheck exact GitHub heads and current source before treating an older record as a proposed next action. The current [quickstart](../QUICKSTART.md) and [public regression guide](../REGRESSION_DATASET.md) are the normal user entry points.
 
-**Current navigation:** [STATUS.md](../STATUS.md), [BACKLOG.md](../BACKLOG.md) and [#1](https://github.com/Chain-Frost/pyrorb/issues/1#issuecomment-7331986606) for current disposition. #301/#306 are integrated; #265/#274 closed alongside the earlier bounded issues. A–F scopes are in #1; #148 fixed-cohort comparison completed six runs with adverse elapsed performance and incomplete full-state qualification; remains distinct from stopped confirmation (203/1/96) and #9/#228 science. #150 parked, #189/#190 evidence-dependent. Older counts, blocked dependencies and proposed next actions apply to their recorded revisions only.
+**Current navigation:** [STATUS.md](../STATUS.md), [BACKLOG.md](../BACKLOG.md) and [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1). #322 merged and [v26.12.4.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.4.1) published; #316/#324/#189/#190 closed. PYR3-A coordinates combined software acceptance in #355; B/C components integrated, D's bounded assignment complete, E's desk assessment complete. Later PYR4 feature work is tracked independently in #1. Earlier assignments, heads and evidence in this index are historical. #148 retained fixed-cohort comparison and stopped confirmation remain distinct; no repeat. #150 parked; #329 limited compatibility and #9/#228 science remain separate.
 
 ## Delivered implementation and regression receipts
 

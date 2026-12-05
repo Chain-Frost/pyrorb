@@ -75,9 +75,17 @@ Run python -m pytest tests/test_arr_result_summary.py and the standard [developm
 The existing reporter accepts `engineering_representative="lower_middle"` or
 `"upper_middle"` (CLI: `--engineering-representative upper_middle`).
 This is not a native rule. Every requested duration must contain ten complete
-comparable member hydrographs, and all durations must share the physical time
-grid and site label. The maximum of the duration medians is the declared
-engineering critical-duration statistic. The fifth and sixth **ascending**
+comparable member hydrographs on its own original grid, at the same physical
+site and label, using the same engine, numerical and loss profiles. The
+declared elapsed horizon of each member is its calculation increment count
+times its timestep in hours. The shortest and longest horizons must agree
+within the existing clock tolerance (relative 1e-10, absolute 1e-9 hours),
+and the common horizon must cover the longest requested burst duration.
+The original full clocks must pass the existing member checks. A complete
+common grid is still required **within** each duration, but different
+timesteps and sample counts **across** durations are allowed. This compares
+scalar member peaks, not time-series arrays. The maximum of the duration
+medians is the declared engineering critical-duration statistic. The fifth and sixth **ascending**
 peak values bracket each median; the mean of these two peaks is not a
 hydrograph. Every tied member and tied duration is retained. No unique
 representative is chosen from a tie or all-zero medians. The native selection
@@ -86,8 +94,14 @@ fields remain null/unverified.
 Use `run_design_batch(config_path, calculation_horizon_min=...)` to declare
 a common elapsed horizon explicitly. The configured dry tail becomes a minimum,
 and incompatible or too-short horizons refuse the corresponding cell. Omitting
-this keyword preserves the existing preparation and event identities. Exact
-common clocks are still required; different timesteps are not resampled.
+this keyword preserves the existing preparation and event identities.
+Different timesteps are not resampled. For equal-grid cases the existing
+`maximum_complete_common_grid_ten_member_median_peak` rule identifier is
+retained; otherwise the engineering record identifies
+`maximum_complete_common_horizon_ten_member_median_peak`. The separate
+`comparable_across_durations` diagnostic still requires equal grid hashes
+and can be false even when engineering selection succeeds. Ineligible
+populations retain their member metrics and null adoption.
 
 `TP01` through `TP10` are presentation labels derived solely from the selected
 ensemble order. The original source EventID, source order, region, frequency
@@ -115,6 +129,15 @@ explicit 30-minute wet/dry preburst profile are synthetic. ARF applies to the
 burst once; the full project IL/CL is passed to the existing engine once.
 The median preburst depth is the source-exported depth, not a second ARF
 calculation. No native or physical qualification is implied.
+
+Read the duration median table and engineering selection in
+`summary.analysis.txt` or `summary.analysis.json`. For a caller-supplied
+mixed-timestep design, use the same design-batch API/CLI with a suitable
+common calculation horizon and the persisted-summary API/CLI with the
+explicit engineering representative policy. The recipe's fixed-step
+synthetic preburst remains fixed-step; different-step complete storms must
+have supported preburst inputs on their own grids (or use the explicit
+no-preburst loss mode). No preburst or storm is resampled to enable selection.
 
 The export index links the critical-duration bracketing hydrographs and
 gross TUFLOW STEPPED rainfall CSVs to original routed event IDs, roles,

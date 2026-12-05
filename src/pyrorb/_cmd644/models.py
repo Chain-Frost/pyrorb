@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from ..rorb_model import ReachType
 from .precision import UnsupportedNumericPath
 
 
@@ -25,10 +26,12 @@ class NumberInput:
 
 @dataclass(frozen=True, slots=True)
 class Control:
-    """Input-order control with a reach length or a separate increment operand."""
+    """Input-order control with original reach operands or separate translation increments."""
 
     code: int
     length: NumberInput
+    reach_type: ReachType = ReachType.NATURAL
+    slope: NumberInput | None = None
     translation_increments: int | None = None
 
 
