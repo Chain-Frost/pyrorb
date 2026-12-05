@@ -1,6 +1,8 @@
 """Synthetic area-free source and linear routing tests; not new native observations."""
 
+import json
 import math
+import os
 from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
@@ -83,6 +85,15 @@ def test_linear_channel_full_horizon(tmp_path: Path) -> None:
     assert _physical_volume(inlet) - _physical_volume(outlet) - (storage[-1] - storage[0]) == pytest.approx(
         0, abs=0.02
     )
+    receipt = os.environ.get("PYRORB_AREA_FREE_CHANNEL_RECEIPT")
+    if receipt is not None:
+        Path(receipt).write_text(
+            json.dumps(
+                {"clock": output.physical_time_hours, "inlet": inlet, "outlet": outlet, "storage": storage},
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
 
 
 def test_unsupported_area_free_engines_and_exponent(tmp_path: Path) -> None:
