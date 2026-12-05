@@ -1,5 +1,8 @@
 # Current work and evidence index
 
+- [Specialised routing (PYR4-I)](2026-12-04-pyr4-i-specialised-routing.md) — retained native applicability, adverse reservoir residual and unsupported file-only design trials.
+- [Area-free prescribed-inflow channel routing (#351)](2026-12-05-issue351-channel-only-routing.md) — bounded reference candidate; original component replay retained, final combined acceptance pending.
+
 - [Fixed-storage outlet applicability (PYR4-E)](2026-12-04-pyr4e-outlet-applicability.md) — retained original wet witness; later bounded routing candidate under #362, general qualification open.
 
 - [Fixed-horizon CMD translation (#342)](2026-12-04-issue342-hydrograph-translation.md) — bounded author wet comparison, signed increments, diagnostic ordering and explicit unsupported profiles.
