@@ -11,7 +11,7 @@ import importlib
 import math
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Generic, Literal, cast
@@ -24,6 +24,7 @@ from .rorb_model import (
     ControlCode,
     ControlStep,
     DirectDepthStorm,
+    InitialStorageElevation,
     LossValue,
     ParameterSet,
     PatternBasis,
@@ -32,8 +33,11 @@ from .rorb_model import (
     RoutingValue,
     RunModel,
     Storage,
+    StorageElevationFormula,
+    StorageElevationTable,
     StormModel,
     SubArea,
+    VolumeDrawdown,
 )
 from .rorb_par import inspect_cmd_parameters
 
@@ -192,7 +196,7 @@ def _csv(line: str, location: int) -> list[str]:
 
 
 def _terminated(
-    records: list[tuple[int, str]], start: int, category: str, *, storage_table: bool = False
+    records: list[tuple[int, str]], start: int, category: str, *, storage_table: bool = False, signed: bool = False
 ) -> tuple[tuple[Decimal, ...], int, tuple[SourceSpan, ...]]:
     """Read a complete sentinel-delimited sequence without absorbing following records."""
     values: list[Decimal] = []
@@ -207,7 +211,7 @@ def _terminated(
                     message = f"Malformed -99 terminator in {category}"
                     raise _problem(message, line)
                 return tuple(values), index + 1, tuple(spans)
-            if value < 0:
+            if value < 0 and not signed:
                 message = f"Negative {category} value"
                 raise _problem(message, line)
             if len(values) >= 100_000:
@@ -243,19 +247,65 @@ def _fixed_storage(
     if len(fields) != (5 if flag == 0 else 3):
         message = "Storage needs drawdown and its flag-specific relationship definition"
         raise _problem(message, flag_line)
-    if _number(fields[1], flag_line) != 0:
-        message = "Fixed storage initial drawdown is uncharacterised"
-        raise _problem(message, flag_line, unsupported=True)
     storage, stop, table_spans = _storage_discharge(records, start + 3, identifier, name, flag_line, flag, fields)
-    elevation_line, raw = records[stop]
-    elevation = _storage_fields(raw)
-    if _integer(elevation[0], elevation_line) != 0:
-        message = "Fixed storage elevation-storage relationship is uncharacterised"
-        raise _problem(message, elevation_line, unsupported=True)
-    if len(elevation) != 2 or _number(elevation[1], elevation_line) != -99:
-        message = "Storage elevation flag 0 must be followed by -99"
-        raise _problem(message, elevation_line)
-    return storage, stop + 1, (SourceSpan("storage_name", name_line, name), *table_spans)
+    relation, following, elevation_spans = _storage_elevation(records, stop)
+    initial = _number(fields[1], flag_line)
+    try:
+        drawdown: VolumeDrawdown | InitialStorageElevation | None = None
+        if initial < 0:
+            drawdown = VolumeDrawdown(initial.copy_abs())
+        elif initial > 0:
+            drawdown = InitialStorageElevation(initial)
+        storage = replace(storage, drawdown=drawdown, elevation_storage=relation)
+    except (TypeError, ValueError) as exc:
+        raise _problem(str(exc), flag_line) from exc
+    return (
+        storage,
+        following,
+        (
+            SourceSpan("storage_name", name_line, name),
+            SourceSpan("storage_initial_state", flag_line, fields[1]),
+            *table_spans,
+            *elevation_spans,
+        ),
+    )
+
+
+def _storage_elevation(
+    records: list[tuple[int, str]], start: int
+) -> tuple[StorageElevationTable | StorageElevationFormula | None, int, tuple[SourceSpan, ...]]:
+    line, raw = records[start]
+    fields = _storage_fields(raw)
+    flag = _integer(fields[0], line)
+    if flag not in (0, 1, 2):
+        message = "Uncharacterised elevation-storage relation flag"
+        raise _problem(message, line, unsupported=True)
+    lengths = {0: 2, 1: 2, 2: 5}
+    if len(fields) != lengths[flag] or (flag != 1 and _number(fields[-1], line) != -99):
+        message = "Malformed elevation-storage definition"
+        raise _problem(message, line)
+    try:
+        if flag == 0:
+            return None, start + 1, ()
+        if flag == 2:
+            a, b, datum = (_number(token, line) for token in fields[1:4])
+            return (
+                StorageElevationFormula(a, b, datum),
+                start + 1,
+                tuple(SourceSpan("storage_elevation_formula", line, token) for token in fields[1:4]),
+            )
+        count = _integer(fields[1], line, minimum=2, maximum=50_000)
+        values, stop, spans = _terminated(
+            records, start + 1, "storage_elevation_table", storage_table=True, signed=True
+        )
+        if len(values) != 2 * count:
+            message = "Elevation-storage table pair count differs"
+            raise _problem(message, line)
+        return StorageElevationTable(tuple(zip(values[::2], values[1::2], strict=True))), stop, spans
+    except RorbFormatError:
+        raise
+    except ValueError as exc:
+        raise _problem(str(exc), line) from exc
 
 
 def _storage_discharge(
