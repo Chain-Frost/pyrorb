@@ -1,6 +1,6 @@
 # PYR6-B — original engineering project admission
 
-Status: implementation candidate; original-corpus execution and independent review outstanding.
+Status: runtime-qualified admission candidate in PR #406; independent review and coordinator integration pending.
 Owners: #197, #144; coordination #1. Base: `4d8967736eb2d05e6121ed679ab0617f4796ab12` (#400).
 No original file was modified or made public.
 
@@ -75,18 +75,61 @@ mode-2 pairs require independent saved-mode, source and selector qualification.
 No selector activity or historical effective input is inferred. This rejoin uses
 retained dispositions, not current parser execution.
 
-## Remaining qualification
+## Runtime qualification
 
-Potential admission gain is three locators (29/47 if all previous admissions survive);
-it is not measured. Re-run all 47 CATG, 594 STM, 174 saved PAR and 394 attempt
-dispositions on current main and the exact candidate source and isolated wheel.
-Rejoin saved PAR locators against admitted dependencies with the existing effective
-mode and selector guards. The historical mode-2 and mode-3 exclusions are not
-resolved by a graphical reader change. Freeze the three retained wet attempts;
-use retained reports and effective settings, distinguish diagnostic projection from
-matched input replay, and compare full hydrographs, signed peaks, first indices,
-clocks, reported volumes and physical trapezoidal volumes with the maintained
-comparator. No new native run is justified before that evidence review.
-Run the ordinary 50-case CMD population, focused tests, lint and strict typing.
-Record private individual dispositions, original hashes, source/wheel equality and
-public anonymised aggregate results. Do not close #197 or #144 on this candidate.
+The source and isolated wheel were checked on Windows 10 with CPython 3.14.6, from outside the source checkout.
+All 47 CATG, 594 STM, 174 PAR and 394 attempt records agree individually between candidate source and wheel.
+Current main source and wheel also agree. The archive SHA-256 above was verified by the maintained restorer,
+including ZIP CRCs and the payload hashes. The private receipts retain the original-byte identities and first
+failure for each excluded locator. See [private PR #103](https://github.com/Chain-Frost/runoff-routing-investigations/pull/103).
+
+| Runtime | Source revision | Wheel SHA-256 |
+| --- | --- | --- |
+| Main | `4d8967736eb2d05e6121ed679ab0617f4796ab12` | `bf58bff044e146c0d93e2cde78a208a57901590b6d09848bb3c7927b2782dea4` |
+| Candidate | `c929403ca5a9472ca0bf908c3c25f57cce815b33` | `93db121b0c31c773a6b73b36e6f5d3abbd46f99bf9012411496483f6e4f4168b` |
+
+Package-code SHA-256 fingerprints (v1) are
+`52d3a383af9657e5c0685f21932d1f5012c0896a948ef5c1aa4077bf62fc0014` (main) and
+`131251fe7d10ac64b4928dc7d41eecac8becf05a94addccfcecaea42e0ef3bb4` (candidate).
+
+CATG admission rose from **26/47 to 29/47**. All 26 previous typed models and source maps agree with
+current main. All admitted originals passed byte recovery and typed JSON round trips. The three additions
+passed independent graph, control-order, source-area, reach-length and physical-print binding checks.
+The 18 candidate exclusions stop first at seven graphical storage sections, two fractional 7.1 and two
+fractional 7.2 controls, two zero-ordinary-print configurations, one graphical/computational print count
+mismatch, one impervious sentinel, one code-2 control, one terminal selection and one uncharacterised
+graphical version.
+
+Both runtimes admit **531/594 STM** locators and **0/174 saved PAR** locators. The parameter reader
+refused all 174 before dependency binding: 163 deferred RORBwin variants, nine unsupported supplied-DESIGN
+profiles and two unknown dialects. The six investigative dependency pairs remain inactive references, with
+two admitted and four unsupported storms. Literal joins and pairs targeting the new CATG profile both
+number zero.
+
+Of the 394 attempt records, 109 retain earlier projected executions and 247 remain unexecuted. The 32
+zero-print attempts remain uncomparable. Three pre-existing reference/input refusals remain, and a fourth
+appeared when a newly admitted CATG reached clock preflight. The retained report declares a 3-hour step
+against the supplied 0.5-hour STM, with 200 incompatible printed clocks. Its prior apparent Q match remains
+in the historical ledger. The candidate did not route this pair or substitute another attempt.
+
+The other two frozen attempts ran with independently rebound printed settings, complete physical clocks and
+exact named print binding. Their **288/402** Q matches reproduce both prior differences (131/201 and 157/201).
+First-peak indices and native reported peak-time and inclusive-volume comparisons agree in both. One native
+reported peak magnitude is outside its printed interval. Signed peak differences relative to the reference
+hydrograph maxima range from +0.0244% to +0.0278%. Signed physical trapezoidal-volume differences range from
+?0.000390% to ?0.000213%. These diagnostics use report-projected settings. Historical full-precision input
+and executable identities remain unverified, with zero authenticated matched-input acceptances. No native
+observations were added. The prior H adverse results and H2 extra-kc-digit correction are retained.
+A new run at selected settings could test a new controlled case, but could not authenticate the historical
+settings or resolve the archived clock conflict.
+
+The maintained CMD probe passed all **50 cases / 19,550 Q ordinates**. Complete case identities,
+computed hydrographs and clocks, comparison results and scalars agree between source and isolated wheel.
+There were 48 reporting-scalar passes and two undefined all-zero peak times. The full index verified all
+254 files. The 106 focused GE 6.52 tests passed. Local repository checks, Ruff and strict Pyright
+passed, and the non-native test suite reported 2,946 passes and 96 skips. The build produced the
+candidate wheel and sdist. Hosted Windows/Python 3.11 quality passed at the tested candidate revision.
+[Hosted run](https://github.com/Chain-Frost/pyrorb/actions/runs/47558912370).
+
+Next action is independent review of PR #406 and its private runtime receipt, followed by PYR6-A
+integration verification. #197 and #144 remain open for broader acceptance.
