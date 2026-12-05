@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Original combined pre-burst STM import (#410)](2026-12-06-issue410-combined-stm.md) — original import outcomes, byte recovery and a separate authored CMD wet comparison.
+
 **Combined integration:** [#400](https://github.com/Chain-Frost/pyrorb/pull/400) collects PYR4/PYR5. Component results below remain revision-specific; final combined qualification is pending.
 
 - [Fixed-storage profiles](2026-12-05-pyr5-fixed-storage.md), [nonlinear elevation reporting](2026-12-05-pyr5-storage-elevation-power.md), [formula ratings/drawdown](2026-12-05-pyr5-formula-outlet-ratings.md) and [nonlinear substep audit](2026-12-05-pyr5-nonlinear-storage-continuity.md) — retain printed agreement and measured physical residuals separately.
