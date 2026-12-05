@@ -332,9 +332,9 @@ def _linear(incoming: array[float], q: array[float], s: array[float], k: float, 
         raise UnsupportedNumericPath(message)
     inflow_factor = _safe(hours / denominator)
     retention = _safe(_safe(twice - hours) / denominator)
-    q[0] = 0.0
-    s[0] = 0.0
-    carried = 0.0
+    carried = incoming[0]
+    q[0] = carried
+    s[0] = _store(_safe(_safe(3600.0 * k) * carried))
     for i in range(1, len(incoming)):
         carried = max(
             0.0, _safe(_safe(_safe(incoming[i - 1] + incoming[i]) * inflow_factor) + _safe(carried * retention))
@@ -410,10 +410,14 @@ def _storage_into(
     if rating is None and exponent == 1.0:
         _linear(inlet, outflow, volume, k, hours)
         return 0
-    budget = max(_MIN_BUDGET, max(inlet) * _PEAK_FACTOR)
+    peak = 0.0
+    for i in range(1, len(inlet)):
+        peak = max(peak, inlet[i])
+    budget = max(_MIN_BUDGET, peak * _PEAK_FACTOR)
     a = _store(3600.0 * k)
-    q = 0.0
-    s = 0.0 if rating is None else rating[0][0]
+    q = inlet[0]
+    s = _from_q(q, 0.0, a, seconds, exponent, rating)[1]
+    outflow[0] = q
     volume[0] = s
     for i in range(1, len(inlet)):
         before, after = inlet[i - 1], inlet[i]
@@ -1010,14 +1014,14 @@ def compute_compiled(event: Event, geometry: Geometry) -> tuple[Preparation, Net
 
 
 def _compiled_fixed_storage(event: Event, control: Control, incoming: tuple[float, ...]) -> FixedStorageResult:
-    if incoming[0] != 0:
-        message = "Fixed storage requires a dry first inlet sample"
-        raise UnsupportedNumericPath(message)
     k = 0.0 if control.storage_ks is None else control.storage_ks.stored
     exponent = 1.0 if control.storage_ms is None else control.storage_ms.stored
     hours = event.h.stored
     seconds = store(hours * 3600.0)
     rating = control.storage_rating
+    if incoming[0] != 0 and (rating is not None or control.storage_deficit):
+        message = "Fixed storage requires a dry first inlet sample"
+        raise UnsupportedNumericPath(message)
     if rating is None and (k <= 0 or exponent <= 0 or (exponent == 1 and hours > 2 * k)):
         message = "Fixed storage needs a supported positive relation and timestep"
         raise UnsupportedNumericPath(message)

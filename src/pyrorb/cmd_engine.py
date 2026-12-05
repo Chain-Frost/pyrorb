@@ -427,7 +427,7 @@ def _weir_rating(storage: Storage) -> StorageRating:
     weirs = (weir, *storage.additional_weirs)
     pipes = () if storage.pipe is None else (storage.pipe, *storage.additional_pipes)
     if len(weirs) > MAX_FIXED_OUTLETS or len(pipes) > MAX_FIXED_OUTLETS:
-        _unsupported("cmd_weir_rating", "Only up to five weirs or pipe groups are characterised")
+        _unsupported("cmd_weir_rating", f"At most {MAX_FIXED_OUTLETS} spillways or pipe groups are supported")
     crests = tuple(_number(item.crest_m).stored for item in weirs)
     inverts = tuple(_number(item.invert_m).stored for item in pipes)
     if any(item.coefficient != weir.coefficient for item in weirs) or (
@@ -465,8 +465,14 @@ def _tabulated_storage_rating(storage: Storage) -> StorageRating:
     volume, discharge = zip(
         *((_number(s).stored, _number(q).stored) for s, q in storage.storage_discharge), strict=True
     )
-    if any(s0 >= s1 or q0 >= q1 for (s0, q0), (s1, q1) in pairwise(zip(volume, discharge, strict=True))):
-        _unsupported("cmd_storage_rating", "Stored volume and discharge knots must both increase strictly")
+    if (
+        volume[0] == volume[1]
+        or volume[-2] == volume[-1]
+        or any(s0 > s1 or q0 >= q1 for (s0, q0), (s1, q1) in pairwise(zip(volume, discharge, strict=True)))
+    ):
+        _unsupported(
+            "cmd_storage_rating", "Stored discharge and endpoint volumes must increase; interior volumes may repeat"
+        )
     return StorageRating(volume, discharge)
 
 

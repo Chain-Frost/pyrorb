@@ -323,14 +323,6 @@ def _storage_elevation(
         raise _problem(str(exc), line) from exc
 
 
-def _outlet_count(token: str, line: int, kind: str) -> int:
-    count = _integer(token, line, minimum=1)
-    if count > MAX_FIXED_OUTLETS:
-        message = f"Only up to {MAX_FIXED_OUTLETS} {kind} are characterised"
-        raise _problem(message, line, unsupported=True)
-    return count
-
-
 def _free_weirs(values: tuple[Decimal, ...], coefficient: Decimal) -> tuple[FreeWeir, ...]:
     return tuple(FreeWeir(h, length, coefficient) for h, length in zip(values[::2], values[1::2], strict=True))
 
@@ -356,13 +348,13 @@ def _combined_storage(
     line: int,
     weir_count: str,
 ) -> tuple[Storage, int, tuple[SourceSpan, ...]]:
-    count = _outlet_count(weir_count, line, "weirs")
+    count = _integer(weir_count, line, minimum=1, maximum=MAX_FIXED_OUTLETS)
     outlet_line, raw = records[start]
     outlet = _storage_fields(raw)
     if len(outlet) != 2 * count + 4:
         message = "Combined storage needs weir dimensions, coefficient, pipe losses and a group count"
         raise _problem(message, outlet_line)
-    pipe_count = _outlet_count(outlet[-1], outlet_line, "pipe groups")
+    pipe_count = _integer(outlet[-1], outlet_line, minimum=1, maximum=MAX_FIXED_OUTLETS)
     values, stop, spans = _terminated(records, start + 1, "pipe_group", storage_table=True, signed=True)
     if len(values) != 5 * pipe_count or stop >= len(records):
         message = "Pipe group data must match the declared group count and contain five operands per group"
@@ -395,7 +387,7 @@ def _storage_discharge(
         if flag == 2:
             return _combined_storage(records, start, identifier, name, line, fields[2])
         if flag == 3:
-            count = _outlet_count(fields[2], line, "weirs")
+            count = _integer(fields[2], line, minimum=1, maximum=MAX_FIXED_OUTLETS)
             values, stop, spans = _terminated(records, start, "free_weir", storage_table=True, signed=True)
             if len(values) != 2 * count + 1 or stop >= len(records):
                 message = (
