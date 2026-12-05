@@ -389,6 +389,76 @@ def test_multiple_observed_stations_fit_local_volume(tmp_path: Path, mode: str) 
             assert lower <= Fraction(value) <= upper
 
 
+def test_explicit_fit_routing_trial_batch_matches_native(tmp_path: Path) -> None:
+    fixture = OBSERVED.with_name("observe-fit")
+    path = tmp_path / "observed-fit.json"
+    write_project(
+        path,
+        import_rorb_project(
+            path, identifier="fit-trials", rainfall_profile="legacy-rorb", parameters=fixture / "model.par"
+        ),
+    )
+    report = run_project_events(
+        path,
+        (
+            ProjectEvent("trial-kc3"),
+            ProjectEvent("change-rainfall", storm={"title": "changed"}),
+            ProjectEvent("change-loss", losses={"initial_loss_mm": "3"}),
+            ProjectEvent("trial-kc4", routing={"kc": "4"}),
+        ),
+    )
+    base, rainfall, loss, trial = report.outcomes
+    assert [event.event_id for event in report.outcomes] == ["trial-kc3", "change-rainfall", "change-loss", "trial-kc4"]
+    assert rainfall.status == loss.status == "unsupported_feature"
+    assert rainfall.diagnostics[0].code == loss.diagnostics[0].code == "observed_fit_trial_fields"
+    assert base.status == trial.status == "computed_unvalidated"
+    assert base.model_sha256 != trial.model_sha256
+    assert base.project_sha256 == trial.project_sha256
+    assert base.physical_time_hours == trial.physical_time_hours
+    assert trial.hydrographs[1] == base.hydrographs[1]
+    assert trial.hydrographs[0].print_id == "print_1"
+    assert trial.hydrographs[1].print_id == "print_1_actual"
+    assert trial.python_diagnostics is not None
+    assert "observed_fit_statistics" in trial.python_diagnostics
+    assert load_project(path).run.parameters.routing[0].kc == 3
+
+    native = inspect_output(RorbSource.read(fixture / "native.out")).hydrographs
+    assert native is not None
+    base_q = [str(row.values[0]) for row in native.rows]
+    trial_q = [
+        "0.0000",
+        "0.0000",
+        "1.6479",
+        "6.4145",
+        "9.0356",
+        "8.0506",
+        "7.1172",
+        "6.2689",
+        "5.5067",
+        "4.8274",
+        "4.2256",
+        "3.6945",
+        "3.2275",
+        "2.8178",
+        "2.4588",
+        "2.1449",
+        "1.8705",
+        "1.6309",
+        "1.4217",
+        "1.2393",
+        "1.0801",
+    ]
+    for outcome, tokens in ((base, base_q), (trial, trial_q)):
+        measured = assess_printed_parity(outcome.hydrographs[0].discharge_m3_s, tokens, dt_hours=0.5)
+        assert measured.within_print_budget
+        assert measured.predicted_peak_index == measured.native_peak_index
+        assert abs(measured.predicted_integral_m3 - measured.native_integral_m3) <= measured.integral_rounding_bound_m3
+    observed = assess_printed_parity(
+        trial.hydrographs[1].discharge_m3_s, [str(row.values[1]) for row in native.rows], dt_hours=0.5
+    )
+    assert observed.within_print_budget
+
+
 class NativeInterstationControls(TypedDict):
     catchment: str
     storm: str

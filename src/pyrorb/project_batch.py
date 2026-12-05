@@ -854,6 +854,14 @@ class PreparedProjectEvents:
             except EventConfigError as exc:
                 yield _event_failure(event_base, exc.status, exc.code, str(exc))
                 continue
+            if loaded.run.storm.observations and set(resolved.edited_fields) - {"routing"}:
+                yield _event_failure(
+                    event_base,
+                    _UNSUPPORTED_FEATURE,
+                    "observed_fit_trial_fields",
+                    "Explicit observed FIT trials only accept routing overrides",
+                )
+                continue
             effective_settings = {
                 **event_base.effective_inputs,
                 "timestep_hours": str(model.storm.timestep_hours),
@@ -901,10 +909,22 @@ def prepare_project_events(
     cmd_implementation: CmdImplementation = "reference",
 ) -> PreparedProjectEvents:
     loaded = load_project(project_path) if _loaded_project is None else _loaded_project
-    if loaded.run.storm.observed_hydrograph is not None:
-        message = "Code-7.1 observed DESIGN comparisons require a single source-bound project run, not a batch"
-        raise BatchConfigError(message)
     effective = loaded.project.engine if selection is None else selection
+    run = loaded.run
+    if run.storm.observations and not (
+        run.storm.mode == "FIT"
+        and len(run.storm.observations) == 1
+        and run.parameters.lumped_kc
+        and run.parameters.num_isa == 1
+        and effective.engine == "python-cmd"
+        and cmd_implementation == "reference"
+        and _detailed_cmd_diagnostics
+    ):
+        message = (
+            "Code-7.1 observed DESIGN comparisons and other observed profiles require a single source-bound run; "
+            "ordered FIT trials require one gauge, one lumped kc/m and the reference python-cmd engine"
+        )
+        raise BatchConfigError(message)
     if _loaded_project is not None and effective.engine == "rorb-cmd" and loaded != load_project(project_path):
         message = "Native source files differ from the validated project snapshot"
         raise BatchConfigError(message)
