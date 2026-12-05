@@ -219,6 +219,13 @@ def _source_files(spec: dict[str, object], source_root: Path, paths: Mapping[str
     return tuple(result)
 
 
+def _read_bound_patterns(path: Path, kind: PatternKind, expected_sha256: str) -> PatternSet:
+    patterns = read_pattern_file(path, kind=kind)
+    if patterns.source_sha256 != expected_sha256:
+        _fail("Temporal-pattern source changed after the saved sample-plan source check")
+    return patterns
+
+
 def _prepared_member_sources(patterns: PatternSet, reference_path: Path, source_root: Path) -> tuple[SourceFile, ...]:
     """Bind prepared resource payloads to every effective request, including Decimal replay."""
     if patterns.prepared is None:
@@ -625,9 +632,7 @@ def prepare_mc_stream(
     with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
         area_km2 = sum((s.area_km2 for s in model.catchment.subareas), Decimal(0))
     kind: PatternKind = "point" if not native and area_km2 < 75 else "areal"
-    patterns = read_pattern_file(patterns_path, kind=kind)
-    if patterns.source_sha256 != pattern_hash:
-        _fail("Temporal-pattern source changed after the saved sample-plan source check")
+    patterns = _read_bound_patterns(patterns_path, kind, pattern_hash)
     sources += _prepared_member_sources(patterns, patterns_path, source_root)
     native_sampling = _native_context(spec, patterns, area_km2, arf_region, dry_tail_min) if native else None
     header = MCRequestHeader(
