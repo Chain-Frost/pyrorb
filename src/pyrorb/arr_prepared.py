@@ -101,10 +101,13 @@ def _resource(value: object) -> PreparedResourcePin:
 
 
 def _components(value: object) -> tuple[PreparedComponent, ...]:
-    if not isinstance(value, list) or not 1 <= len(value) <= 64:
+    if not isinstance(value, list):
+        _fail("Prepared ARR reference requires explicit component pairs")
+    items = cast("list[object]", value)
+    if not 1 <= len(items) <= 64:
         _fail("Prepared ARR reference requires explicit component pairs")
     result: list[PreparedComponent] = []
-    for item in cast("list[object]", value):
+    for item in items:
         row = _object(item, {"increments", "allstats"})
         result.append(PreparedComponent(_text(row["increments"]), _text(row["allstats"])))
     if len({p.increments for p in result}) != len(result) or len({p.allstats for p in result}) != len(result):
@@ -180,7 +183,8 @@ def _check_stats_schema(schema: pa.Schema) -> None:
         _fail("Invalid prepared ARR AllStats identity columns")
     if not any(name.startswith("source_") and name not in _IDENTITY for name in schema.names):
         _fail("Prepared ARR AllStats source columns are absent")
-    for column in schema:
+    for name in schema.names:
+        column = cast("pa.Field[pa.DataType]", schema.field(name))
         if column.name in _IDENTITY:
             expected = _IDENTITY[column.name]
         elif column.name.startswith("source_"):
@@ -214,16 +218,21 @@ def _read_rows(
     try:
         reader = pq.ParquetFile(pa.BufferReader(raw))
         metadata = reader.metadata
-        if metadata is None or not 1 <= metadata.num_rows <= MAX_RESOURCE_ROWS:
+        if not 1 <= metadata.num_rows <= MAX_RESOURCE_ROWS:
             _fail("Prepared ARR Parquet row population is empty or exceeds limit")
         if stats:
             _check_stats_schema(reader.schema_arrow)
         elif not reader.schema_arrow.equals(_PATTERN_SCHEMA):
             _fail("Incompatible prepared ARR increments schema")
         # Read only the explicit archive/member selection; retain table order.
+        # PyArrow accepts this conjunction of filters; its stubs do not infer the mixed operators.
         table = pq.read_table(  # pyright: ignore[reportUnknownMemberType]
             pa.BufferReader(raw),
-            filters=[("family", "=", family), ("archive_code", "=", archive), ("source_member", "in", list(members))],
+            filters=[  # pyright: ignore[reportArgumentType]
+                ("family", "=", family),
+                ("archive_code", "=", archive),
+                ("source_member", "in", list(members)),
+            ],
         )
     except (pa.ArrowException, OSError) as exc:
         msg = "Cannot decode prepared ARR Parquet resource"
