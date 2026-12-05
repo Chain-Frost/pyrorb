@@ -321,6 +321,7 @@ def test_formula_initial_elevation_below_datum_is_rejected() -> None:
     with pytest.raises(RorbFormatError, match="below the elevation-storage formula datum"):
         parse_catg(source.encode("ascii"))
 
+
 @dataclass(frozen=True, slots=True)
 class _FluxStep:
     """An attempted substep retained only when the subdivision accepts it."""
@@ -371,9 +372,7 @@ def _audit_flux_grid(
     for row in steps:
         # Accounting uses endpoint flux and storage, not the solver residual.
         # This comparison subsequently attributes the independently measured imbalance.
-        assert row.residual == pytest.approx(
-            row.floor_volume + row.candidate.r * row.seconds, abs=2e-8, rel=0
-        )
+        assert row.residual == pytest.approx(row.floor_volume + row.candidate.r * row.seconds, abs=2e-8, rel=0)
     inlet_volume = 1800 * math.fsum((a + b) / 2 for a, b in pairwise(effective_inlet))
     assert math.fsum(row.inlet for row in steps) == pytest.approx(inlet_volume, abs=1e-7, rel=0)
     assert steps[-1].candidate.s == volume[-1]
