@@ -6,7 +6,7 @@ storage source is `4cd84748e4bca5f5b8dacadb49fdd8ed247a4db5`.
 
 ## New prescribed-inflow witnesses
 
-Eleven independently authored, wet GE 002 cases ran locally on Windows with
+Twelve independently authored, wet GE 002 cases ran locally on Windows with
 RORB CMD 6.44 (12 March 2019), SHA-256
 `10999ca29f9516c6a7abd26df37cafd433a1cd4ae70d7ac61aa7213845c5ab6f`.
 The effective PAR uses one ISA/burst, lumped kc 0.5, m 1, IL/CL 0/0 and
@@ -26,9 +26,8 @@ nonzero inlet and invert their rating to obtain storage. The wet drawdown
 witness first spends the inlet volume against the deficit, reporting zero
 outflow and an initial sampled volume of ?4,600 m?. The short-ks witness
 uses ks=0.1 h and dt=0.5 h and exercises the native nonnegative linear
-recession rule outside the old dt ? 2ks boundary. An interior repeated storage knot is admitted
-when discharge increases strictly and there is a positive-width volume
-interval at each end. The repeated-volume witness crosses a 12,000 m?
+recession rule outside the old dt ? 2ks boundary. Lower and interior repeated storage knots are admitted when discharge
+increases strictly and the terminal volume interval has positive width. The repeated-volume witness crosses a 12,000 m?
 knot at which the tabulated release spans 2?5 m?/s.
 
 The Version 6 manual's special-storage form documents 100 separate
@@ -38,7 +37,7 @@ and combined. The parser and numerical adapter now use that documented
 bound. The witnesses keep distinct crest and invert elevations and the
 shared rating generation. No new outlet equations are introduced.
 
-All eleven outlet traces match 49/49 on each backend. The first-peak elapsed
+All twelve outlet traces match 49/49 on each backend. The first-peak elapsed
 times and the native inclusive-volume report tokens match. Differences
 below are Python minus printed CMD. The absolute peak and volume errors
 are the magnitudes of the signed values shown. Grid continuity is
@@ -59,6 +58,13 @@ samples and does not measure internal substep continuity.
 | Wet first, rating table | 4.66e-5 / 2.08e-5 | 0.000647 / 0.000289 | ?1.37e-5, ?0.000190 | +0.328, +0.000395 | +64.2 |
 | Wet first, free weir | 4.80e-5 / 1.61e-5 | 0.000499 / 0.000167 | ?1.92e-5, ?0.000200 | ?0.123, ?0.000167 | ?222 |
 | Wet first, drawdown | 4.95e-5 / 3.02e-5 | 0.001065 / 0.000648 | +4.08e-5, +0.000878 | ?0.631, ?0.000989 | +2,700 |
+| Repeated lower storage knot | 4.48e-5 / 7.10e-6 | 0.001409 / 0.000224 | +1.34e-5, +0.000422 | +0.111, +0.000392 | +556 |
+
+The adverse upper-repeat case entered routing and gave a fatal table range
+error at 2.73 m?/s. The flat-release flag-1 case failed data checks because
+discharge values must increase. Original report hashes are
+`2baea3025d0bffddd69f95db33f5f714042becc53bb2d3b55880955aba313f76`
+and `dd8e182114c796dccbede647871a164f6afe58603331b7726c360622e1778b85`, respectively.
 
 ## Retained one-hour reservoir pair
 
@@ -78,7 +84,7 @@ captured traces. It does not add a new native launch or change their
 provenance classification.
 
 Multi-storage networks and mixed routing are a separate follow-up
-under #351 and #115. Repeated endpoints, additional rating and elevation combinations and
+under #351 and #115. Repeated upper endpoints, additional rating and elevation combinations and
 internal continuity qualification remain open.
 
 ## Local software verification of the initial seven cases

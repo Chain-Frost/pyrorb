@@ -462,13 +462,12 @@ def _tabulated_storage_rating(storage: Storage) -> StorageRating:
     volume, discharge = zip(
         *((_number(s).stored, _number(q).stored) for s, q in storage.storage_discharge), strict=True
     )
-    if (
-        volume[0] == volume[1]
-        or volume[-2] == volume[-1]
-        or any(s0 > s1 or q0 >= q1 for (s0, q0), (s1, q1) in pairwise(zip(volume, discharge, strict=True)))
+    if volume[-2] == volume[-1] or any(
+        s0 > s1 or q0 >= q1 for (s0, q0), (s1, q1) in pairwise(zip(volume, discharge, strict=True))
     ):
         _unsupported(
-            "cmd_storage_rating", "Stored discharge and endpoint volumes must increase; interior volumes may repeat"
+            "cmd_storage_rating",
+            "Stored discharge must increase; repeated volumes require a positive-width terminal interval",
         )
     return StorageRating(volume, discharge)
 
