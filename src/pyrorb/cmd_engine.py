@@ -22,7 +22,7 @@ from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
 from ._cmd644.routing import NetworkSites
 from .engine_types import EngineDiagnosticFlow, EngineHydrograph, EngineStatus
 from .project_json import LoadedProject
-from .rorb_model import CatchmentModel, RoutingValue, to_json
+from .rorb_model import CatchmentModel, ReachType, RoutingValue, to_json
 
 CMD_PROFILE = "cmd-6.44"
 CmdImplementation = Literal["reference", "numba"]
@@ -194,11 +194,12 @@ def adapt_event(loaded: LoadedProject) -> Event:
     reach_index = 0
     for step in run.catchment.controls:
         if step.code in (1, 2, 5, 11):
-            length = run.catchment.reaches[reach_index].length_km
+            reach = run.catchment.reaches[reach_index]
+            slope = None if reach.slope_percent is None else _number(reach.slope_percent)
+            control_values.append(Control(step.code, _number(reach.length_km), ReachType(reach.reach_type), slope))
             reach_index += 1
         else:
-            length = Decimal(0)
-        control_values.append(Control(step.code, _number(length)))
+            control_values.append(Control(step.code, _number(Decimal(0))))
     if reach_index != len(run.catchment.reaches):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_reach_order", "Reach/control count differs")
     pattern = (Decimal(0),) * run.storm.start_increment + run.storm.percentages
@@ -421,6 +422,11 @@ def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: Candi
                 "iteration_counts": tuple(len(step.candidates) for step in reach.steps),
                 "linear_routing": reach.is_linear,
                 "zero_length_terminal_copy": loaded.run.catchment.reaches[len(per_reach)].length_km == 0,
+                **(
+                    {"drowned_reach_copy": True}
+                    if loaded.run.catchment.reaches[len(per_reach)].reach_type == ReachType.DROWNED
+                    else {}
+                ),
             }
         )
     source_ids = tuple(item.identifier for item in loaded.run.catchment.subareas)

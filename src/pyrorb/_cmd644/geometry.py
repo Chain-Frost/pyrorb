@@ -2,9 +2,11 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
+from math import sqrt
 
-from .models import Event
-from .precision import UnsupportedNumericPath, add53, div53, fraction, mul53, store_rational
+from ..rorb_model import ReachType
+from .models import Control, Event
+from .precision import UnsupportedNumericPath, add53, div53, fraction, mul53, store, store_rational
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +18,12 @@ class ReachGeometry:
     relative_delay: float
     coefficient: float
     coefficient_seconds: float
+    reach_type: ReachType = ReachType.NATURAL
+
+    @property
+    def copies_inflow(self) -> bool:
+        """Ordinary drowned reach or the legacy terminal natural copy."""
+        return self.reach_type == ReachType.DROWNED or self.length_km == 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,13 +37,13 @@ class Geometry:
     reaches: tuple[ReachGeometry, ...]
 
 
-def _source_distances(event: Event) -> tuple[list[float], list[float]]:
+def _source_distances(event: Event) -> tuple[list[float], list[Control]]:
     """Compute C11-C13 geometry without changing the control evaluation order."""
     event.validate_code11_layout()
     distances = [0.0] * event.source_count
     active: set[int] | None = None
     branches: list[set[int]] = []
-    reach_lengths: list[float] = []
+    reach_controls: list[Control] = []
     source = 0
     for control in event.controls:
         code = control.code
@@ -57,15 +65,31 @@ def _source_distances(event: Event) -> tuple[list[float], list[float]]:
         if code in (1, 2, 5, 11):
             active = _active_sources(active)
             length = control.length.stored
-            reach_lengths.append(length)
+            reach_controls.append(control)
             for index in sorted(active):
                 distances[index] = store_rational(add53(fraction(distances[index]), fraction(length)))
-    return distances, reach_lengths
+    return distances, reach_controls
 
 
-def compute_geometry(event: Event) -> Geometry:  # noqa: C901 -- bounded zero terminal copy guard
+def _relative_delay(control: Control, inverse_mean: Fraction) -> float:
+    """Apply Table 2-2 to the physical length ratio after accumulating distances."""
+    kind = control.reach_type
+    if kind == ReachType.DROWNED:
+        return 0.0
+    base = mul53(fraction(control.length.stored), inverse_mean)
+    if kind == ReachType.NATURAL:
+        return store_rational(base)
+    if kind not in (ReachType.UNLINED, ReachType.LINED) or control.slope is None or control.slope.stored < 0:
+        message = "Invalid CMD reach type or slope"
+        raise UnsupportedNumericPath(message)
+    slope = min(5.0, max(store(0.05), control.slope.stored))
+    denominator = 3.0 * sqrt(sqrt(slope)) if kind == ReachType.UNLINED else 9.0 * sqrt(slope)
+    return store_rational(div53(base, fraction(denominator)))
+
+
+def compute_geometry(event: Event) -> Geometry:
     """Compute stored coefficients in the original arithmetic order."""
-    distances, reach_lengths = _source_distances(event)
+    distances, reach_controls = _source_distances(event)
     if not all(x > 0 for x in distances):
         message = "nonpositive source-to-outlet distance"
         raise UnsupportedNumericPath(message)
@@ -89,18 +113,16 @@ def compute_geometry(event: Event) -> Geometry:  # noqa: C901 -- bounded zero te
         raise UnsupportedNumericPath(message)
     inverse = div53(Fraction(1), fraction(mean))
     reaches: list[ReachGeometry] = []
-    for reach_id, length in enumerate(reach_lengths, 1):
-        relative = store_rational(mul53(fraction(length), inverse))
+    for reach_id, control in enumerate(reach_controls, 1):
+        length = control.length.stored
+        relative = _relative_delay(control, inverse)
         coefficient = store_rational(mul53(fraction(event.kc.stored), fraction(relative)))
         seconds = store_rational(mul53(fraction(coefficient), Fraction(3600)))
-        if length == 0.0:
-            if relative != 0.0 or coefficient != 0.0 or seconds != 0.0:
-                message = f"reach {reach_id}: zero-length coefficient mismatch"
-                raise UnsupportedNumericPath(message)
-        elif min(relative, coefficient, seconds) <= 0:
+        geometry = ReachGeometry(reach_id, length, relative, coefficient, seconds, control.reach_type)
+        if not geometry.copies_inflow and min(relative, coefficient, seconds) <= 0:
             message = f"reach {reach_id}: positive coefficient underflow"
             raise UnsupportedNumericPath(message)
-        reaches.append(ReachGeometry(reach_id, length, relative, coefficient, seconds))
+        reaches.append(geometry)
     return Geometry(tuple(distances), area_total, weighted_store, mean, tuple(reaches))
 
 

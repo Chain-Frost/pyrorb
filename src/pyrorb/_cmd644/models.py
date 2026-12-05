@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from ..rorb_model import ReachType
 from .precision import UnsupportedNumericPath
 
 
@@ -29,6 +30,8 @@ class Control:
 
     code: int
     length: NumberInput
+    reach_type: ReachType = ReachType.NATURAL
+    slope: NumberInput | None = None
 
 
 @dataclass(frozen=True, slots=True)
