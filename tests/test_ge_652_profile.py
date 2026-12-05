@@ -234,6 +234,106 @@ def _intermediate_652() -> str:
     return _bounded_652().replace("70 7 0\nC Final observation", "0 7 0").replace("7,PRINT\nFinal observation\n", "")
 
 
+def _reference_652(layout: str) -> str:
+    """Authored analogue of an ordinary GE 6.52 opaque background-reference profile."""
+    source = (
+        _bounded_652()
+        .replace("C T F\n", "C T T Z:\\Authored Test\\missing.wmf\n")
+        .replace("70 7 0\nC Final observation", "70 0 0\nC Final observation")
+        .replace("5 Junction 0.000000", "5 0.000000")
+        .replace("0 Outlet 0.000000", "0 0.000000")
+    )
+    for number, name in ((1, "Third"), (2, "Final"), (3, "First"), (4, "Second")):
+        source = source.replace(f"C {number} {name} ", f"C {number} ", 1)
+    source = source.replace(
+        "C 1 3 4 0 1 0 2 0.1 1 0\nC 1.5\nC 0.5\n",
+        "C 1 3 4 0 1 0 2 0.1 5 0\nC 0 1 2 3 4\nC 0 1 0 1 0\n",
+    )
+    source = source.replace(
+        "C 2 4 5 0 1 0 3 0.1 1 0\nC 2.5\nC 0\n",
+        "C 2 4 5 0 1 0 3 0.1 3 0\nC 2 3 4\nC 0 0 1\n",
+    )
+    source = source.replace(
+        "C 4 2 4 0 1 0 4 0.1 1 0\nC 1.5\nC 0\n",
+        "C 4 2 4 0 1 0 4 0.1 2 0\nC 1 2\nC 0 1\n",
+    )
+    if layout == "intermediate":
+        source = source.replace("70 0 0\nC Final observation", "0 0 0").replace("7,PRINT\nFinal observation\n", "")
+    elif layout == "terminal":
+        source = source.replace("70 0 0\nC Intermediate observation", "0 0 0").replace(
+            "7,PRINT\nIntermediate observation\n", ""
+        )
+    return source
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("layout", ["both", "intermediate", "terminal"])
+def test_652_background_reference_preserves_original_and_computational_binding(newline: str, layout: str) -> None:
+    source = _reference_652(layout).replace("\n", newline).encode()
+    parsed = parse_catg(source)
+    model = parsed.model
+    baseline = parse_catg(_bounded_652().encode()).model
+    assert parsed.dialect == "rorb_ge_652"
+    assert original_bytes(parsed) == source
+    assert from_json(to_json(model)) == model
+    assert model.subareas == baseline.subareas
+    assert model.reaches == baseline.reaches
+    assert model.raw_excess_subarea_ids == ()
+    assert model.unprinted_outlet_node == (5 if layout == "intermediate" else None)
+    labels = {
+        "both": ("Intermediate observation", "Final observation"),
+        "intermediate": ("Intermediate observation",),
+        "terminal": ("Final observation",),
+    }
+    assert tuple(point.label for point in model.print_locations) == labels[layout]
+    codes = {
+        "both": (1, 2, 3, 1, 4, 7, 5, 7),
+        "intermediate": (1, 2, 3, 1, 4, 7, 5),
+        "terminal": (1, 2, 3, 1, 4, 5, 7),
+    }
+    assert tuple(step.code for step in model.controls) == codes[layout]
+    print_nodes = {"both": ("4", "5"), "intermediate": ("4",), "terminal": ("5",)}
+    assert (
+        tuple(
+            span.source_text
+            for span in parsed.source_map
+            if span.field.startswith("print_") and span.field.endswith("_graphical_node_id")
+        )
+        == print_nodes[layout]
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("C T T Z:\\Authored Test\\missing.wmf\n", "C T T missing.wmf\n"),
+        ("C T T Z:\\Authored Test\\missing.wmf\n", "C T T Z:\\Authored Test\\missing.png\n"),
+        ("C T T Z:\\Authored Test\\missing.wmf\n", "C T T Z:\\Authored Test\\missing.wmf\nC unexpected\n"),
+        ("C T T Z:\\Authored Test\\missing.wmf\n", "C T F\n"),
+        ("C 0 1 0 1 0\n", "C 0 1 0 1\n"),
+        ("0.1 5 0\nC 0 1 2 3 4\n", "0.1 6 0\nC 0 1 2 3 4\n"),
+        ("C 1 3 4 0 1 0", "C 1 Named 3 4 0 1 0"),
+        ("70 0 0\nC Final observation", "70 7 0\nC Final observation"),
+        ("10.000004 0 0 0 0", "10.000006 0 0 0 0"),
+        ("C Intermediate observation\n", "C Different physical label\n"),
+        ("C #STORAGES\nC 0", "C #STORAGES\nC 1"),
+        ("7,PRINT\nIntermediate observation\n", "8\n7,PRINT\nIntermediate observation\n"),
+    ],
+)
+def test_652_background_reference_variants_fail_closed(before: str, after: str) -> None:
+    source = _reference_652("both")
+    assert before in source
+    with pytest.raises(FormatProblem):
+        parse_catg(source.replace(before, after).encode())
+
+
+def test_652_background_reference_does_not_invent_zero_print_output() -> None:
+    source = _reference_652("intermediate").replace("70 0 0\nC Intermediate observation", "0 0 0")
+    source = source.replace("7,PRINT\nIntermediate observation\n", "")
+    with pytest.raises(FormatProblem):
+        parse_catg(source.encode())
+
+
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
 def test_652_original_intermediate_only_preserves_terminal_and_print(newline: str) -> None:
     raw = _intermediate_652().replace("\n", newline).encode()
@@ -323,6 +423,32 @@ def test_652_intermediate_only_wet_engine_preserves_complete_routing(tmp_path: P
         keys = ("route_factors", "average_distance_km", "source_hydrographs_m3_s")
     for key in keys:
         assert unprinted.python_diagnostics[key] == printed.python_diagnostics[key]
+
+
+@pytest.mark.parametrize("layout", ["both", "intermediate", "terminal"])
+def test_652_background_reference_wet_cmd_outputs_match_ordinary_graph(tmp_path: Path, layout: str) -> None:
+    results: list[EngineOutcome] = []
+    for name, model in (
+        ("ordinary", _wet_run(_bounded_652())),
+        ("reference", _wet_run(_reference_652(layout))),
+    ):
+        project = tmp_path / f"{name}.json"
+        write_project(project, Project(name, "explicit", EmbeddedRun(model)))
+        result = run_engine_project(project, selection=EngineSelection.for_engine("python-cmd"))
+        assert result.status == "computed_unvalidated", result.diagnostics
+        assert result.native_parity_status == "not_assessed"
+        results.append(result)
+    ordinary, reference = results
+    assert reference.physical_time_hours == ordinary.physical_time_hours
+    expected = {
+        "both": ordinary.hydrographs,
+        "intermediate": ordinary.hydrographs[:1],
+        "terminal": ordinary.hydrographs[1:],
+    }
+    assert tuple(item.discharge_m3_s for item in reference.hydrographs) == tuple(
+        item.discharge_m3_s for item in expected[layout]
+    )
+    assert all(max(item.discharge_m3_s) > 0 for item in reference.hydrographs)
 
 
 def test_652_intermediate_only_linear_network_continuity() -> None:
@@ -605,6 +731,7 @@ def test_annotated_ordinary_output_bridge_uses_exact_computational_order(tmp_pat
     [
         (_bounded_652(), "rorb_ge_652", "native_ge652_source", r"GE 6\.52"),
         (_intermediate_652(), "rorb_ge_652", "native_ge652_source", r"GE 6\.52"),
+        (_reference_652("both"), "rorb_ge_652", "native_ge652_source", r"GE 6\.52"),
         (_bounded_645_background(), "rorb_ge_645_ff", "native_ge645_ff_source", r"GE 6\.45 F F"),
     ],
 )
