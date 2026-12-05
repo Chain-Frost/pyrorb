@@ -822,6 +822,26 @@ def _engineering_brackets(cell: Mapping[str, Any]) -> dict[str, Any]:
     return record
 
 
+def _common_engineering_horizon(cells: list[dict[str, Any]]) -> bool:
+    """Compare elapsed horizons for scalar peaks, not the underlying time grids."""
+    if not cells or any(not cell["complete_comparable_population"] for cell in cells):
+        return False
+    # Within each eligible cell all complete members already have the same
+    # validated clock, timestep and sample count. Compare their declared ends.
+    horizons = [
+        (member["declared_sample_count"] - 1) * float(member["declared_timestep_hours"])
+        for cell in cells
+        for member in cell["members"]
+        if member["metric_status"] == "complete"
+    ]
+    shortest = min(horizons)
+    longest = max(horizons)
+    required = max(cell["duration_min"] for cell in cells) / 60
+    return math.isclose(shortest, longest, rel_tol=1e-10, abs_tol=1e-9) and (
+        shortest >= required or math.isclose(shortest, required, rel_tol=1e-10, abs_tol=1e-9)
+    )
+
+
 def _engineering_record(
     critical: Mapping[str, Any], cells: list[dict[str, Any]], representative: EngineeringRepresentative
 ) -> dict[str, Any]:
@@ -829,7 +849,11 @@ def _engineering_record(
     record: dict[str, Any] = {
         "aep_label": critical["aep_label"],
         "site_id": critical["site_id"],
-        "rule": "maximum_complete_common_grid_ten_member_median_peak",
+        "rule": (
+            "maximum_complete_common_grid_ten_member_median_peak"
+            if critical["comparable_across_durations"]
+            else "maximum_complete_common_horizon_ten_member_median_peak"
+        ),
         "representative_policy": representative,
         "native_selection_status": "unverified",
         "duration_populations": durations,
@@ -841,9 +865,9 @@ def _engineering_record(
     }
     site_labels = {member.get("site_label") for cell in cells for member in cell["members"]}
     if (
-        not critical["comparable_across_durations"]
-        or len(site_labels) != 1
+        len(site_labels) != 1
         or any(row["median_peak_m3_s"] is None for row in durations)
+        or not _common_engineering_horizon(cells)
     ):
         return record
     maximum = max(_finite(row["median_peak_m3_s"], "duration median") for row in durations)
@@ -871,8 +895,9 @@ def select_engineering_design(
 ) -> list[dict[str, Any]]:
     """Declare an engineering rule on canonical summary metrics, not a native selection rule.
 
-    Require every requested duration to be comparable. Retain every bracket/tie;
-    never select an arbitrary tie winner or construct an interpolated hydrograph.
+    Require complete within-duration grids and a common declared elapsed horizon,
+    not a shared cross-duration timestep. Retain every bracket/tie; never select
+    an arbitrary tie winner or construct an interpolated hydrograph.
     """
     if representative not in ("lower_middle", "upper_middle"):
         _fail("Unknown engineering representative policy")

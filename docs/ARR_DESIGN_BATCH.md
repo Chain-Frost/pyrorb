@@ -313,8 +313,11 @@ For an explicitly comparable engineering duration study use the Python API
 appropriate common elapsed horizon in minutes). The configured dry tail is a
 minimum. Every actual complete storm, including its preburst, must fit with
 that tail on its original timestep. No default horizon or saved input is
-changed; native representative and critical-duration equivalence are not
-implied. See [engineering result selection](ARR_DETERMINISTIC_RESULTS.md).
+changed. Distinct duration timesteps can be compared by the explicit
+engineering median-peak rule when their complete original grids cover
+the same declared elapsed horizon. Native representative and
+critical-duration equivalence are not implied.
+See [engineering result selection](ARR_DETERMINISTIC_RESULTS.md).
 
 New effective records and design CSV rows include the TP01–TP10 presentation
 alias and source-order/context fields. The stable internal event ID already
