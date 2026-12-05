@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from ..rorb_model import ReachType
 from .precision import UnsupportedNumericPath
 
 
@@ -51,10 +52,13 @@ class DischargeTable:
 
 @dataclass(frozen=True, slots=True)
 class Control:
-    """Input-order control, with original numeric length identity."""
+    """Input-order control with original reach operands or separate translation increments."""
 
     code: int
     length: NumberInput
+    reach_type: ReachType = ReachType.NATURAL
+    slope: NumberInput | None = None
+    translation_increments: int | None = None
     io_type: Literal[-1, 0, 1] | None = None
     io_definition: PrescribedIO | DischargeFormula | DischargeTable | None = None
     io_id: int = 0

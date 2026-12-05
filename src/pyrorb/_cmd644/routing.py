@@ -85,6 +85,15 @@ class PrintResult:
 
 
 @dataclass(frozen=True, slots=True)
+class TranslationResult:
+    """Pre- and post-translation snapshots at one code-18 control."""
+
+    control_index_one_based: int
+    before: tuple[float, ...]
+    after: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ChannelIOResult:
     """Code-19 taps in native order, with actual (potentially limited) transfer."""
 
@@ -101,6 +110,7 @@ class NetworkResult:
     reaches: tuple[ReachResult, ...]
     outlet: tuple[float, ...]
     prints: tuple[PrintResult, ...]
+    translations: tuple[TranslationResult, ...] = ()
     channel_io: tuple[ChannelIOResult, ...] = ()
 
 
@@ -211,9 +221,10 @@ def route_reach(
     exponent: float = 0.8,
     limit: int = 50,
     hours: float | None = None,
+    allow_wet_start: bool = False,
 ) -> ReachResult:
     """Return a complete v6 reach and actual histories; no native fallback."""
-    _validate_reach_input(incoming, limit)
+    _validate_reach_input(incoming, limit, allow_wet_start=allow_wet_start)
     m = store(exponent)
     if m < 0:
         message = "negative exponents unsupported"
@@ -222,12 +233,12 @@ def route_reach(
     h = store(hours) if hours is not None else 0.0
     peak = max(incoming[1:], default=0.0)
     budget = max(store(1e-8), safe64(peak * store(0.001)))
-    if geometry.length_km == 0.0:
+    if geometry.copies_inflow:
         if k != 0.0 or geometry.coefficient_seconds != 0.0:
-            message = "zero-length copy reach has nonzero routing coefficient"
+            message = "Copy reach has nonzero routing coefficient"
             raise UnsupportedNumericPath(message)
-        # Only terminal code 5 is admitted by the typed model. Native CMD
-        # evidence establishes exact full-horizon Q copy, including wet flow.
+        # Drowned reaches copy at any ordinary position. Zero-length natural
+        # copies remain subject to the typed model's terminal code-5 guard.
         states = tuple(State(q, 0.0, 0.0) for q in incoming)
         return ReachResult(
             geometry.reach_id,
@@ -271,9 +282,11 @@ def route_reach(
     if a <= 0 or dt <= 0:
         message = "stored coefficient or duration not positive"
         raise UnsupportedNumericPath(message)
-    initial_q = incoming[0]
-    initial_storage = a if m == 0.0 else internal_store(safe64(a * bounded_power(initial_q, m)))
-    states = [State(initial_q, initial_storage, 0.0)]
+    # A backward translation can put flow at elapsed time zero. CMD starts
+    # the following reach in equilibrium with that first inflow ordinate.
+    initial = incoming[0]
+    initial_storage = a if m == 0.0 else internal_store(safe64(a * bounded_power(initial, m)))
+    states = [State(initial, initial_storage, 0.0)]
     steps: list[StepRecord] = []
     for index, current in enumerate(incoming[1:], 1):
         before, prev = incoming[index - 1], states[-1]
@@ -317,6 +330,19 @@ def _require_code_two_running_branch(code: int, active: tuple[float, ...] | None
     if code == 2 and active is None:
         message = "code-2 source needs an existing running hydrograph"
         raise UnsupportedNumericPath(message)
+
+
+def _translate(incoming: tuple[float, ...], increments: int) -> tuple[float, ...]:
+    distance = abs(increments)
+    overlap = len(incoming) - distance
+    if not distance or overlap <= 0:
+        return incoming
+    # CMD clears at most one sample per copied ordinate. For a large shift
+    # the gap between the copied and cleared ranges retains its old values.
+    padding = (0.0,) * min(distance, overlap)
+    if increments > 0:
+        return padding + incoming[len(padding) : distance] + incoming[:overlap]
+    return incoming[distance:] + incoming[overlap : len(incoming) - len(padding)] + padding
 
 
 def _prescribed_transfer(prescribed: PrescribedIO, count: int) -> tuple[float, ...]:
@@ -447,6 +473,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     stack: list[tuple[tuple[float, ...], tuple[int, ...]]] = []
     reaches: list[ReachResult] = []
     prints: list[PrintResult] = []
+    translations: list[TranslationResult] = []
     channel_io: list[ChannelIOResult] = []
     saved_io: dict[int, tuple[float, ...]] = {}
     lateral_reaches = _lateral_reaches(event, geometry) if any(c.io_reaches for c in event.controls) else {}
@@ -481,6 +508,14 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
                 message = "code-7 print has no active hydrograph"
                 raise UnsupportedNumericPath(message)
             prints.append(PrintResult(control_index, members, active))
+        elif control.code in (8, 18):
+            if active is None or control.translation_increments is None:
+                message = "Translation requires an active hydrograph and signed increment count"
+                raise UnsupportedNumericPath(message)
+            after = _translate(active, control.translation_increments)
+            if control.code == 18:
+                translations.append(TranslationResult(control_index, active, after))
+            active = after
         if control.code in (1, 2, 5, 11):
             if active is None:
                 message = "reach has no active source"
@@ -492,7 +527,13 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             if lateral is not None:
                 active, before = _apply_lateral_half(lateral, active, saved_io)
             reached = route_reach(
-                active, geom, preparation.seconds, members, exponent=event.m.stored, hours=event.h.stored
+                active,
+                geom,
+                preparation.seconds,
+                members,
+                exponent=event.m.stored,
+                hours=event.h.stored,
+                allow_wet_start=True,
             )
             reaches.append(reached)
             active = reached.q
@@ -505,15 +546,15 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     if active is None or stack or next_source != event.source_count:
         message = "event not complete"
         raise UnsupportedNumericPath(message)
-    return NetworkResult(tuple(reaches), active, tuple(prints), tuple(channel_io))
+    return NetworkResult(tuple(reaches), active, tuple(prints), tuple(translations), tuple(channel_io))
 
 
-def _validate_reach_input(incoming: tuple[float, ...], limit: int) -> None:
+def _validate_reach_input(incoming: tuple[float, ...], limit: int, *, allow_wet_start: bool) -> None:
     if type(limit) is not int or not 1 <= limit <= 50:
         message = "iteration limit must be integer 1..50"
         raise UnsupportedNumericPath(message)
-    if len(incoming) < 2:
-        message = "reach requires a nonempty horizon with an initial ordinate"
+    if len(incoming) < 2 or (not allow_wet_start and incoming[0] != 0):
+        message = "reach requires initial zero and nonempty horizon"
         raise UnsupportedNumericPath(message)
     if any(not math.isfinite(x) or x < 0 or internal_store(x) != x for x in incoming):
         message = "inflow must be finite nonnegative stored binary32"

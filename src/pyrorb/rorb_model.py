@@ -31,14 +31,40 @@ class ControlCode(IntEnum):
     JOIN_BRANCH = 4
     ROUTE_REACH = 5
     PRINT = 7
+    TRANSLATE = 8
     CHANNEL_IO = 9
     SOURCE_DIAGNOSTICS = 11
+    TRANSLATION_DIAGNOSTICS = 18
     CHANNEL_IO_DIAGNOSTICS = 19
+
+
+# CMD reads the operand as a real before checking that it is integral.
+MAX_TRANSLATION_INCREMENTS = 2**24
+
+
+class ReachType(IntEnum):
+    NATURAL = 1
+    UNLINED = 2
+    LINED = 3
+    DROWNED = 4
 
 
 class ReachMode(StrEnum):
     IMPLICIT_NATURAL = "implicit_natural"
     EXPLICIT_REACH_TYPES = "explicit_reach_types"
+    IMPLICIT_UNLINED = "implicit_unlined"
+    IMPLICIT_LINED = "implicit_lined"
+    IMPLICIT_DROWNED = "implicit_drowned"
+
+    @property
+    def homogeneous_type(self) -> ReachType | None:
+        """Reach type supplied by the header, or None for per-record types."""
+        return {
+            ReachMode.IMPLICIT_NATURAL: ReachType.NATURAL,
+            ReachMode.IMPLICIT_UNLINED: ReachType.UNLINED,
+            ReachMode.IMPLICIT_LINED: ReachType.LINED,
+            ReachMode.IMPLICIT_DROWNED: ReachType.DROWNED,
+        }.get(self)
 
 
 class PatternBasis(StrEnum):
@@ -244,11 +270,22 @@ class Reach:
     identifier: str
     length_km: Decimal
     label: str = ""
+    reach_type: ReachType | int = ReachType.NATURAL
+    slope_percent: Decimal | None = None
 
     def __post_init__(self) -> None:
         _identity(self.identifier, "Reach")
-        # A zero-length reach is valid only in the terminal code-5 copy form.
-        _finite(self.length_km, "natural reach length")
+        reach_type = _native_code(self.reach_type, ReachType, "Unknown ordinary reach type")
+        object.__setattr__(self, "reach_type", reach_type)
+        _finite(self.length_km, "reach length", positive=reach_type != ReachType.NATURAL)
+        if reach_type in (ReachType.UNLINED, ReachType.LINED):
+            if self.slope_percent is None:
+                message = "Unlined/lined reaches require a slope in percent"
+                raise ValueError(message)
+            _finite(self.slope_percent, "reach slope")
+        elif self.slope_percent is not None:
+            message = "Natural/drowned reaches do not take a slope operand"
+            raise ValueError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -309,11 +346,12 @@ class ChannelIOTable:
 
 @dataclass(frozen=True, slots=True)
 class ControlStep:
-    code: ControlCode | Literal[1, 2, 3, 4, 5, 7, 9, 11, 19]
+    code: ControlCode | Literal[1, 2, 3, 4, 5, 7, 8, 9, 11, 18, 19]
     subarea_id: str | None = None
     reach_id: str | None = None
     print_id: str | None = None
     label: str = ""
+    translation_increments: int | None = None
     channel_io_type: Literal[-1, 0, 1] | None = None
     channel_io_formula: ChannelIOFormula | None = None
     channel_io_table: ChannelIOTable | None = None
@@ -334,6 +372,17 @@ class ControlStep:
     def __post_init__(self) -> None:
         code = _native_code(self.code, ControlCode, f"Unsupported control code {self.code}")
         object.__setattr__(self, "code", code)
+        shift = self.translation_increments
+        if code in (8, 18):
+            if type(shift) is not int or abs(shift) > MAX_TRANSLATION_INCREMENTS:
+                message = "Translation requires a signed integer increment count within the exact CMD input range"
+                raise ValueError(message)
+            if any(value is not None for value in (self.subarea_id, self.reach_id, self.print_id)):
+                message = "Translation cannot reference a subarea, routing reach or physical print"
+                raise ValueError(message)
+        elif shift is not None:
+            message = "Translation increments are only valid on code 8 or 18"
+            raise ValueError(message)
         if code in (9, 19):
             if (
                 type(self.channel_io_type) is not int
@@ -393,7 +442,10 @@ class CatchmentModel:
     controls: tuple[ControlStep, ...]
     print_locations: tuple[PrintLocation, ...]
     storages: tuple[Storage, ...] = ()
-    reach_mode: ReachMode | Literal["implicit_natural", "explicit_reach_types"] = ReachMode.IMPLICIT_NATURAL
+    reach_mode: (
+        ReachMode
+        | Literal["implicit_natural", "explicit_reach_types", "implicit_unlined", "implicit_lined", "implicit_drowned"]
+    ) = ReachMode.IMPLICIT_NATURAL
     # Explicit terminal identity for the characterised GE 6.52 intermediate-only profile.
     # None retains the original final-code-7 contract.
     unprinted_outlet_node: int | None = None
@@ -494,8 +546,9 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     if model.storages:
         message = "Special storages are not supported by the characterised catchment subset"
         raise ValueError(message)
-    if model.reach_mode not in ("implicit_natural", "explicit_reach_types"):
-        message = "Unknown reach encoding mode"
+    homogeneous = ReachMode(model.reach_mode).homogeneous_type
+    if homogeneous is not None and any(reach.reach_type != homogeneous for reach in model.reaches):
+        message = "Reach type differs from the homogeneous catchment mode"
         raise ValueError(message)
     _validate_code11_layout(model)
     _validate_unprinted_outlet(model)
@@ -591,6 +644,10 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
                 message = "Code 7 must reference the next explicit print location"
                 raise ValueError(message)
             print_cursor += 1
+        elif step.code in (8, 18):
+            if running is None:
+                message = "Translation requires a running hydrograph"
+                raise ValueError(message)
         else:
             message = f"Unsupported control code {step.code}"
             raise ValueError(message)
@@ -869,7 +926,13 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
             for item in model.subareas
         ],
         "reaches": [
-            {"identifier": item.identifier, "length_km": str(item.length_km), "label": item.label}
+            {
+                "identifier": item.identifier,
+                "length_km": str(item.length_km),
+                "label": item.label,
+                **({"reach_type": int(item.reach_type)} if item.reach_type != ReachType.NATURAL else {}),
+                **({"slope_percent": str(item.slope_percent)} if item.slope_percent is not None else {}),
+            }
             for item in model.reaches
         ],
         "controls": [
@@ -887,6 +950,11 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
                 "reach_id": item.reach_id,
                 "print_id": item.print_id,
                 "label": item.label,
+                **(
+                    {"translation_increments": item.translation_increments}
+                    if item.translation_increments is not None
+                    else {}
+                ),
                 **({"channel_io_type": item.channel_io_type} if item.channel_io_type is not None else {}),
                 **(
                     {
@@ -1094,8 +1162,17 @@ def _subarea(raw: object) -> SubArea:
 
 
 def _reach(raw: object) -> Reach:
-    record = _object(raw, {"identifier", "length_km", "label"})
-    return Reach(_field_str(record, "identifier"), _decimal(record["length_km"]), _field_str(record, "label"))
+    fields = {"identifier", "length_km", "label"}
+    if isinstance(raw, dict):
+        fields.update(key for key in ("reach_type", "slope_percent") if key in raw)
+    record = _object(cast("object", raw), fields)
+    return Reach(
+        _field_str(record, "identifier"),
+        _decimal(record["length_km"]),
+        _field_str(record, "label"),
+        _integer_field(record, "reach_type") if "reach_type" in record else ReachType.NATURAL,
+        _decimal(record["slope_percent"]) if "slope_percent" in record else None,
+    )
 
 
 def _discharge_pair(raw: object) -> tuple[Decimal, Decimal]:
@@ -1112,6 +1189,7 @@ def _control(raw: object) -> ControlStep:
         fields.update(
             key
             for key in (
+                "translation_increments",
                 "channel_io_type",
                 "channel_io_formula",
                 "channel_io_table",
@@ -1139,7 +1217,7 @@ def _control(raw: object) -> ControlStep:
         else None
     )
     code = _integer_field(record, "code")
-    if code not in (1, 2, 3, 4, 5, 7, 9, 11, 19):
+    if code not in (1, 2, 3, 4, 5, 7, 8, 9, 11, 18, 19):
         message = "Unrecognised RORB computational control code"
         raise ValueError(message)
     return ControlStep(
@@ -1148,12 +1226,15 @@ def _control(raw: object) -> ControlStep:
         _optional_str(record, "reach_id"),
         _optional_str(record, "print_id"),
         _field_str(record, "label"),
-        io_type,
-        formula,
-        table,
-        _integer_field(record, "channel_io_id") if "channel_io_id" in record else 0,
-        _bool_field(record, "reuse_channel_io") if "reuse_channel_io" in record else False,
-        _integer_field(record, "channel_io_reaches") if "channel_io_reaches" in record else 0,
+        translation_increments=(
+            _integer_field(record, "translation_increments") if "translation_increments" in record else None
+        ),
+        channel_io_type=io_type,
+        channel_io_formula=formula,
+        channel_io_table=table,
+        channel_io_id=_integer_field(record, "channel_io_id") if "channel_io_id" in record else 0,
+        reuse_channel_io=_bool_field(record, "reuse_channel_io") if "reuse_channel_io" in record else False,
+        channel_io_reaches=_integer_field(record, "channel_io_reaches") if "channel_io_reaches" in record else 0,
     )
 
 
@@ -1173,9 +1254,6 @@ def _catchment(raw: object) -> CatchmentModel:
         fields.update(key for key in ("reach_mode", "unprinted_outlet_node") if key in raw)
     record = _object(cast("object", raw), fields)
     mode = _string(record.get("reach_mode", "implicit_natural"))
-    if mode not in ("implicit_natural", "explicit_reach_types"):
-        message = "Unknown reach encoding mode"
-        raise ValueError(message)
     return CatchmentModel(
         _field_str(record, "title"),
         tuple(_subarea(item) for item in _items(record["subareas"])),
