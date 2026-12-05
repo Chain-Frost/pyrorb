@@ -11,6 +11,9 @@
 
 - [Prescribed channel I/O (#343)](2026-12-04-issue343-prescribed-channel-io.md) records concentrated flag 0 and five matched wet CMD 6.44 discriminators.
 
+- [Fixed storage initial state (#340)](2026-12-04-fixed-storage-initial-state.md) — shared typed drawdown and H–S relations, including wet native fill evidence and an unresolved crossing procedure.
+- [Linear parametric fixed storage (#336)](2026-12-04-parametric-storage.md) — code-6/16 fixed linear routing and matched CMD 6.44 wet observations.
+- [Fixed storage source admission (#337)](2026-12-04-fixed-storage-source.md) — bounded code-6/16 source round trips and adverse wet CMD evidence for unresolved timestep treatment.
 - [Native areal sampling (#189)](2026-12-03-issue189-native-areal-sampling.md) — bounded finite division geometry and explicit ARF/loss/TP context; separate annual qualification.
 - [CMD division-edge ARF and MC workflows (#324)](2026-12-03-issue324-division-arf.md) — shared CMD preparation, saved native execution and Python in-memory simulation; exact component evidence retained.
 - [Automatic RORBwin preburst (issue #323)](2026-12-03-rorbwin-preburst-323.md) — bounded written-storm implementation and retained native comparisons.
@@ -157,6 +160,8 @@
 - [#150 independent native/source qualification](2026-11-15-mc150-independent-qualification.md), [local Windows handoff](2026-11-16-issue150-local-windows-native-handoff.md) and [bounded native observation receipt](2026-11-16-issue150-windows-native-receipt.md) — 22 November retained rehash and 23 November bounded nonexecuting field/export investigation; saved-PAR drift excluded; F1–F6/native equivalence unresolved. [Deferred future-agent prompt](https://github.com/Chain-Frost/pyrorb/issues/150#issuecomment-7106607565).
 
 ## Retained diagnostic/reference evidence
+
+- [PYR4-G routing diagnostics and selected raw rainfall excess](2026-12-04-pyr4-g-routing-diagnostics.md) - matched CMD 6.44 code 12/14/15 wet control and retained RORBwin 6.52 raw excess export.
 
 - [ARR2019 ARF precision qualification (#192)](2026-11-25-issue192-arr2019-arf-qualification.md) - retained native header and written-input precision, independent published controls, and explicit internal-ARF/effective-rainfall limitations (bounded #192 closed under owner decision; internal native ARF/effective inputs not assessed).
 - [Four original CMD profile admission decisions](2026-11-15-four-profile-admission-review.md) - original native IL/RoC and m-boundary profiles; source/wheel printed-Q study, honest pending scalar and physical-site acceptance.

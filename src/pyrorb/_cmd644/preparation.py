@@ -55,23 +55,12 @@ def _effective_excess(after: float, allowance: Fraction, coefficient: float, mod
 
 
 def prepare(event: Event) -> Preparation:
-    """Dispatch prescribed-only routing or ordinary rainfall preparation."""
-    if event.source_count:
-        return _prepare_rainfall(event)
-    duration = store_rational(mul53(fraction(event.h.stored), Fraction(3600)))
-    if duration <= 0:
-        message = "stored timestep duration nonpositive"
-        raise UnsupportedNumericPath(message)
-    return Preparation(0.0, (), (), (), (), (), duration, Fraction())
-
-
-def _prepare_rainfall(event: Event) -> Preparation:
     """Apply C06-C10 with separately rounded p53 operations and source ownership."""
     total = Fraction()
     for weight in event.weights:
         total = add53(total, fraction(weight.stored))
     denominator = store_rational(total)
-    if denominator <= 0:
+    if denominator <= 0 and event.source_count:
         message = "stored rainfall weight denominator nonpositive"
         raise UnsupportedNumericPath(message)
     duration = store_rational(mul53(fraction(event.h.stored), Fraction(3600)))

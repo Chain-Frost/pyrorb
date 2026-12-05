@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_right
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from enum import IntEnum, StrEnum
@@ -30,10 +31,15 @@ class ControlCode(IntEnum):
     STORE_BRANCH = 3
     JOIN_BRANCH = 4
     ROUTE_REACH = 5
+    ROUTE_STORAGE = 6
     PRINT = 7
     TRANSLATE = 8
     CHANNEL_IO = 9
     SOURCE_DIAGNOSTICS = 11
+    ADD_SOURCE_DIAGNOSTICS = 12
+    JOIN_BRANCH_DIAGNOSTICS = 14
+    ROUTE_REACH_DIAGNOSTICS = 15
+    ROUTE_STORAGE_DIAGNOSTICS = 16
     TRANSLATION_DIAGNOSTICS = 18
     CHANNEL_IO_DIAGNOSTICS = 19
 
@@ -289,15 +295,184 @@ class Reach:
 
 
 @dataclass(frozen=True, slots=True)
+class VolumeDrawdown:
+    """Positive deficit below cease-to-flow storage, in m³."""
+
+    volume_m3: Decimal
+
+    def __post_init__(self) -> None:
+        _finite(self.volume_m3, "Drawdown volume", positive=True)
+
+
+@dataclass(frozen=True, slots=True)
+class InitialStorageElevation:
+    """Initial water elevation in metres on the storage/outlet datum."""
+
+    elevation_m: Decimal
+
+    def __post_init__(self) -> None:
+        _finite(self.elevation_m, "Initial storage elevation", positive=True)
+        if self.elevation_m < Decimal("1e-10"):
+            message = "Initial storage elevation must be at least 1e-10 m in this source encoding"
+            raise ValueError(message)
+
+
+@dataclass(frozen=True, slots=True)
+class StorageElevationTable:
+    """Ordered (elevation m, signed storage m³) pairs on the supplied datum."""
+
+    pairs: tuple[tuple[Decimal, Decimal], ...]
+
+    def __post_init__(self) -> None:
+        if len(self.pairs) < 2 or any(
+            type(value) is not Decimal or not value.is_finite() for pair in self.pairs for value in pair
+        ):
+            message = "Elevation-storage table needs two or more finite pairs"
+            raise ValueError(message)
+        if any(h0 >= h1 or s0 > s1 for (h0, s0), (h1, s1) in pairwise(self.pairs)):
+            message = "Elevation-storage table needs strictly increasing elevation and nondecreasing volume"
+            raise ValueError(message)
+
+    def volume_at(self, elevation_m: Decimal) -> Decimal:
+        """Linearly interpolate within the supplied table domain."""
+        if not elevation_m.is_finite() or not self.pairs[0][0] <= elevation_m <= self.pairs[-1][0]:
+            message = "Water elevation is outside the storage table"
+            raise ValueError(message)
+        index = bisect_right(self.pairs, (elevation_m, Decimal("Infinity"))) - 1
+        h0, s0 = self.pairs[index]
+        if elevation_m == h0:
+            return s0
+        h1, s1 = self.pairs[index + 1]
+        return s0 + (elevation_m - h0) * (s1 - s0) / (h1 - h0)
+
+
+@dataclass(frozen=True, slots=True)
+class StorageElevationFormula:
+    """S = a(H - H₀)^b above H₀, with metres on the supplied datum."""
+
+    a: Decimal
+    b: Decimal
+    zero_storage_elevation_m: Decimal
+
+    def __post_init__(self) -> None:
+        _finite(self.a, "Elevation-storage coefficient a", positive=True)
+        _finite(self.b, "Elevation-storage exponent b", positive=True)
+        if type(self.zero_storage_elevation_m) is not Decimal or not self.zero_storage_elevation_m.is_finite():
+            message = "Zero-storage elevation must be finite"
+            raise ValueError(message)
+
+
+@dataclass(frozen=True, slots=True)
+class FreeWeir:
+    """One free spillway on the elevation-storage datum."""
+
+    crest_m: Decimal
+    length_m: Decimal
+    coefficient: Decimal
+
+    def __post_init__(self) -> None:
+        if type(self.crest_m) is not Decimal or not self.crest_m.is_finite():
+            message = "Weir crest elevation must be finite"
+            raise ValueError(message)
+        _finite(self.length_m, "Weir length", positive=True)
+        _finite(self.coefficient, "Weir coefficient", positive=True)
+
+
+@dataclass(frozen=True, slots=True)
+class PipeOutlet:
+    """One group of identical circular pipes with common entrance and bend losses."""
+
+    length_m: Decimal
+    slope_percent: Decimal
+    invert_m: Decimal
+    count: int
+    diameter_m: Decimal
+    entrance_loss: Decimal
+    bend_loss: Decimal
+
+    def __post_init__(self) -> None:
+        _finite(self.length_m, "Pipe length", positive=True)
+        _finite(self.slope_percent, "Pipe slope", positive=True)
+        _finite(self.diameter_m, "Pipe diameter", positive=True)
+        _finite(self.entrance_loss, "Pipe entrance loss")
+        _finite(self.bend_loss, "Pipe bend loss")
+        if (
+            type(self.invert_m) is not Decimal
+            or not self.invert_m.is_finite()
+            or type(self.count) is not int
+            or self.count < 1
+        ):
+            message = "Pipe outlet needs a finite invert and a positive pipe count"
+            raise ValueError(message)
+
+
+@dataclass(frozen=True, slots=True)
 class Storage:
-    """Reserved explicit identity; nonempty storage sets are not in the initial writer."""
+    """Source storage identity and ordered volume (m³), discharge (m³/s) pairs."""
 
     identifier: str
     kind: str
+    label: str = ""
+    storage_discharge: tuple[tuple[Decimal, Decimal], ...] = ()
+    ks: Decimal | None = None
+    ms: Decimal | None = None
+    drawdown: VolumeDrawdown | InitialStorageElevation | None = None
+    elevation_storage: StorageElevationTable | StorageElevationFormula | None = None
+
+    weir: FreeWeir | None = None
+    pipe: PipeOutlet | None = None
 
     def __post_init__(self) -> None:
         _identity(self.identifier, "Storage")
         _identity(self.kind, "Storage kind")
+        if self.kind in ("tabulated", "parametric", "weir"):
+            _identity(self.label, "Storage label")
+            if len(self.label) > 28:
+                message = "Storage label must have at most 28 characters"
+                raise ValueError(message)
+        if self.kind == "parametric":
+            if self.ks is None or self.ms is None or self.storage_discharge:
+                message = "Parametric storage requires ks and ms only"
+                raise ValueError(message)
+            _finite(self.ks, "Storage ks", positive=True)
+            _finite(self.ms, "Storage ms", positive=True)
+        elif self.kind == "tabulated":
+            if self.ks is not None or self.ms is not None or len(self.storage_discharge) < 2:
+                message = "Tabulated storage requires two or more S-Q pairs without formula coefficients"
+                raise ValueError(message)
+            if self.storage_discharge[0][1] != 0:
+                message = "Storage table must start at Q=0"
+                raise ValueError(message)
+            previous_s = previous_q = Decimal(-1)
+            for volume, discharge in self.storage_discharge:
+                _finite(volume, "Storage volume in m³")
+                _finite(discharge, "Storage discharge in m³/s")
+                if volume < previous_s or discharge <= previous_q:
+                    message = "Storage table needs nondecreasing volume and strictly increasing discharge"
+                    raise ValueError(message)
+                previous_s, previous_q = volume, discharge
+        self._validate_weir()
+        self._validate_initial_elevation()
+
+    def _validate_weir(self) -> None:
+        if self.kind == "weir":
+            if self.weir is None or self.ks is not None or self.ms is not None or self.storage_discharge:
+                message = "Weir storage requires one free spillway definition"
+                raise ValueError(message)
+        elif self.weir is not None or self.pipe is not None:
+            message = "Only weir storage can carry a free spillway definition"
+            raise ValueError(message)
+
+    def _validate_initial_elevation(self) -> None:
+        if not isinstance(self.drawdown, InitialStorageElevation):
+            return
+        if not isinstance(self.elevation_storage, StorageElevationTable):
+            message = "Initial elevation requires a characterised elevation-storage table"
+            raise TypeError(message)
+        cease_to_flow_m3 = self.storage_discharge[0][0] if self.storage_discharge else Decimal(0)
+        if self.elevation_storage.volume_at(self.drawdown.elevation_m) >= cease_to_flow_m3:
+            message = "Initial elevation must represent storage below cease-to-flow"
+            raise ValueError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -346,7 +521,7 @@ class ChannelIOTable:
 
 @dataclass(frozen=True, slots=True)
 class ControlStep:
-    code: ControlCode | Literal[1, 2, 3, 4, 5, 7, 8, 9, 11, 18, 19]
+    code: ControlCode | Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19]
     subarea_id: str | None = None
     reach_id: str | None = None
     print_id: str | None = None
@@ -358,6 +533,7 @@ class ControlStep:
     channel_io_id: int = 0
     reuse_channel_io: bool = False
     channel_io_reaches: int = 0
+    storage_id: str | None = None
 
     @property
     def requires_prescribed_hydrograph(self) -> bool:
@@ -372,6 +548,9 @@ class ControlStep:
     def __post_init__(self) -> None:
         code = _native_code(self.code, ControlCode, f"Unsupported control code {self.code}")
         object.__setattr__(self, "code", code)
+        if (code in (6, 16)) != (self.storage_id is not None):
+            message = "Only storage control code 6 or 16 requires a storage ID"
+            raise ValueError(message)
         shift = self.translation_increments
         if code in (8, 18):
             if type(shift) is not int or abs(shift) > MAX_TRANSLATION_INCREMENTS:
@@ -449,6 +628,7 @@ class CatchmentModel:
     # Explicit terminal identity for the characterised GE 6.52 intermediate-only profile.
     # None retains the original final-code-7 contract.
     unprinted_outlet_node: int | None = None
+    raw_excess_subarea_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         try:
@@ -469,7 +649,7 @@ def _validate_code11_layout(model: CatchmentModel) -> None:
         model.reach_mode != "implicit_natural"
         or codes[0] != 11
         or codes.count(11) != 1
-        or 2 in codes
+        or any(code in (2, 12, 14, 15) for code in codes)
         or codes.count(7) != 1
         or codes[-1] != 7
     ):
@@ -521,7 +701,7 @@ def _bind_channel_io_membership(step: ControlStep, running: set[str] | None, sto
 def _validate_distributed_channel_io(model: CatchmentModel) -> None:
     reached = end = 0
     for step in model.controls:
-        if step.code in (1, 2, 5, 11):
+        if step.code in (1, 2, 5, 11, 12, 15):
             reached += 1
         count = step.channel_io_reaches
         if not count:
@@ -538,33 +718,43 @@ def _validate_distributed_channel_io(model: CatchmentModel) -> None:
             raise ValueError(message)
 
 
-def _validate_area_free_catchment(model: CatchmentModel) -> None:
-    """One evidenced prescribed inlet, natural reach and two physical prints."""
-    inlet = model.controls[0]
-    if (
-        tuple(step.code for step in model.controls) != (9, 7, 5, 7)
-        or inlet.channel_io_type != 1
-        or not inlet.requires_prescribed_hydrograph
-        or inlet.channel_io_id
-        or inlet.channel_io_reaches
-        or model.reach_mode != ReachMode.IMPLICIT_NATURAL
-        or len(model.reaches) != 1
-        or model.reaches[0].length_km <= 0
-        or model.unprinted_outlet_node is not None
-    ):
-        message = "Area-free routing requires one concentrated prescribed inlet, one natural reach and two prints"
+def _validate_raw_excess_selection(model: CatchmentModel) -> None:
+    selected = set(model.raw_excess_subarea_ids)
+    if model.raw_excess_subarea_ids != tuple(area.identifier for area in model.subareas if area.identifier in selected):
+        message = "Raw rainfall-excess selections must be distinct known subareas in computational order"
         raise ValueError(message)
+
+
+def _is_prescribed_only_catchment(model: CatchmentModel) -> bool:
+    """Recognise the bounded channel-only and fixed-storage-only vectors."""
+    if model.subareas or not model.controls:
+        return False
+    inlet = model.controls[0]
+    if not inlet.requires_prescribed_hydrograph or inlet.channel_io_type != 1 or inlet.channel_io_reaches:
+        return False
+    codes = tuple(step.code for step in model.controls)
+    if codes in ((9, 7, 6, 7), (9, 7, 16, 7)):
+        return not model.reaches and len(model.storages) == 1
+    return (
+        codes == (9, 7, 5, 7)
+        and not inlet.channel_io_id
+        and not model.storages
+        and model.reach_mode == ReachMode.IMPLICIT_NATURAL
+        and len(model.reaches) == 1
+        and model.reaches[0].length_km > 0
+        and model.unprinted_outlet_node is None
+    )
 
 
 def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit stack-machine validation
     """Validate the supported stack machine and one-to-one source/reach identity order."""
-    if not model.title.strip() or not model.reaches or not model.controls:
-        message = "Catchment requires a title, reaches and controls"
-        raise ValueError(message)
-    if not model.subareas:
-        _validate_area_free_catchment(model)
-    if model.storages:
-        message = "Special storages are not supported by the characterised catchment subset"
+    prescribed_only = _is_prescribed_only_catchment(model)
+    if (
+        not model.title.strip()
+        or not model.controls
+        or (not prescribed_only and (not model.subareas or not model.reaches))
+    ):
+        message = "Catchment requires a title, subareas, reaches and controls"
         raise ValueError(message)
     homogeneous = ReachMode(model.reach_mode).homogeneous_type
     if homogeneous is not None and any(reach.reach_type != homogeneous for reach in model.reaches):
@@ -573,6 +763,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     _validate_code11_layout(model)
     _validate_unprinted_outlet(model)
     _validate_distributed_channel_io(model)
+    _validate_raw_excess_selection(model)
     # The natural-reach stack semantics do not depend on the source wire encoding.
     # CATG dialect-specific admission (including implicit code 2) belongs to the reader.
     zero_reaches = {reach.identifier for reach in model.reaches if reach.length_km == 0}
@@ -588,15 +779,19 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     _distinct(tuple(area.identifier for area in model.subareas), "subarea")
     _distinct(tuple(reach.identifier for reach in model.reaches), "reach")
     _distinct(tuple(point.identifier for point in model.print_locations), "print")
+    _distinct(tuple(storage.identifier for storage in model.storages), "storage")
+    if any(storage.kind not in ("tabulated", "parametric", "weir") for storage in model.storages):
+        message = "The fixed storage source relationship is uncharacterised"
+        raise ValueError(message)
     areas = tuple(area.identifier for area in model.subareas)
     reaches = tuple(reach.identifier for reach in model.reaches)
     prints = tuple(point.identifier for point in model.print_locations)
-    area_cursor = reach_cursor = print_cursor = 0
-    running: set[str] | None = None if model.subareas else set()
+    area_cursor = reach_cursor = print_cursor = storage_cursor = 0
+    running: set[str] | None = None
     stack: list[set[str]] = []
     stored_io_ids: set[int] = set()
     for step in model.controls:
-        if step.code in (1, 2, 11):
+        if step.code in (1, 2, 11, 12):
             if (
                 area_cursor >= len(areas)
                 or reach_cursor >= len(reaches)
@@ -606,7 +801,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
             ):
                 message = f"Code {step.code} must consume the next subarea and reach exactly once"
                 raise ValueError(message)
-            if step.code == 2 and running is None:
+            if step.code in (2, 12) and running is None:
                 message = "Code 2 needs a running hydrograph before adding another source"
                 raise ValueError(message)
             # Adjacent code-1 sources in legacy cases also accumulate. Code 3
@@ -621,7 +816,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
                 running.add(next_area)
             area_cursor += 1
             reach_cursor += 1
-        elif step.code == 5:
+        elif step.code in (5, 15):
             if (
                 running is None
                 or reach_cursor >= len(reaches)
@@ -632,13 +827,23 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
                 message = "Code 5 requires a running hydrograph and the next reach"
                 raise ValueError(message)
             reach_cursor += 1
+        elif step.code in (6, 16):
+            if (
+                running is None
+                or storage_cursor >= len(model.storages)
+                or step.storage_id != model.storages[storage_cursor].identifier
+                or any(value is not None for value in (step.reach_id, step.subarea_id, step.print_id))
+            ):
+                message = f"Code {step.code} requires a running hydrograph and the next storage"
+                raise ValueError(message)
+            storage_cursor += 1
         elif step.code == 3:
             if running is None or step.reach_id is not None or step.subarea_id is not None or step.print_id is not None:
                 message = "Code 3 requires a running hydrograph without additional operands"
                 raise ValueError(message)
             stack.append(set(running))
             running = None
-        elif step.code == 4:
+        elif step.code in (4, 14):
             if (
                 running is None
                 or not stack
@@ -652,6 +857,8 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
                 raise ValueError(message)
             running = stored | running
         elif step.code in (9, 19):
+            if prescribed_only and running is None:
+                running = set()
             running = _bind_channel_io_membership(step, running, stored_io_ids)
         elif step.code == 7:
             if (
@@ -677,6 +884,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
         or area_cursor != len(areas)
         or reach_cursor != len(reaches)
         or print_cursor != len(prints)
+        or storage_cursor != len(model.storages)
         or not prints
         or (model.unprinted_outlet_node is None and model.controls[-1].code != 7)
     ):
@@ -817,26 +1025,6 @@ def _validate_pattern_basis(model: StormModel) -> None:
         raise ValueError(message)
 
 
-def _validate_area_free_storm(model: StormModel) -> None:
-    """The prescribed-only DESIGN profile has no rainfall arrays or pluviograph."""
-    if (
-        (model.isa_count, model.burst_count) != (1, 1)
-        or model.start_increment != 0
-        or model.percentages
-        or model.depths_mm
-        or model.subarea_ids
-        or model.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
-        or model.preburst_bins != 0
-        or len(model.prescribed_hydrographs) != 1
-    ):
-        message = "Area-free DESIGN requires one prescribed hydrograph and no rainfall records"
-        raise ValueError(message)
-    inlet = model.prescribed_hydrographs[0]
-    if inlet.start_increment != 0 or inlet.discharge_m3_s[0] != 0:
-        message = "The characterised area-free inlet starts at zero discharge and elapsed increment zero"
-        raise ValueError(message)
-
-
 def validate_storm(model: StormModel) -> None:
     if not model.title.strip():
         message = "Storm title is required"
@@ -857,19 +1045,30 @@ def validate_storm(model: StormModel) -> None:
     ):
         message = "Storm horizon must cover all defined rainfall intervals"
         raise ValueError(message)
+    if (model.pluviograph_count, model.isa_count, model.burst_count) not in ((0, 1, 1), (1, 1, 1)):
+        message = "Only the characterised supplied DESIGN grid is supported"
+        raise ValueError(message)
     if model.pluviograph_count == 0:
-        _validate_area_free_storm(model)
+        _validate_prescribed_only_storm(model)
     else:
-        _validate_rainfall_storm(model)
+        _validate_storm_rainfall(model)
     if any(item.finish_increment > model.calculation_increments for item in model.prescribed_hydrographs):
         message = "Prescribed hydrograph extends beyond the calculation horizon"
         raise ValueError(message)
 
 
-def _validate_rainfall_storm(model: StormModel) -> None:
-    if (model.pluviograph_count, model.isa_count, model.burst_count) != (1, 1, 1):
-        message = "Only one explicit DESIGN pluviograph, ISA and burst is characterised"
+def _validate_prescribed_only_storm(model: StormModel) -> None:
+    """No rainfall records; inlet timing and initial flow are method-specific."""
+    if (
+        len(model.prescribed_hydrographs) != 1
+        or any((model.percentages, model.depths_mm, model.subarea_ids, model.start_increment, model.preburst_bins))
+        or model.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
+    ):
+        message = "Prescribed-only DESIGN requires one prescribed hydrograph and no rainfall records"
         raise ValueError(message)
+
+
+def _validate_storm_rainfall(model: StormModel) -> None:
     if not model.percentages or not model.depths_mm or len(model.depths_mm) != len(model.subarea_ids):
         message = "Storm needs a pattern and one depth per ordered subarea"
         raise ValueError(message)
@@ -963,6 +1162,47 @@ def _parameter_data(model: ParameterSet) -> dict[str, Any]:
     }
 
 
+def _storage_data(item: Storage) -> dict[str, object]:
+    data: dict[str, object] = {"identifier": item.identifier, "kind": item.kind, "label": item.label}
+    if item.kind == "parametric":
+        data.update(ks=str(item.ks), ms=str(item.ms))
+    elif item.weir is not None:
+        data["weir"] = {
+            key: str(value)
+            for key, value in (
+                ("crest_m", item.weir.crest_m),
+                ("length_m", item.weir.length_m),
+                ("coefficient", item.weir.coefficient),
+            )
+        }
+    else:
+        data["storage_discharge"] = [[str(s), str(q)] for s, q in item.storage_discharge]
+    if item.pipe is not None:
+        data["pipe"] = {
+            "length_m": str(item.pipe.length_m),
+            "slope_percent": str(item.pipe.slope_percent),
+            "invert_m": str(item.pipe.invert_m),
+            "count": item.pipe.count,
+            "diameter_m": str(item.pipe.diameter_m),
+            "entrance_loss": str(item.pipe.entrance_loss),
+            "bend_loss": str(item.pipe.bend_loss),
+        }
+    if isinstance(item.drawdown, VolumeDrawdown):
+        data["drawdown"] = {"volume_m3": str(item.drawdown.volume_m3)}
+    elif isinstance(item.drawdown, InitialStorageElevation):
+        data["drawdown"] = {"elevation_m": str(item.drawdown.elevation_m)}
+    if isinstance(item.elevation_storage, StorageElevationTable):
+        data["elevation_storage"] = {"pairs": [[str(h), str(s)] for h, s in item.elevation_storage.pairs]}
+    elif isinstance(item.elevation_storage, StorageElevationFormula):
+        relation = item.elevation_storage
+        data["elevation_storage"] = {
+            "a": str(relation.a),
+            "b": str(relation.b),
+            "zero_storage_elevation_m": str(relation.zero_storage_elevation_m),
+        }
+    return data
+
+
 def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
     return {
         "title": model.title,
@@ -1018,13 +1258,15 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
                     if item.channel_io_formula is not None
                     else {}
                 ),
+                **({"storage_id": item.storage_id} if item.storage_id is not None else {}),
             }
             for item in model.controls
         ],
         "print_locations": [{"identifier": item.identifier, "label": item.label} for item in model.print_locations],
-        "storages": [{"identifier": item.identifier, "kind": item.kind} for item in model.storages],
+        "storages": [_storage_data(item) for item in model.storages],
         **({"reach_mode": str(model.reach_mode)} if model.reach_mode != "implicit_natural" else {}),
         **({"unprinted_outlet_node": model.unprinted_outlet_node} if model.unprinted_outlet_node is not None else {}),
+        **({"raw_excess_subarea_ids": list(model.raw_excess_subarea_ids)} if model.raw_excess_subarea_ids else {}),
     }
 
 
@@ -1240,6 +1482,7 @@ def _control(raw: object) -> ControlStep:
             key
             for key in (
                 "translation_increments",
+                "storage_id",
                 "channel_io_type",
                 "channel_io_formula",
                 "channel_io_table",
@@ -1267,7 +1510,7 @@ def _control(raw: object) -> ControlStep:
         else None
     )
     code = _integer_field(record, "code")
-    if code not in (1, 2, 3, 4, 5, 7, 8, 9, 11, 18, 19):
+    if code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19):
         message = "Unrecognised RORB computational control code"
         raise ValueError(message)
     return ControlStep(
@@ -1285,6 +1528,7 @@ def _control(raw: object) -> ControlStep:
         channel_io_id=_integer_field(record, "channel_io_id") if "channel_io_id" in record else 0,
         reuse_channel_io=_bool_field(record, "reuse_channel_io") if "reuse_channel_io" in record else False,
         channel_io_reaches=_integer_field(record, "channel_io_reaches") if "channel_io_reaches" in record else 0,
+        storage_id=_field_str(record, "storage_id") if "storage_id" in record else None,
     )
 
 
@@ -1293,15 +1537,79 @@ def _print_location(raw: object) -> PrintLocation:
     return PrintLocation(_field_str(record, "identifier"), _field_str(record, "label"))
 
 
+def _storage_pairs(raw: object) -> tuple[tuple[Decimal, Decimal], ...]:
+    pairs: list[tuple[Decimal, Decimal]] = []
+    for item in _items(raw):
+        pair = _items(item)
+        if len(pair) != 2:
+            message = "Each storage table entry must have exactly two values"
+            raise ValueError(message)
+        pairs.append((_decimal(pair[0]), _decimal(pair[1])))
+    return tuple(pairs)
+
+
+def _drawdown(raw: object) -> VolumeDrawdown | InitialStorageElevation:
+    if isinstance(raw, dict) and "volume_m3" in raw:
+        return VolumeDrawdown(_decimal(_object(cast("object", raw), {"volume_m3"})["volume_m3"]))
+    return InitialStorageElevation(_decimal(_object(cast("object", raw), {"elevation_m"})["elevation_m"]))
+
+
+def _elevation_storage(raw: object) -> StorageElevationTable | StorageElevationFormula:
+    if isinstance(raw, dict) and "pairs" in raw:
+        return StorageElevationTable(_storage_pairs(_object(cast("object", raw), {"pairs"})["pairs"]))
+    formula = _object(cast("object", raw), {"a", "b", "zero_storage_elevation_m"})
+    return StorageElevationFormula(
+        _decimal(formula["a"]), _decimal(formula["b"]), _decimal(formula["zero_storage_elevation_m"])
+    )
+
+
+def _pipe_outlet(raw: object) -> PipeOutlet:
+    record = _object(
+        raw, {"length_m", "slope_percent", "invert_m", "count", "diameter_m", "entrance_loss", "bend_loss"}
+    )
+    return PipeOutlet(
+        _decimal(record["length_m"]),
+        _decimal(record["slope_percent"]),
+        _decimal(record["invert_m"]),
+        _integer_field(record, "count"),
+        _decimal(record["diameter_m"]),
+        _decimal(record["entrance_loss"]),
+        _decimal(record["bend_loss"]),
+    )
+
+
 def _storage(raw: object) -> Storage:
-    record = _object(raw, {"identifier", "kind"})
-    return Storage(_field_str(record, "identifier"), _field_str(record, "kind"))
+    fields = {"identifier", "kind", "label"}
+    parametric = False
+    if isinstance(raw, dict):
+        data = cast("dict[object, object]", raw)
+        parametric = data.get("kind") == "parametric"
+        fields.update(key for key in ("drawdown", "elevation_storage", "pipe") if key in data)
+    weir_storage = isinstance(raw, dict) and cast("dict[object, object]", raw).get("kind") == "weir"
+    fields.update({"ks", "ms"} if parametric else ({"weir"} if weir_storage else {"storage_discharge"}))
+    record = _object(cast("object", raw), fields)
+    weir = None
+    if weir_storage:
+        values = _object(record["weir"], {"crest_m", "length_m", "coefficient"})
+        weir = FreeWeir(_decimal(values["crest_m"]), _decimal(values["length_m"]), _decimal(values["coefficient"]))
+    return Storage(
+        _field_str(record, "identifier"),
+        _field_str(record, "kind"),
+        _field_str(record, "label"),
+        _storage_pairs(record["storage_discharge"]) if "storage_discharge" in record else (),
+        _decimal(record["ks"]) if parametric else None,
+        _decimal(record["ms"]) if parametric else None,
+        _drawdown(record["drawdown"]) if "drawdown" in record else None,
+        _elevation_storage(record["elevation_storage"]) if "elevation_storage" in record else None,
+        weir,
+        _pipe_outlet(record["pipe"]) if "pipe" in record else None,
+    )
 
 
 def _catchment(raw: object) -> CatchmentModel:
     fields = {"title", "subareas", "reaches", "controls", "print_locations", "storages"}
     if isinstance(raw, dict):
-        fields.update(key for key in ("reach_mode", "unprinted_outlet_node") if key in raw)
+        fields.update(key for key in ("reach_mode", "unprinted_outlet_node", "raw_excess_subarea_ids") if key in raw)
     record = _object(cast("object", raw), fields)
     mode = _string(record.get("reach_mode", "implicit_natural"))
     return CatchmentModel(
@@ -1313,6 +1621,7 @@ def _catchment(raw: object) -> CatchmentModel:
         tuple(_storage(item) for item in _items(record["storages"])),
         ReachMode(mode),
         _integer_field(record, "unprinted_outlet_node") if "unprinted_outlet_node" in record else None,
+        tuple(_string(item) for item in _items(record.get("raw_excess_subarea_ids", []))),
     )
 
 

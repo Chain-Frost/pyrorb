@@ -512,6 +512,9 @@ class _NetworkPlan:
 def _network_plan(  # noqa: C901 -- mirror the ordered reference controls and branch guards
     codes: tuple[int, ...], source_count: int
 ) -> _NetworkPlan:
+    if 6 in codes or 16 in codes:
+        message = "Compiled CMD does not implement fixed storage routing"
+        raise UnsupportedNumericPath(message)
     operations: list[int] = []
     reaches: list[tuple[int, int, tuple[int, ...]]] = []
     prints: list[tuple[int, int, tuple[int, ...]]] = []

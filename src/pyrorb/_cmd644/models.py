@@ -51,6 +51,14 @@ class DischargeTable:
 
 
 @dataclass(frozen=True, slots=True)
+class StorageRating:
+    """Stored volume and release knots of a fixed storage."""
+
+    volume: tuple[float, ...]
+    discharge: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Control:
     """Input-order control with original reach operands or separate translation increments."""
 
@@ -64,6 +72,10 @@ class Control:
     io_id: int = 0
     reuse_io: bool = False
     io_reaches: int = 0
+    storage_ks: NumberInput | None = None
+    storage_ms: NumberInput | None = None
+    storage_rating: StorageRating | None = None
+    storage_deficit: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,4 +113,4 @@ class Event:
     @property
     def reach_count(self) -> int:
         """Number of source and routing reaches, including the first code-11 reach."""
-        return sum(control.code in (1, 2, 5, 11) for control in self.controls)
+        return sum(control.code in (1, 2, 5, 11, 12, 15) for control in self.controls)

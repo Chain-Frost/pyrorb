@@ -10,8 +10,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import pairwise
 
+from ..engine_types import DiagnosticFlowKind
 from .geometry import Geometry, ReachGeometry
-from .models import Control, DischargeFormula, DischargeTable, Event, PrescribedIO
+from .models import Control, DischargeFormula, DischargeTable, Event, PrescribedIO, StorageRating
 from .power import bounded_power
 from .precision import UnsupportedNumericPath, internal_store, safe64, store
 from .preparation import Preparation
@@ -104,6 +105,26 @@ class ChannelIOResult:
 
 
 @dataclass(frozen=True, slots=True)
+class FixedStorageResult:
+    """Full output-grid state of a single fixed storage operation."""
+
+    control_index_one_based: int
+    inflow: tuple[float, ...]
+    outflow: tuple[float, ...]
+    volume: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticTap:
+    """Requested state at an ordered control boundary."""
+
+    control_index: int
+    kind: DiagnosticFlowKind
+    q: tuple[float, ...]
+    branch_membership: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class NetworkResult:
     """All routed states, every code-7 print and the final outlet."""
 
@@ -112,6 +133,8 @@ class NetworkResult:
     prints: tuple[PrintResult, ...]
     translations: tuple[TranslationResult, ...] = ()
     channel_io: tuple[ChannelIOResult, ...] = ()
+    storage: FixedStorageResult | None = None
+    diagnostic_taps: tuple[DiagnosticTap, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,18 +147,42 @@ class NetworkSites:
     prints: tuple[PrintResult, ...]
     first_source: tuple[float, ...] | None
     first_reach: ReachResult | None
+    storage: FixedStorageResult | None = None
 
 
 def _residual(q: float, s: float, target: float, dt: float) -> float:
     return safe64(safe64(safe64(s / dt) + safe64(q * 0.5)) - target)
 
 
-def _from_q(q: float, target: float, a: float, dt: float, m: float) -> State:
-    storage = internal_store(safe64(a * bounded_power(q, m)))
+def storage_interpolate(value: float, axis: tuple[float, ...], output: tuple[float, ...]) -> float:
+    """Interpolate stored data within its characterised range."""
+    if value <= axis[0]:
+        return output[0]
+    upper = bisect_left(axis, value)
+    if upper == len(axis):
+        message = "Fixed storage is outside its rated range"
+        raise UnsupportedNumericPath(message)
+    if value == axis[upper]:
+        return output[upper]
+    lower = upper - 1
+    return internal_store(
+        output[lower] + (output[upper] - output[lower]) * ((value - axis[lower]) / (axis[upper] - axis[lower]))
+    )
+
+
+def _from_q(q: float, target: float, a: float, dt: float, m: float, rating: StorageRating | None = None) -> State:
+    storage = (
+        internal_store(safe64(a * bounded_power(q, m)))
+        if rating is None
+        else storage_interpolate(q, rating.discharge, rating.volume)
+    )
     return State(q, storage, _residual(q, storage, target, dt))
 
 
-def _from_s(s: float, target: float, a: float, dt: float, m: float) -> State:
+def _from_s(s: float, target: float, a: float, dt: float, m: float, rating: StorageRating | None = None) -> State:
+    if rating is not None:
+        discharge = storage_interpolate(s, rating.volume, rating.discharge)
+        return State(discharge, s, _residual(discharge, s, target, dt))
     if m == 0:
         message = "zero-exponent inverse path is uncharacterized"
         raise UnsupportedNumericPath(message)
@@ -159,32 +206,40 @@ def _one_step(
     m: float,
     limit: int,
     sample: int,
+    *,
+    rating: StorageRating | None = None,
+    discharge_first: bool = True,
 ) -> tuple[State, float, tuple[CandidateRecord, ...]]:
+    minimum_target = 0.0 if rating is None else rating.volume[0] / dt
     target = max(
-        0.0,
+        minimum_target,
         safe64(safe64(previous.s / dt) + safe64(safe64(safe64(before + current) - previous.q) * 0.5)),
     )
     anchor = State(previous.q, previous.s, _residual(previous.q, previous.s, target, dt))
     seed = internal_store(safe64(safe64(previous.q + current) * 0.5))
-    trial = _from_q(seed, target, a, dt, m)
+    if rating is not None:
+        seed = min(seed, rating.discharge[-1])
+    trial = _from_q(seed, target, a, dt, m, rating)
     candidates: list[CandidateRecord] = []
     separation = internal_store(1e-30)
     adjustment = internal_store(0.9)
     for iteration in range(1, limit + 1):
         # Repeated before *every* update, including the first; preserve iteration parity.
         if abs(trial.q - anchor.q) < separation:
-            trial = _from_q(internal_store(safe64(trial.q + safe64(budget * adjustment))), target, a, dt, m)
+            trial = _from_q(internal_store(safe64(trial.q + safe64(budget * adjustment))), target, a, dt, m, rating)
         denominator = safe64(trial.r - anchor.r)
         if abs(denominator) < separation:
-            candidate = _from_q(0.0, target, a, dt, m)
+            candidate = _from_q(0.0, target, a, dt, m, rating)
             chosen_coordinate = "q-fallback"
         else:
-            odd = iteration % 2 == 1
+            odd = (iteration % 2 == 1) == discharge_first
             trial_coordinate, saved = (trial.q, anchor.q) if odd else (trial.s, anchor.s)
             projected = safe64(trial_coordinate - safe64(safe64(trial_coordinate - saved) / denominator * trial.r))
             proposal = internal_store(max(0.0, projected))
             chosen_coordinate = "q" if odd else "s"
-            candidate = _from_q(proposal, target, a, dt, m) if odd else _from_s(proposal, target, a, dt, m)
+            candidate = (
+                _from_q(proposal, target, a, dt, m, rating) if odd else _from_s(proposal, target, a, dt, m, rating)
+            )
         accepted = abs(candidate.r) < budget
         candidates.append(CandidateRecord(iteration, chosen_coordinate, trial, anchor, candidate, budget, accepted))
         if accepted:
@@ -210,6 +265,114 @@ def _linear_states(incoming: tuple[float, ...], k: float, hours: float) -> tuple
         carried = max(0.0, safe64(safe64(safe64(before + current) * inflow_factor) + safe64(carried * retention)))
         states.append(State(store(carried), store(safe64(safe64(3600 * k) * carried)), 0.0))
     return tuple(states)
+
+
+def _fill_deficit(
+    incoming: tuple[float, ...],
+    deficit: float,
+    seconds: float,
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Return the effective inlet and signed deficits before surcharge routing."""
+    filled = 0.0
+    signed: list[float] = []
+    for index, discharge in enumerate(incoming):
+        filled += discharge * seconds
+        remaining = deficit - filled
+        if remaining <= 0:
+            return (0.0,) * index + (store(-remaining / seconds),) + incoming[index + 1 :], tuple(signed)
+        signed.append(store(-remaining))
+    return (0.0,) * len(incoming), tuple(signed)
+
+
+def _route_linear_storage(
+    active: tuple[float, ...] | None,
+    k: float | None,
+    hours: float,
+    index: int,
+    seconds: float,
+    deficit: float,
+) -> FixedStorageResult:
+    if active is None or k is None or k <= 0.0 or 2 * k < hours:
+        message = "Linear storage needs a running hydrograph and positive ks with timestep no greater than 2*ks"
+        raise UnsupportedNumericPath(message)
+    inlet, signed_storage = (active, ()) if deficit == 0.0 else _fill_deficit(active, deficit, seconds)
+    states = _linear_states(inlet, k, hours)
+    volume = signed_storage + tuple(state.s for state in states[len(signed_storage) :])
+    return FixedStorageResult(index, active, tuple(state.q for state in states), volume)
+
+
+def _subdivide_storage(
+    previous: State,
+    before: float,
+    after: float,
+    dt: float,
+    budget: float,
+    coefficient: float,
+    exponent: float,
+    rating: StorageRating | None,
+    sample: int,
+) -> State:
+    step, remaining = dt, 1
+    discharge_first = True
+    checked_discharge = previous.q
+    while remaining:
+        inflow = before + (after - before) / remaining
+        candidate, _, updates = _one_step(
+            previous,
+            before,
+            inflow,
+            coefficient,
+            step,
+            budget,
+            exponent,
+            50,
+            sample,
+            rating=rating,
+            discharge_first=discharge_first,
+        )
+        if len(updates) % 2 == 0:
+            discharge_first = not discharge_first
+        if abs(candidate.q - checked_discharge) >= 10 * budget:
+            checked_discharge = internal_store((previous.q + candidate.q) / 2)
+            midpoint_storage = _from_q(checked_discharge, 0.0, coefficient, step, exponent, rating).s
+            mean_inflow = (3 * before + inflow) / 4
+            residual = (midpoint_storage - previous.s) * 2 / step + (checked_discharge + previous.q) / 2 - mean_inflow
+            if abs(residual) >= budget and step / dt >= internal_store(0.003):
+                remaining *= 2
+                step /= 2
+                continue
+        previous, before = candidate, inflow
+        checked_discharge = candidate.q
+        remaining -= 1
+        while remaining and remaining % 2 == 0:
+            step *= 2
+            remaining //= 2
+    return previous
+
+
+def _route_fixed_storage(
+    active: tuple[float, ...] | None, control: Control, hours: float, seconds: float, index: int
+) -> FixedStorageResult:
+    k = control.storage_ks.stored if control.storage_ks is not None else None
+    exponent = control.storage_ms.stored if control.storage_ms is not None else 1.0
+    rating = control.storage_rating
+    if active and active[0] != 0:
+        message = "Fixed storage requires a dry first inlet sample"
+        raise UnsupportedNumericPath(message)
+    if rating is None and exponent == 1:
+        return _route_linear_storage(active, k, hours, index, seconds, control.storage_deficit)
+    if active is None or (rating is None and (k is None or k <= 0 or exponent <= 0)):
+        message = "Fixed storage needs a running hydrograph and a supported positive relation"
+        raise UnsupportedNumericPath(message)
+    coefficient = store(3600 * k) if k is not None else 0.0
+    budget = max(internal_store(1e-8), max(active[1:], default=0.0) * internal_store(0.001))
+    previous = _from_q(active[0], 0.0, coefficient, seconds, exponent, rating)
+    states = [previous]
+    for sample, (first, last) in enumerate(pairwise(active), 1):
+        if first or last or previous.q:
+            previous = _subdivide_storage(previous, first, last, seconds, budget, coefficient, exponent, rating, sample)
+        states.append(previous)
+    return FixedStorageResult(index, active, tuple(state.q for state in states), tuple(state.s for state in states))
 
 
 def route_reach(
@@ -327,7 +490,7 @@ def _add_stored(left: tuple[float, ...], right: tuple[float, ...]) -> tuple[floa
 
 def _require_code_two_running_branch(code: int, active: tuple[float, ...] | None) -> None:
     """Code 2 adds to an existing running branch; it cannot initialise one."""
-    if code == 2 and active is None:
+    if code in (2, 12) and active is None:
         message = "code-2 source needs an existing running hydrograph"
         raise UnsupportedNumericPath(message)
 
@@ -374,7 +537,7 @@ def _apply_channel_io(
     control_index: int,
 ) -> tuple[tuple[float, ...], ChannelIOResult]:
     if active is None:
-        if not control.reuse_io or control.io_type != 1:
+        if control.io_type != 1 or (not control.reuse_io and not isinstance(control.io_definition, PrescribedIO)):
             message = "Channel I/O needs a running hydrograph at this control"
             raise UnsupportedNumericPath(message)
         active = (0.0,) * count
@@ -460,7 +623,12 @@ def _apply_lateral_half(
 
 
 def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/print control cases
-    event: Event, geometry: Geometry, preparation: Preparation, *, compiled: bool = False
+    event: Event,
+    geometry: Geometry,
+    preparation: Preparation,
+    *,
+    compiled: bool = False,
+    collect_diagnostics: bool = True,
 ) -> NetworkResult:
     """Execute ordered controls, retaining the characterised first-source code 11."""
     if compiled:
@@ -468,8 +636,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
 
         return route_network_compiled(event, geometry, preparation)
     event.validate_code11_layout()
-    # No rainfall sources: initialise only the flow accumulator for the prescribed inlet.
-    active: tuple[float, ...] | None = None if event.source_count else (0.0,) * (event.n + 1)
+    active: tuple[float, ...] | None = None
     members: tuple[int, ...] = ()
     stack: list[tuple[tuple[float, ...], tuple[int, ...]]] = []
     reaches: list[ReachResult] = []
@@ -478,13 +645,22 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     channel_io: list[ChannelIOResult] = []
     saved_io: dict[int, tuple[float, ...]] = {}
     lateral_reaches = _lateral_reaches(event, geometry) if any(c.io_reaches for c in event.controls) else {}
+    storage: FixedStorageResult | None = None
+    taps: list[DiagnosticTap] = []
     next_source = 0
     next_reach = 0
     for control_index, control in enumerate(event.controls, start=1):
         _require_code_two_running_branch(control.code, active)
-        if control.code in (1, 2, 11):
+        if control.code in (1, 2, 11, 12):
             source = preparation.hydrographs[next_source]
             next_source += 1
+            if collect_diagnostics and control.code == 12 and active is not None:
+                taps.extend(
+                    (
+                        DiagnosticTap(control_index, "subarea_upstream_flow", active),
+                        DiagnosticTap(control_index, "rainfall_excess_flow", source),
+                    )
+                )
             if active is None:
                 active = source
                 members = (next_source,)
@@ -498,12 +674,21 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             stack.append((active, members))
             active = None
             members = ()
-        elif control.code == 4:
-            active, members = _join_branch(active, members, stack)
+        elif control.code in (4, 14):
+            active, members = _join_branch(
+                active,
+                members,
+                stack,
+                diagnostic_taps=taps if collect_diagnostics and control.code == 14 else None,
+                control_index=control_index,
+            )
         elif control.code in (9, 19) and not control.io_reaches:
             active, result = _apply_channel_io(control, active, saved_io, event.n + 1, control_index)
             if control.code == 19:
                 channel_io.append(result)
+        elif control.code in (6, 16):
+            storage = _route_fixed_storage(active, control, event.h.stored, preparation.seconds, control_index)
+            active = storage.outflow
         elif control.code == 7:
             if active is None:
                 message = "code-7 print has no active hydrograph"
@@ -517,7 +702,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             if control.code == 18:
                 translations.append(TranslationResult(control_index, active, after))
             active = after
-        if control.code in (1, 2, 5, 11):
+        if control.code in (1, 2, 5, 11, 12, 15):
             if active is None:
                 message = "reach has no active source"
                 raise UnsupportedNumericPath(message)
@@ -537,6 +722,13 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
                 allow_wet_start=True,
             )
             reaches.append(reached)
+            if collect_diagnostics and control.code in (12, 15):
+                taps.extend(
+                    (
+                        DiagnosticTap(control_index, "reach_downstream_flow", reached.q),
+                        DiagnosticTap(control_index, "reach_upstream_flow", active),
+                    )
+                )
             active = reached.q
             if lateral is not None:
                 active, after = _apply_lateral_half(lateral, active, saved_io)
@@ -547,7 +739,9 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     if active is None or stack or next_source != event.source_count:
         message = "event not complete"
         raise UnsupportedNumericPath(message)
-    return NetworkResult(tuple(reaches), active, tuple(prints), tuple(translations), tuple(channel_io))
+    return NetworkResult(
+        tuple(reaches), active, tuple(prints), tuple(translations), tuple(channel_io), storage, tuple(taps)
+    )
 
 
 def _validate_reach_input(incoming: tuple[float, ...], limit: int, *, allow_wet_start: bool) -> None:
@@ -567,11 +761,21 @@ def _join_branch(
     members: tuple[int, ...],
     stack: list[tuple[tuple[float, ...], tuple[int, ...]]],
     add: Callable[[tuple[float, ...], tuple[float, ...]], tuple[float, ...]] = _add_stored,
+    *,
+    diagnostic_taps: list[DiagnosticTap] | None = None,
+    control_index: int = 0,
 ) -> tuple[tuple[float, ...], tuple[int, ...]]:
     if active is None or not stack:
         message = "invalid confluence"
         raise UnsupportedNumericPath(message)
     saved, saved_members = stack.pop()
+    if diagnostic_taps is not None:
+        diagnostic_taps.extend(
+            (
+                DiagnosticTap(control_index, "confluence_running_flow", active, members),
+                DiagnosticTap(control_index, "confluence_stored_flow", saved, saved_members),
+            )
+        )
     active = add(active, saved)
     members = (*members, *saved_members)
     return active, members

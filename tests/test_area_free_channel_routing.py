@@ -39,8 +39,8 @@ def test_area_free_source_round_trip() -> None:
     assert parse_design_stm(serialize_design_stm(storm)).model == storm
 
 
-def _project(tmp_path: Path, par: bytes = PAR) -> Path:
-    for name, data in (("run.par", par), ("channel.catg", CATG), ("flow.stm", STM)):
+def _project(tmp_path: Path, par: bytes = PAR, stm: bytes = STM) -> Path:
+    for name, data in (("run.par", par), ("channel.catg", CATG), ("flow.stm", stm)):
         (tmp_path / name).write_bytes(data)
     target = tmp_path / "project.json"
     project = import_rorb_project(
@@ -107,6 +107,13 @@ def test_missing_prescribed_ordinate_refused() -> None:
         parse_design_stm(STM.replace(b"0,8,16,8,0,-99", b"0,8,16,8,-99"))
 
 
-def test_area_free_storage_still_refused() -> None:
+def test_area_free_multiple_reaches_refused() -> None:
     with pytest.raises(RorbFormatError):
-        parse_catg(CATG.replace(b"5,4,-99", b"16\nReservoir\n1,0,2\n0,0,720000,100,-99\n0,-99"))
+        parse_catg(CATG.replace(b"5,4,-99", b"5,4,-99\n5,4,-99"))
+
+
+def test_area_free_channel_wet_start_refused(tmp_path: Path) -> None:
+    target = _project(tmp_path, stm=STM.replace(b"0,8,16,8,0,-99", b"1,8,16,8,0,-99"))
+    result = run_engine_project(target)
+    assert result.status == "unsupported_feature"
+    assert not result.hydrographs

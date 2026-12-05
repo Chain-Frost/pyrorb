@@ -162,3 +162,15 @@ The channel slice is ready for PYR4-A intake. Coordinator review and combined
 integration checks remain separate. Reservoir-only routing remains gated
 on qualified #336/#337/#340 storage methods, and the wider #351 issue remains
 open. The single CMD feature matrix remains under coordinator ownership.
+
+## Coordinator composition
+
+The composed channel candidate reuses the fixed-storage and diagnostics stack's
+computational-only GE 002 and three-field DESIGN parser, prescribed-inlet
+accumulator and rainfall-free preparation. Both area-free source types now use
+zero pluviographs, empty rainfall arrays and a single prescribed series; the
+channel and storage methods retain their own numerical restrictions. The
+absence of an area-weighted mean is explicit in diagnostics. The original
+acceptance receipt above remains tied to its exact earlier code and model
+hashes. Composition requires fresh combined software and source/wheel checks;
+no new native execution or claim of a new native observation is made.

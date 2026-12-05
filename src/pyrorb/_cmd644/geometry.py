@@ -47,10 +47,10 @@ def _source_distances(event: Event) -> tuple[list[float], list[Control]]:
     source = 0
     for control in event.controls:
         code = control.code
-        if code == 2 and active is None:
+        if code in (2, 12) and active is None:
             message = "code-2 source needs an existing running hydrograph"
             raise UnsupportedNumericPath(message)
-        if code in (1, 2, 11):
+        if code in (1, 2, 11, 12):
             if active is None:
                 active = set()
             active.add(source)
@@ -59,13 +59,13 @@ def _source_distances(event: Event) -> tuple[list[float], list[Control]]:
             active = _active_sources(active)
             branches.append(active.copy())
             active = None
-        elif code == 4:
+        elif code in (4, 14):
             active = _active_sources(active)
             active.update(branches.pop())
         elif control.reuse_io and control.io_type == 1 and active is None and not control.io_reaches:
             # A recovered branch carries flow without claiming rainfall source distance.
             active = set()
-        if code in (1, 2, 5, 11):
+        if code in (1, 2, 5, 11, 12, 15):
             active = _active_sources(active)
             length = control.length.stored
             reach_controls.append(control)
@@ -93,6 +93,8 @@ def _relative_delay(control: Control, inverse_mean: Fraction) -> float:
 def compute_geometry(event: Event) -> Geometry:
     """Compute stored coefficients in the original arithmetic order."""
     distances, reach_controls = _source_distances(event)
+    if not distances and not reach_controls:
+        return Geometry((), 0.0, 0.0, 0.0, ())
     if not event.source_count:
         return _area_free_geometry(event, reach_controls)
     if not all(x > 0 for x in distances):
