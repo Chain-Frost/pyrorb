@@ -146,6 +146,12 @@ DiagnosticFlowKind = Literal[
     "rainfall_excess_flow",
     "reach_downstream_flow",
     "reach_upstream_flow",
+    "translation_after_flow",
+    "translation_before_flow",
+    "channel_io_downstream_flow",
+    "channel_io_transfer_flow",
+    "storage_outflow",
+    "storage_inflow",
     "confluence_running_flow",
     "confluence_stored_flow",
 ]
