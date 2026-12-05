@@ -134,3 +134,24 @@ candidate wheel and sdist. Hosted Windows/Python 3.11 quality passed at the test
 
 Next action is independent review of PR #406 and its private runtime receipt, followed by PYR6-A
 integration verification. #197 and #144 remain open for broader acceptance.
+
+
+## Structured CATG inspection follow-up
+
+The default read-only CATG inspector now returns `partial` for a recognised graphical envelope
+when typed import reports an unsupported construct. Its JSON includes section headers, declared
+counts, original record text and the ordered computational tail with source line numbers. The
+same byte snapshot supplies the source identity and parser input. The strict import diagnostic
+remains visible and the partial result contains no runnable catchment model. The separately
+selected redacted profiler still emits aggregate structure only.
+
+All 47 original locators were inspected from source and an isolated wheel. The 29 typed imports
+still parse. The 18 refused imports now return structured records with the same first-failure
+codes, messages and line references. Every returned field was checked against its original
+source line and the complete individual receipts agree. The additional inspection coverage
+does not increase runnable admission or establish new numerical acceptance.
+
+Windows/Python 3.14.6 inspection wheel SHA-256
+`21f7b8cfbdacfda780087d446c64b3648eaa1811be3e9b89d870da16f9377847`.
+Package-code SHA-256 fingerprint (v1)
+`74f5b9a0085b741340b9525035357fb94cd03ac728e8fc2dd77a9028277458a9`.

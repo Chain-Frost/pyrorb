@@ -41,6 +41,7 @@ from pyrorb.rorb_codec import (
     serialize_design_stm,
 )
 from pyrorb.rorb_ge_profile import profile_graphical_catg
+from pyrorb.rorb_inspect import inspect_file
 from pyrorb.rorb_model import RunModel, from_json, to_json
 from pyrorb.rorb_readers.readers import read_rorb_file
 from pyrorb.single_storm import ConservativeStormResult
@@ -377,6 +378,72 @@ def test_652_intermediate_only_refuses_incomplete_graph_or_unbound_print(before:
     assert before in source
     with pytest.raises(FormatProblem):
         parse_catg(source.replace(before, after).encode())
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "field", "value"),
+    [
+        (
+            "C #STORAGES\nC 0",
+            "C #STORAGES\nC 1\nC original storage payload",
+            "#STORAGES record",
+            "C original storage payload",
+        ),
+        ("C RORB_GE 6.52", "C RORB_GE 6.99", "graphical_version", "6.99"),
+        ("7,PRINT", "7.2,PRINT", "computational_source_record", "7.2,PRINT"),
+    ],
+)
+def test_inspect_catg_exposes_partial_records_without_admitting_a_model(
+    tmp_path: Path, before: str, after: str, field: str, value: str
+) -> None:
+    raw = _bounded_652().replace(before, after, 1).replace("\n", "\r\n").encode()
+    path = tmp_path / "model.catg"
+    path.write_bytes(raw)
+    with pytest.raises(FormatProblem) as exc:
+        parse_catg(raw)
+
+    inspection = inspect_file(path)
+    assert inspection.status == "partial"
+    assert inspection.catchment is None
+    assert inspection.source.sha256 == hashlib.sha256(raw).hexdigest()
+    assert [(d.code, d.line, d.message) for d in inspection.diagnostics] == [
+        (exc.value.code, exc.value.line, str(exc.value))
+    ]
+    assert any(entry.label == field and entry.value == value for entry in inspection.fields)
+    assert all(inspection.source.lines[entry.line - 1] == entry.raw for entry in inspection.fields)
+    assert [entry.line for entry in inspection.fields] == sorted({entry.line for entry in inspection.fields})
+    assert path.read_bytes() == raw
+
+
+def test_inspect_zero_print_catg_through_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    raw = (
+        _bounded_652()
+        .replace("70 0 0\nC Intermediate observation", "0 0 0")
+        .replace("70 7 0\nC Final observation", "0 7 0")
+        .replace("7,PRINT\nIntermediate observation\n", "")
+        .replace("7,PRINT\nFinal observation\n", "")
+    ).encode()
+    path = tmp_path / "model.catg"
+    path.write_bytes(raw)
+    cli = _ROOT / "repo-scripts" / "rorb_inspect.py"
+    main = cast("Callable[[list[str]], int]", runpy.run_path(str(cli))["main"])
+
+    assert main([str(path)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "partial"
+    assert result["catchment"] is None
+    assert any(field["label"] == "#NODES count" for field in result["fields"])
+    assert any(field["label"] == "#REACHES record" for field in result["fields"])
+    assert all(field["value"] != "7,PRINT" for field in result["fields"])
+
+
+def test_inspect_catg_with_unbounded_header_stays_unsupported(tmp_path: Path) -> None:
+    path = tmp_path / "model.catg"
+    path.write_bytes(_bounded_652().replace("C RORB_GE 6.52", "C RORB_GE 6.99").replace("C END RORB_GE", "").encode())
+
+    inspection = inspect_file(path)
+    assert inspection.status == "unsupported"
+    assert not inspection.fields
 
 
 def _wet_run(source: str) -> RunModel:
