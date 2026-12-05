@@ -42,8 +42,8 @@ Three ordinary storage-free GE 6.52 models with background references pass an
 independent static directed-graph walk: reach identity, source order/labels,
 original area precision, confluences, terminal closure and ordinary physical print
 bindings. They span terminal-only, terminal-plus-intermediate and intermediate-only
-printing. Two models have three retained wet attempts: one prior diagnostic printed
-match, two diagnostic differences. These are prior outcomes, not new results.
+printing. The three selected attempts span two models. The retained report for one attempt
+has two all-zero series. The other two attempts are wet and have prior diagnostic differences.
 
 ## Bounded implementation
 
@@ -109,8 +109,9 @@ number zero.
 Of the 394 attempt records, 109 retain earlier projected executions and 247 remain unexecuted. The 32
 zero-print attempts remain uncomparable. Three pre-existing reference/input refusals remain, and a fourth
 appeared when a newly admitted CATG reached clock preflight. The retained report declares a 3-hour step
-against the supplied 0.5-hour STM, with 200 incompatible printed clocks. Its prior apparent Q match remains
-in the historical ledger. The candidate did not route this pair or substitute another attempt.
+against the supplied 0.5-hour STM, with 200 incompatible printed clocks. Both reported series have
+201 zero ordinates. Its prior Q-only match remains in the historical ledger. The candidate did not route
+this pair or substitute another attempt.
 
 The other two frozen attempts ran with independently rebound printed settings, complete physical clocks and
 exact named print binding. Their **288/402** Q matches reproduce both prior differences (131/201 and 157/201).
