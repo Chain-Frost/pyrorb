@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from ..rorb_model import ReachType
 from .precision import UnsupportedNumericPath
 
 
@@ -24,11 +25,57 @@ class NumberInput:
 
 
 @dataclass(frozen=True, slots=True)
+class PrescribedIO:
+    """One stored input segment on the calculation grid."""
+
+    start_increment: int
+    discharge: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DischargeFormula:
+    """Stored CMD operands in the same order as the native formula."""
+
+    a: float
+    b: float
+    c: float
+    d: float
+
+
+@dataclass(frozen=True, slots=True)
+class DischargeTable:
+    """Stored knots separating the search axis from interpolated transfer."""
+
+    discharge: tuple[float, ...]
+    transfer: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class StorageRating:
+    """Stored volume and release knots of a fixed storage."""
+
+    volume: tuple[float, ...]
+    discharge: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Control:
-    """Input-order control, with original numeric length identity."""
+    """Input-order control with original reach operands or separate translation increments."""
 
     code: int
     length: NumberInput
+    reach_type: ReachType = ReachType.NATURAL
+    slope: NumberInput | None = None
+    translation_increments: int | None = None
+    io_type: Literal[-1, 0, 1] | None = None
+    io_definition: PrescribedIO | DischargeFormula | DischargeTable | None = None
+    io_id: int = 0
+    reuse_io: bool = False
+    io_reaches: int = 0
+    storage_ks: NumberInput | None = None
+    storage_ms: NumberInput | None = None
+    storage_rating: StorageRating | None = None
+    storage_deficit: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,4 +126,4 @@ class Event:
     @property
     def reach_count(self) -> int:
         """Number of source and routing reaches, including the first code-11 reach."""
-        return sum(control.code in (1, 2, 5, 11) for control in self.controls)
+        return sum(control.code in (1, 2, 5, 11, 12, 15) for control in self.controls)

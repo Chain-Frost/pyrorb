@@ -68,8 +68,8 @@ def parse_explicit_design_storm_bytes(data: bytes) -> Storm:
     except FormatProblem as exc:
         message = f"S1 {exc.status} DESIGN storm: {exc}"
         raise LegacyInputError(message) from exc
-    if model.observed_hydrograph is not None:
-        message = "Legacy fixture adapter cannot represent an observed hydrograph"
+    if model.observed_hydrograph is not None or model.prescribed_hydrographs:
+        message = "Legacy fixture adapter cannot represent observed or prescribed hydrographs"
         raise LegacyInputError(message)
     if model.pattern_basis not in ("percent_of_depth", "relative_weights"):
         message = "Legacy fixture adapter cannot represent a combined preburst/burst pattern"

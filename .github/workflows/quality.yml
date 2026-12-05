@@ -58,6 +58,8 @@ jobs:
         env:
           PYRORB_MC_REPRESENTATIVE_RECEIPT: ${{ runner.temp }}/pyrorb-source-mc-representative.json
           PYRORB_RECIFD_RECEIPT: ${{ runner.temp }}/pyrorb-source-recifd.json
+          PYRORB_DESIGN_GRID_RECEIPT: ${{ runner.temp }}/pyrorb-source-design-grid.json
+          PYRORB_AREA_FREE_CHANNEL_RECEIPT: ${{ runner.temp }}/pyrorb-source-area-free-channel.json
         run: python repo-scripts/check_local.py
       - name: Verify fresh source CMD 36-case regression (fail-closed)
         run: |
@@ -79,6 +81,8 @@ jobs:
         env:
           PYRORB_MC_REPRESENTATIVE_RECEIPT: ${{ runner.temp }}/pyrorb-wheel-mc-representative.json
           PYRORB_RECIFD_RECEIPT: ${{ runner.temp }}/pyrorb-wheel-recifd.json
+          PYRORB_DESIGN_GRID_RECEIPT: ${{ runner.temp }}/pyrorb-wheel-design-grid.json
+          PYRORB_AREA_FREE_CHANNEL_RECEIPT: ${{ runner.temp }}/pyrorb-wheel-area-free-channel.json
         shell: pwsh
         run: |
           $target = Join-Path $env:RUNNER_TEMP 'runoff-wheel-smoke'
@@ -89,6 +93,7 @@ jobs:
           $publicDatasetTests = (Resolve-Path 'tests/test_regression_dataset.py').Path
           $publicScalarTests = (Resolve-Path 'tests/test_regression_scalars.py').Path
           $publicBatchTests = (Resolve-Path 'tests/test_project_batch.py').Path
+          $areaFreeChannelTests = (Resolve-Path 'tests/test_area_free_channel_routing.py').Path
           $publicDesignTests = (Resolve-Path 'tests/test_arr_design_batch.py').Path
           $publicSummaryTests = (Resolve-Path 'tests/test_arr_result_summary.py').Path
           $s5AcceptanceTests = (Resolve-Path 'tests/test_s5_workflow_acceptance.py').Path
@@ -153,6 +158,24 @@ jobs:
             if ((Get-FileHash $sourceRecIFD).Hash -ne (Get-FileHash $wheelRecIFD).Hash) { throw 'Source and wheel RecIFD report artifacts differ' }
             Write-Host 'RecIFD source and isolated-wheel artifact inventories agree (verified path locators normalised)'
             Get-Content -LiteralPath $wheelRecIFD
+            python -m pytest "$areaFreeChannelTests" -q
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $sourceChannel = Join-Path $env:RUNNER_TEMP 'pyrorb-source-area-free-channel.json'
+            $wheelChannel = $env:PYRORB_AREA_FREE_CHANNEL_RECEIPT
+            if (!(Test-Path -LiteralPath $sourceChannel -PathType Leaf) -or !(Test-Path -LiteralPath $wheelChannel -PathType Leaf)) {
+              throw 'Missing source or isolated-wheel area-free channel receipt'
+            }
+            if ((Get-FileHash $sourceChannel).Hash -ne (Get-FileHash $wheelChannel).Hash) { throw 'Source and installed-wheel area-free channel results differ' }
+            Write-Host 'Exact source and isolated-wheel area-free channel clocks, flows and storage agree'
+            $sourceDesign = Join-Path $env:RUNNER_TEMP 'pyrorb-source-design-grid.json'
+            $wheelDesign = $env:PYRORB_DESIGN_GRID_RECEIPT
+            if (!(Test-Path -LiteralPath $sourceDesign -PathType Leaf) -or !(Test-Path -LiteralPath $wheelDesign -PathType Leaf)) {
+              throw 'Missing source or installed-wheel mixed-grid design receipt'
+            }
+            if ((Get-FileHash $sourceDesign).Hash -ne (Get-FileHash $wheelDesign).Hash) {
+              throw 'Mixed-grid design source and installed-wheel results differ'
+            }
+            Write-Host 'Mixed-grid design source and isolated-wheel clocks, hydrographs, selection and exports agree'
             # Source fixtures remain read-only; the package under test is this
             # exact wheel installed in $target outside the source checkout.
             python -m pytest "$publicMCExecutionTests" "$publicMCBridgeTests" "$publicMCIntegrationTests" "$publicMCScientificTests" "$publicMCPlanTests" "$publicMCCompleteStormTests" "$publicGE645Tests" "$publicGE652Tests" "$conservativeRoutingTests" "$spatialRainfallTests" "$nativeSamplingTests" "$nativeFrequencyTests" "${float64ProfileTests}::test_production_engineering_request_checkpoint_and_replay" "${nativePreburstDecodeTests}::test_rorbwin_effective_record_uses_its_burst_grid" -q --durations=10

@@ -294,31 +294,43 @@ def read_batch(doc: RorbDocument) -> None:  # noqa: C901 - preserve ordered form
         runs.valid = False
 
 
-def read_csv(doc: RorbDocument) -> None:
-    """Read a signed CSV, retaining increment, source report and unmodified time axis."""
+def _csv_data_start(doc: RorbDocument, *, excess: bool) -> int | None:
     if len(doc.lines) < 3 or not doc.lines[1].startswith(
         "Refer output file for complete listing of inputs and outputs"
     ):
         doc.issue("csv_preamble", "Missing RORB CSV reference preamble.", 2, error=True)
-        return
+        return None
     preamble = doc.lines[1]
     marker = "inputs and outputs:"
     if marker in preamble:
         doc.metadata["output_reference"] = preamble.split(marker, 1)[1].removeprefix(" ").rstrip()
-    section = Section("hydrographs", [])
+    if excess and doc.lines[2].strip() != "Subarea rainfall excess in m³/s":
+        doc.issue("csv_excess_units", "Missing characterised subarea rainfall-excess units.", 3, error=True)
+        return None
+    return 3 if excess else 2
+
+
+def read_csv(doc: RorbDocument) -> None:
+    """Read signed flow CSVs, retaining increment, report reference and unmodified time axis."""
+    excess = doc.kind == "rainfall_excess_csv"
+    heading = _csv_data_start(doc, excess=excess)
+    if heading is None:
+        return
+    section = Section("rainfall_excess" if excess else "hydrographs", [])
     doc.sections.append(section)
-    reader = csv.reader(doc.lines[2:], strict=True)
+    reader = csv.reader(doc.lines[heading:], strict=True)
     try:
         columns = [s.strip() for s in next(reader)]
         section.columns = ["line", *columns]
         if columns[:2] != ["Inc", "Time (hrs)"] or len(columns) < 3 or len(set(columns)) != len(columns):
             msg = "Expected unique Inc, Time (hrs), and hydrograph columns."
             raise ValueError(msg)  # noqa: TRY301 -- caught at the CSV boundary to preserve header diagnostics
-        if any(re.fullmatch(r".+ hydrograph:\s*.*", c, re.IGNORECASE) is None for c in columns[2:]):
-            msg = "Unrecognized hydrograph column role."
+        role = r"Subarea .+" if excess else r".+ hydrograph:\s*.*"
+        if any(re.fullmatch(role, c, re.IGNORECASE) is None for c in columns[2:]):
+            msg = "Unrecognized CSV flow column role."
             raise ValueError(msg)  # noqa: TRY301 -- caught at the CSV boundary to preserve header diagnostics
         for values in reader:
-            line_number = reader.line_num + 2
+            line_number = reader.line_num + heading
             if not values:
                 continue
             try:
@@ -335,8 +347,10 @@ def read_csv(doc: RorbDocument) -> None:
         validate_series(doc, section, "Time (hrs)")
     except (ValueError, csv.Error, StopIteration) as exc:
         section.valid = False
-        doc.issue("csv_structure", str(exc), reader.line_num + 2, error=True)
+        doc.issue("csv_structure", str(exc), reader.line_num + heading, error=True)
     doc.metadata["time_unit"] = "hours"
+    if excess:
+        doc.metadata["flow_unit"] = "m3/s"
     doc.issue(
         "completion_unverified",
         "CSV has no expected record count or end marker; EOF cannot prove a complete simulation.",

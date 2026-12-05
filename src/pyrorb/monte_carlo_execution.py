@@ -54,6 +54,7 @@ from .monte_carlo_effective import (
 )
 from .monte_carlo_frequency_bridge import frequency_from_rows, native_frequency_source_binding, write_mc_frequency
 from .monte_carlo_native_frequency import read_native_frequency_metadata
+from .monte_carlo_plan import read_loss_cases, write_paired_loss_plans
 from .native_cmd import NativeConfiguration, validate_native_event_source
 from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_batch import (
@@ -1479,6 +1480,18 @@ def extend_mc_execution(
     return summarise_ledger(new_ledger_path, new_request_path, new_header)
 
 
+def _plan_cli_action(options: argparse.Namespace) -> int:
+    if options.loss_cases is None:
+        paths = create_saved_sample_plan(options.spec, options.output_prefix)
+        print(f"Created immutable B sample-plan files: {paths[0]}, {paths[1]}")
+    else:
+        index = write_paired_loss_plans(
+            options.output_prefix, read_plan_spec(options.spec).spec(), read_loss_cases(options.loss_cases)
+        )
+        print(f"Created immutable paired fixed-loss sample plans: {index}")
+    return 0
+
+
 def _preparation_cli_action(options: argparse.Namespace) -> int | None:
     """Text-mode B plan and E materialisation use exactly one sampler and source profile."""
     if getattr(options, "native_config", None) is not None:
@@ -1507,9 +1520,7 @@ def _preparation_cli_action(options: argparse.Namespace) -> int | None:
         print(json.dumps(report, ensure_ascii=False, allow_nan=False))
         return 0 if report["point_results_complete"] else 2
     if options.command == "plan":
-        paths = create_saved_sample_plan(options.spec, options.output_prefix)
-        print(f"Created immutable B sample-plan files: {paths[0]}, {paths[1]}")
-        return 0
+        return _plan_cli_action(options)
     if options.command == "prepare":
         header = prepare_saved_sample_plan(
             options.project,
@@ -1591,6 +1602,7 @@ def main(argv: list[str] | None = None) -> int:
     create = commands.add_parser("plan", help="create B's immutable sample plan from a JSON spec")
     create.add_argument("spec", type=Path)
     create.add_argument("output_prefix", type=Path)
+    create.add_argument("--loss-cases", type=Path, help="ordered fixed IL/CL JSON records; output is a new directory")
     prepare = commands.add_parser("prepare", help="materialise stored #146 draws into ready #119 events")
     prepare.add_argument("project", type=Path)
     prepare.add_argument("plan", type=Path)

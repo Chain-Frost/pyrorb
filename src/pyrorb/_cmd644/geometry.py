@@ -2,9 +2,11 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
+from math import sqrt
 
-from .models import Event, NumberInput
-from .precision import UnsupportedNumericPath, add53, div53, fraction, mul53, store_rational
+from ..rorb_model import ReachType
+from .models import Control, Event, NumberInput, PrescribedIO
+from .precision import UnsupportedNumericPath, add53, div53, fraction, mul53, store, store_rational
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +18,12 @@ class ReachGeometry:
     relative_delay: float
     coefficient: float
     coefficient_seconds: float
+    reach_type: ReachType = ReachType.NATURAL
+
+    @property
+    def copies_inflow(self) -> bool:
+        """Ordinary drowned reach or the legacy terminal natural copy."""
+        return self.reach_type == ReachType.DROWNED or self.length_km == 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,21 +39,21 @@ class Geometry:
     interstation_means: tuple[float, ...] = ()
 
 
-def _source_distances(event: Event) -> tuple[list[float], list[float], list[float]]:
+def _source_distances(event: Event) -> tuple[list[float], list[Control], list[float]]:
     """Compute C11-C13 geometry without changing the control evaluation order."""
     event.validate_code11_layout()
     distances = [0.0] * event.source_count
-    active: set[int] | None = None
+    active: set[int] | None = None if event.source_count else set()
     branches: list[set[int]] = []
-    reach_lengths: list[float] = []
+    reach_controls: list[Control] = []
     source = 0
     upstream_distances: list[float] = []
     for control in event.controls:
         code = control.code
-        if code == 2 and active is None:
+        if code in (2, 12) and active is None:
             message = "code-2 source needs an existing running hydrograph"
             raise UnsupportedNumericPath(message)
-        if code in (1, 2, 11):
+        if code in (1, 2, 11, 12):
             if active is None:
                 active = set()
             active.add(source)
@@ -54,18 +62,37 @@ def _source_distances(event: Event) -> tuple[list[float], list[float], list[floa
             active = _active_sources(active)
             branches.append(active.copy())
             active = None
-        elif code == 4:
+        elif code in (4, 14):
             active = _active_sources(active)
             active.update(branches.pop())
+        elif control.reuse_io and control.io_type == 1 and active is None and not control.io_reaches:
+            # A recovered branch carries flow without claiming rainfall source distance.
+            active = set()
         if code == 7 and event.downstream is not None and not upstream_distances:
             upstream_distances = distances[: event.downstream.upstream_source_count]
-        if code in (1, 2, 5, 11):
+        if code in (1, 2, 5, 11, 12, 15):
             active = _active_sources(active)
             length = control.length.stored
-            reach_lengths.append(length)
+            reach_controls.append(control)
             for index in sorted(active):
                 distances[index] = store_rational(add53(fraction(distances[index]), fraction(length)))
-    return distances, reach_lengths, upstream_distances
+    return distances, reach_controls, upstream_distances
+
+
+def _relative_delay(control: Control, inverse_mean: Fraction) -> float:
+    """Apply Table 2-2 to the physical length ratio after accumulating distances."""
+    kind = control.reach_type
+    if kind == ReachType.DROWNED:
+        return 0.0
+    base = mul53(fraction(control.length.stored), inverse_mean)
+    if kind == ReachType.NATURAL:
+        return store_rational(base)
+    if kind not in (ReachType.UNLINED, ReachType.LINED) or control.slope is None or control.slope.stored < 0:
+        message = "Invalid CMD reach type or slope"
+        raise UnsupportedNumericPath(message)
+    slope = min(5.0, max(store(0.05), control.slope.stored))
+    denominator = 3.0 * sqrt(sqrt(slope)) if kind == ReachType.UNLINED else 9.0 * sqrt(slope)
+    return store_rational(div53(base, fraction(denominator)))
 
 
 def _weighted_distance(areas: tuple[NumberInput, ...], distances: list[float]) -> tuple[float, float, float]:
@@ -110,25 +137,62 @@ def _local_geometry(
 
 def compute_geometry(event: Event) -> Geometry:
     """Compute stored coefficients in the original arithmetic order."""
-    distances, reach_lengths, upstream = _source_distances(event)
+    distances, reach_controls, upstream = _source_distances(event)
+    if not distances and not reach_controls:
+        return Geometry((), 0.0, 0.0, 0.0, ())
+    if not event.source_count:
+        return _area_free_geometry(event, reach_controls)
     area_total, weighted_store, mean = _weighted_distance(event.areas, distances)
     local_distances, local_means = _local_geometry(event, upstream, distances)
     inverse = div53(Fraction(1), fraction(mean))
+    return Geometry(
+        tuple(distances),
+        area_total,
+        weighted_store,
+        mean,
+        _reach_coefficients(event, reach_controls, inverse, local_means),
+        local_distances,
+        local_means,
+    )
+
+
+def _area_free_geometry(event: Event, reach_controls: list[Control]) -> Geometry:
+    """R1 Eq. 2-4: kr is the length factor, not length divided by dav."""
+    if (
+        tuple(control.code for control in event.controls) != (9, 7, 5, 7)
+        or event.controls[0].io_type != 1
+        or not isinstance(event.controls[0].io_definition, PrescribedIO)
+        or event.weights
+        or event.depths
+        or event.impervious
+        or event.m.stored != 1
+        or len(reach_controls) != 1
+        or reach_controls[0].reach_type != ReachType.NATURAL
+        or reach_controls[0].length.stored <= 0
+    ):
+        message = "Uncharacterised area-free CMD geometry"
+        raise UnsupportedNumericPath(message)
+    reaches = _reach_coefficients(event, reach_controls, Fraction(1))
+    # There is no physical area-weighted mean; the zero is an internal absent sentinel.
+    return Geometry((), 0.0, 0.0, 0.0, reaches)
+
+
+def _reach_coefficients(
+    event: Event, reach_controls: list[Control], inverse: Fraction, local_means: tuple[float, ...] = ()
+) -> tuple[ReachGeometry, ...]:
     reaches: list[ReachGeometry] = []
-    for reach_id, length in enumerate(reach_lengths, 1):
-        relative = store_rational(mul53(fraction(length), inverse))
+    for reach_id, control in enumerate(reach_controls, 1):
+        length = control.length.stored
+        relative = _relative_delay(control, inverse)
         local_relative, kc = _local_reach_coefficient_inputs(event, reach_id, length, relative, local_means)
         coefficient = store_rational(mul53(fraction(kc), fraction(local_relative)))
         seconds = store_rational(mul53(fraction(coefficient), Fraction(3600)))
-        if length == 0.0:
-            if relative != 0.0 or coefficient != 0.0 or seconds != 0.0:
-                message = f"reach {reach_id}: zero-length coefficient mismatch"
-                raise UnsupportedNumericPath(message)
-        elif min(relative, coefficient, seconds) <= 0:
+        geometry = ReachGeometry(reach_id, length, relative, coefficient, seconds, control.reach_type)
+        if not geometry.copies_inflow and min(relative, coefficient, seconds) <= 0:
             message = f"reach {reach_id}: positive coefficient underflow"
             raise UnsupportedNumericPath(message)
-        reaches.append(ReachGeometry(reach_id, length, relative, coefficient, seconds))
-    return Geometry(tuple(distances), area_total, weighted_store, mean, tuple(reaches), local_distances, local_means)
+        reaches.append(geometry)
+    return tuple(reaches)
 
 
 def _local_reach_coefficient_inputs(

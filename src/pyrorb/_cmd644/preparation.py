@@ -67,7 +67,7 @@ def prepare(event: Event) -> Preparation:
     for weight in event.weights:
         total = add53(total, fraction(weight.stored))
     denominator = store_rational(total)
-    if denominator <= 0:
+    if denominator <= 0 and event.source_count:
         message = "stored rainfall weight denominator nonpositive"
         raise UnsupportedNumericPath(message)
     duration = store_rational(mul53(fraction(event.h.stored), Fraction(3600)))

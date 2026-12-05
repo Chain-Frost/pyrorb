@@ -196,6 +196,7 @@ def _python_cmd(
         internal_quantities="python_available",
         python_diagnostics=computed.diagnostics,
         diagnostic_flows=computed.diagnostic_flows,
+        raw_rainfall_excess=computed.raw_rainfall_excess,
     )
 
 

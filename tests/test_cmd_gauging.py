@@ -25,7 +25,7 @@ OBSERVED = Path(__file__).parent / "fixtures/rorb/cmd644-gauging/observed-design
 def test_observed_design_source_and_native_comparison(tmp_path: Path) -> None:
     run = parse_run_bytes(*((OBSERVED / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
     assert tuple(step.code for step in run.catchment.controls) == (1, 2, "7.1")
-    assert parse_design_stm(serialize_design_stm(run.storm)).model == run.storm
+    assert parse_design_stm(serialize_design_stm(run.storm), observed=True).model == run.storm
     observed = run.storm.observed_hydrograph
     assert observed is not None
     assert (observed.label, observed.start_increment, observed.finish_increment) == ("Observed Outlet", 2, 22)
@@ -83,7 +83,7 @@ def test_observed_design_parser_refuses_other_modes(mode: bytes) -> None:
 def test_observed_design_rejects_truncated_ordinates() -> None:
     storm = (OBSERVED / "event.stm").read_bytes()
     with pytest.raises(RorbFormatError, match="inclusive start/finish"):
-        parse_design_stm(storm.replace(b"2,22,-99", b"2,23,-99"))
+        parse_design_stm(storm.replace(b"2,22,-99", b"2,23,-99"), observed=True)
 
 
 DUMMY = OBSERVED.with_name("dummy-design")
@@ -188,3 +188,11 @@ def test_observed_design_refuses_unqualified_event_workflows(tmp_path: Path) -> 
         execute_mc_request(project, request, ledger)
     assert not request.exists()
     assert not ledger.exists()
+
+
+def test_observed_record_is_not_a_prescribed_inlet() -> None:
+    par, catg, storm = ((OBSERVED / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
+    with pytest.raises(RorbFormatError, match="beyond the calculation horizon"):
+        parse_design_stm(storm)
+    with pytest.raises(RunInputError, match="observed hydrograph record"):
+        parse_run_bytes(par, catg, storm.split(b"2,22,-99", 1)[0])
