@@ -939,9 +939,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message, header_line, unsupported=True)
     ordinary_codes = (1, 2, 3, 4, 5, 7, 8, 18)
     allowed_codes = (
-        ordinary_codes
-        if reach_mode != ReachMode.IMPLICIT_NATURAL or annotated_graphics
-        else (1, 3, 4, 5, 7, 8, 11, 18)
+        ordinary_codes if reach_mode != ReachMode.IMPLICIT_NATURAL or annotated_graphics else (1, 3, 4, 5, 7, 8, 11, 18)
     )
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
