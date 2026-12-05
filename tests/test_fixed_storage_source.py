@@ -79,7 +79,7 @@ def test_storage_round_trips_in_native_order(code: Literal[6, 16]) -> None:
         ("100,10,-99", "99,10,-99", "invalid"),
         ("100,10,-99", "100,2,-99", "invalid"),
         ("0,-99,No H-S", "0,1,No H-S", "invalid"),
-        ("1,0,3", "2,0,3", "unsupported"),
+        ("1,0,3", "4,0,3", "unsupported"),
         ("1,0,3", "0,0,3", "invalid"),
         ("1,0,3", "1,50,3", "invalid"),
         ("0,-99,No H-S", "1,-99,No H-S", "invalid"),
@@ -223,7 +223,7 @@ def test_linear_storage_projects_elevation_from_existing_volume(tmp_path: Path) 
 @pytest.mark.parametrize(
     "replacement",
     [
-        "0,-10000,4,1,-99\n0,-99",
+        "0,-10000,4,0.8,-99\n0,-99",
         "0,0,4,1,-99\n2,300000,1.5,51,-99",
         "0,0,4,1,-99\n1,3\n50,-10000,51,0,60,3000000,-99",
     ],

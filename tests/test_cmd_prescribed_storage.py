@@ -11,7 +11,7 @@ from pyrorb.engine_execution import run_engine_project
 from pyrorb.integration import parse_run_bytes
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_json import import_rorb_project, write_project
-from pyrorb.rorb_codec import original_bytes, parse_design_stm, serialize_design_stm
+from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import from_json, to_json
 
 PAR = """# BEGIN
@@ -33,7 +33,7 @@ class NativeStorageCase(TypedDict):
     storm: str
     report_sha256: str
     outflow: str
-    peak_increment: int
+    peak_increment: int | None
 
 
 CASES = cast(
@@ -73,11 +73,32 @@ def test_prescribed_fixed_storage_matches_native(name: str, tmp_path: Path) -> N
     assert outflow.flow_m3_s == result.hydrographs[1].discharge_m3_s
     comparison = assess_printed_parity(outflow.flow_m3_s, case["outflow"].split(), dt_hours=0.5)
     assert comparison.within_print_budget
-    assert comparison.predicted_peak_index + 1 == case["peak_increment"]
-    assert comparison.predicted_peak_index == comparison.native_peak_index
+    if case["peak_increment"] is None:
+        assert max(outflow.flow_m3_s) == 0
+    else:
+        assert comparison.predicted_peak_index + 1 == case["peak_increment"]
+        assert comparison.predicted_peak_index == comparison.native_peak_index
     assert (
         abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= comparison.integral_rounding_bound_m3
     )
+    if name.startswith("drawdown-"):
+        assert result.python_diagnostics is not None
+        state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
+        assert state["volume_m3"][0] == (-100000 if name == "drawdown-no-fill" else -10000)
+        if name == "drawdown-no-fill":
+            assert state["volume_m3"][-1] == -31600
+        else:
+            assert state["volume_m3"][:3] == (-10000, -8200, -2800)
+            assert state["volume_m3"][3] > 0
+        if name == "drawdown-elevation":
+            assert state["elevation_m"][0] == 50
+            assert state["elevation_m"][3] > 51
+
+
+def test_combined_outlet_rejects_second_pipe_group() -> None:
+    catchment = CASES["combined"]["catchment"].replace("0.5,0.2,1", "0.5,0.2,2")
+    with pytest.raises(RorbFormatError, match="Only one pipe group"):
+        parse_catg(catchment.encode("ascii"))
 
 
 @pytest.mark.parametrize("profile", ["linear", "nonlinear", "weir"])

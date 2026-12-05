@@ -75,6 +75,7 @@ class Control:
     storage_ks: NumberInput | None = None
     storage_ms: NumberInput | None = None
     storage_rating: StorageRating | None = None
+    storage_deficit: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)

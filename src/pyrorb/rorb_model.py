@@ -376,6 +376,34 @@ class FreeWeir:
 
 
 @dataclass(frozen=True, slots=True)
+class PipeOutlet:
+    """One group of identical circular pipes with common entrance and bend losses."""
+
+    length_m: Decimal
+    slope_percent: Decimal
+    invert_m: Decimal
+    count: int
+    diameter_m: Decimal
+    entrance_loss: Decimal
+    bend_loss: Decimal
+
+    def __post_init__(self) -> None:
+        _finite(self.length_m, "Pipe length", positive=True)
+        _finite(self.slope_percent, "Pipe slope", positive=True)
+        _finite(self.diameter_m, "Pipe diameter", positive=True)
+        _finite(self.entrance_loss, "Pipe entrance loss")
+        _finite(self.bend_loss, "Pipe bend loss")
+        if (
+            type(self.invert_m) is not Decimal
+            or not self.invert_m.is_finite()
+            or type(self.count) is not int
+            or self.count < 1
+        ):
+            message = "Pipe outlet needs a finite invert and a positive pipe count"
+            raise ValueError(message)
+
+
+@dataclass(frozen=True, slots=True)
 class Storage:
     """Source storage identity and ordered volume (m³), discharge (m³/s) pairs."""
 
@@ -389,6 +417,7 @@ class Storage:
     elevation_storage: StorageElevationTable | StorageElevationFormula | None = None
 
     weir: FreeWeir | None = None
+    pipe: PipeOutlet | None = None
 
     def __post_init__(self) -> None:
         _identity(self.identifier, "Storage")
@@ -427,7 +456,7 @@ class Storage:
             if self.weir is None or self.ks is not None or self.ms is not None or self.storage_discharge:
                 message = "Weir storage requires one free spillway definition"
                 raise ValueError(message)
-        elif self.weir is not None:
+        elif self.weir is not None or self.pipe is not None:
             message = "Only weir storage can carry a free spillway definition"
             raise ValueError(message)
 
@@ -1112,6 +1141,16 @@ def _storage_data(item: Storage) -> dict[str, object]:
         }
     else:
         data["storage_discharge"] = [[str(s), str(q)] for s, q in item.storage_discharge]
+    if item.pipe is not None:
+        data["pipe"] = {
+            "length_m": str(item.pipe.length_m),
+            "slope_percent": str(item.pipe.slope_percent),
+            "invert_m": str(item.pipe.invert_m),
+            "count": item.pipe.count,
+            "diameter_m": str(item.pipe.diameter_m),
+            "entrance_loss": str(item.pipe.entrance_loss),
+            "bend_loss": str(item.pipe.bend_loss),
+        }
     if isinstance(item.drawdown, VolumeDrawdown):
         data["drawdown"] = {"volume_m3": str(item.drawdown.volume_m3)}
     elif isinstance(item.drawdown, InitialStorageElevation):
@@ -1487,13 +1526,28 @@ def _elevation_storage(raw: object) -> StorageElevationTable | StorageElevationF
     )
 
 
+def _pipe_outlet(raw: object) -> PipeOutlet:
+    record = _object(
+        raw, {"length_m", "slope_percent", "invert_m", "count", "diameter_m", "entrance_loss", "bend_loss"}
+    )
+    return PipeOutlet(
+        _decimal(record["length_m"]),
+        _decimal(record["slope_percent"]),
+        _decimal(record["invert_m"]),
+        _integer_field(record, "count"),
+        _decimal(record["diameter_m"]),
+        _decimal(record["entrance_loss"]),
+        _decimal(record["bend_loss"]),
+    )
+
+
 def _storage(raw: object) -> Storage:
     fields = {"identifier", "kind", "label"}
     parametric = False
     if isinstance(raw, dict):
         data = cast("dict[object, object]", raw)
         parametric = data.get("kind") == "parametric"
-        fields.update(key for key in ("drawdown", "elevation_storage") if key in data)
+        fields.update(key for key in ("drawdown", "elevation_storage", "pipe") if key in data)
     weir_storage = isinstance(raw, dict) and cast("dict[object, object]", raw).get("kind") == "weir"
     fields.update({"ks", "ms"} if parametric else ({"weir"} if weir_storage else {"storage_discharge"}))
     record = _object(cast("object", raw), fields)
@@ -1511,6 +1565,7 @@ def _storage(raw: object) -> Storage:
         _drawdown(record["drawdown"]) if "drawdown" in record else None,
         _elevation_storage(record["elevation_storage"]) if "elevation_storage" in record else None,
         weir,
+        _pipe_outlet(record["pipe"]) if "pipe" in record else None,
     )
 
 

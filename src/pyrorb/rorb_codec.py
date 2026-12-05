@@ -32,6 +32,7 @@ from .rorb_model import (
     LossValue,
     ParameterSet,
     PatternBasis,
+    PipeOutlet,
     PrescribedHydrograph,
     PrintLocation,
     Reach,
@@ -248,8 +249,8 @@ def _fixed_storage(
     flag_line, raw = records[start + 2]
     fields = _storage_fields(raw)
     flag = _integer(fields[0], flag_line)
-    if flag not in (0, 1, 3):
-        message = "Only discharge flags 0, 1 and 3 are characterised for fixed storage source import"
+    if flag not in (0, 1, 2, 3):
+        message = "Only discharge flags 0, 1, 2 and 3 are characterised for fixed storage source import"
         raise _problem(message, flag_line, unsupported=True)
     if len(fields) != (5 if flag == 0 else 3):
         message = "Storage needs drawdown and its flag-specific relationship definition"
@@ -315,6 +316,36 @@ def _storage_elevation(
         raise _problem(str(exc), line) from exc
 
 
+def _combined_storage(
+    records: list[tuple[int, str]],
+    start: int,
+    identifier: str,
+    name: str,
+    line: int,
+    weir_count: str,
+) -> tuple[Storage, int, tuple[SourceSpan, ...]]:
+    if _integer(weir_count, line) != 1:
+        message = "Only one weir in a combined outlet is characterised"
+        raise _problem(message, line, unsupported=True)
+    outlet_line, raw = records[start]
+    outlet = _storage_fields(raw)
+    if len(outlet) != 6:
+        message = "Combined storage needs weir dimensions, coefficient, pipe losses and one group"
+        raise _problem(message, outlet_line)
+    if _integer(outlet[-1], outlet_line) != 1:
+        message = "Only one pipe group is characterised"
+        raise _problem(message, outlet_line, unsupported=True)
+    values, stop, spans = _terminated(records, start + 1, "pipe_group", storage_table=True, signed=True)
+    if len(values) != 5 or stop >= len(records) or values[3] != values[3].to_integral_value():
+        message = "Pipe group needs length, grade, invert, integer pipe count and diameter"
+        raise _problem(message, outlet_line)
+    crest, length, coefficient, entrance, bend = (_number(token, outlet_line) for token in outlet[:5])
+    pipe = PipeOutlet(values[0], values[1], values[2], int(values[3]), values[4], entrance, bend)
+    storage = Storage(identifier, "weir", name, weir=FreeWeir(crest, length, coefficient), pipe=pipe)
+    outlet_spans = tuple(SourceSpan("combined_outlet", outlet_line, token) for token in outlet)
+    return storage, stop, (*outlet_spans, *spans)
+
+
 def _storage_discharge(
     records: list[tuple[int, str]], start: int, identifier: str, name: str, line: int, flag: int, fields: list[str]
 ) -> tuple[Storage, int, tuple[SourceSpan, ...]]:
@@ -329,6 +360,8 @@ def _storage_discharge(
                 start,
                 (SourceSpan("storage_ks", line, fields[2]), SourceSpan("storage_ms", line, fields[3])),
             )
+        if flag == 2:
+            return _combined_storage(records, start, identifier, name, line, fields[2])
         if flag == 3:
             if _integer(fields[2], line) != 1:
                 message = "Only one free weir is characterised"
