@@ -182,7 +182,9 @@ def test_prepared_combined_component_order(tmp_path: Path) -> None:
     reference.write_text(json.dumps(data), encoding="utf-8")
     prepared = read_pattern_file(reference, kind="point")
     assert prepared.prepared is not None
-    assert [row.member for row in prepared.prepared.pattern_rows] == [source_csv.name] * 10 + ["Second_Increments.csv"] * 10
+    assert [row.member for row in prepared.prepared.pattern_rows] == [source_csv.name] * 10 + [
+        "Second_Increments.csv"
+    ] * 10
     assert _select(prepared, "point") == tuple(str(n) for n in range(1, 11))
     assert len(prepared.prepared.allstats_rows) == 22
 

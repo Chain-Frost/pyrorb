@@ -352,6 +352,7 @@ from pyrorb.arr_patterns import read_pattern_file
 root = Path("datapacks").absolute()
 registry = Registry(root, TrustedIndex(Path("trusted-index.json"), index_sha256))
 
+
 def pin(resource_id, schema_id):
     ref = registry.reference(resource_id)
     with registry.file_resource(resource_id, schema_id, "parquet") as (path, _):
@@ -363,21 +364,24 @@ def pin(resource_id, schema_id):
             "sha256": ref.sha256,
         }
 
+
 reference = root / "rwest-point.json"
 with reference.open("x", encoding="utf-8") as stream:
-    json.dump({
-        "format": "pyrorb-arr-prepared-patterns-v1",
-        "family": "point",
-        "pack_version": registry.pack.pack_version,
-        "profile": registry.pack.profile,
-        "manifest_sha256": registry.pack.manifest_sha256,
-        "trusted_index_sha256": registry.trusted_index_sha256,
-        "archive_code": "Rwest",
-        "components": [{"increments": "Rwest_Increments.csv",
-                        "allstats": "Rwest_AllStats .csv"}],
-        "patterns": pin(point_pattern_resource_id, point_pattern_schema_id),
-        "allstats": pin(point_allstats_resource_id, point_allstats_schema_id),
-    }, stream)
+    json.dump(
+        {
+            "format": "pyrorb-arr-prepared-patterns-v1",
+            "family": "point",
+            "pack_version": registry.pack.pack_version,
+            "profile": registry.pack.profile,
+            "manifest_sha256": registry.pack.manifest_sha256,
+            "trusted_index_sha256": registry.trusted_index_sha256,
+            "archive_code": "Rwest",
+            "components": [{"increments": "Rwest_Increments.csv", "allstats": "Rwest_AllStats .csv"}],
+            "patterns": pin(point_pattern_resource_id, point_pattern_schema_id),
+            "allstats": pin(point_allstats_resource_id, point_allstats_schema_id),
+        },
+        stream,
+    )
 patterns = read_pattern_file(reference, kind="point")
 ```
 
@@ -397,7 +401,8 @@ not an original ZIP. Its two `members` identify the actual Parquet payloads.
 Its `prepared` provenance retains the pack, resource, archive and row identities;
 design reports include the reference selection. The same reference may be used
 where saved MC plans consume `read_pattern_file`; saved plans must bind the
-new reference's hash, and the descriptor and its contained data must remain
+new reference's hash, and the effective request also binds both Parquet
+resource files independently. The descriptor and its contained data must remain
 available under the effective-request directory on replay. Do not reuse a
 previous CSV/ZIP-bound plan hash or reinterpret a source-bound RecIFD admission.
 Source precision follows the verified float64 Parquet conversion; Decimal
