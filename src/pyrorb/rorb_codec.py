@@ -871,17 +871,42 @@ def _parse_channel_io(
         message = "Code 9/19 expects definition, reach count, type and reuse ID"
         raise _problem(message, line)
     definition, reaches, io_type, reuse = (_integer(token.strip(), line, minimum=-1_000_000) for token in parts[1:5])
-    if definition not in (0, 1, 3) or reaches != 0 or io_type not in (0, 1) or reuse != 0:
-        message = (
-            "Only concentrated prescribed or discharge-dependent channel I/O without stored reuse is characterised"
-        )
+    if definition not in (0, 1, 2, 3) or reaches < -1 or io_type not in (-1, 0, 1):
+        message = "Uncharacterised channel I/O definition, type or number of reaches"
         raise _problem(message, line, unsupported=True)
-    if definition == 0:
+    try:
+        return _parse_channel_io_definition(code, lines, records, cursor, (definition, io_type, reuse, reaches), parts)
+    except ValueError as exc:
+        if isinstance(exc, RorbFormatError):
+            raise
+        raise _problem(str(exc), line) from exc
+
+
+def _parse_channel_io_definition(
+    code: Literal[9, 19],
+    lines: tuple[str, ...],
+    records: list[tuple[int, str]],
+    cursor: int,
+    header: tuple[int, Literal[-1, 0, 1], int, int],
+    parts: list[str],
+) -> tuple[ControlStep, int, tuple[SourceSpan, ...]]:
+    definition, io_type, reuse, reaches = header
+    line = records[cursor][0]
+    if definition in (0, 2):
         if len(parts) < 6 or _number(parts[5].strip(), line) != -99:
-            message = "Prescribed channel I/O must terminate with -99"
+            message = "Prescribed or reused channel I/O must terminate with -99"
             raise _problem(message, line)
         label = parts[6].strip() if len(parts) == 7 else ""
-        return ControlStep(code, label=label, channel_io_type=io_type), cursor, ()
+        step = ControlStep(
+            code,
+            label=label,
+            channel_io_type=io_type,
+            channel_io_id=reuse,
+            reuse_channel_io=definition == 2,
+            channel_io_reaches=reaches,
+        )
+        return step, cursor, ()
+
     if len(parts) != 5 or cursor + 2 >= len(records):
         message = "Discharge-formula I/O requires a location line and a four-parameter record"
         raise _problem(message, line)
@@ -889,16 +914,24 @@ def _parse_channel_io(
     operand_index = cursor + 1 + int(records[cursor + 1][0] == line + 1)
     if definition == 3:
         table, last_index, table_spans = _parse_channel_io_table(records, operand_index)
-        try:
-            step = ControlStep(code, label=label, channel_io_type=io_type, channel_io_table=table)
-        except ValueError as exc:
-            raise _problem(str(exc), line + 1) from exc
+        step = ControlStep(
+            code,
+            label=label,
+            channel_io_type=io_type,
+            channel_io_table=table,
+            channel_io_id=reuse,
+            channel_io_reaches=reaches,
+        )
         return step, last_index, (SourceSpan("channel_io_location", line + 1, label), *table_spans)
     formula, formula_spans = _parse_channel_io_formula(records[operand_index])
-    try:
-        step = ControlStep(code, label=label, channel_io_type=io_type, channel_io_formula=formula)
-    except ValueError as exc:
-        raise _problem(str(exc), line + 1) from exc
+    step = ControlStep(
+        code,
+        label=label,
+        channel_io_type=io_type,
+        channel_io_formula=formula,
+        channel_io_id=reuse,
+        channel_io_reaches=reaches,
+    )
     return step, operand_index, (SourceSpan("channel_io_location", line + 1, label), *formula_spans)
 
 

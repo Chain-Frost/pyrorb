@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Channel I/O, diversion and lateral transfers (#347)](2026-12-04-issue347-distributed-channel-io.md) links the five PYR4-F slices and their matched CMD 6.44 observations.
+
 - [Prescribed channel I/O (#343)](2026-12-04-issue343-prescribed-channel-io.md) records concentrated flag 0 and five matched wet CMD 6.44 discriminators.
 
 - [Native areal sampling (#189)](2026-12-03-issue189-native-areal-sampling.md) — bounded finite division geometry and explicit ARF/loss/TP context; separate annual qualification.
