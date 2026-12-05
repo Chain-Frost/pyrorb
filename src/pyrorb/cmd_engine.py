@@ -717,9 +717,7 @@ def run_cmd_model(
     """
 
     event = adapt_event(loaded)
-    if implementation == "numba" and (
-        event.downstream is not None or loaded.run.storm.observed_hydrograph is not None
-    ):
+    if implementation == "numba" and (event.downstream is not None or loaded.run.storm.observed_hydrograph is not None):
         _unsupported("cmd_compiled_gauging", "Fractional gauging controls require the reference CMD implementation")
     if implementation == "numba" and loaded.run.catchment.storages:
         _unsupported("cmd_compiled_storage", "Compiled CMD does not implement fixed storage routing")

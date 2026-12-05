@@ -1174,9 +1174,7 @@ def _validate_observed_profile(model: RunModel) -> None:
         or catchment.raw_excess_subarea_ids
         or storm.prescribed_hydrographs
     ):
-        message = (
-            "Observed DESIGN requires one terminal code 7.1, one intersecting observed record and no other prints"
-        )
+        message = "Observed DESIGN requires one terminal code 7.1, one intersecting observed record and no other prints"
         raise ValueError(message)
 
 
