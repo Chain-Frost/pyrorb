@@ -390,16 +390,26 @@ def _reported_scalars(doc: RorbDocument) -> None:
     section = Section("reported_scalars", ["line", "family", "unit", "token", "character", "ordinal"])
     doc.sections.append(section)
     families = ("Peak discharge,", "Time to peak,", "Volume,")
+    gauge_families = ("Time to centroid,", "Lag (c.m. to c.m.),", "Lag to peak,")
+    in_gauge_summary = False
     for index, line in enumerate(doc.lines):
-        if not line.lstrip().startswith(families):
+        stripped = line.lstrip()
+        if stripped.startswith("*** "):
+            in_gauge_summary = stripped.startswith("*** Gauging station at:")
+        if not stripped.startswith(families) and not (in_gauge_summary and stripped.startswith(gauge_families)):
             continue
-        match = re.match(r"^\s*(Peak discharge|Time to peak|Volume),(\S+)\s+", line)
+        match = re.match(
+            r"^\s*(Peak discharge|Time to peak|Volume|Time to centroid|Lag \(c\.m\. to c\.m\.\)|Lag to peak),(\S+)\s+",
+            line,
+        )
         if match is None:
             doc.issue("reported_scalar_layout", "Scalar unit/value layout is unsupported.", index + 1, error=True)
             section.valid = False
             continue
         family, unit = match[1], match[2]
-        values = list(re.finditer(r"\S+", line[match.end() :]))
+        # Fixed-width actual/error fields can touch when the signed error uses the full column.
+        token_pattern = r"\S+?(?=\s|$|(?<=\d)[+-])" if in_gauge_summary else r"\S+"
+        values = list(re.finditer(token_pattern, line[match.end() :]))
         if not values:
             doc.issue("reported_scalar_values", "No reported scalar values.", index + 1, error=True)
             section.valid = False

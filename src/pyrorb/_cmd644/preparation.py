@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
+from math import fsum
 
 from .models import Event, NumberInput
 from .precision import (
@@ -60,6 +61,31 @@ def source_loss_parameters(event: Event, source_index: int, allowance: Fraction)
         area = next(area for area in event.interstation if source_index <= area.end_source)
         return area.il.stored, mul53(fraction(area.cl.stored), fraction(event.h.stored))
     return event.il.stored, allowance
+
+
+def fit_continuing_loss(event: Event, observed_m3_s: tuple[float, ...]) -> float:
+    """Balance pervious rainfall-excess volume against the complete observed event."""
+    prepared = prepare(event)
+    target = fsum(observed_m3_s) * prepared.seconds
+    bins = sorted(
+        (fraction(depth), fraction(area.stored) * 1000)
+        for area, source in zip(event.areas, prepared.after_initial, strict=True)
+        for depth in source
+        if depth > 0
+    )
+    volume = sum((depth * scale for depth, scale in bins), Fraction())
+    if target <= 0 or target > volume:
+        message = "Observed runoff volume must be positive and at most rainfall excess after initial loss"
+        raise UnsupportedNumericPath(message)
+    area_sum = sum((scale for _, scale in bins), Fraction())
+    for depth, scale in bins:
+        allowance = (volume - fraction(target)) / area_sum
+        if allowance <= depth:
+            return store_rational(allowance / fraction(event.h.stored))
+        volume -= depth * scale
+        area_sum -= scale
+    message = "No continuing loss satisfies the observed runoff volume"
+    raise UnsupportedNumericPath(message)
 
 
 def prepare(event: Event) -> Preparation:

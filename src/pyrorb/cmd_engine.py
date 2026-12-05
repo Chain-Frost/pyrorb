@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from functools import lru_cache, partial
 from importlib.metadata import PackageNotFoundError, version
@@ -30,6 +30,7 @@ from ._cmd644.models import (
 from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, target_diagnostic
 from ._cmd644.power import bounded_power
 from ._cmd644.precision import UnsupportedNumericPath, store
+from ._cmd644.preparation import fit_continuing_loss
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
 from ._cmd644.routing import (
     ChannelIOResult,
@@ -847,6 +848,8 @@ def run_cmd_model(
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
     _validate_cmd_implementation(event, implementation, detailed_diagnostics)
+    if loaded.run.storm.mode != "DESIGN":
+        event = _fit_observed_event(loaded, event)
     if implementation == "numba" and loaded.run.catchment.raw_excess_subarea_ids:
         _unsupported(
             "cmd_compiled_raw_excess", "Selected raw rainfall excess requires the reference CMD implementation"
@@ -864,6 +867,24 @@ def run_cmd_model(
     return _checked_cmd_output(
         loaded, event, sites, result if isinstance(result, CandidateResult) else None, detailed_diagnostics
     )
+
+
+def _fit_observed_event(loaded: LoadedProject, event: Event) -> Event:
+    storm, catchment = loaded.run.storm, loaded.run.catchment
+    observed = storm.observed_hydrograph
+    if (
+        observed is None
+        or event.loss_model != 1
+        or storm.start_increment != 0
+        or storm.pattern_basis != "percent_of_depth"
+        or any(area.impervious_fraction != 0 for area in catchment.subareas)
+    ):
+        _unsupported("cmd_observed_loss_profile", "FIT/TEST loss balance requires supplied pervious IL/CL forcing")
+    try:
+        loss = fit_continuing_loss(event, tuple(_number(q).stored for q in observed.discharge_m3_s))
+    except UnsupportedNumericPath as exc:
+        raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_observed_loss_balance", str(exc)) from exc
+    return replace(event, cl=_number(Decimal(loss)))
 
 
 def _checked_cmd_output(
@@ -909,8 +930,9 @@ def _checked_cmd_output(
         for location, record in zip(print_locations, sites.prints, strict=True)
     )
     clock = tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1))
-    if (observed := loaded.run.storm.observed_hydrograph) is not None:
-        hydrographs = _observed_comparison(observed, hydrographs[0], diagnostics, event.n)
+    storm = loaded.run.storm
+    if (observed := storm.observed_hydrograph) is not None:
+        hydrographs = _observed_comparison(observed, hydrographs[0], diagnostics, event, storm.mode)
     if event.interstation and full_result is not None:
         diagnostics["interstation_areas"] = _interstation_diagnostics(loaded, event.interstation, full_result.geometry)
     return CmdComputed(
@@ -1103,8 +1125,13 @@ def _interstation_diagnostics(
 
 
 def _observed_comparison(
-    observed: ObservedHydrograph, calculated: EngineHydrograph, diagnostics: dict[str, object], horizon: int
+    observed: ObservedHydrograph,
+    calculated: EngineHydrograph,
+    diagnostics: dict[str, object],
+    event: Event,
+    mode: str,
 ) -> tuple[EngineHydrograph, EngineHydrograph]:
+    horizon = event.n
     raw = tuple(_number(value).stored for value in observed.discharge_m3_s)
     actual_id = f"{calculated.print_id}_actual"
     diagnostics["observed_comparison"] = {
@@ -1123,10 +1150,52 @@ def _observed_comparison(
         raw[index - observed.start_increment] if observed.start_increment <= index <= observed.finish_increment else 0.0
         for index in range(horizon + 1)
     )
+    if mode != "DESIGN":
+        diagnostics["observed_loss_fit"] = {
+            "mode": mode,
+            "initial_loss_mm_stored": event.il.stored,
+            "continuing_loss_mm_h_stored": event.cl.stored,
+            "routing_kc_stored": event.kc.stored,
+            "routing_m_stored": event.m.stored,
+            "full_observed_volume_m3": math.fsum(raw) * event.h.stored * 3600,
+        }
+        diagnostics["observed_fit_statistics"] = _fit_statistics(calculated.discharge_m3_s, aligned, event)
     return (
         EngineHydrograph(calculated.print_id, f"{observed.label} - Calculated", calculated.discharge_m3_s),
         EngineHydrograph(actual_id, f"{observed.label} - Actual", aligned),
     )
+
+
+def _fit_statistics(calculated: tuple[float, ...], actual: tuple[float, ...], event: Event) -> dict[str, object]:
+    hours = event.h.stored
+    weights = tuple(weight.stored for weight in event.weights)
+    rainfall_centroid = hours * math.fsum((i + 0.5) * weight for i, weight in enumerate(weights)) / math.fsum(weights)
+    pairs = tuple(_fit_series_statistics(series, hours, rainfall_centroid) for series in (calculated, actual))
+    mae = math.fsum(abs(model - observed) for model, observed in zip(calculated, actual, strict=True)) / len(actual)
+    mean_actual = math.fsum(actual) / len(actual)
+    return {
+        "calculated": pairs[0],
+        "actual": pairs[1],
+        "average_absolute_ordinate_error_m3_s": mae,
+        "average_absolute_ordinate_error_percent": 100 * mae / mean_actual if mean_actual else None,
+    }
+
+
+def _fit_series_statistics(
+    series: tuple[float, ...], hours: float, rainfall_centroid: float
+) -> dict[str, float | None]:
+    total = math.fsum(series)
+    peak = max(series)
+    peak_time = series.index(peak) * hours if peak else None
+    centroid = hours * math.fsum(i * value for i, value in enumerate(series)) / total if total else None
+    return {
+        "peak_m3_s": peak,
+        "time_to_peak_hours": peak_time,
+        "native_inclusive_volume_m3": total * hours * 3600,
+        "time_to_centroid_hours": centroid,
+        "lag_to_peak_hours": peak_time - rainfall_centroid if peak_time is not None else None,
+        "centroid_lag_hours": centroid - rainfall_centroid if centroid is not None else None,
+    }
 
 
 def _detailed_cmd_diagnostics(loaded: LoadedProject, event: Event, result: CandidateResult) -> dict[str, object]:

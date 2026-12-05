@@ -1047,6 +1047,7 @@ class StormModel:
     preburst_bins: int = 0
     prescribed_hydrographs: tuple[PrescribedHydrograph, ...] = ()
     observed_hydrograph: ObservedHydrograph | None = None
+    mode: Literal["DESIGN", "FIT", "TEST"] = "DESIGN"
 
     def __post_init__(self) -> None:
         try:
@@ -1087,6 +1088,9 @@ def _validate_pattern_basis(model: StormModel) -> None:
 
 
 def validate_storm(model: StormModel) -> None:
+    if model.mode not in ("DESIGN", "FIT", "TEST") or (model.mode != "DESIGN" and model.observed_hydrograph is None):
+        message = "FIT and TEST require an observed hydrograph"
+        raise ValueError(message)
     if not model.title.strip():
         message = "Storm title is required"
         raise ValueError(message)
@@ -1447,6 +1451,8 @@ def _storm_data(model: StormModel) -> dict[str, Any]:
             }
             for item in model.prescribed_hydrographs
         ]
+    if model.mode != "DESIGN":
+        data["mode"] = model.mode
     if (observed := model.observed_hydrograph) is not None:
         data["observed_hydrograph"] = {
             "label": observed.label,
@@ -1836,7 +1842,13 @@ def _storm(raw: object) -> StormModel:
             fields.add("prescribed_hydrographs")
         if "observed_hydrograph" in raw:
             fields.add("observed_hydrograph")
+        if "mode" in raw:
+            fields.add("mode")
     record = _object(cast("object", raw), fields)
+    mode = _string(record.get("mode", "DESIGN"))
+    if mode not in ("DESIGN", "FIT", "TEST"):
+        message = "Unknown storm mode"
+        raise ValueError(message)
     basis = _string(record.get("pattern_basis", "percent_of_depth"))
     if basis not in ("percent_of_depth", "relative_weights", "combined_preburst_percent"):
         message = "Unknown temporal pattern basis"
@@ -1856,6 +1868,7 @@ def _storm(raw: object) -> StormModel:
         _integer_field(record, "preburst_bins") if "preburst_bins" in record else 0,
         tuple(_prescribed_hydrograph(item) for item in _items(record.get("prescribed_hydrographs", []))),
         _observed_hydrograph(record["observed_hydrograph"]) if "observed_hydrograph" in record else None,
+        mode,
     )
 
 
