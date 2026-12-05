@@ -80,7 +80,7 @@ def test_prescribed_fixed_storage_matches_native(name: str, tmp_path: Path) -> N
     )
 
 
-@pytest.mark.parametrize("profile", ("linear", "nonlinear", "weir"))
+@pytest.mark.parametrize("profile", ["linear", "nonlinear", "weir"])
 def test_prescribed_fixed_storage_refuses_wet_initial_inflow(profile: str, tmp_path: Path) -> None:
     case = CASES["nonlinear" if profile == "linear" else profile]
     catg = case["catchment"]
