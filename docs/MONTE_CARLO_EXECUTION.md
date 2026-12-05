@@ -1,6 +1,8 @@
 # S7 Monte Carlo effective-event execution boundary (#149)
 
-**Status — 23 November 2026:** Bounded E execution, B sampling and C frequency software from #151 are provisionally admitted on main under the selected project method. **Software acceptance only**: the adapter is not an independently qualified RORBwin Monte Carlo implementation or engineering flood-frequency estimator. Scope [#146](https://github.com/Chain-Frost/pyrorb/issues/146) owns sample plans, probability-to-depth interpolation and the stochastic sampler; [#147](https://github.com/Chain-Frost/pyrorb/issues/147) owns weighted results; [#145](https://github.com/Chain-Frost/pyrorb/issues/145) owns adopted probability/distribution policy. This interface routes already-materialised events using the [existing #119 runner](PROJECT_BATCH_MVP.md), without replacing its geometry cache or numerical solver.
+**Status — 5 December 2026:** the bounded #151 plan/prepare/run/frequency/replay path and #322 in-memory Python execution, shared CMD preparation, native saved execution and opt-in #189/#190 conventions are released. **Software acceptance only**: native statistical equivalence and engineering/annual flood-frequency interpretation remain separate. [#146](https://github.com/Chain-Frost/pyrorb/issues/146) owns sampling; [#147](https://github.com/Chain-Frost/pyrorb/issues/147) weighted results; [#145](https://github.com/Chain-Frost/pyrorb/issues/145) adopted probability policy. Reuse the [existing #119 runner](PROJECT_BATCH_MVP.md).
+
+The [bounded K4 comparison](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7397314654) completed using the released reference implementation, with statistical compatibility inconclusive and engineering/annual applicability unqualified. See [STATUS.md](STATUS.md) and the [independent review](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7431722911). The paired fixed-loss workflow below is integrated in #355, with combined quality and publication still pending at this checkpoint.
 
 ## Run a Python simulation in memory
 
@@ -465,3 +467,74 @@ the caller's rounding or Inexact trap. Saved effective inputs and
 mass/weight/once-only transformation checks therefore do not depend on
 the Python API caller's Decimal context. Source tests cover deliberately
 changed precision, ROUND_DOWN/ROUND_UP and enabled Inexact traps.
+
+
+## Paired fixed-loss plans
+
+Use an ordinary weighted sample-plan spec with `loss.mode` equal to
+`fixed_storm_il` and an explicit `continuing` fixed parameter in `mm/h`.
+The supplied list replaces those two numerical values; all other plan
+inputs (sources, allocation, policy, routing parameters and seed) remain
+fixed. The optional paired mode does not change ordinary `plan` or
+`simulate` inputs.
+
+```python
+from pyrorb.monte_carlo_plan import create_paired_loss_plans
+
+plans = create_paired_loss_plans(spec, [(10.0, 1.0), (20.0, 1.0), (20.0, 2.5)])
+for case, plan in plans:
+    print(case.case_id, case.initial_loss_mm, case.continuing_loss_mm_h, plan.draw_population_id)
+```
+
+For named cases use `LossCase("case-a", Decimal("10"), Decimal("1"))`.
+Distinct names permit identical numerical pairs; duplicate identifiers
+(including case-insensitive collisions) are rejected. Unnamed IDs derive
+from the pair's exact decimal tokens, not its list position.
+
+Text input uses an ordered JSON array of explicit records (decimal strings):
+
+```json
+[
+  {"case_id": "a", "initial_loss_mm": "10", "continuing_loss_mm_h": "1"},
+  {"case_id": "b", "initial_loss_mm": "20", "continuing_loss_mm_h": "1"},
+  {"case_id": "c", "initial_loss_mm": "20", "continuing_loss_mm_h": "2.5"}
+]
+```
+
+```sh
+python -m pyrorb.monte_carlo_execution plan spec.json new-cases --loss-cases cases.json
+```
+
+The new directory has one ordinary plan/sample ledger pair per case and an
+ordered `index.json` recording case, draw population and case plan/population
+identities. No existing directory is adopted. A partial write has no completed
+index. For each record, use the existing `prepare`, `run`, `frequency` and
+`replay` commands with that case's own project configured for the selected CL
+(and the adopted numerical storm IL); use the same rainfall sources, routing
+model and preburst convention. The saved plan controls storm IL; existing
+preparation applies any preburst adjustment exactly once. Do not swap
+case plans, projects, effective requests or checkpoints. Correspondence
+is through common draw ID/stratum/index in the saved plans, not a common
+routed event ID. Reordering or adding other cases retains existing plans.
+
+For example, after creating the project for case `a` with IL 10 mm and
+CL 1 mm/h (and the same routing parameters), prepare and route using the
+ordinary saved workflow. Here the request is in the parent directory of
+the rainfall sources, so their relative paths remain valid:
+
+```sh
+python -m pyrorb.monte_carlo_execution prepare project-a.json new-cases/case-a.plan.json new-cases/case-a.samples.jsonl effective-a.jsonl --ifd ifd.csv --patterns patterns.csv --arf-region "South-West Western Australia"
+python -m pyrorb.monte_carlo_execution run project-a.json effective-a.jsonl ledger-a.jsonl
+python -m pyrorb.monte_carlo_execution frequency project-a.json effective-a.jsonl ledger-a.jsonl frequency-a --aep 0.01
+```
+
+Repeat with each record's own project and filenames; no case is added
+implicitly. The same plan also works with the maintained resume and replay
+commands.
+
+The [engineering campaign example](ENGINEERING_WORKFLOW.md) demonstrates
+the full composition including separate case projects, reports and actual
+representative replays. Cases route through the existing executor with
+its usual worker, chunk, resume, refusal and coverage semantics. This is
+fixed-loss sensitivity, not a stochastic median-loss input, native
+qualification, or an annual flood-frequency acceptance.
