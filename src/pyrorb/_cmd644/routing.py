@@ -8,6 +8,7 @@ import math
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from itertools import pairwise
 
 from ..engine_types import DiagnosticFlowKind
@@ -133,7 +134,7 @@ class NetworkResult:
     prints: tuple[PrintResult, ...]
     translations: tuple[TranslationResult, ...] = ()
     channel_io: tuple[ChannelIOResult, ...] = ()
-    storage: FixedStorageResult | None = None
+    storages: tuple[FixedStorageResult, ...] = ()
     diagnostic_taps: tuple[DiagnosticTap, ...] = ()
 
 
@@ -147,7 +148,7 @@ class NetworkSites:
     prints: tuple[PrintResult, ...]
     first_source: tuple[float, ...] | None
     first_reach: ReachResult | None
-    storage: FixedStorageResult | None = None
+    storages: tuple[FixedStorageResult, ...] = ()
 
 
 def _residual(q: float, s: float, target: float, dt: float) -> float:
@@ -662,9 +663,17 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
 ) -> NetworkResult:
     """Execute ordered controls, retaining the characterised first-source code 11."""
     if compiled:
-        from .compiled import route_network_compiled  # noqa: PLC0415 -- optional dependency
+        from .compiled import (  # noqa: PLC0415 -- optional dependency
+            route_fixed_storage_compiled,
+            route_network_compiled,
+            route_reach_compiled,
+        )
 
-        return route_network_compiled(event, geometry, preparation)
+        if event.source_count and all(control.code not in (6, 16) for control in event.controls):
+            return route_network_compiled(event, geometry, preparation)
+        storage_solver, reach_solver = route_fixed_storage_compiled, route_reach_compiled
+    else:
+        storage_solver, reach_solver = _route_fixed_storage, partial(route_reach, allow_wet_start=True)
     event.validate_code11_layout()
     active: tuple[float, ...] | None = None
     members: tuple[int, ...] = ()
@@ -675,7 +684,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     channel_io: list[ChannelIOResult] = []
     saved_io: dict[int, tuple[float, ...]] = {}
     lateral_reaches = _lateral_reaches(event, geometry) if any(c.io_reaches for c in event.controls) else {}
-    storage: FixedStorageResult | None = None
+    storages: list[FixedStorageResult] = []
     taps: list[DiagnosticTap] = []
     next_source = 0
     next_reach = 0
@@ -717,7 +726,8 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             if control.code == 19:
                 channel_io.append(result)
         elif control.code in (6, 16):
-            storage = _route_fixed_storage(active, control, event.h.stored, preparation.seconds, control_index)
+            storage = storage_solver(active, control, event.h.stored, preparation.seconds, control_index)
+            storages.append(storage)
             active = storage.outflow
         elif control.code == 7:
             if active is None:
@@ -748,14 +758,13 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
                 if downstream is not None and next_reach > downstream.upstream_reach_count
                 else event.m.stored
             )
-            reached = route_reach(
+            reached = reach_solver(
                 active,
                 geom,
                 preparation.seconds,
                 members,
                 exponent=exponent,
                 hours=event.h.stored,
-                allow_wet_start=True,
             )
             reaches.append(reached)
             if collect_diagnostics and control.code in (12, 15):
@@ -776,7 +785,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
         message = "event not complete"
         raise UnsupportedNumericPath(message)
     return NetworkResult(
-        tuple(reaches), active, tuple(prints), tuple(translations), tuple(channel_io), storage, tuple(taps)
+        tuple(reaches), active, tuple(prints), tuple(translations), tuple(channel_io), tuple(storages), tuple(taps)
     )
 
 
