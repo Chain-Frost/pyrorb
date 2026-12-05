@@ -25,3 +25,12 @@ controls, with existing per-operation hydraulic kernels. Distributed
 I/O in a compiled storage network and backward compiled shifts remain
 unqualified. No change is made to the native CLI adapter or to
 interstation controls.
+
+For the retained single-reservoir event with prepared geometry, an
+isolated Windows CPython 3.14.6 microcheck measured median Numba event
+times of 0.123 ms on the PYR4 special-storage shortcut, 0.380 ms with
+the initial shared traversal, and 0.144 ms after reusing the already
+stored first prescribed or recovered transfer as the running flow.
+Each result uses three 50-event samples after warm-up. This measures
+the affected prescribed-flow path; it does not change the ordinary
+network planner or the earlier programme benchmark.

@@ -573,9 +573,10 @@ def _apply_channel_io(
         if control.io_type != 1 or (not control.reuse_io and not isinstance(control.io_definition, PrescribedIO)):
             message = "Channel I/O needs a running hydrograph at this control"
             raise UnsupportedNumericPath(message)
-        active = (0.0,) * count
-    requested = _requested_transfer(control, active, saved)
-    downstream, transfer = _apply_transfer(active, requested, inflow=control.io_type == 1)
+        transfer = downstream = _requested_transfer(control, (0.0,) * count, saved)
+    else:
+        requested = _requested_transfer(control, active, saved)
+        downstream, transfer = _apply_transfer(active, requested, inflow=control.io_type == 1)
     if control.io_id and not control.reuse_io:
         saved[control.io_id] = downstream if control.io_type == -1 else transfer
     return (transfer if control.io_type == -1 else downstream), ChannelIOResult(control_index, downstream, transfer)
