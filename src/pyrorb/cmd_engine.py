@@ -316,7 +316,7 @@ def _pipe_release(pipe: PipeOutlet, levels: tuple[float, ...]) -> tuple[float, .
     tailwater = store(invert + diameter - fall)
     outlet_at_full = outlet * store(math.sqrt(fall))
     outlet_controls = False
-    release = []
+    release: list[float] = []
     for level in levels:
         head = level - invert
         if head <= diameter * store(0.8):

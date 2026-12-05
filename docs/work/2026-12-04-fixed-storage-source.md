@@ -40,3 +40,19 @@ The tests in `tests/test_cmd_prescribed_storage.py` bind the authored input trip
 The bounded profiles require zero drawdown and a dry first inlet sample for nonlinear or weir routing. Generic flag-1 table execution, combined weir and pipe outlets, multiple weirs and broader numerical qualification remain open under #337–#340 and #5. The tests establish the named candidate comparisons. Independent review and hosted checks remain part of the PR.
 
 The checked software revision is `04f8c0d678702e35e928e2b231a051db3d1189d1`, tree `5b2d33191be5b24fff229e48c858dfc0fd726a15`. Windows 10 / Python 3.14.6 passed Ruff, strict Pyright and 58 focused source and isolated-wheel tests. The wheel SHA-256 is `5f83c902203dfef472b22560774fa50e6aa6c74716dec1a54b234d88d57ba5ef` and package-code fingerprint is `f604933260b9ba51538d200cb4a5fa7d6501c0689ddadaab4b5147bad7e21001`. Full-index preflight verified 254 files. The source and installed-wheel probes emitted identical complete results for all 50 ordinary CMD cases with 19,550 printed ordinate matches, 48 scalar passes and two undefined zero-flow peak times.
+
+## Combined outlets and linear drawdown
+
+The reference backend now admits one combined free weir and circular pipe group with a tabulated elevation-storage relation. It forms one release rating with the two inlet-control equations, the outlet-control relation and its rising-head takeover rule, then uses the existing fixed-storage router. Linear flag-0 storage supports a volume deficit without an elevation relation or an initial elevation below cease-to-flow in a signed H-S table. The fill loop consumes each prescribed inlet ordinate against the deficit and passes only the excess discharge in the crossing sample to the live-storage solver. Storage diagnostics retain negative volumes before filling, and table-based elevation uses the supplied datum.
+
+Five new prescribed-inflow CMD 6.44 witnesses use a half-hour interval and 49 rows each. The fixed integer inflow matches the original printed inlet at both the upstream and storage sites. Product source and wheel tests compare the complete outlet against native print intervals, the first positive-peak increment where defined, and the printed-grid trapezoidal volume. Native captures use the executable SHA-256 `10999ca29f9516c6a7abd26df37cafd433a1cd4ae70d7ac61aa7213845c5ab6f`; the fixture binds the original report digests.
+
+| Witness | Printed outflow matches | Peak increment | Native peak elevation |
+| --- | ---: | ---: | ---: |
+| Combined, 30 m pipe at 0.5%, diameter 1.0 m | 49/49 | 5 | 101.80 m |
+| Combined holdout, 18 m pipe at 1.5%, diameter 0.8 m | 49/49 | 5 | 101.81 m |
+| Linear, 10,000 m³ volume deficit | 49/49 | 7 | Unavailable |
+| Linear, equivalent initial elevation | 49/49 | 7 | Separately reported |
+| Linear, 100,000 m³ deficit never fills | 49/49 | Undefined | Unavailable |
+
+Both pipe comparators rise above the supplied inlet obvert at 101.00 m and 100.80 m respectively. The production peak elevation rounds to the same native values in both cases. The product diagnostics expose calculated interval state. The native report supplies summary states, not an authenticated interval state series. Generic flag-1 routing, additional outlet groups, drawdown with nonlinear or outlet ratings and compiled execution remain gated. Refs #338 and #340.

@@ -81,6 +81,11 @@ def test_prescribed_fixed_storage_matches_native(name: str, tmp_path: Path) -> N
     assert (
         abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= comparison.integral_rounding_bound_m3
     )
+    if name in ("combined", "combined-holdout"):
+        assert result.python_diagnostics is not None
+        state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
+        peak = "101.80" if name == "combined" else "101.81"
+        assert f"{max(state['elevation_m']):.2f}" == peak
     if name.startswith("drawdown-"):
         assert result.python_diagnostics is not None
         state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
