@@ -8,11 +8,12 @@ from typing import TypedDict, cast
 import pytest
 
 from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineOutcome
 from pyrorb.integration import parse_run_bytes
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_json import import_rorb_project, write_project
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
-from pyrorb.rorb_model import from_json, to_json
+from pyrorb.rorb_model import Storage, from_json, to_json
 
 PAR = """# BEGIN
 Cat file :catchment.catg
@@ -98,11 +99,31 @@ def test_prescribed_fixed_storage_matches_native(name: str, tmp_path: Path) -> N
         if name == "drawdown-elevation":
             assert state["elevation_m"][0] == 50
             assert state["elevation_m"][3] > 51
+    _assert_advanced_storage_diagnostics(name, result, parsed.model.catchment.storages[0])
 
 
-def test_combined_outlet_rejects_second_pipe_group() -> None:
-    catchment = CASES["combined"]["catchment"].replace("0.5,0.2,1", "0.5,0.2,2")
-    with pytest.raises(RorbFormatError, match="Only one pipe group"):
+def _assert_advanced_storage_diagnostics(name: str, result: EngineOutcome, storage: Storage) -> None:
+    if name.startswith("multiple-"):
+        assert len(storage.additional_weirs) == 1
+        if name.startswith("multiple-combined"):
+            assert len(storage.additional_pipes) == 1
+        if name != "multiple-weirs":
+            assert result.python_diagnostics is not None
+            state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
+            assert max(state["elevation_m"]) > float(storage.additional_weirs[0].crest_m)
+    if name.startswith(("nonlinear-drawdown-", "combined-drawdown-")):
+        assert result.python_diagnostics is not None
+        state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
+        cease_to_flow = 5000 if name.startswith("combined-") else 0
+        assert state["volume_m3"][0] == cease_to_flow - 10000
+        assert state["volume_m3"][2] < cease_to_flow < state["volume_m3"][3]
+        if name.endswith("-elevation"):
+            assert state["elevation_m"][0] == (98 if name.startswith("combined-") else 50)
+
+
+def test_combined_outlet_rejects_third_pipe_group() -> None:
+    catchment = CASES["combined"]["catchment"].replace("0.5,0.2,1", "0.5,0.2,3")
+    with pytest.raises(RorbFormatError, match="Only up to two pipe groups"):
         parse_catg(catchment.encode("ascii"))
 
 

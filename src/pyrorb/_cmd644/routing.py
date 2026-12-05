@@ -5,7 +5,7 @@ not independent native decoding. No filesystem or process effects occur in these
 """
 
 import math
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import pairwise
@@ -271,17 +271,18 @@ def _fill_deficit(
     incoming: tuple[float, ...],
     deficit: float,
     seconds: float,
+    cease_to_flow: float = 0.0,
 ) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    """Return the effective inlet and signed deficits before surcharge routing."""
+    """Return the effective inlet and storage before surcharge routing."""
     filled = 0.0
-    signed: list[float] = []
+    filling_volume: list[float] = []
     for index, discharge in enumerate(incoming):
         filled += discharge * seconds
         remaining = deficit - filled
         if remaining <= 0:
-            return (0.0,) * index + (store(-remaining / seconds),) + incoming[index + 1 :], tuple(signed)
-        signed.append(store(-remaining))
-    return (0.0,) * len(incoming), tuple(signed)
+            return (0.0,) * index + (store(-remaining / seconds),) + incoming[index + 1 :], tuple(filling_volume)
+        filling_volume.append(store(cease_to_flow - remaining))
+    return (0.0,) * len(incoming), tuple(filling_volume)
 
 
 def _route_linear_storage(
@@ -299,6 +300,29 @@ def _route_linear_storage(
     states = _linear_states(inlet, k, hours)
     volume = signed_storage + tuple(state.s for state in states[len(signed_storage) :])
     return FixedStorageResult(index, active, tuple(state.q for state in states), volume)
+
+
+def _midpoint_requires_halving(
+    discharge: float,
+    previous: State,
+    before: float,
+    after: float,
+    step: float,
+    budget: float,
+    coefficient: float,
+    exponent: float,
+    rating: StorageRating | None,
+) -> bool:
+    if rating is not None:
+        first = bisect_left(rating.discharge, discharge)
+        last = bisect_right(rating.discharge, discharge) - 1
+        # A flat release segment has no unique inverse storage for the midpoint test.
+        if last > first and rating.volume[last] - rating.volume[first] > budget * step:
+            return False
+    midpoint_storage = _from_q(discharge, 0.0, coefficient, step, exponent, rating).s
+    mean_inflow = (3 * before + after) / 4
+    residual = (midpoint_storage - previous.s) * 2 / step + (discharge + previous.q) / 2 - mean_inflow
+    return abs(residual) >= budget
 
 
 def _subdivide_storage(
@@ -334,10 +358,9 @@ def _subdivide_storage(
             discharge_first = not discharge_first
         if abs(candidate.q - checked_discharge) >= 10 * budget:
             checked_discharge = internal_store((previous.q + candidate.q) / 2)
-            midpoint_storage = _from_q(checked_discharge, 0.0, coefficient, step, exponent, rating).s
-            mean_inflow = (3 * before + inflow) / 4
-            residual = (midpoint_storage - previous.s) * 2 / step + (checked_discharge + previous.q) / 2 - mean_inflow
-            if abs(residual) >= budget and step / dt >= internal_store(0.003):
+            if step / dt >= internal_store(0.003) and _midpoint_requires_halving(
+                checked_discharge, previous, before, inflow, step, budget, coefficient, exponent, rating
+            ):
                 remaining *= 2
                 step /= 2
                 continue
@@ -365,14 +388,18 @@ def _route_fixed_storage(
         message = "Fixed storage needs a running hydrograph and a supported positive relation"
         raise UnsupportedNumericPath(message)
     coefficient = store(3600 * k) if k is not None else 0.0
-    budget = max(internal_store(1e-8), max(active[1:], default=0.0) * internal_store(0.001))
-    previous = _from_q(active[0], 0.0, coefficient, seconds, exponent, rating)
+    cease_to_flow = 0.0 if rating is None else rating.volume[0]
+    deficit = control.storage_deficit
+    inlet, filling_volume = (active, ()) if deficit == 0.0 else _fill_deficit(active, deficit, seconds, cease_to_flow)
+    budget = max(internal_store(1e-8), max(inlet[1:], default=0.0) * internal_store(0.001))
+    previous = _from_q(inlet[0], 0.0, coefficient, seconds, exponent, rating)
     states = [previous]
-    for sample, (first, last) in enumerate(pairwise(active), 1):
+    for sample, (first, last) in enumerate(pairwise(inlet), 1):
         if first or last or previous.q:
             previous = _subdivide_storage(previous, first, last, seconds, budget, coefficient, exponent, rating, sample)
         states.append(previous)
-    return FixedStorageResult(index, active, tuple(state.q for state in states), tuple(state.s for state in states))
+    volume = filling_volume + tuple(state.s for state in states[len(filling_volume) :])
+    return FixedStorageResult(index, active, tuple(state.q for state in states), volume)
 
 
 def route_reach(
