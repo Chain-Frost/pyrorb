@@ -13,7 +13,12 @@ import pytest
 
 from pyrorb._cmd644 import routing
 from pyrorb._cmd644.models import StorageRating
-from pyrorb._cmd644.routing import CandidateRecord, State
+from pyrorb._cmd644.routing import (
+    CandidateRecord,
+    State,
+    _midpoint_requires_halving,  # pyright: ignore[reportPrivateUsage] -- observe rejected subdivisions
+    _one_step,  # pyright: ignore[reportPrivateUsage] -- observe candidate and accepted-step operands
+)
 from pyrorb.cmd_engine import CmdImplementation
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome
@@ -400,8 +405,6 @@ def test_fixed_storage_continuity_receipt(
 ) -> None:
     # This is an adverse-evidence reproduction, not a conservation acceptance tolerance.
     # Instrument the existing reference path; do not implement a second CMD solver.
-    original_step = routing._one_step  # noqa: SLF001 -- observe actual candidate and accepted-step operands
-    original_midpoint = routing._midpoint_requires_halving  # noqa: SLF001 -- distinguish rejected subdivisions
     steps: list[_FluxStep] = []
     operands: list[tuple[float, float, StorageRating | None]] = []
     rejected = 0
@@ -421,7 +424,7 @@ def test_fixed_storage_continuity_receipt(
         discharge_first: bool = True,
         storage_interval_seconds: float | None = None,
     ) -> tuple[State, float, tuple[CandidateRecord, ...]]:
-        candidate, target, updates = original_step(
+        candidate, target, updates = _one_step(
             previous,
             before,
             current,
@@ -453,7 +456,7 @@ def test_fixed_storage_continuity_receipt(
         rating: StorageRating | None,
     ) -> bool:
         nonlocal rejected
-        halve = original_midpoint(discharge, previous, before, after, step, budget, coefficient, exponent, rating)
+        halve = _midpoint_requires_halving(discharge, previous, before, after, step, budget, coefficient, exponent, rating)
         if halve:
             steps.pop()
             rejected += 1
