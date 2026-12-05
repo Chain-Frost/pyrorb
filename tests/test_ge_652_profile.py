@@ -824,7 +824,7 @@ def test_652_terminal_observed_gauge_refuses_unbound_source(before: str, after: 
 def test_645_mixed_gauging_translation_retains_run_boundary() -> None:
     ordinary = _wet_run(_bounded_645_background())
     catchment = parse_catg(_mixed_gauging_645(False).encode()).model
-    with pytest.raises(ValueError, match="Code 7.2 requires"):
+    with pytest.raises(ValueError, match=r"Code 7\.2 requires"):
         RunModel(ordinary.parameters, catchment, ordinary.storm)
     actual = parse_catg(_mixed_gauging_645(True).encode()).model
     observations = tuple(
@@ -836,7 +836,7 @@ def test_645_mixed_gauging_translation_retains_run_boundary() -> None:
         observed_hydrograph=observations[0],
         additional_observed_hydrographs=observations[1:],
     )
-    with pytest.raises(ValueError, match="Code 7.2 requires"):
+    with pytest.raises(ValueError, match=r"Code 7\.2 requires"):
         RunModel(ordinary.parameters, actual, storm)
 
 
