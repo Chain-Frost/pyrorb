@@ -28,9 +28,11 @@ from .rorb_model import (
     ControlCode,
     ControlStep,
     DirectDepthStorm,
+    FractionalControlCode,
     FreeWeir,
     InitialStorageElevation,
     LossValue,
+    ObservedHydrograph,
     ParameterSet,
     PatternBasis,
     PipeOutlet,
@@ -66,6 +68,7 @@ Dialect = Literal[
 ]
 Status = Literal["invalid", "unsupported"]
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eEdD][+-]?[0-9]+)?\Z")
+_GAUGING_CONTROLS: tuple[FractionalControlCode, ...] = ("7.1", "7.2")
 _AREA_NAME = re.compile(r"Sub-area\s+(\S+)", re.IGNORECASE)
 
 
@@ -855,7 +858,7 @@ _ANNOTATED_REACH_LABEL = re.compile(r"Reach\s+([0-9]+)(?:\s+node\s+([0-9]+)\s+Su
 
 def _validate_annotated_node(line: int, tokens: tuple[str, ...], count: int, *, background_645: bool) -> None:
     """Validate the bounded asset-free node record and preserve raw excess metadata."""
-    widths = (13, 14) if background_645 else (14,)
+    widths = (13, 14)
     if len(tokens) not in widths:
         message = "Uncharacterised annotated graphical node record"
         raise _problem(message, line, unsupported=True)
@@ -878,8 +881,11 @@ def _validate_annotated_node(line: int, tokens: tuple[str, ...], count: int, *, 
     if (end == 1) != (downstream == 0) or (end == 1 and (source != 0 or (background_645 and native_print != 70))):
         message = "Annotated graphical profile requires a terminal non-source node and characterised print selection"
         raise _problem(message, line, unsupported=True)
-    expected_excess = 0 if background_645 else 7 * end
-    if native_print not in (0, 70) or excess != expected_excess:
+    allowed_excess = (0,) if background_645 else (0, 1) if source else (0, 7) if end else (0,)
+    if len(tokens) == 13 and not background_645 and (not end or excess != 0):
+        message = "Unnamed annotated node requires the characterised raw-excess terminal layout"
+        raise _problem(message, line, unsupported=True)
+    if native_print not in (0, 70) or excess not in allowed_excess:
         message = "Uncharacterised annotated graphical ordinary print or excess flag"
         raise _problem(message, line, unsupported=True)
 
@@ -888,11 +894,12 @@ _AnnotatedNodes = tuple[dict[int, tuple[int, tuple[str, ...]]], dict[int, tuple[
 
 
 def _annotated_graphical_nodes(header: tuple[str, ...], *, background_645: bool) -> _AnnotatedNodes:
-    rows = _graphic_entity_rows(header, "#NODES", columns=13 if background_645 else 14)
+    rows = _graphic_entity_rows(header, "#NODES", columns=13)
     nodes: dict[int, tuple[int, tuple[str, ...]]] = {}
     points: dict[int, tuple[int, str]] = {}
     outlets: list[int] = []
     spans: list[SourceSpan] = []
+    raw_excess = not background_645 and any(tokens[5] == "1" and tokens[-2] == "1" for _, tokens in rows)
     for line, tokens in rows:
         _validate_annotated_node(line, tokens, len(rows), background_645=background_645)
         node = _integer(tokens[1], line, minimum=1)
@@ -906,7 +913,8 @@ def _annotated_graphical_nodes(header: tuple[str, ...], *, background_645: bool)
             spans.append(SourceSpan("graphical_excess_flag", line, tokens[-2]))
         if _integer(tokens[-3], line) == 70:
             following = header[line].strip() if line < len(header) else ""
-            if _integer(tokens[5], line) != 0 or not _is_node_text(following.split()):
+            unnamed_terminal = raw_excess and _integer(tokens[6], line) == 1 and following == "C"
+            if _integer(tokens[5], line) != 0 or not (_is_node_text(following.split()) or unnamed_terminal):
                 message = "Annotated ordinary prints require an attached physical location on a non-source node"
                 raise _problem(message, line, unsupported=True)
             points[node] = (line, following[1:].strip())
@@ -914,7 +922,11 @@ def _annotated_graphical_nodes(header: tuple[str, ...], *, background_645: bool)
     if len(outlets) != 1:
         message = "Annotated graphical profile requires exactly one physical terminal"
         raise _problem(message, unsupported=True)
-    counts = (1, 2) if background_645 else (2,) if outlets[0] in points else (1,)
+    counts = (1, 2) if background_645 or raw_excess else (2,) if outlets[0] in points else (1,)
+    line, terminal = nodes[outlets[0]]
+    if not (background_645 or raw_excess) and terminal[-2] != "7":
+        message = "Uncharacterised annotated graphical ordinary print or excess flag"
+        raise _problem(message, line, unsupported=True)
     if len(points) not in counts or len({label for _, label in points.values()}) != len(points):
         message = "Annotated graphical profile requires one outlet and distinct named ordinary prints"
         raise _problem(message, unsupported=True)
@@ -1012,7 +1024,10 @@ def _bind_annotated_graphics(
             raise _problem(message, unsupported=True)
         edge = candidate[0]
         if step.subarea_id is not None:
-            spans.append(_annotated_source_span(areas[step.subarea_id], edge, nodes[edge.start], annotation))
+            source_node = nodes[edge.start]
+            spans.append(_annotated_source_span(areas[step.subarea_id], edge, source_node, annotation))
+            if not background_645 and source_node[1][-2] == "1":
+                spans.append(SourceSpan(f"{step.subarea_id}_raw_excess_flag", source_node[0], "1"))
         elif annotation[2] is not None:
             message = "Route-only control must not declare a source node"
             raise _problem(message, edge.line, unsupported=True)
@@ -1234,13 +1249,16 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         message = "Unsupported reach mode for the declared graphical dialect"
         raise _problem(message, header_line, unsupported=True)
     ordinary_codes = (1, 2, 3, 4, 5, 7, 8, 18)
-    allowed_codes = (
-        ordinary_codes
-        if reach_mode != ReachMode.IMPLICIT_NATURAL or annotated_graphics
-        else (1, 3, 4, 5, 7, 8, 9, 11, 18, 19)
-    )
+    if reach_mode != ReachMode.IMPLICIT_NATURAL or annotated_graphics:
+        allowed_codes = ordinary_codes
+    elif graphical_645:
+        allowed_codes = (1, 3, 4, 5, 7, 8, 9, 11, 18, 19)
+    else:
+        allowed_codes = (1, 2, 3, 4, 5, 7, 8, 9, 11, 12, 14, 15, 18, 19)
     if not graphical_645 and not graphical_652:
         allowed_codes = (*allowed_codes, 6, 16)
+    if not graphical_645 and not graphical_652 and reach_mode == ReachMode.IMPLICIT_NATURAL:
+        allowed_codes = (*allowed_codes, *_GAUGING_CONTROLS)
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
     names: list[str] = []
@@ -1252,7 +1270,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     while cursor < len(records):
         line_no, raw = records[cursor]
         code_token = raw.split(",", maxsplit=1)[0].strip()
-        code = _integer(code_token, line_no, minimum=0)
+        code = code_token if code_token in _GAUGING_CONTROLS else _integer(code_token, line_no, minimum=0)
         if code == 0:
             if raw != "0":
                 message = "The terminating zero control must be a complete record"
@@ -1269,20 +1287,20 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             translation, shift_span, cursor = _translation_control(code, records, cursor)
             controls.append(translation)
             spans.append(shift_span)
-        elif code in (1, 2, 5, 11):
+        elif code in (1, 2, 5, 11, 12, 15):
             reach_id = f"reach_{len(reaches) + 1}"
             reach, reach_spans = _parse_reach(raw, line_no, reach_id, reach_mode)
             label = reach.label
             reaches.append(reach)
             spans.extend(reach_spans)
-            if code in (1, 2, 11):
+            if code in (1, 2, 11, 12):
                 area_id = f"area_{len(names) + 1}"
                 match = _AREA_NAME.search(label)
                 name = match[1] if match is not None else ""
                 names.append(name.removesuffix(",") if annotated_graphics else name)
                 controls.append(ControlStep(cast("ControlCode", code), area_id, reach_id, None, label))
             else:
-                controls.append(ControlStep(5, None, reach_id, None, label))
+                controls.append(ControlStep(cast("ControlCode", code), None, reach_id, None, label))
         elif code in (9, 19):
             step, cursor, io_spans = _parse_channel_io(code, lines, records, cursor)
             controls.append(step)
@@ -1300,13 +1318,25 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 message = "Stack/print controls accept no numeric operands"
                 raise _problem(message, line_no)
             label = parts[1] if len(parts) == 2 else ""
-            if code == 7:
+            if code == "7.1":
+                # The observation supplies the station name in STM item 9.4.
+                print_id = f"print_{len(prints) + 1}"
+                prints.append(PrintLocation(print_id))
+                controls.append(ControlStep("7.1", print_id=print_id, label=label))
+            elif code in (7, "7.2"):
                 # Item 3.1 is the NEXT PHYSICAL record, not the text
                 # following a comma on the control line.
                 if line_no >= len(lines):
                     message = "Code 7 is missing its physical print-location record"
                     raise _problem(message, line_no)
                 physical_label = lines[line_no]
+                if code == "7.2" and (
+                    not physical_label.strip()
+                    or len(physical_label.strip()) > 28
+                    or _NUMBER.fullmatch(physical_label.split(",", maxsplit=1)[0].strip()) is not None
+                ):
+                    message = "Code 7.2 requires the dummy station name on the following record"
+                    raise _problem(message, line_no + 1)
                 if physical_label.strip() == "0":
                     message = "Code 7 requires a location record distinct from the zero control terminator"
                     raise _problem(message, line_no + 1)
@@ -1324,7 +1354,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 print_id = f"print_{len(prints) + 1}"
                 prints.append(PrintLocation(print_id, native_location))
                 # Inline annotation and the physical native record are distinct.
-                controls.append(ControlStep(7, None, None, print_id, label))
+                controls.append(ControlStep(code, None, None, print_id, label))
                 spans.append(SourceSpan("print_location", line_no + 1, physical_label))
             else:
                 controls.append(ControlStep(cast("ControlCode", code), None, None, None, label))
@@ -1338,17 +1368,25 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message, unsupported=True)
     if (
         empty_header
-        and tuple(step.code for step in controls) in ((9, 7, 6, 7), (9, 7, 16, 7))
+        and tuple(step.code for step in controls) in ((9, 7, 5, 7), (9, 7, 6, 7), (9, 7, 16, 7))
         and not names
         and end_index == len(records)
     ):
         try:
-            model = CatchmentModel(lines[0].strip(), (), (), tuple(controls), tuple(prints), tuple(storages))
+            model = CatchmentModel(
+                lines[0].strip(),
+                (),
+                tuple(reaches),
+                tuple(controls),
+                tuple(prints),
+                tuple(storages),
+                reach_mode=reach_mode,
+            )
         except ValueError as exc:
             raise _problem(str(exc)) from exc
         return ParsedDocument("rorb_ge_002", source, model, tuple(spans))
     if empty_header:
-        message = "The empty GE 002 header is supported only for prescribed fixed storage"
+        message = "The empty GE 002 header is supported only for prescribed channel or fixed storage"
         raise _problem(message, unsupported=True)
     areas, next_index, area_spans = _terminated(records, end_index, "subarea_area_km2")
     spans.extend(area_spans)
@@ -1403,6 +1441,13 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(str(exc)) from exc
     if node_binding is not None:
         graphical_spans = _bind_annotated_graphics(graphics, model, node_binding, background_645=background_645)
+        flag_fields = {span.field for span in graphical_spans}
+        model = replace(
+            model,
+            raw_excess_subarea_ids=tuple(
+                area.identifier for area in model.subareas if f"{area.identifier}_raw_excess_flag" in flag_fields
+            ),
+        )
         if unprinted_outlet is not None:
             line, tokens = node_binding[0][unprinted_outlet]
             graphical_spans = (*graphical_spans, SourceSpan("physical_outlet_node_id", line, tokens[1]))
@@ -1504,8 +1549,34 @@ def _parse_prescribed_hydrographs(
     return tuple(hydrographs), tuple(source_spans)
 
 
-def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -- distinct DESIGN input contracts
-    """Strict explicit single-burst DESIGN storm reader, preserving percentages and depth tokens."""
+def _parse_observed_hydrograph(
+    records: list[tuple[int, str]], start: int
+) -> tuple[ObservedHydrograph, tuple[SourceSpan, ...]]:
+    timing, next_index, times = _terminated(records, start, "observed_time_increment")
+    line = records[start][0]
+    if len(timing) != 2 or any(not 0 <= value <= 1_000_000 or value != value.to_integral_value() for value in timing):
+        message = "One observed hydrograph requires exactly two integer endpoint increments"
+        raise _problem(message, line)
+    if next_index + 1 >= len(records):
+        message = "Missing observed station name or discharge record"
+        raise _problem(message, line)
+    name_line, name = records[next_index]
+    if len(name) > 28:
+        message = "Observed station name must fit its native 28-character field"
+        raise _problem(message, name_line)
+    values, finish, spans = _terminated(records, next_index + 1, "observed_discharge_m3_s")
+    if finish != len(records):
+        message = "Only one observed hydrograph is supported"
+        raise _problem(message, records[finish][0], unsupported=True)
+    try:
+        model = ObservedHydrograph(name, int(timing[0]), int(timing[1]), values)
+    except ValueError as exc:
+        raise _problem(str(exc), line) from exc
+    return model, (*times, SourceSpan("observed_station_name", name_line, name), *spans)
+
+
+def parse_design_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[StormModel]:  # noqa: C901 -- distinct DESIGN input contracts
+    """Read DESIGN records; the CATG control selects the meaning of a trailing flow series."""
     source = SourceDocument.from_bytes(data)
     lines = source.lines
     if len(lines) < 4 or lines[1].strip() != "DESIGN":
@@ -1518,6 +1589,9 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
     header_line, header = records[0]
     header_fields = _csv(header, header_line)
     if len(header_fields) == 3 and _number(header_fields[2], header_line) == -99:
+        if observed:
+            message = "Observed DESIGN requires rainfall records"
+            raise _problem(message, header_line)
         hydrographs, spans = _parse_prescribed_hydrographs(lines, records, 1)
         try:
             model = StormModel(
@@ -1528,11 +1602,21 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
                 (),
                 (),
                 (),
+                pluviograph_count=0,
                 prescribed_hydrographs=hydrographs,
             )
         except ValueError as exc:
             raise _problem(str(exc), header_line) from exc
-        return ParsedDocument("design_explicit", source, model, spans)
+        return ParsedDocument(
+            "design_explicit",
+            source,
+            model,
+            (
+                SourceSpan("timestep_hours", header_line, header_fields[0]),
+                SourceSpan("calculation_increments", header_line, header_fields[1]),
+                *spans,
+            ),
+        )
     if len(header_fields) != 6:
         message = "Expected six DESIGN metadata values"
         raise _problem(message, header_line)
@@ -1565,7 +1649,15 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
         message = "Temporal pattern length does not match the declared rainfall-bin count"
         raise _problem(message, timing_line)
     depths, final_index, depth_spans = _terminated(records, next_index, "rainfall_depth_mm")
-    hydrographs, hydrograph_spans = _parse_prescribed_hydrographs(lines, records, final_index)
+    observation = None
+    hydrographs: tuple[PrescribedHydrograph, ...] = ()
+    if observed:
+        if final_index == len(records):
+            message = "Code 7.1 requires an observed hydrograph record"
+            raise _problem(message)
+        observation, hydrograph_spans = _parse_observed_hydrograph(records, final_index)
+    else:
+        hydrographs, hydrograph_spans = _parse_prescribed_hydrographs(lines, records, final_index)
     basis = PatternBasis.RELATIVE_WEIGHTS if relative_weights else PatternBasis.PERCENT_OF_DEPTH
     preburst_bins = 0
     preburst_spans: tuple[SourceSpan, ...] = ()
@@ -1586,6 +1678,7 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
             pattern_basis=basis,
             preburst_bins=preburst_bins,
             prescribed_hydrographs=hydrographs,
+            observed_hydrograph=observation,
         )
     except ValueError as exc:
         raise _problem(str(exc)) from exc
@@ -1771,22 +1864,22 @@ _GraphNode = tuple[int, str, float, float, int, bool, bool, Decimal, Decimal]
 _GraphReach = tuple[int, str, int, int, float, float, Decimal]
 
 
-def render_catg_with_graphics(
-    model: CatchmentModel,
-    *,
-    node_records: tuple[_GraphNode, ...] = (),
-    reach_records: tuple[_GraphReach, ...] = (),
-) -> bytes:
-    """Adapt validated ordered model records to the pinned PyRomb renderer."""
-    model.__post_init__()
+def _check_catg_renderability(model: CatchmentModel) -> None:
+    """Refuse exports that the pinned writer cannot preserve."""
+    if any(step.code in _GAUGING_CONTROLS for step in model.controls):
+        message = "Edited fractional gauging CATG export is unsupported; use the unchanged original bytes"
+        raise CatgWriterLossError(message)
     if model.unprinted_outlet_node is not None:
         message = "Edited intermediate-only CATG export is unsupported; preserve the unchanged original bytes"
         raise CatgWriterLossError(message)
     if any(step.code in (9, 19) for step in model.controls):
         message = "Edited channel I/O CATG export is unsupported by the pinned PyRomb renderer"
         raise CatgWriterLossError(message)
-    if any(step.code == 11 for step in model.controls):
-        message = "Edited code-11 CATG export is unsupported by the pinned PyRomb renderer"
+    if any(step.code in (11, 12, 14, 15) for step in model.controls):
+        message = "Edited CATG export for code-11 or extended routing diagnostics is unsupported by the pinned PyRomb renderer"
+        raise CatgWriterLossError(message)
+    if model.raw_excess_subarea_ids:
+        message = "Edited raw rainfall-excess selections cannot be written by the pinned PyRomb renderer"
         raise CatgWriterLossError(message)
     if any(step.code in (8, 18) for step in model.controls):
         message = "Edited translation CATG export is unsupported by the pinned PyRomb renderer"
@@ -1797,6 +1890,17 @@ def render_catg_with_graphics(
     if model.storages:
         message = "Edited storage CATG export is unsupported by the pinned PyRomb renderer"
         raise CatgWriterLossError(message)
+
+
+def render_catg_with_graphics(
+    model: CatchmentModel,
+    *,
+    node_records: tuple[_GraphNode, ...] = (),
+    reach_records: tuple[_GraphReach, ...] = (),
+) -> bytes:
+    """Adapt validated ordered model records to the pinned PyRomb renderer."""
+    model.__post_init__()
+    _check_catg_renderability(model)
     _canonical_ids(model)
     try:
         writer = importlib.import_module("pyromb.models.rorb")
@@ -1899,8 +2003,15 @@ def serialize_design_stm(model: StormModel) -> bytes:
         for item in model.prescribed_hydrographs:
             lines.extend((_safe_label(item.label), ", ".join([*map(str, item.discharge_m3_s), "-99"])))
         lines.append("")
+    if (observation := model.observed_hydrograph) is not None:
+        lines[-1:] = [
+            f"{observation.start_increment},{observation.finish_increment},-99",
+            _safe_label(observation.label),
+            ", ".join([*(str(value) for value in observation.discharge_m3_s), "-99"]),
+            "",
+        ]
     result = "\n".join(lines).encode("utf-8")
-    if parse_design_stm(result).model != model:
+    if parse_design_stm(result, observed=model.observed_hydrograph is not None).model != model:
         message = "DESIGN export would alter the typed storm model"
         raise ValueError(message)
     return result
@@ -1943,9 +2054,8 @@ def _as_float(value: Decimal) -> float:
     return number
 
 
-def to_s2_payload(model: RunModel) -> S2Payload:
-    """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
-    parameters, catchment, storm = model.parameters, model.catchment, model.storm
+def _check_s2_controls(catchment: CatchmentModel) -> None:
+    """Refuse controls outside the independent engine's supported source profile."""
     if any(step.code in (8, 18) for step in catchment.controls):
         message = "The independent Python engine does not implement hydrograph translation"
         raise ValueError(message)
@@ -1955,9 +2065,21 @@ def to_s2_payload(model: RunModel) -> S2Payload:
     if catchment.storages:
         message = "The independent Python engine does not implement special-storage routing"
         raise ValueError(message)
-    if any(step.code == 11 for step in catchment.controls):
-        message = "The independent Python engine does not implement code-11 diagnostic output"
+    if any(step.code in (11, 12, 14, 15) for step in catchment.controls):
+        message = "The independent Python engine does not implement code-11 or extended routing diagnostic output"
         raise ValueError(message)
+    if catchment.raw_excess_subarea_ids:
+        message = "The independent Python engine does not implement selected raw rainfall-excess exports"
+        raise ValueError(message)
+    if any(step.code in _GAUGING_CONTROLS for step in catchment.controls):
+        message = "The independent Python engine does not implement fractional gauging controls"
+        raise ValueError(message)
+
+
+def to_s2_payload(model: RunModel) -> S2Payload:
+    """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
+    parameters, catchment, storm = model.parameters, model.catchment, model.storm
+    _check_s2_controls(catchment)
     if parameters.num_isa != 1 or parameters.loss_model not in (1, 2) or not parameters.lumped_kc:
         message = "S2 adapter only accepts one-ISA, lumped, pervious IL/CL or IL/RoC inputs"
         raise ValueError(message)
@@ -1975,7 +2097,7 @@ def to_s2_payload(model: RunModel) -> S2Payload:
         raise ValueError(message)
     lengths = {item.identifier: item.length_km for item in catchment.reaches}
     steps = tuple(
-        (step.code, _as_float(lengths[step.reach_id]) if step.reach_id is not None else 0.0)
+        (int(step.code), _as_float(lengths[step.reach_id]) if step.reach_id is not None else 0.0)
         for step in catchment.controls
     )
     return S2Payload(

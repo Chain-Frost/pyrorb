@@ -20,6 +20,7 @@ from pyrorb.engine_types import EngineOutcome, EngineSelection
 from pyrorb.integration import run_conservative_model, run_model
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
+from pyrorb.project_batch import main as run_batch_cli
 from pyrorb.project_json import (
     EmbeddedRun,
     LegacyRunFiles,
@@ -41,6 +42,7 @@ from pyrorb.rorb_codec import (
 )
 from pyrorb.rorb_ge_profile import profile_graphical_catg
 from pyrorb.rorb_model import RunModel, from_json, to_json
+from pyrorb.rorb_readers.readers import read_rorb_file
 from pyrorb.single_storm import ConservativeStormResult
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -707,3 +709,49 @@ def test_652_nonalphabetic_source_labels_keep_computational_area_depth_order() -
         assert values[:3] == pytest.approx(tuple(expected_total * fraction for fraction in (0.3, 0.5, 0.2)))
         assert values[3:] == pytest.approx((0.0,) * (len(values) - 3), abs=1e-7)
         assert math.fsum(values) == pytest.approx(expected_total, rel=1e-9)
+
+
+def test_raw_excess_selection_is_independent_and_preserves_computational_order(tmp_path: Path) -> None:
+    source = _bounded_652()
+    flagged = source.replace("10.000004 0 0 0 0", "10.000004 0 0 1 0").replace("30.000000 0 0 0 0", "30.000000 0 0 1 0")
+    model = _wet_run(flagged)
+    parsed = parse_catg(flagged.encode())
+    assert original_bytes(parsed) == flagged.encode()
+    assert model.catchment.raw_excess_subarea_ids == ("area_1", "area_3")
+    assert [span.field for span in parsed.source_map if span.field.endswith("_raw_excess_flag")] == [
+        "area_1_raw_excess_flag",
+        "area_3_raw_excess_flag",
+    ]
+    assert from_json(to_json(model)) == model
+    assert model.catchment.controls == _wet_run(source).catchment.controls
+    ordinary_path, selected_path = tmp_path / "plain.json", tmp_path / "selected.json"
+    write_project(ordinary_path, Project("plain", "explicit", EmbeddedRun(_wet_run(source))))
+    write_project(selected_path, Project("selected", "explicit", EmbeddedRun(model)))
+    ordinary = run_engine_project(ordinary_path)
+    result = run_engine_project(selected_path)
+    assert result.hydrographs == ordinary.hydrographs
+    assert not ordinary.raw_rainfall_excess
+    assert not result.diagnostic_flows
+    first, third = result.raw_rainfall_excess
+    assert (first.subarea_id, third.subarea_id) == ("area_1", "area_3")
+    assert first.flow_m3_s != third.flow_m3_s
+    assert not run_engine_project(selected_path, detailed_cmd_diagnostics=False).raw_rainfall_excess
+
+    prefix = tmp_path / "results"
+    assert run_batch_cli([str(selected_path), str(prefix)]) == 0
+    csv_path = tmp_path / "results_excess.csv"
+    data = read_rorb_file(csv_path).section("rainfall_excess")
+    assert data.valid
+    assert data.columns == ["line", "Inc", "Time (hrs)", "Subarea A (1)", "Subarea C (3)"]
+    assert [row["Inc"] for row in data.rows] == list(range(1, len(result.physical_time_hours) + 1))
+    assert tuple(data.source_decimal(i, "Time (hrs)") for i in range(len(data.rows))) == tuple(
+        Decimal(h) + model.storm.timestep_hours for h in result.physical_time_hours
+    )
+    for label, series in zip(data.columns[3:], (first, third), strict=True):
+        assert tuple(float(data.source_decimal(i, label)) for i in range(len(data.rows))) == series.flow_m3_s
+
+    blocked = tmp_path / "blocked_excess.csv"
+    blocked.write_text("existing", encoding="utf-8")
+    assert run_batch_cli([str(selected_path), str(tmp_path / "blocked")]) == 2
+    assert blocked.read_text(encoding="utf-8") == "existing"
+    assert not (tmp_path / "blocked.json").exists()

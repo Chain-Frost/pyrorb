@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import pairwise
 
+from ..engine_types import DiagnosticFlowKind
 from .geometry import Geometry, ReachGeometry
 from .models import Control, DischargeFormula, DischargeTable, Event, PrescribedIO, StorageRating
 from .power import bounded_power
@@ -114,6 +115,16 @@ class FixedStorageResult:
 
 
 @dataclass(frozen=True, slots=True)
+class DiagnosticTap:
+    """Requested state at an ordered control boundary."""
+
+    control_index: int
+    kind: DiagnosticFlowKind
+    q: tuple[float, ...]
+    branch_membership: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class NetworkResult:
     """All routed states, every code-7 print and the final outlet."""
 
@@ -123,6 +134,7 @@ class NetworkResult:
     translations: tuple[TranslationResult, ...] = ()
     channel_io: tuple[ChannelIOResult, ...] = ()
     storage: FixedStorageResult | None = None
+    diagnostic_taps: tuple[DiagnosticTap, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -508,7 +520,7 @@ def _add_stored(left: tuple[float, ...], right: tuple[float, ...]) -> tuple[floa
 
 def _require_code_two_running_branch(code: int, active: tuple[float, ...] | None) -> None:
     """Code 2 adds to an existing running branch; it cannot initialise one."""
-    if code == 2 and active is None:
+    if code in (2, 12) and active is None:
         message = "code-2 source needs an existing running hydrograph"
         raise UnsupportedNumericPath(message)
 
@@ -641,7 +653,12 @@ def _apply_lateral_half(
 
 
 def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/print control cases
-    event: Event, geometry: Geometry, preparation: Preparation, *, compiled: bool = False
+    event: Event,
+    geometry: Geometry,
+    preparation: Preparation,
+    *,
+    compiled: bool = False,
+    collect_diagnostics: bool = True,
 ) -> NetworkResult:
     """Execute ordered controls, retaining the characterised first-source code 11."""
     if compiled:
@@ -659,13 +676,21 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     saved_io: dict[int, tuple[float, ...]] = {}
     lateral_reaches = _lateral_reaches(event, geometry) if any(c.io_reaches for c in event.controls) else {}
     storage: FixedStorageResult | None = None
+    taps: list[DiagnosticTap] = []
     next_source = 0
     next_reach = 0
     for control_index, control in enumerate(event.controls, start=1):
         _require_code_two_running_branch(control.code, active)
-        if control.code in (1, 2, 11):
+        if control.code in (1, 2, 11, 12):
             source = preparation.hydrographs[next_source]
             next_source += 1
+            if collect_diagnostics and control.code == 12 and active is not None:
+                taps.extend(
+                    (
+                        DiagnosticTap(control_index, "subarea_upstream_flow", active),
+                        DiagnosticTap(control_index, "rainfall_excess_flow", source),
+                    )
+                )
             if active is None:
                 active = source
                 members = (next_source,)
@@ -679,8 +704,14 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             stack.append((active, members))
             active = None
             members = ()
-        elif control.code == 4:
-            active, members = _join_branch(active, members, stack)
+        elif control.code in (4, 14):
+            active, members = _join_branch(
+                active,
+                members,
+                stack,
+                diagnostic_taps=taps if collect_diagnostics and control.code == 14 else None,
+                control_index=control_index,
+            )
         elif control.code in (9, 19) and not control.io_reaches:
             active, result = _apply_channel_io(control, active, saved_io, event.n + 1, control_index)
             if control.code == 19:
@@ -701,7 +732,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             if control.code == 18:
                 translations.append(TranslationResult(control_index, active, after))
             active = after
-        if control.code in (1, 2, 5, 11):
+        if control.code in (1, 2, 5, 11, 12, 15):
             if active is None:
                 message = "reach has no active source"
                 raise UnsupportedNumericPath(message)
@@ -711,16 +742,29 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             before = ()
             if lateral is not None:
                 active, before = _apply_lateral_half(lateral, active, saved_io)
+            downstream = event.downstream
+            exponent = (
+                downstream.m.stored
+                if downstream is not None and next_reach > downstream.upstream_reach_count
+                else event.m.stored
+            )
             reached = route_reach(
                 active,
                 geom,
                 preparation.seconds,
                 members,
-                exponent=event.m.stored,
+                exponent=exponent,
                 hours=event.h.stored,
                 allow_wet_start=True,
             )
             reaches.append(reached)
+            if collect_diagnostics and control.code in (12, 15):
+                taps.extend(
+                    (
+                        DiagnosticTap(control_index, "reach_downstream_flow", reached.q),
+                        DiagnosticTap(control_index, "reach_upstream_flow", active),
+                    )
+                )
             active = reached.q
             if lateral is not None:
                 active, after = _apply_lateral_half(lateral, active, saved_io)
@@ -731,7 +775,9 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
     if active is None or stack or next_source != event.source_count:
         message = "event not complete"
         raise UnsupportedNumericPath(message)
-    return NetworkResult(tuple(reaches), active, tuple(prints), tuple(translations), tuple(channel_io), storage)
+    return NetworkResult(
+        tuple(reaches), active, tuple(prints), tuple(translations), tuple(channel_io), storage, tuple(taps)
+    )
 
 
 def _validate_reach_input(incoming: tuple[float, ...], limit: int, *, allow_wet_start: bool) -> None:
@@ -751,11 +797,21 @@ def _join_branch(
     members: tuple[int, ...],
     stack: list[tuple[tuple[float, ...], tuple[int, ...]]],
     add: Callable[[tuple[float, ...], tuple[float, ...]], tuple[float, ...]] = _add_stored,
+    *,
+    diagnostic_taps: list[DiagnosticTap] | None = None,
+    control_index: int = 0,
 ) -> tuple[tuple[float, ...], tuple[int, ...]]:
     if active is None or not stack:
         message = "invalid confluence"
         raise UnsupportedNumericPath(message)
     saved, saved_members = stack.pop()
+    if diagnostic_taps is not None:
+        diagnostic_taps.extend(
+            (
+                DiagnosticTap(control_index, "confluence_running_flow", active, members),
+                DiagnosticTap(control_index, "confluence_stored_flow", saved, saved_members),
+            )
+        )
     active = add(active, saved)
     members = (*members, *saved_members)
     return active, members

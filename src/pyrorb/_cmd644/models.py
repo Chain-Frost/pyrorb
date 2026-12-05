@@ -79,6 +79,18 @@ class Control:
 
 
 @dataclass(frozen=True, slots=True)
+class DownstreamInterstation:
+    """The second area's routing and loss tuple, with the first area's ordered extent."""
+
+    upstream_source_count: int
+    upstream_reach_count: int
+    kc: NumberInput
+    m: NumberInput
+    il: NumberInput
+    cl: NumberInput
+
+
+@dataclass(frozen=True, slots=True)
 class Event:
     """One ordinary start-zero event, including original input text and identity."""
 
@@ -97,6 +109,7 @@ class Event:
     cl: NumberInput
     n: int
     loss_model: Literal[1, 2] = 1
+    downstream: DownstreamInterstation | None = None
 
     def validate_code11_layout(self) -> None:
         """Do not reinterpret arbitrary diagnostic placement in the internal kernel."""
@@ -113,4 +126,4 @@ class Event:
     @property
     def reach_count(self) -> int:
         """Number of source and routing reaches, including the first code-11 reach."""
-        return sum(control.code in (1, 2, 5, 11) for control in self.controls)
+        return sum(control.code in (1, 2, 5, 11, 12, 15) for control in self.controls)

@@ -10,13 +10,15 @@ import re
 import shutil
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import uuid4
 
+from .rorb_codec import serialize_cmd_par
+from .rorb_model import ParameterSet
 from .rorb_readers.readers import read_rorb_table_file
 
 SCHEMA_VERSION = 1
@@ -340,8 +342,40 @@ def _new_root(parent: Path, case_id: str) -> Path:
     return root
 
 
+def _capture_parameters(spec: dict[str, Any], parameter_set: ParameterSet | None) -> Parameters | ParameterSet:
+    settings = spec["effective_settings"]
+    if parameter_set is not None:
+        if (
+            spec.get("parameters") is not None
+            or parameter_set.num_isa != 2
+            or parameter_set.lumped_kc
+            or parameter_set.num_bursts != 1
+            or parameter_set.loss_model != 1
+            or parameter_set.verbosity != 3
+            or any(value.m != Decimal(1) for value in parameter_set.routing)
+            or settings.get("isa_mapping") != [1, 2]
+            or settings.get("burst_mapping") != [1]
+        ):
+            message = "Typed capture parameters require the bounded two-area linear IL/CL profile"
+            raise ValueError(message)
+        return parameter_set
+    params_raw = spec.get("parameters")
+    if not isinstance(params_raw, dict):
+        message = "parameters must be an object for the limited CMD writer"
+        raise TypeError(message)
+    params_fields = cast("dict[str, Any]", params_raw)
+    allowed = {"kc", "m", "initial_loss_mm", "continuing", "loss_model"}
+    if set(params_fields) != allowed:
+        message = "CMD writer requires exactly kc, m, initial_loss_mm, continuing and loss_model"
+        raise ValueError(message)
+    if settings.get("isa_mapping") != [1] or settings.get("burst_mapping") != [1]:
+        message = "CMD writer supports only one explicit ISA and one explicit burst mapping ([1])"
+        raise ValueError(message)
+    return Parameters.from_mapping(params_fields)
+
+
 def capture_cmd(  # noqa: C901 -- single-case subprocess/evidence lifecycle, no nested process launching
-    spec_file: Path, parent: Path, *, execute: bool = False
+    spec_file: Path, parent: Path, *, execute: bool = False, parameter_set: ParameterSet | None = None
 ) -> Path | None:
     """Validate by default. Only execute=True may launch a native process."""
     spec = _load(spec_file)
@@ -352,21 +386,9 @@ def capture_cmd(  # noqa: C901 -- single-case subprocess/evidence lifecycle, no 
     catchment = _file(spec_file, spec.get("catchment"))
     storm = _file(spec_file, spec.get("storm"))
     if catchment.suffix.lower() != ".catg" or storm.suffix.lower() != ".stm":
-        message = "Initial CMD writer only accepts .catg plus .stm (one ISA, one burst)"
+        message = "CMD writer requires .catg plus .stm"
         raise ValueError(message)
-    params_raw = spec.get("parameters")
-    if not isinstance(params_raw, dict):
-        message = "parameters must be an object for the limited CMD writer"
-        raise TypeError(message)
-    params_fields = cast("dict[str, Any]", params_raw)
-    allowed = {"kc", "m", "initial_loss_mm", "continuing", "loss_model"}
-    if set(params_fields) != allowed:
-        message = "CMD writer requires exactly kc, m, initial_loss_mm, continuing and loss_model"
-        raise ValueError(message)
-    if spec["effective_settings"].get("isa_mapping") != [1] or spec["effective_settings"].get("burst_mapping") != [1]:
-        message = "CMD writer supports only one explicit ISA and one explicit burst mapping ([1])"
-        raise ValueError(message)
-    params = Parameters.from_mapping(params_fields)
+    params = _capture_parameters(spec, parameter_set)
     timeout = spec.get("timeout_seconds", 1800)
     if isinstance(timeout, bool) or not isinstance(timeout, (float, int)) or not math.isfinite(timeout) or timeout <= 0:
         message = "timeout_seconds must be a positive finite number"
@@ -378,7 +400,8 @@ def capture_cmd(  # noqa: C901 -- single-case subprocess/evidence lifecycle, no 
         return None
     root = _new_root(parent.absolute(), spec["case_id"])
     manifest = _manifest_base(spec, executable, root)
-    manifest["effective_settings"] = {**spec["effective_settings"], "cmd_writer": params.as_effective()}
+    if isinstance(params, Parameters):
+        manifest["effective_settings"] = {**spec["effective_settings"], "cmd_writer": params.as_effective()}
     staged_catchment = root / f"catchment{catchment.suffix.lower()}"
     staged_storm = root / "storm.stm"
     originals = {"catchment": catchment, "storm": storm}
@@ -389,7 +412,14 @@ def capture_cmd(  # noqa: C901 -- single-case subprocess/evidence lifecycle, no 
     }
     manifest["inputs"] = inputs
     par = root / "reference.par"
-    par.write_bytes(render_par(staged_catchment.absolute(), staged_storm.absolute(), params))
+    if isinstance(params, ParameterSet):
+        par.write_bytes(
+            serialize_cmd_par(
+                replace(params, catchment_reference=staged_catchment.name, storm_reference=staged_storm.name)
+            )
+        )
+    else:
+        par.write_bytes(render_par(staged_catchment.absolute(), staged_storm.absolute(), params))
     inputs["parameters"] = {"generated": True, **_record(par, root)}
     manifest["capture"]["argv"] = ["<fingerprinted RORB_CMD executable>", par.name]
     excluded = {staged_catchment, staged_storm, par, root / "manifest.json"}

@@ -1,5 +1,10 @@
 # Current work and evidence index
 
+- [Specialised routing (PYR4-I)](2026-12-04-pyr4-i-specialised-routing.md) — retained native applicability, adverse reservoir residual and unsupported file-only design trials.
+- [Area-free prescribed-inflow channel routing (#351)](2026-12-05-issue351-channel-only-routing.md) — bounded reference candidate; original component replay retained, final combined acceptance pending.
+
+- [Fixed-storage outlet applicability (PYR4-E)](2026-12-04-pyr4e-outlet-applicability.md) — retained original wet witness; later bounded routing candidate under #362, general qualification open.
+
 - [Fixed-horizon CMD translation (#342)](2026-12-04-issue342-hydrograph-translation.md) — bounded author wet comparison, signed increments, diagnostic ordering and explicit unsupported profiles.
 
 - [Ordinary CMD reach types 2-4 (PYR4-B)](2026-12-04-pyr4-b-ordinary-reaches.md) - wet CMD 6.44 author comparison, source grammar and runtime boundaries.
@@ -161,6 +166,8 @@
 
 ## Retained diagnostic/reference evidence
 
+- [PYR4-G routing diagnostics and selected raw rainfall excess](2026-12-04-pyr4-g-routing-diagnostics.md) - matched CMD 6.44 code 12/14/15 wet control and retained RORBwin 6.52 raw excess export.
+
 - [ARR2019 ARF precision qualification (#192)](2026-11-25-issue192-arr2019-arf-qualification.md) - retained native header and written-input precision, independent published controls, and explicit internal-ARF/effective-rainfall limitations (bounded #192 closed under owner decision; internal native ARF/effective inputs not assessed).
 - [Four original CMD profile admission decisions](2026-11-15-four-profile-admission-review.md) - original native IL/RoC and m-boundary profiles; source/wheel printed-Q study, honest pending scalar and physical-site acceptance.
 
@@ -182,3 +189,5 @@ Six superseded planning/implementation notes were removed from the active tree a
 - [Difference-group coverage review](2026-11-19-difference-group-review.md) — all six differing model files, eleven parameter groups and explicit remaining error-family scope.
 
 - [PR coverage against real-project findings](2026-11-19-pr-coverage-review.md) — implementation scope, exact-head CI and original-input admission checks.
+
+- [PYR4-H gauging stations (#348/#349)](2026-12-04-pyr4-h-gauging.md) — observed DESIGN comparison and bounded native workflow evidence.
