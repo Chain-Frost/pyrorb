@@ -833,6 +833,19 @@ def _take_graphical_translation(
     return edge
 
 
+def _graphical_stack_step(code: ControlCode, running: int | None, stack: list[int]) -> int | None:
+    if code == 3:
+        if running is None:
+            message = "No graphical running node for stored hydrograph"
+            raise _problem(message, unsupported=True)
+        stack.append(running)
+        return None
+    if running != stack.pop():
+        message = "Computational confluence does not meet at one graphical node"
+        raise _problem(message, unsupported=True)
+    return running
+
+
 def _walk_graphical_prints(
     model: CatchmentModel,
     nodes: dict[int, tuple[int, tuple[str, ...]]],
@@ -858,16 +871,8 @@ def _walk_graphical_prints(
             )
             running = edge.finish
             spans.append(SourceSpan(f"{step.reach_id}_graphical_reach_id", edge.line, edge.identifier))
-        elif step.code == 3:
-            if running is None:
-                message = "No graphical running node for stored hydrograph"
-                raise _problem(message, unsupported=True)
-            stack.append(running)
-            running = None
-        elif step.code == 4:
-            if running != stack.pop():
-                message = "Computational confluence does not meet at one graphical node"
-                raise _problem(message, unsupported=True)
+        elif step.code in (3, 4):
+            running = _graphical_stack_step(step.code, running, stack)
         elif step.code == 8 and translations is not None:
             edge = _take_graphical_translation(running, translations, source_nodes, step)
             running = edge.finish
@@ -970,6 +975,39 @@ def _annotated_point_label(
     return following[1:].strip() if attached else ""
 
 
+def _validate_annotated_print_population(
+    nodes: dict[int, tuple[int, tuple[str, ...]]],
+    points: dict[int, tuple[int, str]],
+    outlet: int,
+    *,
+    background_645: bool,
+    reference_652: bool,
+    raw_excess: bool,
+    gauging: bool,
+) -> None:
+    terminal_printed = outlet in points
+    if gauging:
+        if not terminal_printed:
+            message = "Annotated gauging layout requires a printed physical terminal"
+            raise _problem(message, unsupported=True)
+        # Real gauge labels belong to the STM. Ordinary and dummy locations
+        # retain the same unambiguous physical-name requirement as before.
+        names = tuple(label for node, (_, label) in points.items() if nodes[node][1][-3] != "71")
+        if len(set(names)) != len(names):
+            message = "Annotated ordinary and dummy print names must be distinct"
+            raise _problem(message, unsupported=True)
+        return
+    allows_one_or_two = background_645 or raw_excess or (reference_652 and terminal_printed)
+    counts = (1, 2) if allows_one_or_two else (2,) if terminal_printed else (1,)
+    line, terminal = nodes[outlet]
+    if not (background_645 or raw_excess or reference_652) and terminal[-2] != "7":
+        message = "Uncharacterised annotated graphical ordinary print or excess flag"
+        raise _problem(message, line, unsupported=True)
+    if len(points) not in counts or len({label for _, label in points.values()}) != len(points):
+        message = "Annotated graphical profile requires one outlet and distinct named ordinary prints"
+        raise _problem(message, unsupported=True)
+
+
 def _annotated_graphical_nodes(
     header: tuple[str, ...], *, background_645: bool, reference_652: bool, gauging: bool
 ) -> _AnnotatedNodes:
@@ -1003,23 +1041,15 @@ def _annotated_graphical_nodes(
     if len(outlets) != 1:
         message = "Annotated graphical profile requires exactly one physical terminal"
         raise _problem(message, unsupported=True)
-    terminal_printed = outlets[0] in points
-    if gauging:
-        if not terminal_printed:
-            message = "Annotated gauging layout requires a printed physical terminal"
-            raise _problem(message, unsupported=True)
-        # The exact control population and flag-to-control binding are checked
-        # separately; a real gauge may have no graphical display name.
-        return nodes, points, outlets[0], tuple(spans)
-    allows_one_or_two = background_645 or raw_excess or (reference_652 and terminal_printed)
-    counts = (1, 2) if allows_one_or_two else (2,) if terminal_printed else (1,)
-    line, terminal = nodes[outlets[0]]
-    if not (background_645 or raw_excess or reference_652) and terminal[-2] != "7":
-        message = "Uncharacterised annotated graphical ordinary print or excess flag"
-        raise _problem(message, line, unsupported=True)
-    if len(points) not in counts or len({label for _, label in points.values()}) != len(points):
-        message = "Annotated graphical profile requires one outlet and distinct named ordinary prints"
-        raise _problem(message, unsupported=True)
+    _validate_annotated_print_population(
+        nodes,
+        points,
+        outlets[0],
+        background_645=background_645,
+        reference_652=reference_652,
+        raw_excess=raw_excess,
+        gauging=gauging,
+    )
     return nodes, points, outlets[0], tuple(spans)
 
 
@@ -1111,8 +1141,7 @@ def _bind_annotated_graphics(
         header, nodes, outlet, background_645=background_645, reference_652=reference_652, gauging=gauging
     )
     translations = {edge.start: edge for edge, _ in graphics.values() if edge.translation_marker}
-    for edge in translations.values():
-        del graphics[int(edge.identifier)]
+    graphics = {identifier: pair for identifier, pair in graphics.items() if not pair[0].translation_marker}
     lengths = {reach.identifier: reach.length_km for reach in model.reaches}
     areas = {area.identifier: area for area in model.subareas}
     edges: dict[str, _GraphicalReach] = {}

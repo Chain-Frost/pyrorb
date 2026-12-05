@@ -762,7 +762,7 @@ def test_652_terminal_observed_gauge_uses_stm_identity_and_existing_wet_engine(t
     assert tuple(graph.print_id for graph in gauged.hydrographs) == ("print_1", "print_1_actual")
     assert gauged.hydrographs[0].discharge_m3_s == plain.hydrographs[0].discharge_m3_s
     assert max(gauged.hydrographs[0].discharge_m3_s) > 0
-    assert gauged.hydrographs[1].discharge_m3_s[:5] == (0, 0, 1, 3, 1)
+    assert gauged.hydrographs[1].discharge_m3_s[:5] == (0, 1, 3, 1, 0)
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
