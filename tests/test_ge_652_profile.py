@@ -742,7 +742,9 @@ def test_652_terminal_observed_gauge_source_binding(newline: str) -> None:
     assert tuple(point.label for point in model.print_locations) == ("",)
     assert model.unprinted_outlet_node is None
     assert [span.source_text for span in parsed.source_map if span.field == "print_1_graphical_node_id"] == ["5"]
-    assert [span.source_text for span in parsed.source_map if span.field == "graphical_print_label"] == ["Drawing gauge"]
+    assert [span.source_text for span in parsed.source_map if span.field == "graphical_print_label"] == [
+        "Drawing gauge"
+    ]
 
 
 def test_652_terminal_observed_gauge_uses_stm_identity_and_existing_wet_engine(tmp_path: Path) -> None:
@@ -827,9 +829,7 @@ def test_645_mixed_gauging_translation_retains_run_boundary() -> None:
     with pytest.raises(ValueError, match=r"Code 7\.2 requires"):
         RunModel(ordinary.parameters, catchment, ordinary.storm)
     actual = parse_catg(_mixed_gauging_645(True).encode()).model
-    observations = tuple(
-        ObservedHydrograph(f"Gauge {index}", 1, 2, (Decimal(1), Decimal(2))) for index in (1, 2, 3)
-    )
+    observations = tuple(ObservedHydrograph(f"Gauge {index}", 1, 2, (Decimal(1), Decimal(2))) for index in (1, 2, 3))
     storm = replace(
         ordinary.storm,
         mode="FIT",

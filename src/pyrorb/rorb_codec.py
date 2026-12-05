@@ -932,9 +932,7 @@ def _validate_annotated_node(
 _AnnotatedNodes = tuple[dict[int, tuple[int, tuple[str, ...]]], dict[int, tuple[int, str]], int, tuple[SourceSpan, ...]]
 
 
-def _annotated_gauging_layout(
-    controls: list[ControlStep], *, background_645: bool, reference_652: bool
-) -> bool:
+def _annotated_gauging_layout(controls: list[ControlStep], *, background_645: bool, reference_652: bool) -> bool:
     """Recognise only the retained graphical gauging control populations.
 
     This is source admission. RunModel still checks the selected event's
@@ -961,9 +959,7 @@ def _annotated_gauging_layout(
     return True
 
 
-def _annotated_point_label(
-    header: tuple[str, ...], line: int, tokens: tuple[str, ...], *, raw_excess: bool
-) -> str:
+def _annotated_point_label(header: tuple[str, ...], line: int, tokens: tuple[str, ...], *, raw_excess: bool) -> str:
     """A 71 marker binds a real gauge; its optional drawing label is metadata."""
     following = header[line].strip() if line < len(header) else ""
     attached = _is_node_text(following.split())
@@ -1172,7 +1168,13 @@ def _bind_annotated_graphics(
         raise _problem(message, unsupported=True)
     spans.extend(
         _walk_graphical_prints(
-            model, nodes, points, edges, outlet, code_one_starts_branch=True, translations=translations if gauging else None
+            model,
+            nodes,
+            points,
+            edges,
+            outlet,
+            code_one_starts_branch=True,
+            translations=translations if gauging else None,
         )
     )
     return tuple(spans)
@@ -1577,7 +1579,9 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         controls, background_645=background_645, reference_652=reference_652
     )
     node_binding = (
-        _annotated_graphical_nodes(graphics, background_645=background_645, reference_652=reference_652, gauging=gauging)
+        _annotated_graphical_nodes(
+            graphics, background_645=background_645, reference_652=reference_652, gauging=gauging
+        )
         if annotated_graphics
         else None
     )

@@ -24,6 +24,8 @@ identities; no original source was rewritten.
   drawing label. A 71 marker is not an ordinary print or a fabricated observed
   hydrograph.
 
+The [independent static binding receipt](https://github.com/Chain-Frost/runoff-routing-investigations/pull/103#issuecomment-7447771728) verifies selected archive part SHA-256 and Git identities, all three original object SHA-256 and ZIP CRC values, and complete source/reach/station/terminal closure for all four locators. Both mixed byte objects have one pending branch at the middle gauge. Neither is a locally closed sequential ISA population.
+
 The graphical translation reach has marker 2 and is consumed by the existing
 code 8 (operand 2), not an additional ordinary routed length. Its directed
 start and end are bound without modifying the computational vector.
@@ -59,4 +61,10 @@ and verify complete candidate source/isolated-wheel equivalence and ordinary
 observed inputs and active distributed parameter records before attempting
 original execution; no new native experiment merely to increase admission count.
 The three mixed locators require separately evidenced translation/ISA/observed
-combinations for runtime acceptance, not relaxation of the current RunModel gates.
+combinations for runtime acceptance, including source membership, local distances
+and the pending branch at the middle gauge, not relaxation of the current RunModel gates.
+
+Initial hosted quality rejected the first head for lint complexity/regex patterns;
+these were corrected without suppressing rules. The later lint-clean head was
+refused at the formatter gate; apply its exact reported formatter changes.
+No source/wheel test success is claimed before the corrected-head checks finish.
