@@ -630,6 +630,9 @@ class _NetworkBuffers:
 
 
 def _resolve_plan(event: Event) -> _NetworkPlan:
+    if any(control.code in (8, 18) for control in event.controls):
+        message = "Hydrograph translation requires the reference CMD implementation"
+        raise UnsupportedNumericPath(message)
     event.validate_code11_layout()
     return _network_plan(tuple(control.code for control in event.controls), event.source_count)
 

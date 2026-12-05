@@ -20,7 +20,7 @@ from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, targ
 from ._cmd644.precision import UnsupportedNumericPath, store
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
 from ._cmd644.routing import NetworkSites
-from .engine_types import EngineDiagnosticFlow, EngineHydrograph, EngineStatus
+from .engine_types import DiagnosticFlowKind, EngineDiagnosticFlow, EngineHydrograph, EngineStatus
 from .project_json import LoadedProject
 from .rorb_model import CatchmentModel, ReachType, RoutingValue, to_json
 
@@ -177,7 +177,7 @@ def _check_scope(loaded: LoadedProject) -> None:
     ):
         _unsupported("cmd_print_sites", "Every code-7 print needs a distinct explicit physical site")
     if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code != 7) or any(
-        step.code not in (1, 2, 3, 4, 5, 7, 11) for step in catchment.controls
+        step.code not in (1, 2, 3, 4, 5, 7, 8, 11, 18) for step in catchment.controls
     ):
         _unsupported("cmd_controls", "Unknown control order or non-terminal outlet")
     if storm.start_increment + len(storm.percentages) > storm.calculation_increments:
@@ -190,6 +190,10 @@ def adapt_event(loaded: LoadedProject) -> Event:
 
     _check_scope(loaded)
     run = loaded.run
+    if any(step.code in (8, 18) for step in run.catchment.controls) and any(
+        reach.reach_type != ReachType.NATURAL for reach in run.catchment.reaches
+    ):
+        _unsupported("cmd_translation_reach_type", "Translation with extended reach types is not yet characterised")
     control_values: list[Control] = []
     reach_index = 0
     for step in run.catchment.controls:
@@ -199,7 +203,9 @@ def adapt_event(loaded: LoadedProject) -> Event:
             control_values.append(Control(step.code, _number(reach.length_km), ReachType(reach.reach_type), slope))
             reach_index += 1
         else:
-            control_values.append(Control(step.code, _number(Decimal(0))))
+            control_values.append(
+                Control(step.code, _number(Decimal(0)), translation_increments=step.translation_increments)
+            )
     if reach_index != len(run.catchment.reaches):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_reach_order", "Reach/control count differs")
     pattern = (Decimal(0),) * run.storm.start_increment + run.storm.percentages
@@ -283,9 +289,30 @@ def _code11_flows(loaded: LoadedProject, event: Event, sites: NetworkSites) -> t
     )
 
 
-def _validate_cmd_implementation(implementation: CmdImplementation, detailed_diagnostics: bool) -> None:
+def _translation_flows(event: Event, result: CandidateResult | None) -> tuple[EngineDiagnosticFlow, ...]:
+    expected = tuple(index for index, control in enumerate(event.controls, start=1) if control.code == 18)
+    translations = () if result is None else result.network.translations
+    if tuple(record.control_index_one_based for record in translations) != expected:
+        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_translation_identity", "Code-18 diagnostic order differs")
+    flows: list[EngineDiagnosticFlow] = []
+    for record in translations:
+        index = record.control_index_one_based
+        pairs: tuple[tuple[DiagnosticFlowKind, tuple[float, ...]], ...] = (
+            ("translation_after_flow", record.after),
+            ("translation_before_flow", record.before),
+        )
+        for kind, values in pairs:
+            if len(values) != event.n + 1 or any(not math.isfinite(value) or value < 0 for value in values):
+                raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_translation_values", "Invalid code-18 diagnostic grid")
+            flows.append(EngineDiagnosticFlow(f"code18:{index}:{kind}", kind, index, None, None, values))
+    return tuple(flows)
+
+
+def _validate_cmd_implementation(event: Event, implementation: CmdImplementation, detailed_diagnostics: bool) -> None:
     if implementation not in ("reference", "numba"):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_implementation", "Unknown CMD implementation")
+    if implementation == "numba" and any(control.code in (8, 18) for control in event.controls):
+        _unsupported("cmd_compiled_translation", "Hydrograph translation requires the reference CMD implementation")
     if implementation == "numba" and detailed_diagnostics:
         raise CmdBoundaryError(
             _UNSUPPORTED_FEATURE, "cmd_compiled_diagnostics", "Compiled CMD requires compact diagnostics"
@@ -328,7 +355,7 @@ def run_cmd_model(
         prepared.catchment != loaded.run.catchment or prepared.routing != loaded.run.parameters.routing
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
-    _validate_cmd_implementation(implementation, detailed_diagnostics)
+    _validate_cmd_implementation(event, implementation, detailed_diagnostics)
     result = _execute_cmd(
         event, implementation_revision, prepared.geometry if prepared is not None else None, implementation
     )
@@ -382,7 +409,7 @@ def _checked_cmd_output(
         ),
         tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1)),
         diagnostics,
-        _code11_flows(loaded, event, sites),
+        _code11_flows(loaded, event, sites) + _translation_flows(event, full_result),
     )
 
 

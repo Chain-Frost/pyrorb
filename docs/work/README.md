@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Fixed-horizon CMD translation (#342)](2026-12-04-issue342-hydrograph-translation.md) — bounded author wet comparison, signed increments, diagnostic ordering and explicit unsupported profiles.
+
 - [Ordinary CMD reach types 2-4 (PYR4-B)](2026-12-04-pyr4-b-ordinary-reaches.md) - wet CMD 6.44 author comparison, source grammar and runtime boundaries.
 
 - [Explicit paired fixed-loss cases (#313)](2026-12-04-issue313-paired-loss-cases.md) — #354 integrated into #355 after exact component quality and reconstruction review; final combined qualification pending.

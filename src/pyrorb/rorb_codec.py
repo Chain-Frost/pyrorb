@@ -20,6 +20,7 @@ from typing_extensions import TypeVar
 
 from .rorb_documents import RorbSource, decimal_number
 from .rorb_model import (
+    MAX_TRANSLATION_INCREMENTS,
     CatchmentModel,
     ControlCode,
     ControlStep,
@@ -877,6 +878,35 @@ def _parse_reach(raw: str, line: int, identifier: str, mode: ReachMode) -> tuple
     return reach, spans
 
 
+def _translation_control(
+    code: Literal[8, 18], records: list[tuple[int, str]], cursor: int
+) -> tuple[ControlStep, SourceSpan, int]:
+    """Read Table 5-2 items 4.1 and 4.2, including physical record continuations."""
+    line, raw = records[cursor]
+    fields = [(line, token.strip()) for token in raw.split(",", maxsplit=3)[1:]]
+    while len(fields) < 2 or (len(fields) == 2 and not fields[-1][1]):
+        if fields and not fields[-1][1]:
+            fields.pop()
+        cursor += 1
+        if cursor >= len(records):
+            message = "Translation requires an increment count and -99 terminator"
+            raise _problem(message, line)
+        continuation_line, continuation = records[cursor]
+        fields.extend((continuation_line, token.strip()) for token in continuation.split(",", maxsplit=2 - len(fields)))
+    shift_line, shift_token = fields[0]
+    sentinel_line, sentinel = fields[1]
+    if _number(sentinel, sentinel_line) != -99:
+        message = "Translation requires a -99 terminator"
+        raise _problem(message, sentinel_line)
+    shift = _integer(shift_token, shift_line, minimum=-MAX_TRANSLATION_INCREMENTS, maximum=MAX_TRANSLATION_INCREMENTS)
+    label = fields[2][1] if len(fields) > 2 else ""
+    return (
+        ControlStep(code, label=label, translation_increments=shift),
+        SourceSpan("translation_increments", shift_line, shift_token),
+        cursor,
+    )
+
+
 def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- ordered control vector states
     """Read characterised graphical CATG and its ordered ordinary-reach computation vector."""
     source = SourceDocument.from_bytes(data)
@@ -907,9 +937,9 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     if reach_mode is None or (background_645 and reach_mode != ReachMode.IMPLICIT_NATURAL):
         message = "Unsupported reach mode for the declared graphical dialect"
         raise _problem(message, header_line, unsupported=True)
-    ordinary_codes = (1, 2, 3, 4, 5, 7)
+    ordinary_codes = (1, 2, 3, 4, 5, 7, 8, 18)
     allowed_codes = (
-        ordinary_codes if reach_mode != ReachMode.IMPLICIT_NATURAL or annotated_graphics else (1, 3, 4, 5, 7, 11)
+        ordinary_codes if reach_mode != ReachMode.IMPLICIT_NATURAL or annotated_graphics else (1, 3, 4, 5, 7, 8, 11, 18)
     )
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
@@ -934,7 +964,11 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         if code not in allowed_codes:
             message = f"Uncharacterised numerical control code {code}"
             raise _problem(message, line_no, unsupported=True)
-        if code in (1, 2, 5, 11):
+        if code in (8, 18):
+            translation, shift_span, cursor = _translation_control(code, records, cursor)
+            controls.append(translation)
+            spans.append(shift_span)
+        elif code in (1, 2, 5, 11):
             reach_id = f"reach_{len(reaches) + 1}"
             reach, reach_spans = _parse_reach(raw, line_no, reach_id, reach_mode)
             label = reach.label
@@ -1375,6 +1409,9 @@ def render_catg_with_graphics(
     if any(step.code == 11 for step in model.controls):
         message = "Edited code-11 CATG export is unsupported by the pinned PyRomb renderer"
         raise CatgWriterLossError(message)
+    if any(step.code in (8, 18) for step in model.controls):
+        message = "Edited translation CATG export is unsupported by the pinned PyRomb renderer"
+        raise CatgWriterLossError(message)
     if any(reach.reach_type != ReachType.NATURAL for reach in model.reaches):
         message = "Edited extended-reach CATG export is unsupported by the pinned PyRomb renderer"
         raise CatgWriterLossError(message)
@@ -1515,6 +1552,9 @@ def _as_float(value: Decimal) -> float:
 def to_s2_payload(model: RunModel) -> S2Payload:
     """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
     parameters, catchment, storm = model.parameters, model.catchment, model.storm
+    if any(step.code in (8, 18) for step in catchment.controls):
+        message = "The independent Python engine does not implement hydrograph translation"
+        raise ValueError(message)
     if any(step.code == 11 for step in catchment.controls):
         message = "The independent Python engine does not implement code-11 diagnostic output"
         raise ValueError(message)

@@ -26,12 +26,13 @@ class NumberInput:
 
 @dataclass(frozen=True, slots=True)
 class Control:
-    """Input-order control, with original numeric length identity."""
+    """Input-order control with original reach operands or separate translation increments."""
 
     code: int
     length: NumberInput
     reach_type: ReachType = ReachType.NATURAL
     slope: NumberInput | None = None
+    translation_increments: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
