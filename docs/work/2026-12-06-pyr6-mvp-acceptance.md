@@ -1,6 +1,6 @@
 # PYR6-G — bounded MVP candidate acceptance intake
 
-**Status, 6 December 2026:** proposed scope and evidence reconciliation, not final MVP approval. Own #10/#213; coordinate final candidate selection through #1. No publication action, version allocation, release-policy or engine-selection change. The authoritative feature-level record remains [CMD_FEATURE_MATRIX](../CMD_FEATURE_MATRIX.md); this is a release-readiness receipt, not another feature matrix.
+**Status, 6 December 2026:** independent installed-distribution checks complete for v26.12.5.1. Final integrated candidate selection and owner approval remain open. Own #10/#213; coordinate final candidate selection through #1. No publication action, version allocation, release-policy or engine-selection change. The authoritative feature-level record remains [CMD_FEATURE_MATRIX](../CMD_FEATURE_MATRIX.md); this is a release-readiness receipt, not another feature matrix.
 
 ## Candidate identities and publication disposition
 
@@ -14,7 +14,7 @@
 
 The [coordinator intake](https://github.com/Chain-Frost/pyrorb/issues/1#issuecomment-7443573065) requests selection after PYR6-B–F dispositions. An eligible future reviewed main merge may use the existing automatic policy. Do not backfill the opted-out #400 commit, manually retry, or designate a final release without the owner decision.
 
-## Published artifact receipt (publisher evidence, not independent index consumption)
+## Publisher receipt
 
 [Publisher 47495896575](https://github.com/Chain-Frost/pyrorb/actions/runs/47495896575), build job 145598836738 and upload job 145599712707: all five jobs successful. Actual upload log records these SHA-256 values, also present in the publish attestation subjects:
 
@@ -25,7 +25,59 @@ The [coordinator intake](https://github.com/Chain-Frost/pyrorb/issues/1#issuecom
 
 Package-code-v1 SHA-256: `4c9e7c7580464afb9b6510b366dab88d61e2b7c62bef9030d720ba0febe5a346`. The publisher built and inspected both distributions, independently installed each outside the checkout on Linux CPython 3.13.18, verified package version/origin, canonical namespace and py.typed, matching installed code against the exact wheel, base dependencies and mcp/dev/research extras with pip check, 24 direct-STM tests per install and the separately pinned PyRomb writer. Source and isolated-wheel complete CMD probe reports were byte-compared. Twine checks passed before upload. The compiled extra is not included in that publisher extras check; it requires a separately evidenced installed runtime.
 
-Actual index JSON/bytes remain independently unverified in this intake: local GitHub and PyPI DNS resolution failed, pip index found no pyrorb distribution, and public web access to the release JSON failed. The publisher hashes are not independently downloaded PyPI hashes. Reuse the existing publisher receipts when the index artifacts, archive metadata and package code are independently bound to them.
+## Independent PyPI archive and installed-wheel verification
+
+Downloaded the [version-specific PyPI JSON](https://pypi.org/pypi/pyrorb/26.12.5.1/json) with `curl.exe -fsSL` and fetched both files from its `urls` entries. JSON SHA-256 was `a3651b3be7bbce1c56dc8ca025f3591a5ec8d0bd0798e29475df81cd3c6e7c6e`. The wheel (463,666 bytes) and sdist (734,028 bytes) matched the index sizes and both the index and publisher SHA-256 values above. Neither file was yanked.
+
+- GitHub's tag ref resolves to `2e3cc8ed2ea0a21b0eb6403be1f71b37c3317874`, tree `2ca60449bdf968fd4bbed68e1ec92def1d439fbe`. Compared archive members against raw tagged Git blobs. All 93 canonical package files, including `py.typed` and the reader modules, matched across the wheel, sdist and tag. Independently recomputing the package-code-v1 hash from those bytes yielded `4c9e7c7580464afb9b6510b366dab88d61e2b7c62bef9030d720ba0febe5a346`.
+- Audited all 98 wheel files against RECORD with exact SHA-256 and byte size for each file other than RECORD's self-entry, which had blank hash and size. The pure-Python wheel declares `py3-none-any`. The 211 sdist files were tracked source or expected setuptools metadata. Tracked sdist bytes matched the tag except for the publisher's documented version stamp in `pyproject.toml`. The inventory contained no retired namespace, executable, private evidence or bundled external writer.
+- Wheel METADATA and sdist PKG-INFO agreed on name/version, Python requirement `>=3.11`, licence, requirements and MCP/dev/research/compiled extras. Requirements matched the index JSON and had no direct URLs. Both archives' `LicenseRef-SUL-1.0` licence file matched the tag byte-for-byte (SHA-256 `73a310b6732d14a636e10a5d6dcf9ca7122ff7870ef06dfa07a872ddb152752a`).
+- Downloaded the publisher's `pyrorb-release-receipts` artifact from run [47495896575](https://github.com/Chain-Frost/pyrorb/actions/runs/47495896575). Its source record and SHA256SUMS agree with the tag and both index archives. Both publisher installation receipts identify the same installed code and wheel hash above. The complete 50-case source and installed reports were byte-identical (142,603 bytes each, SHA-256 `727913979a8c3ac14d949f4199e404503f4a55725b1f56a7b8e04d1a9d1df26f`). Reused those reports and the publisher's isolated sdist installation. The existing reports record 50 ordinary printed-Q passes, 19,550 ordinates, 48 reporting passes and two undefined all-zero peak times. Full-population reporting remains incomplete. No local replay of the source qualification.
+
+### Isolated environment and commands
+
+Installed the downloaded wheel in a clean Windows 10 22H2 (build 19045, AMD64) venv using Astral CPython 3.11.16 (MSC 1944, 64-bit) and pip 24.0. Dependencies resolved against the public PyPI index. From scratch outside either checkout, `python -I` loaded `pyrorb` from the venv's `Lib/site-packages`. Verified the wheel again with `verify_installed_wheel` and package code with `identify_implementation`. Both digests matched the archive audit. The retired `runoff_routing` namespace and `ryan_library` were absent. PyRomb was absent before its separate installation. Its installed `direct_url.json` confirmed commit `ecd5caa45e5c9204233d9a793e4cae9656bbe778` and `render_ordered_catg` was callable. Both `pip check` invocations passed, as did direct imports of MCP, SciPy, NumPy, Numba, llvmlite and the canonical reader. The full local `pip freeze --all` is retained with the scratch evidence (SHA-256 `5ad9037b500c5da24f7fb0b86f1d2fba14dd1a19a008b23cdb1f977edd2cd44d`).
+
+The commands below use the venv's interpreter as `python`, with `tag` a detached v26.12.5.1 checkout under the scratch directory. The focused quickstart test from `review` is the only test taken from the #404 checkout.
+
+```powershell
+python -I -m pip --isolated install --index-url https://pypi.org/simple './pyrorb-26.12.5.1-py3-none-any.whl[mcp,dev,research,compiled]'
+python -I -m pip check
+python -I -m pip --isolated install --index-url https://pypi.org/simple -r tag/requirements-catg.txt
+python -I -m pip check
+python -I -m pip freeze --all
+python -I -m pyrorb.regression_dataset preflight tag/tests/fixtures/regression-v1/register.json --set cmd-eligible --full-index --output preflight.json
+python -I tag/examples/deterministic_design_workflow.py synthetic-design --initial-loss-mm 1 --continuing-loss-mm-per-hour 0.1 --representative upper_middle --loss-mode project_il_cl
+python -I tag/examples/engineering_campaign.py --sources tag/examples --output synthetic-campaign
+```
+
+Direct and runtime versions were `typing_extensions==4.16.0`, `mcp==2.3.0`, `build==1.6.1`, `pytest==9.2.0`, `pyright==1.1.414`, `ruff==0.16.6`, `scipy==1.17.1`, `numba==0.65.1`, `numpy==2.4.6`, `llvmlite==0.47.0` and separately pinned `pyromb==0.3.1`. For tests, set `RUNOFF_ENGINE_WHEEL` to the absolute downloaded wheel path and ran each group with `python -I -m pytest -q --import-mode=importlib -o addopts=`. Test paths below are relative to the tag's `tests/` directory unless indicated.
+
+| Group | Selection | Result |
+| --- | --- | --- |
+| Quickstart, refusals and saved MC | #404's `test_documented_cmd_example_creates_and_routes_from_fresh_directory`; `test_project_batch.py` tests `test_invalid_and_unsupported_events_remain_in_full_reports`, `test_selected_native_fails_explicitly_without_using_python`, `test_no_clobber_and_malformed_configuration_fail_without_artefacts`; `test_engine_contract.py::test_native_without_explicit_config_is_unavailable_and_does_not_fallback`; `test_cmd_engine.py::test_compiled_cmd_missing_dependency_never_falls_back`; `test_monte_carlo_execution.py` tests `test_resume_exact_prefix_without_rerouting_or_weight_change`, `test_materialise_once_and_replay_matches_existing_event_runner`; `test_monte_carlo_integration.py` tests `test_paired_plan_cli_and_saved_worker_resume`, `test_public_engineering_campaign_publication_and_relocation`, `test_public_engineering_campaign_retains_failed_stage_without_publication`; `test_monte_carlo_frequency.py::test_incomplete_explicit_statuses_do_not_become_valid_zero`; all of `test_reporting_conventions.py` and `test_cmd_deviation.py` | 56 passed |
+| Compiled CMD | `test_cmd_compiled.py::test_multireach_full_state_and_loss_equivalence`; `test_monte_carlo_execution.py` tests `test_compiled_mc_serial_spawn_resume_and_frequency`, `test_threaded_compiled_preserves_failure_order_and_resume`, `test_conditional_compiled_paired_window` | 4 passed |
+| Project editing, import and export | `test_s5_workflow_acceptance.py test_par_project_import.py test_native_export.py -k 'not windows_launcher'` | 79 passed, 4 platform/host skips, 1 stub launcher deselected |
+| Deterministic design and writer | `test_arr_design_batch.py` tests `test_public_design_recipe_and_relocated_input_identity`, `test_public_mixed_grid_design_recipe`; `test_rorb_ge_authoring.py` tests `test_pyromb_modern_ordered_code_two_fi_and_physical_lengths`, `test_pyromb_writer_rejects_unrepresentable_reach_precision` | 4 passed |
+
+### Installed workflow results
+
+The explicit-event quickstart ran in a fresh sibling directory to the tag checkout.
+
+```powershell
+python -I ../tag/examples/create_cmd_project.py
+python -I -m pyrorb.project_json validate cmd-example-project.json
+python -I -m pyrorb.project_json run cmd-example-project.json cmd-example-result.json
+python -I -m pyrorb.project_batch cmd-example-project.json mvp-results --events ../tag/examples/mvp-events.json
+python -I -m pyrorb.project_batch cmd-example-project.json eng-results --events ../tag/examples/mvp-events.json --engine python --numerical-profile engineering-v1
+python -I -m pyrorb.project_batch cmd-example-project.json mixed --events ../tag/examples/mvp-events-with-failure.json
+```
+
+- Full-index preflight verified all 50 registered CMD cases and 254 files on the actual tag checkout.
+- The matching-tag quickstart ran `create_cmd_project.py` once, `project_json validate` and `project_json run` with fresh output, then `project_batch --events ...` on each supplied event file. Validation returned `structural_only`; the default single event returned `computed_unvalidated`. The default CMD and explicit `--engine python --numerical-profile engineering-v1` batches each wrote ordered JSON/CSV/text for `base`, `wet`, `higher_loss`. The intentional mixed batch returned exit 2 and preserved `base` and `wet` around `unsupported_source_order` (`unsupported_feature`). Attempting to overwrite the single-event result returned exit 2 and preserved its SHA-256. Invalid event and unavailable native configuration remained explicit without fallback. Verified the existing #404 documentation correction for the package CLI: `project_json --help` returns usage and exit 2, and `monte_carlo_execution --help` returns 0.
+- The deterministic example completed all 20 events (ten each for 60 and 120 minutes). At `print_1` and 1% AEP the engineering selection chose 60 minutes, median peak 4.824010372161865 m³/s, and actual upper-middle TP02 (`arr-d60-a01-tp02`). Export index SHA-256 was `7afe50a0a9a38a2b00c985cffab877cec110c8fdf436f0cb2ea2db9c3fa7447a`. The generated-input, routed-native and native selection claims remain unassessed.
+- The paired-loss campaign produced the ordered base, near and far design scenarios. For base only, `IL1_CL0p1` and `IL3_CL0p2` completed six events each, with shared draw population `6f3a1f6ec33722968e23de718ddf1419e729beaf3118fc7bdf11fb04054ede61` and distinct case populations, plan IDs and event identities. Rehashed all 83 files in the publication index (index SHA-256 `2601a067dde419d4c16f15a5829ce6d289e9c9d4eadccdf798dd33d1cf99bc9f`). Both case frequency summaries reported `incomplete` and retained N/A at 1% and 2% AEP due to unresolved probability mass. Checkpoint/resume and replay tests preserved the selected backend, event order, weights and saved identity. Failed-stage, collision and relocation controls passed.
+- Reporting tests preserved the native inclusive sample-volume convention and the physical trapezoidal volume as distinct fields and preserved raw reporting clocks. This bounded synthetic workflow and the retained regression receipts establish software behaviour. Native parity for new profiles, physical conservation, statistical convergence and annual flood-frequency use remain separately qualified.
 
 ## Integrated software candidate: reused exact-tree checks
 
@@ -57,17 +109,15 @@ Installable Python 3.11–3.14 package on Linux/Windows; CLI, Python API, suppor
 
 ## Executable documentation check
 
-Run the [quickstart](../QUICKSTART.md) from a matching checkout with the installed package import verified from a separate scratch directory. The existing design and campaign subprocess tests already exercise the actual scripts; reuse them rather than adding another campaign runner. A focused test exercises the actual quickstart creation/validation/single/batch commands and collision refusal in a new working directory. Its result is pending PR CI at this intake.
-
-For installed acceptance, run the existing source and external-wheel checks from the maintained quality workflow; run the public design and campaign recipes on the final exact installed artifact with fresh paths. Preserve explicit source hashes, clocks, site IDs, event order, statuses, common-draw identities, checkpoint/runtime identity, incomplete mass and output manifests. Do not regenerate golden data. In the example, an intentionally incomplete frequency report or refused input is a successful negative control only when the expected nonzero status and unavailable fields are retained.
+The checkpoint [#404](https://github.com/Chain-Frost/pyrorb/pull/404) head `f0a3b6366f77ac4adea3df18dc35b5e6bf8a53f9` passed [Windows Python 3.11 quality 47557084620](https://github.com/Chain-Frost/pyrorb/actions/runs/47557084620) and [exact-head Codex review](https://github.com/Chain-Frost/pyrorb/pull/404#issuecomment-7443672914) completed with no findings. No formal approval was recorded. The quickstart test passed again against the installed index wheel. The archive carries the older tagged README wording, including the pre-pairing description and the project JSON help invocation. #404 corrects these on the proposed documentation branch. The installed checks found no further test or product defect requiring changes to #404 beyond this receipt. Quality and independent review of the receipt commit are tracked on the draft PR.
 
 ## Remaining release gates and external limitations
 
 - [ ] Coordinator selects exact final candidate after #1/PYR6-B–F dispositions, without claiming any unmerged work.
 - [ ] Owner approves the bounded MVP scope, exclusions and final designation; no universal CMD/MC claim.
 - [x] Audit the currently published release and current integrated baseline, including skipped publisher.
-- [ ] Independently download exact index wheel/sdist and verify SHA-256, size, package source and archive RECORD/metadata, licence/notices and absence of restricted data or direct-URL dependencies. Reuse identical publisher install receipts; separately verify compiled extras on selected artifact.
-- [ ] Final artifact installed workflow and full source/installed report acceptance, including examples and explicit refusals; reuse existing exact-tree evidence when identities agree. Record final SHA/version/wheel/sdist hashes and actual environment. No final package exists yet for #400.
+- [x] Independently verify the v26.12.5.1 index downloads, archive contents, installed extras including compiled CMD, and bounded installed workflows. Reuse the matching publisher sdist and complete source/installed-wheel report receipts.
+- [ ] Final artifact installed workflow and full source/installed report acceptance, including examples and explicit refusals; reuse existing exact-tree evidence when identities agree. Record final SHA/version/wheel/sdist hashes and actual environment. The #400 main quality builds are development artifacts, and the #400 publication intentionally opted out. Final qualification awaits the coordinator-selected revision and its exact distribution.
 - [ ] Exact documentation PR quality and independent review; resolve findings. Reconcile final public claims with selected candidate.
 - [ ] Owner-authorised routine eligible release (if needed) under unchanged quality-gated Trusted Publishing; confirm actual index distribution and tag before final designation.
 
