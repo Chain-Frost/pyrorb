@@ -41,6 +41,7 @@ class NativeStorageCase(TypedDict):
     peak_increment: int | None
     native_summary: NotRequired[dict[str, list[str]]]
     peak_storage_elevation: NotRequired[tuple[str, str]]
+    outside_print_indices: NotRequired[list[int]]
 
 
 CASES = cast(
@@ -89,16 +90,7 @@ def test_prescribed_fixed_storage_matches_native(
     assert inflow.flow_m3_s == result.hydrographs[0].discharge_m3_s == expected_inlet
     assert outflow.quantity_kind == "storage_outflow"
     assert outflow.flow_m3_s == result.hydrographs[1].discharge_m3_s
-    comparison = assess_printed_parity(outflow.flow_m3_s, case["outflow"].split(), dt_hours=0.5)
-    assert comparison.within_print_budget
-    if case["peak_increment"] is None:
-        assert max(outflow.flow_m3_s) == 0
-    else:
-        assert comparison.predicted_peak_index + 1 == case["peak_increment"]
-        assert comparison.predicted_peak_index == comparison.native_peak_index
-    assert (
-        abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= comparison.integral_rounding_bound_m3
-    )
+    _assert_native_outflow(case, outflow.flow_m3_s)
     if name in ("combined", "combined-holdout"):
         assert result.python_diagnostics is not None
         state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
@@ -143,13 +135,37 @@ def test_prescribed_fixed_storage_matches_native(
             assert not (tmp_path / "wrong-engine.csv").exists()
 
 
+def _assert_native_outflow(case: NativeStorageCase, outflow: tuple[float, ...]) -> None:
+    comparison = assess_printed_parity(outflow, case["outflow"].split(), dt_hours=0.5)
+    outside = case.get("outside_print_indices")
+    if outside is None:
+        assert comparison.within_print_budget
+    else:
+        assert not comparison.within_print_budget
+        outside_indices = [
+            index
+            for index, (value, token) in enumerate(zip(outflow, case["outflow"].split(), strict=True))
+            if not assess_printed_parity((value,), (token,), dt_hours=0.5).within_print_budget
+        ]
+        assert outside_indices == outside
+    if case["peak_increment"] is None:
+        assert max(outflow) == 0
+    else:
+        assert comparison.predicted_peak_index + 1 == case["peak_increment"]
+        assert comparison.predicted_peak_index == comparison.native_peak_index
+    integral_error = comparison.predicted_integral_m3 - comparison.native_integral_m3
+    if outside is None:
+        assert abs(integral_error) <= comparison.integral_rounding_bound_m3
+    else:
+        assert integral_error < -comparison.integral_rounding_bound_m3
+
+
 def _assert_storage_elevation(tokens: tuple[str, str], result: EngineOutcome) -> None:
     assert result.python_diagnostics is not None
-    state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
-    assert state["elevation_m"][0] == 65
-    for field, token in zip(("volume_m3", "elevation_m"), tokens, strict=True):
+    state = cast("dict[str, float]", result.python_diagnostics["fixed_storage"])
+    for field, token in zip(("peak_volume_m3", "peak_elevation_m"), tokens, strict=True):
         low, high = token_interval(token)
-        assert low <= Fraction(max(state[field])) <= high
+        assert low <= Fraction(state[field]) <= high
 
 
 def _assert_native_summary(native: dict[str, list[str]], outflow: tuple[float, ...], inflow: tuple[float, ...]) -> None:
@@ -174,6 +190,11 @@ def _assert_compiled_storage_matches_reference(result: EngineOutcome, project_fi
 def _assert_storage_initial_and_peak_state(name: str, case: NativeStorageCase, result: EngineOutcome) -> None:
     if "peak_storage_elevation" in case:
         _assert_storage_elevation(case["peak_storage_elevation"], result)
+    if name == "formula-volume-drawdown":
+        assert result.python_diagnostics is not None
+        state = cast("dict[str, tuple[float | None, ...]]", result.python_diagnostics["fixed_storage"])
+        assert state["elevation_m"][:2] == (None, None)
+        assert state["volume_m3"][:2] == (-4100, -2300)
     if name == "wet-first":
         assert result.python_diagnostics is not None
         state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
@@ -267,3 +288,10 @@ def test_prescribed_fixed_storage_refuses_first_inflow_above_rating(tmp_path: Pa
     assert result.status == "numerical_error"
     assert "outside its rated range" in result.diagnostics[0].message
     assert not result.hydrographs
+
+
+def test_formula_initial_elevation_below_datum_is_rejected() -> None:
+    case = CASES["storage-power-elevation"]
+    source = case["catchment"].replace("0,0,4,0.8,-99", "0,64.5,4,0.8,-99")
+    with pytest.raises(RorbFormatError, match="below the elevation-storage formula datum"):
+        parse_catg(source.encode("ascii"))

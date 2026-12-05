@@ -1018,7 +1018,7 @@ def _compiled_fixed_storage(event: Event, control: Control, incoming: tuple[floa
     exponent = 1.0 if control.storage_ms is None else control.storage_ms.stored
     hours = event.h.stored
     seconds = store(hours * 3600.0)
-    rating = control.storage_rating
+    rating = control.resolve_storage_rating(incoming)
     if rating is None and (k <= 0 or exponent <= 0):
         message = "Fixed storage needs a supported positive relation and timestep"
         raise UnsupportedNumericPath(message)

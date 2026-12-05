@@ -379,7 +379,7 @@ def _route_fixed_storage(
 ) -> FixedStorageResult:
     k = control.storage_ks.stored if control.storage_ks is not None else None
     exponent = control.storage_ms.stored if control.storage_ms is not None else 1.0
-    rating = control.storage_rating
+    rating = None if active is None else control.resolve_storage_rating(active)
     if rating is None and exponent == 1:
         return _route_linear_storage(active, k, hours, index, seconds, control.storage_deficit)
     if active is None or (rating is None and (k is None or k <= 0 or exponent <= 0)):
