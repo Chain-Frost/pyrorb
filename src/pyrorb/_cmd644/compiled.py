@@ -188,7 +188,8 @@ def _residual(q: float, s: float, target: float, dt: float) -> float:
     return _safe(_safe(_safe(s / dt) + _safe(q * 0.5)) - target)
 
 
-_StorageKnots = tuple[array[float], array[float]]
+# array.array is not a runtime generic on all supported Python versions.
+_StorageKnots = tuple["array[float]", "array[float]"]
 
 
 @_compile
