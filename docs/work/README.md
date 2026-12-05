@@ -1,5 +1,8 @@
 # Current work and evidence index
 
+- [Explicit paired fixed-loss cases (#313)](2026-12-04-issue313-paired-loss-cases.md) — #354 integrated into #355 after exact component quality and reconstruction review; final combined qualification pending.
+- [K4 bounded completion (#329)](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7397314654) — retained native cohort and saved Python population; [independent receipt review](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7431722911); statistically inconclusive, no additional native launch required.
+
 - [Native areal sampling (#189)](2026-12-03-issue189-native-areal-sampling.md) — bounded finite division geometry and explicit ARF/loss/TP context; separate annual qualification.
 - [CMD division-edge ARF and MC workflows (#324)](2026-12-03-issue324-division-arf.md) — shared CMD preparation, saved native execution and Python in-memory simulation; exact component evidence retained.
 - [Automatic RORBwin preburst (issue #323)](2026-12-03-rorbwin-preburst-323.md) — bounded written-storm implementation and retained native comparisons.
@@ -85,7 +88,7 @@
 
 **Live work is tracked in the [public backlog](../BACKLOG.md) and [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1)**. This directory contains dated receipts, not a second active-owner table, capability matrix, command runner or acceptance policy. Recheck exact GitHub heads and current source before treating an older record as a proposed next action. The current [quickstart](../QUICKSTART.md) and [public regression guide](../REGRESSION_DATASET.md) are the normal user entry points.
 
-**Current navigation:** [STATUS.md](../STATUS.md), [BACKLOG.md](../BACKLOG.md) and [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1). #322 merged and [v26.12.4.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.4.1) published; #316/#324/#189/#190 closed. PYR3-A coordinates B–D; E deferred. Earlier assignments, heads and evidence in this index are historical. #148 retained fixed-cohort comparison and stopped confirmation remain distinct; no repeat. #150 parked; #329 limited compatibility and #9/#228 science remain separate.
+**Current navigation:** [STATUS.md](../STATUS.md), [BACKLOG.md](../BACKLOG.md) and [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1). #322 merged and [v26.12.4.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.4.1) published; #316/#324/#189/#190 closed. PYR3-A coordinates combined software acceptance in #355; B/C components integrated, D's bounded assignment complete, E's desk assessment complete. Later PYR4 feature work is tracked independently in #1. Earlier assignments, heads and evidence in this index are historical. #148 retained fixed-cohort comparison and stopped confirmation remain distinct; no repeat. #150 parked; #329 limited compatibility and #9/#228 science remain separate.
 
 ## Delivered implementation and regression receipts
 

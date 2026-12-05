@@ -1,6 +1,8 @@
 # S7 Monte Carlo effective-event execution boundary (#149)
 
-**Status — 4 December 2026:** the bounded #151 plan/prepare/run/frequency/replay path and #322 in-memory Python execution, shared CMD preparation, native saved execution and opt-in #189/#190 conventions are released. **Software acceptance only**: native statistical equivalence and engineering/annual flood-frequency interpretation remain separate. [#146](https://github.com/Chain-Frost/pyrorb/issues/146) owns sampling; [#147](https://github.com/Chain-Frost/pyrorb/issues/147) weighted results; [#145](https://github.com/Chain-Frost/pyrorb/issues/145) adopted probability policy. Reuse the [existing #119 runner](PROJECT_BATCH_MVP.md).
+**Status — 5 December 2026:** the bounded #151 plan/prepare/run/frequency/replay path and #322 in-memory Python execution, shared CMD preparation, native saved execution and opt-in #189/#190 conventions are released. **Software acceptance only**: native statistical equivalence and engineering/annual flood-frequency interpretation remain separate. [#146](https://github.com/Chain-Frost/pyrorb/issues/146) owns sampling; [#147](https://github.com/Chain-Frost/pyrorb/issues/147) weighted results; [#145](https://github.com/Chain-Frost/pyrorb/issues/145) adopted probability policy. Reuse the [existing #119 runner](PROJECT_BATCH_MVP.md).
+
+The [bounded K4 comparison](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7397314654) completed using the released reference implementation, with statistical compatibility inconclusive and engineering/annual applicability unqualified. See [STATUS.md](STATUS.md) and the [independent review](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7431722911). The paired fixed-loss workflow below is integrated in #355, with combined quality and publication still pending at this checkpoint.
 
 ## Run a Python simulation in memory
 
