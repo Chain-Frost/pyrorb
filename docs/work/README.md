@@ -1,5 +1,12 @@
 # Current work and evidence index
 
+**Combined integration:** [#400](https://github.com/Chain-Frost/pyrorb/pull/400) collects PYR4/PYR5. Component results below remain revision-specific; final combined qualification is pending.
+
+- [Fixed-storage profiles](2026-12-05-pyr5-fixed-storage.md), [nonlinear elevation reporting](2026-12-05-pyr5-storage-elevation-power.md), [formula ratings/drawdown](2026-12-05-pyr5-formula-outlet-ratings.md) and [nonlinear substep audit](2026-12-05-pyr5-nonlinear-storage-continuity.md) — retain printed agreement and measured physical residuals separately.
+- [Area-free river/reservoir networks](2026-12-05-pyr5-river-reservoir.md), [mixed storage controls](2026-12-05-pyr5-mixed-storage-controls.md), [lateral flow/backward shift](2026-12-05-pyr5-storage-lateral-shift.md) and [compiled distributed controls](2026-12-05-pyr5-compiled-distributed-controls.md) — bounded combinations and explicit exclusions.
+- [Local ISA routing](2026-12-05-pyr5-interstation-areas.md), [mixed ISA controls](2026-12-05-pyr5-interstation-controls.md), [compiled ISA](2026-12-05-pyr5-compiled-interstation.md) and [coefficient rounding correction](2026-12-05-pyr5-isa-coefficient-rounding.md) — preserve earlier adverse findings alongside the corrected cases.
+- [Supplied FIT/TEST](2026-12-05-pyr5-observed-events.md), [multiple observed gauges and IL/RoC](2026-12-05-pyr5-observed-interstation-events.md), [explicit ordered FIT trials](2026-12-05-pyr5-explicit-fit-trials.md) and [storage design trial applicability](2026-12-05-pyr5-storage-design-trials.md) — text-file workflows; interactive qualification remains open.
+
 - [Specialised routing (PYR4-I)](2026-12-04-pyr4-i-specialised-routing.md) — retained native applicability, adverse reservoir residual and unsupported file-only design trials.
 - [Area-free prescribed-inflow channel routing (#351)](2026-12-05-issue351-channel-only-routing.md) — bounded reference candidate; original component replay retained, final combined acceptance pending.
 
