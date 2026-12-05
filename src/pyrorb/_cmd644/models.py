@@ -25,6 +25,32 @@ class NumberInput:
 
 
 @dataclass(frozen=True, slots=True)
+class PrescribedIO:
+    """One stored input segment on the calculation grid."""
+
+    start_increment: int
+    discharge: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DischargeFormula:
+    """Stored CMD operands in the same order as the native formula."""
+
+    a: float
+    b: float
+    c: float
+    d: float
+
+
+@dataclass(frozen=True, slots=True)
+class DischargeTable:
+    """Stored knots separating the search axis from interpolated transfer."""
+
+    discharge: tuple[float, ...]
+    transfer: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Control:
     """Input-order control with original reach operands or separate translation increments."""
 
@@ -33,6 +59,11 @@ class Control:
     reach_type: ReachType = ReachType.NATURAL
     slope: NumberInput | None = None
     translation_increments: int | None = None
+    io_type: Literal[-1, 0, 1] | None = None
+    io_definition: PrescribedIO | DischargeFormula | DischargeTable | None = None
+    io_id: int = 0
+    reuse_io: bool = False
+    io_reaches: int = 0
 
 
 @dataclass(frozen=True, slots=True)

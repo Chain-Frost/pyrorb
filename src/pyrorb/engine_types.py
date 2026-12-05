@@ -148,6 +148,8 @@ DiagnosticFlowKind = Literal[
     "reach_upstream_flow",
     "translation_after_flow",
     "translation_before_flow",
+    "channel_io_downstream_flow",
+    "channel_io_transfer_flow",
 ]
 
 

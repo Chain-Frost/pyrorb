@@ -7,6 +7,10 @@
 - [Explicit paired fixed-loss cases (#313)](2026-12-04-issue313-paired-loss-cases.md) — #354 integrated into #355 after exact component quality and reconstruction review; final combined qualification pending.
 - [K4 bounded completion (#329)](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7397314654) — retained native cohort and saved Python population; [independent receipt review](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7431722911); statistically inconclusive, no additional native launch required.
 
+- [Channel I/O, diversion and lateral transfers (#347)](2026-12-04-issue347-distributed-channel-io.md) links the five PYR4-F slices and their matched CMD 6.44 observations.
+
+- [Prescribed channel I/O (#343)](2026-12-04-issue343-prescribed-channel-io.md) records concentrated flag 0 and five matched wet CMD 6.44 discriminators.
+
 - [Native areal sampling (#189)](2026-12-03-issue189-native-areal-sampling.md) — bounded finite division geometry and explicit ARF/loss/TP context; separate annual qualification.
 - [CMD division-edge ARF and MC workflows (#324)](2026-12-03-issue324-division-arf.md) — shared CMD preparation, saved native execution and Python in-memory simulation; exact component evidence retained.
 - [Automatic RORBwin preburst (issue #323)](2026-12-03-rorbwin-preburst-323.md) — bounded written-storm implementation and retained native comparisons.
