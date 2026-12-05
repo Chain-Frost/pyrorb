@@ -25,6 +25,10 @@ class LossMode(IntEnum):
     INITIAL_RUNOFF_COEFFICIENT = 2
 
 
+# RORB Version 6 User Manual, special-storage form and Table 5-2.
+MAX_FIXED_OUTLETS = 100
+
+
 class ControlCode(IntEnum):
     SOURCE = 1
     ADD_SOURCE = 2
@@ -48,7 +52,6 @@ FractionalControlCode = Literal["7.1", "7.2"]
 
 
 # CMD reads the operand as a real before checking that it is integral.
-MAX_FIXED_OUTLETS = 5
 MAX_TRANSLATION_INCREMENTS = 2**24
 
 
@@ -475,14 +478,30 @@ class Storage:
     def _validate_initial_elevation(self) -> None:
         if not isinstance(self.drawdown, InitialStorageElevation):
             return
-        if not isinstance(self.elevation_storage, StorageElevationTable):
-            message = "Initial elevation requires a characterised elevation-storage table"
+        relation = self.elevation_storage
+        initial = self.drawdown.elevation_m
+        if isinstance(relation, StorageElevationFormula):
+            if initial < relation.zero_storage_elevation_m:
+                message = "Initial elevation is below the elevation-storage formula datum"
+                raise ValueError(message)
+            if self.weir is not None:
+                outlet = self.weir.crest_m if self.pipe is None else self.pipe.invert_m
+                below_cease_to_flow = initial < outlet
+            elif self.storage_discharge:
+                storage = relation.a * (initial - relation.zero_storage_elevation_m) ** relation.b
+                below_cease_to_flow = storage < self.storage_discharge[0][0]
+            else:
+                below_cease_to_flow = False
+        elif isinstance(relation, StorageElevationTable):
+            cease_to_flow_m3 = self.storage_discharge[0][0] if self.storage_discharge else Decimal(0)
+            if self.weir is not None:
+                outlet = self.weir.crest_m if self.pipe is None else self.pipe.invert_m
+                cease_to_flow_m3 = relation.volume_at(outlet)
+            below_cease_to_flow = relation.volume_at(initial) < cease_to_flow_m3
+        else:
+            message = "Initial elevation requires an elevation-storage relation"
             raise TypeError(message)
-        cease_to_flow_m3 = self.storage_discharge[0][0] if self.storage_discharge else Decimal(0)
-        if self.weir is not None:
-            datum = self.weir.crest_m if self.pipe is None else self.pipe.invert_m
-            cease_to_flow_m3 = self.elevation_storage.volume_at(datum)
-        if self.elevation_storage.volume_at(self.drawdown.elevation_m) >= cease_to_flow_m3:
+        if not below_cease_to_flow:
             message = "Initial elevation must represent storage below cease-to-flow"
             raise ValueError(message)
 
@@ -742,23 +761,25 @@ def _validate_raw_excess_selection(model: CatchmentModel) -> None:
 
 
 def _is_prescribed_only_catchment(model: CatchmentModel) -> bool:
-    """Recognise the bounded channel-only and fixed-storage-only vectors."""
+    """Recognise ordered area-free networks driven by prescribed inflows."""
     if model.subareas or not model.controls:
         return False
     inlet = model.controls[0]
     if not inlet.requires_prescribed_hydrograph or inlet.channel_io_type != 1 or inlet.channel_io_reaches:
         return False
-    codes = tuple(step.code for step in model.controls)
-    if codes in ((9, 7, 6, 7), (9, 7, 16, 7)):
-        return not model.reaches and len(model.storages) == 1
     return (
-        codes == (9, 7, 5, 7)
-        and not inlet.channel_io_id
-        and not model.storages
-        and model.reach_mode == ReachMode.IMPLICIT_NATURAL
-        and len(model.reaches) == 1
-        and model.reaches[0].length_km > 0
+        all(step.code in (3, 4, 5, 6, 7, 8, 9, 16, 18) for step in model.controls)
+        and all(
+            step.requires_prescribed_hydrograph
+            and step.channel_io_type == 1
+            and not step.channel_io_reaches
+            and not step.channel_io_id
+            for step in model.controls
+            if step.code == 9
+        )
+        and all(reach.length_km > 0 for reach in model.reaches)
         and model.unprinted_outlet_node is None
+        and bool(model.reaches or model.storages)
     )
 
 
@@ -1116,11 +1137,11 @@ def validate_storm(model: StormModel) -> None:
 def _validate_prescribed_only_storm(model: StormModel) -> None:
     """No rainfall records; inlet timing and initial flow are method-specific."""
     if (
-        len(model.prescribed_hydrographs) != 1
+        not model.prescribed_hydrographs
         or any((model.percentages, model.depths_mm, model.subarea_ids, model.start_increment, model.preburst_bins))
         or model.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
     ):
-        message = "Prescribed-only DESIGN requires one prescribed hydrograph and no rainfall records"
+        message = "Prescribed-only DESIGN requires prescribed hydrographs and no rainfall records"
         raise ValueError(message)
 
 
@@ -1210,18 +1231,19 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
     catchment, parameters, storm = model.catchment, model.parameters, model.storm
     codes = tuple(step.code for step in catchment.controls)
     observed = storm.mode != "DESIGN" and bool(storm.additional_observed_hydrographs)
-    boundary_code = "7.1" if observed else "7.2"
     outlet_code = "7.1" if observed else 7
+    allowed_codes = (1, 2, 3, 4, 5, "7.1") if observed else (1, 2, 3, 4, 5, 6, 9, 16, 19, "7.2")
     if (
-        catchment.reach_mode != ReachMode.IMPLICIT_NATURAL
+        (observed and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL)
         or catchment.unprinted_outlet_node is not None
         or codes[0] != 1
         or codes[-1] != outlet_code
-        or any(code not in (1, 2, 3, 4, 5, boundary_code) for code in codes[:-1])
+        or any(code not in allowed_codes for code in codes[:-1])
         or any(reach.length_km <= 0 for reach in catchment.reaches)
         or any(area.impervious_fraction != 0 for area in catchment.subareas)
+        or any(step.channel_io_reaches for step in catchment.controls)
     ):
-        message = "Code 7.2 requires a positive, pervious natural reach network with a terminal outlet"
+        message = "Code 7.2 requires positive pervious reaches and concentrated channel flows"
         raise ValueError(message)
     for start, stop in pairwise((-1, *boundaries, len(codes) - 1)):
         segment = codes[start + 1 : stop]
@@ -1245,7 +1267,7 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         parameters.lumped_kc
         or parameters.loss_model != 1
         or any(item.m <= 0 for item in parameters.routing)
-        or storm.prescribed_hydrographs
+        or (storm.observed_hydrograph is not None and not observed)
         or catchment.raw_excess_subarea_ids
         or storm.start_increment != 0
         or storm.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
@@ -1328,7 +1350,8 @@ def _pipe_data(pipe: PipeOutlet) -> dict[str, object]:
     }
 
 
-def _storage_data(item: Storage) -> dict[str, object]:
+def storage_data(item: Storage) -> dict[str, object]:
+    """Return the supplied storage and outlet definitions with exact decimal tokens."""
     data: dict[str, object] = {"identifier": item.identifier, "kind": item.kind, "label": item.label}
     if item.kind == "parametric":
         data.update(ks=str(item.ks), ms=str(item.ms))
@@ -1418,7 +1441,7 @@ def _catchment_data(model: CatchmentModel) -> dict[str, Any]:
             for item in model.controls
         ],
         "print_locations": [{"identifier": item.identifier, "label": item.label} for item in model.print_locations],
-        "storages": [_storage_data(item) for item in model.storages],
+        "storages": [storage_data(item) for item in model.storages],
         **({"reach_mode": str(model.reach_mode)} if model.reach_mode != "implicit_natural" else {}),
         **({"unprinted_outlet_node": model.unprinted_outlet_node} if model.unprinted_outlet_node is not None else {}),
         **({"raw_excess_subarea_ids": list(model.raw_excess_subarea_ids)} if model.raw_excess_subarea_ids else {}),
