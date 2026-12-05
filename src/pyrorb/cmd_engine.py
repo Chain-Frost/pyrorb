@@ -179,30 +179,35 @@ def _check_code11_scope(loaded: LoadedProject) -> None:
         )
 
 
+def _uses_reporting_elevation_table(storage: Storage) -> bool:
+    """Identify the witnessed tables used only to report water elevation."""
+    return isinstance(storage.elevation_storage, StorageElevationTable) and (
+        (storage.kind == "tabulated" and storage.drawdown is None)
+        or (storage.ms == 1 and isinstance(storage.drawdown, VolumeDrawdown))
+    )
+
+
 def _check_storage_scope(loaded: LoadedProject) -> None:
     catchment = loaded.run.catchment
     codes = (step.code for step in catchment.controls if step.storage_id is not None)
     for storage, code in zip(catchment.storages, codes, strict=True):
-        _check_storage_relation(storage, code, loaded.run.storm.timestep_hours)
+        _check_storage_relation(storage, code)
 
 
-def _check_storage_relation(storage: Storage, code: int | str, timestep_hours: Decimal) -> None:
+def _check_storage_relation(storage: Storage, code: int | str) -> None:
     relation = storage.elevation_storage
-    if isinstance(storage.drawdown, VolumeDrawdown) and storage.weir is None and relation is not None:
-        _unsupported(
-            "cmd_storage_initial_state", "Volume drawdown for non-outlet storage requires no elevation relation"
-        )
     if storage.weir is not None:
         if not isinstance(relation, StorageElevationTable):
             _unsupported("cmd_weir_elevation", "Free-weir routing requires tabulated elevation-storage data")
-    elif (
-        relation is not None
-        and not isinstance(storage.drawdown, InitialStorageElevation)
-        and (not isinstance(relation, StorageElevationFormula) or relation.b != 1 or storage.ms != 1 or code != 16)
-    ):
-        _unsupported("cmd_storage_initial_state", "Parametric elevation reporting requires a linear code-16 formula")
-    if storage.ms == 1 and storage.ks is not None and 2 * storage.ks < timestep_hours:
-        _unsupported("cmd_storages", "Linear fixed storage requires dt <= 2*ks")
+    elif relation is not None and not isinstance(storage.drawdown, InitialStorageElevation):
+        linear_formula = (
+            isinstance(relation, StorageElevationFormula)
+            and relation.b == 1
+            and storage.ms == 1
+            and storage.drawdown is None
+        )
+        if code != 16 or not (linear_formula or _uses_reporting_elevation_table(storage)):
+            _unsupported("cmd_storage_initial_state", "Unqualified fixed-storage elevation reporting profile")
 
 
 def _check_area_free_channel_scope(run: RunModel) -> None:
@@ -407,7 +412,7 @@ def _weir_rating(storage: Storage) -> StorageRating:
     weirs = (weir, *storage.additional_weirs)
     pipes = () if storage.pipe is None else (storage.pipe, *storage.additional_pipes)
     if len(weirs) > MAX_FIXED_OUTLETS or len(pipes) > MAX_FIXED_OUTLETS:
-        _unsupported("cmd_weir_rating", "Only up to five weirs or pipe groups are characterised")
+        _unsupported("cmd_weir_rating", f"At most {MAX_FIXED_OUTLETS} spillways or pipe groups are supported")
     crests = tuple(_number(item.crest_m).stored for item in weirs)
     inverts = tuple(_number(item.invert_m).stored for item in pipes)
     if any(item.coefficient != weir.coefficient for item in weirs) or (
@@ -445,8 +450,13 @@ def _tabulated_storage_rating(storage: Storage) -> StorageRating:
     volume, discharge = zip(
         *((_number(s).stored, _number(q).stored) for s, q in storage.storage_discharge), strict=True
     )
-    if any(s0 >= s1 or q0 >= q1 for (s0, q0), (s1, q1) in pairwise(zip(volume, discharge, strict=True))):
-        _unsupported("cmd_storage_rating", "Stored volume and discharge knots must both increase strictly")
+    if volume[-2] == volume[-1] or any(
+        s0 > s1 or q0 >= q1 for (s0, q0), (s1, q1) in pairwise(zip(volume, discharge, strict=True))
+    ):
+        _unsupported(
+            "cmd_storage_rating",
+            "Stored discharge must increase; repeated volumes require a positive-width terminal interval",
+        )
     return StorageRating(volume, discharge)
 
 
@@ -899,6 +909,10 @@ def _storage_state(source: Storage, result: FixedStorageResult) -> dict[str, obj
         elevation, volume = _stored_elevation_relation(relation)
         if all(volume[0] <= s <= volume[-1] for s in result.volume):
             storage_state["elevation_m"] = tuple(storage_interpolate(s, volume, elevation) for s in result.volume)
+        elif _uses_reporting_elevation_table(source):
+            raise CmdBoundaryError(
+                _NUMERICAL_ERROR, "cmd_storage_elevation", "Fixed storage state is outside its elevation table"
+            )
     return storage_state
 
 

@@ -25,6 +25,10 @@ class LossMode(IntEnum):
     INITIAL_RUNOFF_COEFFICIENT = 2
 
 
+# RORB Version 6 User Manual, special-storage form and Table 5-2.
+MAX_FIXED_OUTLETS = 100
+
+
 class ControlCode(IntEnum):
     SOURCE = 1
     ADD_SOURCE = 2
@@ -48,7 +52,6 @@ FractionalControlCode = Literal["7.1", "7.2"]
 
 
 # CMD reads the operand as a real before checking that it is integral.
-MAX_FIXED_OUTLETS = 5
 MAX_TRANSLATION_INCREMENTS = 2**24
 
 

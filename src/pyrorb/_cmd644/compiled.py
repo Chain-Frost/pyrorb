@@ -412,10 +412,14 @@ def _storage_into(
     if rating is None and exponent == 1.0:
         _linear(inlet, outflow, volume, k, hours)
         return 0
-    budget = max(_MIN_BUDGET, max(inlet) * _PEAK_FACTOR)
+    peak = 0.0
+    for i in range(1, len(inlet)):
+        peak = max(peak, inlet[i])
+    budget = max(_MIN_BUDGET, peak * _PEAK_FACTOR)
     a = _store(3600.0 * k)
-    q = 0.0
-    s = 0.0 if rating is None else rating[0][0]
+    q = inlet[0]
+    s = _from_q(q, 0.0, a, seconds, exponent, rating)[1]
+    outflow[0] = q
     volume[0] = s
     for i in range(1, len(inlet)):
         before, after = inlet[i - 1], inlet[i]
@@ -1025,13 +1029,10 @@ def route_fixed_storage_compiled(
     if incoming is None:
         message = "Fixed storage needs a running hydrograph"
         raise UnsupportedNumericPath(message)
-    if incoming[0] != 0:
-        message = "Fixed storage requires a dry first inlet sample"
-        raise UnsupportedNumericPath(message)
     k = 0.0 if control.storage_ks is None else control.storage_ks.stored
     exponent = 1.0 if control.storage_ms is None else control.storage_ms.stored
     rating = control.storage_rating
-    if rating is None and (k <= 0 or exponent <= 0 or (exponent == 1 and hours > 2 * k)):
+    if rating is None and (k <= 0 or exponent <= 0):
         message = "Fixed storage needs a supported positive relation and timestep"
         raise UnsupportedNumericPath(message)
     knots = None if rating is None else (array("d", rating.volume), array("d", rating.discharge))
