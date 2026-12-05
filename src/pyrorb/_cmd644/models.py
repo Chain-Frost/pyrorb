@@ -118,6 +118,11 @@ class Event:
             return next(area.m.stored for area in self.interstation if reach_id <= area.end_reach)
         return self.m.stored
 
+    @property
+    def needs_ordered_compiled_routing(self) -> bool:
+        """Use the shared control traversal when the ordinary fused planner lacks a control."""
+        return not self.source_count or any(control.code in (6, 9, 16, 19) for control in self.controls)
+
     def validate_code11_layout(self) -> None:
         """Do not reinterpret arbitrary diagnostic placement in the internal kernel."""
         codes = tuple(control.code for control in self.controls)
