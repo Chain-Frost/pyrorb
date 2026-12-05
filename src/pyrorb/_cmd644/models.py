@@ -79,11 +79,12 @@ class Control:
 
 
 @dataclass(frozen=True, slots=True)
-class DownstreamInterstation:
-    """The second area's routing and loss tuple, with the first area's ordered extent."""
+class InterstationArea:
+    """Local routing and loss parameters with cumulative ordered bounds."""
 
-    upstream_source_count: int
-    upstream_reach_count: int
+    end_control: int
+    end_source: int
+    end_reach: int
     kc: NumberInput
     m: NumberInput
     il: NumberInput
@@ -109,7 +110,7 @@ class Event:
     cl: NumberInput
     n: int
     loss_model: Literal[1, 2] = 1
-    downstream: DownstreamInterstation | None = None
+    interstation: tuple[InterstationArea, ...] = ()
 
     @property
     def needs_ordered_compiled_routing(self) -> bool:

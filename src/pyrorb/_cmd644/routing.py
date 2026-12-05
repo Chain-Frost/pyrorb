@@ -756,12 +756,9 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
             before = ()
             if lateral is not None:
                 active, before = _apply_lateral_half(lateral, active, saved_io)
-            downstream = event.downstream
-            exponent = (
-                downstream.m.stored
-                if downstream is not None and next_reach > downstream.upstream_reach_count
-                else event.m.stored
-            )
+            exponent = event.m.stored
+            if event.interstation:
+                exponent = next(area.m.stored for area in event.interstation if next_reach <= area.end_reach)
             reached = reach_solver(
                 active,
                 geom,

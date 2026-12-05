@@ -1138,13 +1138,18 @@ class RunModel:
     @property
     def interstation_boundary(self) -> int | None:
         """Zero-based index of the dummy gauging control in the bounded serial vector."""
-        return next((index for index, step in enumerate(self.catchment.controls) if step.code == "7.2"), None)
+        return next(iter(self.interstation_boundaries), None)
+
+    @property
+    def interstation_boundaries(self) -> tuple[int, ...]:
+        """Zero-based indices of the dummy gauges in computational order."""
+        return tuple(index for index, step in enumerate(self.catchment.controls) if step.code == "7.2")
 
     def __post_init__(self) -> None:
-        boundary = self.interstation_boundary
-        if boundary is not None:
-            _validate_interstation_profile(self, boundary)
-        expected_isa_count = self.storm.isa_count if boundary is None else 2
+        boundaries = self.interstation_boundaries
+        if boundaries:
+            _validate_interstation_profile(self, boundaries)
+        expected_isa_count = len(boundaries) + 1 if boundaries else self.storm.isa_count
         if self.parameters.num_isa != expected_isa_count or self.parameters.num_bursts != self.storm.burst_count:
             message = "Parameter ISA/burst counts differ from explicit storm mappings"
             raise ValueError(message)
@@ -1181,8 +1186,8 @@ def _validate_observed_profile(model: RunModel) -> None:
         raise ValueError(message)
 
 
-def _validate_interstation_profile(model: RunModel, boundary: int) -> None:
-    """Admit a single serial dummy boundary, two nonempty areas and distributed linear IL/CL."""
+def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...]) -> None:
+    """Check that each distributed area has local rainfall and closes its branches."""
     catchment, parameters, storm = model.catchment, model.parameters, model.storm
     codes = tuple(step.code for step in catchment.controls)
     if (
@@ -1190,26 +1195,30 @@ def _validate_interstation_profile(model: RunModel, boundary: int) -> None:
         or catchment.unprinted_outlet_node is not None
         or codes[0] != 1
         or codes[-1] != 7
-        or any(code not in (2, 5) for code in (*codes[1:boundary], *codes[boundary + 1 : -1]))
-        or 2 not in codes[boundary + 1 : -1]
+        or any(code not in (1, 2, 3, 4, 5, "7.2") for code in codes[:-1])
         or any(reach.length_km <= 0 for reach in catchment.reaches)
         or any(area.impervious_fraction != 0 for area in catchment.subareas)
-        or len(catchment.print_locations) != 2
     ):
-        message = "Code 7.2 requires one internal boundary in a positive, pervious natural serial vector"
+        message = "Code 7.2 requires a positive, pervious natural reach network with a terminal outlet"
         raise ValueError(message)
+    for start, stop in pairwise((-1, *boundaries, len(codes) - 1)):
+        segment = codes[start + 1 : stop]
+        if not any(code in (1, 2) for code in segment) or segment.count(3) != segment.count(4):
+            message = "Each interstation area needs a rainfall source and locally balanced branches"
+            raise ValueError(message)
     names = tuple(site.label for site in catchment.print_locations)
-    if any(not name or len(name) > 28 or name != " ".join(name.split()) for name in names) or names[0].casefold() in {
-        names[1].casefold(),
-        "catchment outlet",
-    }:
+    folded = {name.casefold() for name in names}
+    if (
+        any(not name or len(name) > 28 or name != " ".join(name.split()) for name in names)
+        or len(folded) != len(names)
+        or any(name.casefold() == "catchment outlet" for name in names[:-1])
+    ):
         message = "Code 7.2 and the outlet require distinct native site names"
         raise ValueError(message)
     if (
-        parameters.num_isa != 2
-        or parameters.lumped_kc
+        parameters.lumped_kc
         or parameters.loss_model != 1
-        or any(item.m != Decimal(1) for item in parameters.routing)
+        or any(item.m <= 0 for item in parameters.routing)
         or storm.observed_hydrograph is not None
         or storm.prescribed_hydrographs
         or catchment.raw_excess_subarea_ids
@@ -1217,7 +1226,7 @@ def _validate_interstation_profile(model: RunModel, boundary: int) -> None:
         or storm.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
     ):
         message = (
-            "Code 7.2 requires two distributed linear kc and IL/CL tuples and one supplied DESIGN percentage pattern"
+            "Code 7.2 requires distributed kc and IL/CL with positive m and one supplied DESIGN percentage pattern"
         )
         raise ValueError(message)
 

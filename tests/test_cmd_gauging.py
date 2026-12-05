@@ -162,14 +162,14 @@ def test_dummy_design_rejects_numeric_next_record_and_missing_area() -> None:
     with pytest.raises(RunInputError, match="dummy station name"):
         parse_run_bytes(par, catg.replace(b"Dummy Gauge\r\n", b""), storm)
     no_downstream_source = catg.replace(b"2,6,-99", b"5,6,-99").replace(b"3,5,7,-99", b"3,5,-99")
-    with pytest.raises(RunInputError, match="one internal boundary"):
+    with pytest.raises(RunInputError, match="needs a rainfall source"):
         parse_run_bytes(par, no_downstream_source, storm.replace(b"40,50,65,-99", b"40,50,-99"))
 
 
 def test_dummy_design_refuses_lumped_routing() -> None:
     par, catg, storm = ((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
     lumped = b"\n".join(line for line in par.splitlines() if line != b"ISA 2    :8,1")
-    with pytest.raises(RunInputError, match="distributed linear"):
+    with pytest.raises(RunInputError, match="requires distributed kc"):
         parse_run_bytes(lumped.replace(b"Lumped kc:F", b"Lumped kc:T"), catg, storm)
 
 
@@ -217,3 +217,58 @@ def test_file_backed_observed_design_import_and_reopen(tmp_path: Path) -> None:
     assert result.status == "computed_unvalidated"
     assert tuple(graph.print_id for graph in result.hydrographs) == ("print_1", "print_1_actual")
     assert result.hydrographs[1].discharge_m3_s[:5] == (0, 0, 0, 1, 3)
+
+
+@pytest.mark.parametrize(
+    ("case", "local_distances", "site_members"),
+    [
+        ("isa-three", (5, 3, 10, 9), (("area_1", "area_2"), ("area_3",), ("area_4",))),
+        ("isa-branch", (5, 3, 10, 6, 9), (("area_1", "area_2"), ("area_3", "area_4"), ("area_5",))),
+    ],
+)
+def test_distributed_nonlinear_interstation_areas(
+    tmp_path: Path,
+    case: str,
+    local_distances: tuple[int, ...],
+    site_members: tuple[tuple[str, ...], ...],
+) -> None:
+    fixture = DUMMY.with_name(case)
+    source = RorbSource.read(fixture / "native.out")
+    document = checked_canonical_report(source)
+    assert tuple(row["area"] for row in document.section("interstation_losses").rows) == (
+        "Dummy Gauge",
+        "Second Gauge",
+        "Catchment outlet",
+    )
+    report = inspect_output(source).hydrographs
+    assert report is not None
+    assert len(report.rows) == 21
+    run = parse_run_bytes(*((fixture / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
+    project = tmp_path / "distributed.json"
+    write_project(project, Project(case, "explicit", EmbeddedRun(run)))
+    result = run_engine_project(project)
+    assert result.status == "computed_unvalidated", result.diagnostics
+    assert result.python_diagnostics is not None
+    areas = cast("tuple[dict[str, object], ...]", result.python_diagnostics["interstation_areas"])
+    assert tuple(area["source_ids"] for area in areas) == site_members
+    assert (
+        tuple(distance for area in areas for distance in cast("tuple[float, ...]", area["local_source_distances_km"]))
+        == local_distances
+    )
+    assert tuple(area["m"] for area in areas) == ("0.8", "0.9", "1")
+    assert tuple(area["downstream_site_id"] for area in areas) == ("print_1", "print_2", "print_3")
+    for i, graph in enumerate(result.hydrographs):
+        for value, row in zip(graph.discharge_m3_s, report.rows, strict=True):
+            lower, upper = token_interval(str(row.values[i]))
+            assert lower <= Fraction(value) <= upper
+        series = graph.discharge_m3_s
+        metrics = {
+            "Peak discharge": Fraction(max(series)),
+            "Time to peak": Fraction(series.index(max(series)), 2),
+            "Volume": 1800 * sum(map(Fraction, series)),
+        }
+        for metric, value in metrics.items():
+            reported = [item for item in document.section("reported_scalars").rows if item["family"] == metric]
+            assert len(reported) == 3
+            lower, upper = token_interval(str(reported[i]["token"]))
+            assert lower <= value <= upper
