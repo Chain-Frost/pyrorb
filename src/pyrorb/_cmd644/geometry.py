@@ -74,9 +74,13 @@ def _source_distances(event: Event) -> tuple[list[float], list[Control], list[fl
             active = _active_sources(active)
             length = control.length.stored
             reach_controls.append(control)
-            for index in sorted(active):
-                distances[index] = store_rational(add53(fraction(distances[index]), fraction(length)))
+            _accumulate_reach_distance(distances, active, length)
     return distances, reach_controls, upstream_distances
+
+
+def _accumulate_reach_distance(distances: list[float], active: set[int], length: float) -> None:
+    for index in sorted(active):
+        distances[index] = store_rational(add53(fraction(distances[index]), fraction(length)))
 
 
 def _relative_delay(control: Control, inverse_mean: Fraction) -> float:

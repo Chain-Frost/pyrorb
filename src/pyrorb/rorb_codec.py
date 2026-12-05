@@ -319,6 +319,31 @@ def _storage_elevation(
         raise _problem(str(exc), line) from exc
 
 
+def _outlet_count(token: str, line: int, kind: str) -> int:
+    count = _integer(token, line, minimum=1)
+    if count > 2:
+        message = f"Only up to two {kind} are characterised"
+        raise _problem(message, line, unsupported=True)
+    return count
+
+
+def _free_weirs(values: tuple[Decimal, ...], coefficient: Decimal) -> tuple[FreeWeir, ...]:
+    return tuple(FreeWeir(h, length, coefficient) for h, length in zip(values[::2], values[1::2], strict=True))
+
+
+def _read_pipe_group(
+    values: tuple[Decimal, ...],
+    entrance: Decimal,
+    bend: Decimal,
+    outlet_line: int,
+) -> PipeOutlet:
+    length, grade, invert, count, diameter = values
+    if count != count.to_integral_value():
+        message = "Pipe count in each group must be an integer"
+        raise _problem(message, outlet_line)
+    return PipeOutlet(length, grade, invert, int(count), diameter, entrance, bend)
+
+
 def _combined_storage(
     records: list[tuple[int, str]],
     start: int,
@@ -327,24 +352,24 @@ def _combined_storage(
     line: int,
     weir_count: str,
 ) -> tuple[Storage, int, tuple[SourceSpan, ...]]:
-    if _integer(weir_count, line) != 1:
-        message = "Only one weir in a combined outlet is characterised"
-        raise _problem(message, line, unsupported=True)
+    count = _outlet_count(weir_count, line, "weirs")
     outlet_line, raw = records[start]
     outlet = _storage_fields(raw)
-    if len(outlet) != 6:
-        message = "Combined storage needs weir dimensions, coefficient, pipe losses and one group"
+    if len(outlet) != 2 * count + 4:
+        message = "Combined storage needs weir dimensions, coefficient, pipe losses and a group count"
         raise _problem(message, outlet_line)
-    if _integer(outlet[-1], outlet_line) != 1:
-        message = "Only one pipe group is characterised"
-        raise _problem(message, outlet_line, unsupported=True)
+    pipe_count = _outlet_count(outlet[-1], outlet_line, "pipe groups")
     values, stop, spans = _terminated(records, start + 1, "pipe_group", storage_table=True, signed=True)
-    if len(values) != 5 or stop >= len(records) or values[3] != values[3].to_integral_value():
-        message = "Pipe group needs length, grade, invert, integer pipe count and diameter"
+    if len(values) != 5 * pipe_count or stop >= len(records):
+        message = "Pipe group data must match the declared group count and contain five operands per group"
         raise _problem(message, outlet_line)
-    crest, length, coefficient, entrance, bend = (_number(token, outlet_line) for token in outlet[:5])
-    pipe = PipeOutlet(values[0], values[1], values[2], int(values[3]), values[4], entrance, bend)
-    storage = Storage(identifier, "weir", name, weir=FreeWeir(crest, length, coefficient), pipe=pipe)
+    dimensions = tuple(_number(token, outlet_line) for token in outlet[:-1])
+    coefficient, entrance, bend = dimensions[-3:]
+    weirs = _free_weirs(dimensions[:-3], coefficient)
+    pipes = tuple(_read_pipe_group(values[i : i + 5], entrance, bend, outlet_line) for i in range(0, len(values), 5))
+    storage = Storage(
+        identifier, "weir", name, weir=weirs[0], pipe=pipes[0], additional_weirs=weirs[1:], additional_pipes=pipes[1:]
+    )
     outlet_spans = tuple(SourceSpan("combined_outlet", outlet_line, token) for token in outlet)
     return storage, stop, (*outlet_spans, *spans)
 
@@ -366,14 +391,15 @@ def _storage_discharge(
         if flag == 2:
             return _combined_storage(records, start, identifier, name, line, fields[2])
         if flag == 3:
-            if _integer(fields[2], line) != 1:
-                message = "Only one free weir is characterised"
-                raise _problem(message, line, unsupported=True)
+            count = _outlet_count(fields[2], line, "weirs")
             values, stop, spans = _terminated(records, start, "free_weir", storage_table=True, signed=True)
-            if len(values) != 3 or stop >= len(records):
-                message = "Free weir needs crest, length, coefficient and elevation-storage data"
+            if len(values) != 2 * count + 1 or stop >= len(records):
+                message = (
+                    "Weir count must match crest/length pairs followed by one coefficient and elevation-storage data"
+                )
                 raise _problem(message, line)
-            return Storage(identifier, "weir", name, weir=FreeWeir(*values)), stop, spans
+            weirs = _free_weirs(values[:-1], values[-1])
+            return Storage(identifier, "weir", name, weir=weirs[0], additional_weirs=weirs[1:]), stop, spans
         count = _integer(fields[2], line, minimum=2, maximum=50_000)
         values, stop, spans = _terminated(records, start, "storage_discharge", storage_table=True)
         if len(values) != 2 * count or stop >= len(records):
@@ -2024,9 +2050,8 @@ def _as_float(value: Decimal) -> float:
     return number
 
 
-def to_s2_payload(model: RunModel) -> S2Payload:
-    """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
-    parameters, catchment, storm = model.parameters, model.catchment, model.storm
+def _check_s2_controls(catchment: CatchmentModel) -> None:
+    """Refuse controls outside the independent engine's supported source profile."""
     if any(step.code in (8, 18) for step in catchment.controls):
         message = "The independent Python engine does not implement hydrograph translation"
         raise ValueError(message)
@@ -2045,6 +2070,12 @@ def to_s2_payload(model: RunModel) -> S2Payload:
     if any(step.code in _GAUGING_CONTROLS for step in catchment.controls):
         message = "The independent Python engine does not implement fractional gauging controls"
         raise ValueError(message)
+
+
+def to_s2_payload(model: RunModel) -> S2Payload:
+    """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
+    parameters, catchment, storm = model.parameters, model.catchment, model.storm
+    _check_s2_controls(catchment)
     if parameters.num_isa != 1 or parameters.loss_model not in (1, 2) or not parameters.lumped_kc:
         message = "S2 adapter only accepts one-ISA, lumped, pervious IL/CL or IL/RoC inputs"
         raise ValueError(message)

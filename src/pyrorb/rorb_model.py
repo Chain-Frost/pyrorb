@@ -424,6 +424,8 @@ class Storage:
 
     weir: FreeWeir | None = None
     pipe: PipeOutlet | None = None
+    additional_weirs: tuple[FreeWeir, ...] = ()
+    additional_pipes: tuple[PipeOutlet, ...] = ()
 
     def __post_init__(self) -> None:
         _identity(self.identifier, "Storage")
@@ -460,9 +462,12 @@ class Storage:
     def _validate_weir(self) -> None:
         if self.kind == "weir":
             if self.weir is None or self.ks is not None or self.ms is not None or self.storage_discharge:
-                message = "Weir storage requires one free spillway definition"
+                message = "Weir storage requires a free spillway definition"
                 raise ValueError(message)
-        elif self.weir is not None or self.pipe is not None:
+            if self.additional_pipes and self.pipe is None:
+                message = "Additional pipe groups require a first pipe group"
+                raise ValueError(message)
+        elif self.weir is not None or self.pipe is not None or self.additional_weirs or self.additional_pipes:
             message = "Only weir storage can carry a free spillway definition"
             raise ValueError(message)
 
@@ -473,6 +478,9 @@ class Storage:
             message = "Initial elevation requires a characterised elevation-storage table"
             raise TypeError(message)
         cease_to_flow_m3 = self.storage_discharge[0][0] if self.storage_discharge else Decimal(0)
+        if self.weir is not None:
+            datum = self.weir.crest_m if self.pipe is None else self.pipe.invert_m
+            cease_to_flow_m3 = self.elevation_storage.volume_at(datum)
         if self.elevation_storage.volume_at(self.drawdown.elevation_m) >= cease_to_flow_m3:
             message = "Initial elevation must represent storage below cease-to-flow"
             raise ValueError(message)
@@ -1269,31 +1277,36 @@ def _parameter_data(model: ParameterSet) -> dict[str, Any]:
     }
 
 
+def _weir_data(weir: FreeWeir) -> dict[str, str]:
+    return {"crest_m": str(weir.crest_m), "length_m": str(weir.length_m), "coefficient": str(weir.coefficient)}
+
+
+def _pipe_data(pipe: PipeOutlet) -> dict[str, object]:
+    return {
+        "length_m": str(pipe.length_m),
+        "slope_percent": str(pipe.slope_percent),
+        "invert_m": str(pipe.invert_m),
+        "count": pipe.count,
+        "diameter_m": str(pipe.diameter_m),
+        "entrance_loss": str(pipe.entrance_loss),
+        "bend_loss": str(pipe.bend_loss),
+    }
+
+
 def _storage_data(item: Storage) -> dict[str, object]:
     data: dict[str, object] = {"identifier": item.identifier, "kind": item.kind, "label": item.label}
     if item.kind == "parametric":
         data.update(ks=str(item.ks), ms=str(item.ms))
     elif item.weir is not None:
-        data["weir"] = {
-            key: str(value)
-            for key, value in (
-                ("crest_m", item.weir.crest_m),
-                ("length_m", item.weir.length_m),
-                ("coefficient", item.weir.coefficient),
-            )
-        }
+        data["weir"] = _weir_data(item.weir)
     else:
         data["storage_discharge"] = [[str(s), str(q)] for s, q in item.storage_discharge]
     if item.pipe is not None:
-        data["pipe"] = {
-            "length_m": str(item.pipe.length_m),
-            "slope_percent": str(item.pipe.slope_percent),
-            "invert_m": str(item.pipe.invert_m),
-            "count": item.pipe.count,
-            "diameter_m": str(item.pipe.diameter_m),
-            "entrance_loss": str(item.pipe.entrance_loss),
-            "bend_loss": str(item.pipe.bend_loss),
-        }
+        data["pipe"] = _pipe_data(item.pipe)
+    if item.additional_weirs:
+        data["additional_weirs"] = [_weir_data(weir) for weir in item.additional_weirs]
+    if item.additional_pipes:
+        data["additional_pipes"] = [_pipe_data(pipe) for pipe in item.additional_pipes]
     if isinstance(item.drawdown, VolumeDrawdown):
         data["drawdown"] = {"volume_m3": str(item.drawdown.volume_m3)}
     elif isinstance(item.drawdown, InitialStorageElevation):
@@ -1699,20 +1712,25 @@ def _pipe_outlet(raw: object) -> PipeOutlet:
     )
 
 
+def _free_weir(raw: object) -> FreeWeir:
+    values = _object(raw, {"crest_m", "length_m", "coefficient"})
+    return FreeWeir(_decimal(values["crest_m"]), _decimal(values["length_m"]), _decimal(values["coefficient"]))
+
+
 def _storage(raw: object) -> Storage:
     fields = {"identifier", "kind", "label"}
     parametric = False
     if isinstance(raw, dict):
         data = cast("dict[object, object]", raw)
         parametric = data.get("kind") == "parametric"
-        fields.update(key for key in ("drawdown", "elevation_storage", "pipe") if key in data)
+        fields.update(
+            key
+            for key in ("drawdown", "elevation_storage", "pipe", "additional_weirs", "additional_pipes")
+            if key in data
+        )
     weir_storage = isinstance(raw, dict) and cast("dict[object, object]", raw).get("kind") == "weir"
     fields.update({"ks", "ms"} if parametric else ({"weir"} if weir_storage else {"storage_discharge"}))
     record = _object(cast("object", raw), fields)
-    weir = None
-    if weir_storage:
-        values = _object(record["weir"], {"crest_m", "length_m", "coefficient"})
-        weir = FreeWeir(_decimal(values["crest_m"]), _decimal(values["length_m"]), _decimal(values["coefficient"]))
     return Storage(
         _field_str(record, "identifier"),
         _field_str(record, "kind"),
@@ -1722,8 +1740,10 @@ def _storage(raw: object) -> Storage:
         _decimal(record["ms"]) if parametric else None,
         _drawdown(record["drawdown"]) if "drawdown" in record else None,
         _elevation_storage(record["elevation_storage"]) if "elevation_storage" in record else None,
-        weir,
+        _free_weir(record["weir"]) if weir_storage else None,
         _pipe_outlet(record["pipe"]) if "pipe" in record else None,
+        tuple(_free_weir(item) for item in _items(record.get("additional_weirs", []))),
+        tuple(_pipe_outlet(item) for item in _items(record.get("additional_pipes", []))),
     )
 
 

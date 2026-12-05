@@ -56,3 +56,23 @@ Five new prescribed-inflow CMD 6.44 witnesses use a half-hour interval and 49 ro
 | Linear, 100,000 m³ deficit never fills | 49/49 | Undefined | Unavailable |
 
 Both pipe comparators rise above the supplied inlet obvert at 101.00 m and 100.80 m respectively. The production peak elevation rounds to the same native values in both cases. The product diagnostics expose calculated interval state. The native report supplies summary states, not an authenticated interval state series. Generic flag-1 routing, additional outlet groups, drawdown with nonlinear or outlet ratings and compiled execution remain gated. Refs #338 and #340.
+
+## Multiple outlets and advanced drawdown
+
+The reference `python-cmd` backend now supports up to two ordered free spillways and two circular pipe groups on the shared tabulated elevation-storage basis. Contributions are combined in source order on the generated common rating grid. The lowest crest and pipe invert must come first. Each pipe group uses its own geometry and control transition with the source's shared loss coefficients. A flat discharge segment can correspond to a range of storage. The routing midpoint check skips subdivision if this storage ambiguity exceeds the substep residual budget. The exact combined drawdown witness distinguishes this case.
+
+Parametric nonlinear and combined-outlet storage now use the shared fill calculation for volume deficit or initial elevation. For rated storage, the initial-elevation deficit and reported filling storage are relative to the cease-to-flow volume at the lowest outlet. The original inlet remains the reported inlet diagnostic. The nonlinear or tabulated surcharge route uses the inlet after consumption by the deficit.
+
+Eight new prescribed-inflow CMD 6.44 cases each have 49 ordinates. The reference product matches all 392 outflow tokens at native four-decimal precision, with matching first peak increments and trapezoidal volumes within the printed-grid rounding allowance.
+
+| Witnesses | Printed outflow matches |
+| --- | ---: |
+| Two free weirs near the second crest, then a separate case overtopping both crests | 98/98 |
+| Two free weirs and two pipe groups | 49/49 |
+| Nonlinear storage, volume and equivalent initial-elevation drawdown | 98/98 |
+| One weir and one pipe group, volume and equivalent initial-elevation drawdown | 98/98 |
+| Two weirs and two pipe groups with volume drawdown | 49/49 |
+
+The public tests retain report digests and printed outflows for the authored source inputs. Drawdown with weir-only discharge, generic flag-1 execution, more than two outlet groups and the compiled backend remain outside this bounded candidate. Refs #336, #338, #339 and #340.
+
+Windows 10 with CPython 3.14.6 passed Ruff, strict Pyright and 75 focused tests on source and on the isolated wheel. The wheel SHA-256 is `2f28c53ee44c6a25e9de30cb5cd468a23f1c6a065b72073fefdfcdfa228b9c54` and its package-code SHA-256 is `d7ff53c0dd019f2a95f520062f6cfef34c252d90df82486e19ddad8f237cb6b0`. Full-index preflight verified 254 files. All 50 ordinary source and wheel CMD reports agree in full, including 19,550 ordinates, 48 scalar passes and two undefined zero-flow peak times.

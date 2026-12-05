@@ -21,6 +21,7 @@ from .integration import parse_run_bytes
 from .project_json import MAX_SOURCE_BYTES, LegacyRunFiles, LoadedProject, SourceFile, load_project, project_to_dict
 from .rorb_codec import (
     FormatProblem,
+    parse_catg,
     serialize_cmd_par,
     serialize_design_stm,
 )
