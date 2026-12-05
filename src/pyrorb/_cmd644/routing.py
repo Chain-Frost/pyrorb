@@ -320,13 +320,13 @@ def _route_fixed_storage(
     k = control.storage_ks.stored if control.storage_ks is not None else None
     exponent = control.storage_ms.stored if control.storage_ms is not None else 1.0
     rating = control.storage_rating
+    if active and active[0] != 0:
+        message = "Fixed storage requires a dry first inlet sample"
+        raise UnsupportedNumericPath(message)
     if rating is None and exponent == 1:
         return _route_linear_storage(active, k, hours, index)
     if active is None or (rating is None and (k is None or k <= 0 or exponent <= 0)):
         message = "Fixed storage needs a running hydrograph and a supported positive relation"
-        raise UnsupportedNumericPath(message)
-    if active[0] != 0:
-        message = "Advanced fixed storage requires a dry first inlet sample"
         raise UnsupportedNumericPath(message)
     coefficient = store(3600 * k) if k is not None else 0.0
     budget = max(internal_store(1e-8), max(active[1:], default=0.0) * internal_store(0.001))
