@@ -180,11 +180,11 @@ def test_observed_design_refuses_unqualified_event_workflows(tmp_path: Path) -> 
     outcome = run_engine_project(project)
     assert outcome.status == "computed_unvalidated"
     assert tuple(graph.print_id for graph in outcome.hydrographs) == ("print_1", "print_1_actual")
-    with pytest.raises(BatchConfigError, match="Code-7.1 observed DESIGN comparisons"):
+    with pytest.raises(BatchConfigError, match=r"Code-7\.1 observed DESIGN comparisons"):
         run_project_events(project, (ProjectEvent("generated"),))
     request = tmp_path / "unused-request.jsonl"
     ledger = tmp_path / "mc-ledger.jsonl"
-    with pytest.raises(MCRunError, match="Code-7.1 observed DESIGN comparisons"):
+    with pytest.raises(MCRunError, match=r"Code-7\.1 observed DESIGN comparisons"):
         execute_mc_request(project, request, ledger)
     assert not request.exists()
     assert not ledger.exists()
