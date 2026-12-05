@@ -314,3 +314,26 @@ def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
         assert abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= (
             comparison.integral_rounding_bound_m3
         )
+
+
+@pytest.mark.parametrize("case", ["isa-mixed-reaches", "isa-terminal-storage", "isa-branch"])
+def test_compiled_interstation_control_combinations(tmp_path: Path, case: str) -> None:
+    pytest.importorskip("numba")
+    case_dir = DUMMY.with_name("isa-three")
+    par = (case_dir / "model.par").read_bytes()
+    if case == "isa-branch":
+        fixture = case_dir.with_name(case)
+        par, catchment, storm = ((fixture / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
+    else:
+        native = _ISA_CONTROLS[case]
+        catchment, storm = native["catchment"].encode(), native["storm"].encode()
+    run = parse_run_bytes(par, catchment, storm).model
+    path = tmp_path / f"{case}.json"
+    write_project(path, Project(case, "explicit", EmbeddedRun(run)))
+    reference = run_engine_project(path, detailed_cmd_diagnostics=False)
+    compiled = run_engine_project(path, cmd_implementation="numba", detailed_cmd_diagnostics=False)
+    assert reference.status == compiled.status == "computed_unvalidated", compiled.diagnostics
+    assert compiled.effective_inputs["cmd_implementation"] == "numba"
+    assert compiled.hydrographs == reference.hydrographs
+    assert compiled.physical_time_hours == reference.physical_time_hours
+    assert compiled.diagnostic_flows == reference.diagnostic_flows

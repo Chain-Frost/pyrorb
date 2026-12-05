@@ -112,6 +112,12 @@ class Event:
     loss_model: Literal[1, 2] = 1
     interstation: tuple[InterstationArea, ...] = ()
 
+    def reach_exponent(self, reach_id: int) -> float:
+        """Return the stored exponent for an original one-based reach index."""
+        if self.interstation:
+            return next(area.m.stored for area in self.interstation if reach_id <= area.end_reach)
+        return self.m.stored
+
     @property
     def needs_ordered_compiled_routing(self) -> bool:
         """Use the shared control traversal when the ordinary fused planner lacks a control."""
