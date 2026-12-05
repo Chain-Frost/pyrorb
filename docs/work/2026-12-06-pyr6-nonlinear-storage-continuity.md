@@ -237,6 +237,7 @@ the fine integration for given S_of_Q and Q_of_S (ordinary binary64):
 ```python
 from math import fsum
 
+
 def replay(inlet, S_of_Q, Q_of_S, base, top, subdivisions):
     h = 1800.0 / subdivisions
     q = inlet[0]

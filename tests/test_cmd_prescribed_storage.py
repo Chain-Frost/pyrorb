@@ -456,7 +456,9 @@ def test_fixed_storage_continuity_receipt(
         rating: StorageRating | None,
     ) -> bool:
         nonlocal rejected
-        halve = _midpoint_requires_halving(discharge, previous, before, after, step, budget, coefficient, exponent, rating)
+        halve = _midpoint_requires_halving(
+            discharge, previous, before, after, step, budget, coefficient, exponent, rating
+        )
         if halve:
             steps.pop()
             rejected += 1
