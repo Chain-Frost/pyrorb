@@ -221,12 +221,22 @@ def test_file_backed_observed_design_import_and_reopen(tmp_path: Path) -> None:
     assert result.hydrographs[1].discharge_m3_s[:5] == (0, 0, 0, 1, 3)
 
 
-@pytest.mark.parametrize("case", ["observe-fit", "observe-test", "observe-fit-holdout", "observe-test-holdout"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "observe-fit",
+        "observe-test",
+        "observe-fit-holdout",
+        "observe-test-holdout",
+        "observe-roc-fit",
+        "observe-roc-test",
+    ],
+)
 def test_observed_fit_and_test_balance_full_observed_volume(tmp_path: Path, case: str) -> None:
     fixture = OBSERVED.with_name(case)
     parsed = parse_run_bytes(*((fixture / name).read_bytes() for name in ("model.par", "model.catg", "event.stm")))
     run = parsed.model
-    assert run.storm.mode == case.split("-")[1].upper()
+    assert run.storm.mode == ("FIT" if "fit" in case else "TEST")
     assert from_json(to_json(run)) == run
     assert parse_design_stm(serialize_design_stm(run.storm), observed=True).model == run.storm
     target = tmp_path / "observed.json"
@@ -238,7 +248,10 @@ def test_observed_fit_and_test_balance_full_observed_volume(tmp_path: Path, case
     observed = run.storm.observed_hydrograph
     assert observed is not None
     loss = cast("dict[str, float]", result.python_diagnostics["observed_loss_fit"])
-    assert loss["continuing_loss_mm_h_stored"] != float(run.parameters.losses[0].continuing)
+    field = "runoff_coefficient_stored" if run.parameters.loss_model == 2 else "continuing_loss_mm_h_stored"
+    assert loss[field] != float(run.parameters.losses[0].continuing)
+    if run.parameters.loss_model == 2:
+        assert Decimal("0.265") <= Decimal(loss[field]) <= Decimal("0.275")
     assert loss["full_observed_volume_m3"] == 1800 * sum(observed.discharge_m3_s)
     source = RorbSource.read(fixture / "native.out")
     report = inspect_output(source).hydrographs
@@ -320,3 +333,56 @@ def test_distributed_nonlinear_interstation_areas(
             assert len(reported) == 3
             lower, upper = token_interval(str(reported[i]["token"]))
             assert lower <= value <= upper
+
+
+@pytest.mark.parametrize("mode", ["fit", "test"])
+def test_multiple_observed_stations_fit_local_volume(tmp_path: Path, mode: str) -> None:
+    fixture = OBSERVED.with_name(f"observe-two-stations-{mode}")
+    parsed = parse_run_bytes(*((fixture / name).read_bytes() for name in ("model.par", "model.catg", "event.stm")))
+    run = parsed.model
+    assert run.storm.mode == mode.upper()
+    assert tuple(site.label for site in run.storm.observations) == ("Upper observation", "Lower observation")
+    assert from_json(to_json(run)) == run
+    assert parse_design_stm(serialize_design_stm(run.storm), observed=True).model == run.storm
+    assert run.interstation_boundaries == (2,)
+    path = tmp_path / "observed_isa.json"
+    project = import_rorb_project(
+        path, identifier=f"observed-isa-{mode}", rainfall_profile="legacy-rorb", parameters=fixture / "model.par"
+    )
+    write_project(path, project)
+    output = run_engine_project(path)
+    assert output.status == "computed_unvalidated", output.diagnostics
+    assert output.control_order == (1, 2, "7.1", 2, 5, "7.1")
+    assert tuple(series.print_id for series in output.hydrographs) == (
+        "print_1",
+        "print_1_actual",
+        "print_2",
+        "print_2_actual",
+    )
+    assert output.python_diagnostics is not None
+    areas = cast("tuple[dict[str, object], ...]", output.python_diagnostics["interstation_areas"])
+    assert tuple(area["source_ids"] for area in areas) == (("area_1", "area_2"), ("area_3",))
+    assert tuple(area["continuing_loss_mm_h_stored"] for area in areas) == pytest.approx(
+        (25.446153846153845, 27.142857142857142)
+    )
+    raw = RorbSource.read(fixture / "native.out")
+    report = inspect_output(raw).hydrographs
+    assert report is not None
+    assert len(report.rows) == 21
+    scalars = checked_canonical_report(raw).section("reported_scalars").rows
+    for i, series in enumerate(output.hydrographs):
+        values = series.discharge_m3_s
+        comparison = assess_printed_parity(values, [str(row.values[i]) for row in report.rows], dt_hours=0.5)
+        assert comparison.within_print_budget
+        assert comparison.predicted_peak_index == comparison.native_peak_index
+        assert abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= (
+            comparison.integral_rounding_bound_m3
+        )
+        for metric, value in (
+            ("Peak discharge", max(values)),
+            ("Time to peak", values.index(max(values)) / 2),
+            ("Volume", sum(values) * 1800),
+        ):
+            native = [row for row in scalars if row["family"] == metric and row["ordinal"] in (1, 2)]
+            lower, upper = token_interval(str(native[i]["token"]))
+            assert lower <= Fraction(value) <= upper

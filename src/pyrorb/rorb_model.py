@@ -1027,6 +1027,13 @@ class StormModel:
     prescribed_hydrographs: tuple[PrescribedHydrograph, ...] = ()
     observed_hydrograph: ObservedHydrograph | None = None
     mode: Literal["DESIGN", "FIT", "TEST"] = "DESIGN"
+    additional_observed_hydrographs: tuple[ObservedHydrograph, ...] = ()
+
+    @property
+    def observations(self) -> tuple[ObservedHydrograph, ...]:
+        """Observed hydrographs in source gauge order."""
+        first = self.observed_hydrograph
+        return () if first is None else (first, *self.additional_observed_hydrographs)
 
     def __post_init__(self) -> None:
         try:
@@ -1067,7 +1074,9 @@ def _validate_pattern_basis(model: StormModel) -> None:
 
 
 def validate_storm(model: StormModel) -> None:
-    if model.mode not in ("DESIGN", "FIT", "TEST") or (model.mode != "DESIGN" and model.observed_hydrograph is None):
+    if model.mode not in ("DESIGN", "FIT", "TEST") or (
+        (model.mode != "DESIGN" or model.additional_observed_hydrographs) and model.observed_hydrograph is None
+    ):
         message = "FIT and TEST require an observed hydrograph"
         raise ValueError(message)
     if not model.title.strip():
@@ -1145,7 +1154,13 @@ class RunModel:
     @property
     def interstation_boundaries(self) -> tuple[int, ...]:
         """Zero-based indices of the dummy gauges in computational order."""
-        return tuple(index for index, step in enumerate(self.catchment.controls) if step.code == "7.2")
+        include_observed = self.storm.mode != "DESIGN" and bool(self.storm.additional_observed_hydrographs)
+        return tuple(
+            index
+            for index, step in enumerate(self.catchment.controls)
+            if step.code == "7.2"
+            or (include_observed and step.code == "7.1" and index + 1 < len(self.catchment.controls))
+        )
 
     def __post_init__(self) -> None:
         boundaries = self.interstation_boundaries
@@ -1171,20 +1186,22 @@ class RunModel:
 def _validate_observed_profile(model: RunModel) -> None:
     catchment, storm = model.catchment, model.storm
     gauges = tuple(step for step in catchment.controls if step.code == "7.1")
-    observed = storm.observed_hydrograph
-    if (gauges or observed is not None) and (
-        len(gauges) != 1
-        or observed is None
-        or gauges[0] != catchment.controls[-1]
-        or len(catchment.print_locations) != 1
-        or catchment.print_locations[0].label
-        or observed.start_increment > storm.calculation_increments
+    observed = storm.observations
+    if (gauges or observed) and (
+        len(gauges) != len(observed)
+        or not gauges
+        or gauges[-1] != catchment.controls[-1]
+        or len(catchment.print_locations) != len(gauges)
+        or (storm.mode == "DESIGN" and len(gauges) != 1)
+        or any(point.label for point in catchment.print_locations)
+        or any(item.start_increment > storm.calculation_increments for item in observed)
+        or len({item.label.casefold() for item in observed}) != len(observed)
         or any(step.code not in (1, 2, 3, 4, 5, "7.1") for step in catchment.controls)
         or any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
         or catchment.raw_excess_subarea_ids
         or storm.prescribed_hydrographs
     ):
-        message = "Observed DESIGN requires one terminal code 7.1, one intersecting observed record and no other prints"
+        message = "Observed DESIGN requires one terminal code 7.1; FIT/TEST require matched ordered 7.1 records"
         raise ValueError(message)
 
 
@@ -1192,12 +1209,15 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
     """Check that each distributed area has local rainfall and closes its branches."""
     catchment, parameters, storm = model.catchment, model.parameters, model.storm
     codes = tuple(step.code for step in catchment.controls)
+    observed = storm.mode != "DESIGN" and bool(storm.additional_observed_hydrographs)
+    boundary_code = "7.1" if observed else "7.2"
+    outlet_code = "7.1" if observed else 7
     if (
         catchment.reach_mode != ReachMode.IMPLICIT_NATURAL
         or catchment.unprinted_outlet_node is not None
         or codes[0] != 1
-        or codes[-1] != 7
-        or any(code not in (1, 2, 3, 4, 5, "7.2") for code in codes[:-1])
+        or codes[-1] != outlet_code
+        or any(code not in (1, 2, 3, 4, 5, boundary_code) for code in codes[:-1])
         or any(reach.length_km <= 0 for reach in catchment.reaches)
         or any(area.impervious_fraction != 0 for area in catchment.subareas)
     ):
@@ -1208,7 +1228,11 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         if not any(code in (1, 2) for code in segment) or segment.count(3) != segment.count(4):
             message = "Each interstation area needs a rainfall source and locally balanced branches"
             raise ValueError(message)
-    names = tuple(site.label for site in catchment.print_locations)
+    names = (
+        tuple(item.label for item in storm.observations)
+        if observed
+        else tuple(site.label for site in catchment.print_locations)
+    )
     folded = {name.casefold() for name in names}
     if (
         any(not name or len(name) > 28 or name != " ".join(name.split()) for name in names)
@@ -1221,7 +1245,6 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         parameters.lumped_kc
         or parameters.loss_model != 1
         or any(item.m <= 0 for item in parameters.routing)
-        or storm.observed_hydrograph is not None
         or storm.prescribed_hydrographs
         or catchment.raw_excess_subarea_ids
         or storm.start_increment != 0
@@ -1433,12 +1456,11 @@ def _storm_data(model: StormModel) -> dict[str, Any]:
     if model.mode != "DESIGN":
         data["mode"] = model.mode
     if (observed := model.observed_hydrograph) is not None:
-        data["observed_hydrograph"] = {
-            "label": observed.label,
-            "start_increment": observed.start_increment,
-            "finish_increment": observed.finish_increment,
-            "discharge_m3_s": [str(value) for value in observed.discharge_m3_s],
-        }
+        data["observed_hydrograph"] = _observed_data(observed)
+    if model.additional_observed_hydrographs:
+        data["additional_observed_hydrographs"] = [
+            _observed_data(item) for item in model.additional_observed_hydrographs
+        ]
     return data
 
 
@@ -1789,6 +1811,15 @@ def _prescribed_hydrograph(raw: object) -> PrescribedHydrograph:
     )
 
 
+def _observed_data(observed: ObservedHydrograph) -> dict[str, object]:
+    return {
+        "label": observed.label,
+        "start_increment": observed.start_increment,
+        "finish_increment": observed.finish_increment,
+        "discharge_m3_s": [str(value) for value in observed.discharge_m3_s],
+    }
+
+
 def _observed_hydrograph(raw: object) -> ObservedHydrograph:
     record = _object(raw, {"label", "start_increment", "finish_increment", "discharge_m3_s"})
     return ObservedHydrograph(
@@ -1823,6 +1854,8 @@ def _storm(raw: object) -> StormModel:
             fields.add("observed_hydrograph")
         if "mode" in raw:
             fields.add("mode")
+        if "additional_observed_hydrographs" in raw:
+            fields.add("additional_observed_hydrographs")
     record = _object(cast("object", raw), fields)
     mode = _string(record.get("mode", "DESIGN"))
     if mode not in ("DESIGN", "FIT", "TEST"):
@@ -1848,6 +1881,7 @@ def _storm(raw: object) -> StormModel:
         tuple(_prescribed_hydrograph(item) for item in _items(record.get("prescribed_hydrographs", []))),
         _observed_hydrograph(record["observed_hydrograph"]) if "observed_hydrograph" in record else None,
         mode,
+        tuple(_observed_hydrograph(item) for item in _items(record.get("additional_observed_hydrographs", []))),
     )
 
 

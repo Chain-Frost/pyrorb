@@ -1549,30 +1549,38 @@ def _parse_prescribed_hydrographs(
     return tuple(hydrographs), tuple(source_spans)
 
 
-def _parse_observed_hydrograph(
+def _parse_observed_hydrographs(
     records: list[tuple[int, str]], start: int
-) -> tuple[ObservedHydrograph, tuple[SourceSpan, ...]]:
-    timing, next_index, times = _terminated(records, start, "observed_time_increment")
+) -> tuple[tuple[ObservedHydrograph, ...], tuple[SourceSpan, ...]]:
+    timing, cursor, times = _terminated(records, start, "observed_time_increment")
     line = records[start][0]
-    if len(timing) != 2 or any(not 0 <= value <= 1_000_000 or value != value.to_integral_value() for value in timing):
-        message = "One observed hydrograph requires exactly two integer endpoint increments"
+    if (
+        not timing
+        or len(timing) % 2
+        or any(not 0 <= value <= 1_000_000 or value != value.to_integral_value() for value in timing)
+    ):
+        message = "Observed hydrographs require paired integer endpoint increments"
         raise _problem(message, line)
-    if next_index + 1 >= len(records):
-        message = "Missing observed station name or discharge record"
-        raise _problem(message, line)
-    name_line, name = records[next_index]
-    if len(name) > 28:
-        message = "Observed station name must fit its native 28-character field"
-        raise _problem(message, name_line)
-    values, finish, spans = _terminated(records, next_index + 1, "observed_discharge_m3_s")
-    if finish != len(records):
-        message = "Only one observed hydrograph is supported"
-        raise _problem(message, records[finish][0], unsupported=True)
-    try:
-        model = ObservedHydrograph(name, int(timing[0]), int(timing[1]), values)
-    except ValueError as exc:
-        raise _problem(str(exc), line) from exc
-    return model, (*times, SourceSpan("observed_station_name", name_line, name), *spans)
+    observations: list[ObservedHydrograph] = []
+    source_spans = list(times)
+    for start_time, end_time in zip(timing[::2], timing[1::2], strict=True):
+        if cursor + 1 >= len(records):
+            message = "Missing observed station name or discharge record"
+            raise _problem(message, line)
+        name_line, name = records[cursor]
+        if len(name) > 28:
+            message = "Observed station name must fit its native 28-character field"
+            raise _problem(message, name_line)
+        values, cursor, spans = _terminated(records, cursor + 1, "observed_discharge_m3_s")
+        try:
+            observations.append(ObservedHydrograph(name, int(start_time), int(end_time), values))
+        except ValueError as exc:
+            raise _problem(str(exc), name_line) from exc
+        source_spans.extend((SourceSpan("observed_station_name", name_line, name), *spans))
+    if cursor != len(records):
+        message = "Trailing records after observed hydrographs"
+        raise _problem(message, records[cursor][0])
+    return tuple(observations), tuple(source_spans)
 
 
 def parse_design_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[StormModel]:  # noqa: C901 -- distinct DESIGN input contracts
@@ -1653,13 +1661,13 @@ def parse_design_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[S
         message = "Temporal pattern length does not match the declared rainfall-bin count"
         raise _problem(message, timing_line)
     depths, final_index, depth_spans = _terminated(records, next_index, "rainfall_depth_mm")
-    observation = None
+    observations: tuple[ObservedHydrograph, ...] = ()
     hydrographs: tuple[PrescribedHydrograph, ...] = ()
     if observed:
         if final_index == len(records):
             message = "Code 7.1 requires an observed hydrograph record"
             raise _problem(message)
-        observation, hydrograph_spans = _parse_observed_hydrograph(records, final_index)
+        observations, hydrograph_spans = _parse_observed_hydrographs(records, final_index)
     else:
         hydrographs, hydrograph_spans = _parse_prescribed_hydrographs(lines, records, final_index)
     basis = PatternBasis.RELATIVE_WEIGHTS if relative_weights else PatternBasis.PERCENT_OF_DEPTH
@@ -1682,8 +1690,9 @@ def parse_design_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[S
             pattern_basis=basis,
             preburst_bins=preburst_bins,
             prescribed_hydrographs=hydrographs,
-            observed_hydrograph=observation,
+            observed_hydrograph=observations[0] if observations else None,
             mode=mode,
+            additional_observed_hydrographs=observations[1:],
         )
     except ValueError as exc:
         raise _problem(str(exc)) from exc
@@ -2008,13 +2017,14 @@ def serialize_design_stm(model: StormModel) -> bytes:
         for item in model.prescribed_hydrographs:
             lines.extend((_safe_label(item.label), ", ".join([*map(str, item.discharge_m3_s), "-99"])))
         lines.append("")
-    if (observation := model.observed_hydrograph) is not None:
-        lines[-1:] = [
-            f"{observation.start_increment},{observation.finish_increment},-99",
-            _safe_label(observation.label),
-            ", ".join([*(str(value) for value in observation.discharge_m3_s), "-99"]),
-            "",
+    if model.observations:
+        clocks = [
+            str(increment) for item in model.observations for increment in (item.start_increment, item.finish_increment)
         ]
+        lines[-1:] = [", ".join([*clocks, "-99"])]
+        for item in model.observations:
+            lines.extend((_safe_label(item.label), ", ".join([*map(str, item.discharge_m3_s), "-99"])))
+        lines.append("")
     result = "\n".join(lines).encode("utf-8")
     if parse_design_stm(result, observed=model.observed_hydrograph is not None).model != model:
         message = "DESIGN export would alter the typed storm model"

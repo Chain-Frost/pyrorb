@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import pairwise
 from math import fsum
 
 from .models import Event, NumberInput
@@ -62,13 +63,21 @@ def _source_loss_parameters(event: Event, source_index: int, allowance: Fraction
     return event.il.stored, allowance
 
 
-def fit_continuing_loss(event: Event, observed_m3_s: tuple[float, ...]) -> float:
-    """Balance pervious rainfall-excess volume against the complete observed event."""
+def fit_observed_losses(event: Event, observations: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
+    """Balance net observed runoff against rainfall excess for each ordered area."""
     prepared = prepare(event)
-    target = fsum(observed_m3_s) * prepared.seconds
+    bounds = (0, *(area.end_source for area in event.interstation)) if event.interstation else (0, event.source_count)
+    volumes = (0.0, *(fsum(values) * prepared.seconds for values in observations))
+    return tuple(
+        _balance_area_loss(event, prepared, start, end, downstream - upstream)
+        for (start, end), (upstream, downstream) in zip(pairwise(bounds), pairwise(volumes), strict=True)
+    )
+
+
+def _balance_area_loss(event: Event, prepared: Preparation, start: int, stop: int, target: float) -> float:
     bins = sorted(
         (fraction(depth), fraction(area.stored) * 1000)
-        for area, source in zip(event.areas, prepared.after_initial, strict=True)
+        for area, source in zip(event.areas[start:stop], prepared.after_initial[start:stop], strict=True)
         for depth in source
         if depth > 0
     )
@@ -76,6 +85,8 @@ def fit_continuing_loss(event: Event, observed_m3_s: tuple[float, ...]) -> float
     if target <= 0 or target > volume:
         message = "Observed runoff volume must be positive and at most rainfall excess after initial loss"
         raise UnsupportedNumericPath(message)
+    if event.loss_model == 2:
+        return store_rational(fraction(target) / volume)
     area_sum = sum((scale for _, scale in bins), Fraction())
     for depth, scale in bins:
         allowance = (volume - fraction(target)) / area_sum

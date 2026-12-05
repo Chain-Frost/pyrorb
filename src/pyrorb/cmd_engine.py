@@ -29,7 +29,7 @@ from ._cmd644.models import (
 from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, target_diagnostic
 from ._cmd644.power import bounded_power
 from ._cmd644.precision import UnsupportedNumericPath, store
-from ._cmd644.preparation import fit_continuing_loss
+from ._cmd644.preparation import fit_observed_losses
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
 from ._cmd644.routing import ChannelIOResult, NetworkSites, storage_interpolate
 from .engine_types import (
@@ -779,20 +779,28 @@ def run_cmd_model(
 
 def _fit_observed_event(loaded: LoadedProject, event: Event) -> Event:
     storm, catchment = loaded.run.storm, loaded.run.catchment
-    observed = storm.observed_hydrograph
     if (
-        observed is None
-        or event.loss_model != 1
+        not storm.observations
+        or (event.interstation and event.loss_model != 1)
         or storm.start_increment != 0
         or storm.pattern_basis != "percent_of_depth"
         or any(area.impervious_fraction != 0 for area in catchment.subareas)
     ):
-        _unsupported("cmd_observed_loss_profile", "FIT/TEST loss balance requires supplied pervious IL/CL forcing")
+        _unsupported(
+            "cmd_observed_loss_profile",
+            "FIT/TEST loss balance requires supplied pervious forcing and distributed IL/CL where applicable",
+        )
+    flows = tuple(tuple(_number(q).stored for q in observed.discharge_m3_s) for observed in storm.observations)
     try:
-        loss = fit_continuing_loss(event, tuple(_number(q).stored for q in observed.discharge_m3_s))
+        rates = tuple(_number(Decimal(rate)) for rate in fit_observed_losses(event, flows))
     except UnsupportedNumericPath as exc:
         raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_observed_loss_balance", str(exc)) from exc
-    return replace(event, cl=_number(Decimal(loss)))
+    areas = (
+        tuple(replace(area, cl=rate) for area, rate in zip(event.interstation, rates, strict=True))
+        if event.interstation
+        else ()
+    )
+    return replace(event, cl=rates[0], interstation=areas)
 
 
 def _checked_cmd_output(
@@ -839,8 +847,8 @@ def _checked_cmd_output(
     )
     clock = tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1))
     storm = loaded.run.storm
-    if (observed := storm.observed_hydrograph) is not None:
-        hydrographs = _observed_comparison(observed, hydrographs[0], diagnostics, event, storm.mode)
+    if storm.observations:
+        hydrographs = _observed_output(storm.observations, hydrographs, diagnostics, event, storm.mode)
     if event.interstation and full_result is not None:
         diagnostics["interstation_areas"] = _interstation_diagnostics(loaded, event.interstation, full_result.geometry)
     return CmdComputed(
@@ -985,11 +993,32 @@ def _interstation_diagnostics(
             "m": str(parameters.routing[index].m),
             "initial_loss_mm": str(parameters.losses[index].initial_loss_mm),
             "continuing_loss_mm_h": str(parameters.losses[index].continuing),
+            "continuing_loss_mm_h_stored": areas[index].cl.stored,
         }
         for index in range(len(areas))
         for source_slice in (slice(source_bounds[index], source_bounds[index + 1]),)
         for reach_slice in (slice(reach_bounds[index], reach_bounds[index + 1]),)
     )
+
+
+def _observed_output(
+    observations: tuple[ObservedHydrograph, ...],
+    hydrographs: tuple[EngineHydrograph, ...],
+    diagnostics: dict[str, object],
+    event: Event,
+    mode: str,
+) -> tuple[EngineHydrograph, ...]:
+    if len(observations) == 1:
+        return _observed_comparison(observations[0], hydrographs[0], diagnostics, event, mode)
+    pairs: list[EngineHydrograph] = []
+    sites: list[dict[str, object]] = []
+    for observed, graph, area in zip(observations, hydrographs, event.interstation, strict=True):
+        local: dict[str, object] = {}
+        inputs = replace(event, kc=area.kc, m=area.m, il=area.il, cl=area.cl)
+        pairs.extend(_observed_comparison(observed, graph, local, inputs, mode))
+        sites.append(local)
+    diagnostics["observed_sites"] = tuple(sites)
+    return tuple(pairs)
 
 
 def _observed_comparison(
@@ -1019,10 +1048,11 @@ def _observed_comparison(
         for index in range(horizon + 1)
     )
     if mode != "DESIGN":
+        loss_field = "continuing_loss_mm_h_stored" if event.loss_model == 1 else "runoff_coefficient_stored"
         diagnostics["observed_loss_fit"] = {
             "mode": mode,
             "initial_loss_mm_stored": event.il.stored,
-            "continuing_loss_mm_h_stored": event.cl.stored,
+            loss_field: event.cl.stored,
             "routing_kc_stored": event.kc.stored,
             "routing_m_stored": event.m.stored,
             "full_observed_volume_m3": math.fsum(raw) * event.h.stored * 3600,
