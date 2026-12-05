@@ -150,6 +150,8 @@ DiagnosticFlowKind = Literal[
     "translation_before_flow",
     "channel_io_downstream_flow",
     "channel_io_transfer_flow",
+    "storage_outflow",
+    "storage_inflow",
 ]
 
 

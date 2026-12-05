@@ -93,6 +93,8 @@ def _relative_delay(control: Control, inverse_mean: Fraction) -> float:
 def compute_geometry(event: Event) -> Geometry:
     """Compute stored coefficients in the original arithmetic order."""
     distances, reach_controls = _source_distances(event)
+    if not distances and not reach_controls:
+        return Geometry((), 0.0, 0.0, 0.0, ())
     if not all(x > 0 for x in distances):
         message = "nonpositive source-to-outlet distance"
         raise UnsupportedNumericPath(message)

@@ -159,6 +159,9 @@ def _guard_native_effective_sources(loaded: LoadedProject) -> None:
     if any(step.code in (8, 18) for step in model.catchment.controls):
         message = "Hydrograph translation is supported by the python-cmd reference implementation"
         raise NativeBoundaryError(message, status="unsupported_feature", code="native_translation")
+    if model.catchment.storages:
+        message = "Native special-storage output capture has not been qualified for this adapter"
+        raise NativeBoundaryError(message, status="unsupported_feature", code="native_storage_output")
     if any(step.code == 11 for step in model.catchment.controls):
         message = "Native code-11 diagnostic capture is not yet supported by the selected adapter"
         raise NativeBoundaryError(message, status="unsupported_feature", code="native_code11_output")

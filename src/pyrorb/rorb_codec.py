@@ -11,7 +11,7 @@ import importlib
 import math
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Generic, Literal, cast
@@ -20,6 +20,7 @@ from typing_extensions import TypeVar
 
 from .rorb_documents import RorbSource, decimal_number
 from .rorb_model import (
+    MAX_FIXED_OUTLETS,
     MAX_TRANSLATION_INCREMENTS,
     CatchmentModel,
     ChannelIOFormula,
@@ -27,9 +28,12 @@ from .rorb_model import (
     ControlCode,
     ControlStep,
     DirectDepthStorm,
+    FreeWeir,
+    InitialStorageElevation,
     LossValue,
     ParameterSet,
     PatternBasis,
+    PipeOutlet,
     PrescribedHydrograph,
     PrintLocation,
     Reach,
@@ -37,8 +41,12 @@ from .rorb_model import (
     ReachType,
     RoutingValue,
     RunModel,
+    Storage,
+    StorageElevationFormula,
+    StorageElevationTable,
     StormModel,
     SubArea,
+    VolumeDrawdown,
 )
 from .rorb_par import inspect_cmd_parameters
 
@@ -197,14 +205,14 @@ def _csv(line: str, location: int) -> list[str]:
 
 
 def _terminated(
-    records: list[tuple[int, str]], start: int, category: str
+    records: list[tuple[int, str]], start: int, category: str, *, storage_table: bool = False, signed: bool = False
 ) -> tuple[tuple[Decimal, ...], int, tuple[SourceSpan, ...]]:
     """Read a complete sentinel-delimited sequence without absorbing following records."""
     values: list[Decimal] = []
     spans: list[SourceSpan] = []
     for index in range(start, len(records)):
         line, raw = records[index]
-        tokens = _csv(raw, line)
+        tokens = _storage_fields(raw) if storage_table else _csv(raw, line)
         for token_index, token in enumerate(tokens):
             value = _number(token, line)
             if value == -99:
@@ -212,7 +220,7 @@ def _terminated(
                     message = f"Malformed -99 terminator in {category}"
                     raise _problem(message, line)
                 return tuple(values), index + 1, tuple(spans)
-            if value < 0:
+            if value < 0 and not signed:
                 message = f"Negative {category} value"
                 raise _problem(message, line)
             if len(values) >= 100_000:
@@ -222,6 +230,184 @@ def _terminated(
             spans.append(SourceSpan(category, line, token))
     message = f"Missing -99 terminator in {category}"
     raise _problem(message)
+
+
+def _storage_fields(raw: str) -> list[str]:
+    # Table 5-2 permits whitespace separators and a comma annotation after -99.
+    data = re.split(r"(?<![^,\s])-99\s*,", raw, maxsplit=1)
+    record = data[0] if len(data) == 1 else f"{data[0]}-99"
+    return re.split(r"\s*,\s*|\s+", record.removesuffix(",").strip())
+
+
+def _fixed_storage(
+    records: list[tuple[int, str]], start: int, identifier: str
+) -> tuple[Storage, int, tuple[SourceSpan, ...]]:
+    control_line = records[start][0]
+    if start + 3 >= len(records) or records[start + 1][0] != control_line + 1:
+        message = "Storage needs its name on the next physical record and a relationship definition"
+        raise _problem(message, control_line)
+    name_line, name = records[start + 1]
+    flag_line, raw = records[start + 2]
+    fields = _storage_fields(raw)
+    flag = _integer(fields[0], flag_line)
+    if flag not in (0, 1, 2, 3):
+        message = "Only discharge flags 0, 1, 2 and 3 are characterised for fixed storage source import"
+        raise _problem(message, flag_line, unsupported=True)
+    if len(fields) != (5 if flag == 0 else 3):
+        message = "Storage needs drawdown and its flag-specific relationship definition"
+        raise _problem(message, flag_line)
+    storage, stop, table_spans = _storage_discharge(records, start + 3, identifier, name, flag_line, flag, fields)
+    relation, following, elevation_spans = _storage_elevation(records, stop)
+    initial = _number(fields[1], flag_line)
+    try:
+        drawdown: VolumeDrawdown | InitialStorageElevation | None = None
+        if initial < 0:
+            drawdown = VolumeDrawdown(initial.copy_abs())
+        elif initial > 0:
+            drawdown = InitialStorageElevation(initial)
+        storage = replace(storage, drawdown=drawdown, elevation_storage=relation)
+    except (TypeError, ValueError) as exc:
+        raise _problem(str(exc), flag_line) from exc
+    return (
+        storage,
+        following,
+        (
+            SourceSpan("storage_name", name_line, name),
+            SourceSpan("storage_initial_state", flag_line, fields[1]),
+            *table_spans,
+            *elevation_spans,
+        ),
+    )
+
+
+def _storage_elevation(
+    records: list[tuple[int, str]], start: int
+) -> tuple[StorageElevationTable | StorageElevationFormula | None, int, tuple[SourceSpan, ...]]:
+    line, raw = records[start]
+    fields = _storage_fields(raw)
+    flag = _integer(fields[0], line)
+    if flag not in (0, 1, 2):
+        message = "Uncharacterised elevation-storage relation flag"
+        raise _problem(message, line, unsupported=True)
+    lengths = {0: 2, 1: 2, 2: 5}
+    if len(fields) != lengths[flag] or (flag != 1 and _number(fields[-1], line) != -99):
+        message = "Malformed elevation-storage definition"
+        raise _problem(message, line)
+    try:
+        if flag == 0:
+            return None, start + 1, ()
+        if flag == 2:
+            a, b, datum = (_number(token, line) for token in fields[1:4])
+            return (
+                StorageElevationFormula(a, b, datum),
+                start + 1,
+                tuple(SourceSpan("storage_elevation_formula", line, token) for token in fields[1:4]),
+            )
+        count = _integer(fields[1], line, minimum=2, maximum=50_000)
+        values, stop, spans = _terminated(
+            records, start + 1, "storage_elevation_table", storage_table=True, signed=True
+        )
+        if len(values) != 2 * count:
+            message = "Elevation-storage table pair count differs"
+            raise _problem(message, line)
+        return StorageElevationTable(tuple(zip(values[::2], values[1::2], strict=True))), stop, spans
+    except RorbFormatError:
+        raise
+    except ValueError as exc:
+        raise _problem(str(exc), line) from exc
+
+
+def _outlet_count(token: str, line: int, kind: str) -> int:
+    count = _integer(token, line, minimum=1)
+    if count > MAX_FIXED_OUTLETS:
+        message = f"Only up to {MAX_FIXED_OUTLETS} {kind} are characterised"
+        raise _problem(message, line, unsupported=True)
+    return count
+
+
+def _free_weirs(values: tuple[Decimal, ...], coefficient: Decimal) -> tuple[FreeWeir, ...]:
+    return tuple(FreeWeir(h, length, coefficient) for h, length in zip(values[::2], values[1::2], strict=True))
+
+
+def _read_pipe_group(
+    values: tuple[Decimal, ...],
+    entrance: Decimal,
+    bend: Decimal,
+    outlet_line: int,
+) -> PipeOutlet:
+    length, grade, invert, count, diameter = values
+    if count != count.to_integral_value():
+        message = "Pipe count in each group must be an integer"
+        raise _problem(message, outlet_line)
+    return PipeOutlet(length, grade, invert, int(count), diameter, entrance, bend)
+
+
+def _combined_storage(
+    records: list[tuple[int, str]],
+    start: int,
+    identifier: str,
+    name: str,
+    line: int,
+    weir_count: str,
+) -> tuple[Storage, int, tuple[SourceSpan, ...]]:
+    count = _outlet_count(weir_count, line, "weirs")
+    outlet_line, raw = records[start]
+    outlet = _storage_fields(raw)
+    if len(outlet) != 2 * count + 4:
+        message = "Combined storage needs weir dimensions, coefficient, pipe losses and a group count"
+        raise _problem(message, outlet_line)
+    pipe_count = _outlet_count(outlet[-1], outlet_line, "pipe groups")
+    values, stop, spans = _terminated(records, start + 1, "pipe_group", storage_table=True, signed=True)
+    if len(values) != 5 * pipe_count or stop >= len(records):
+        message = "Pipe group data must match the declared group count and contain five operands per group"
+        raise _problem(message, outlet_line)
+    dimensions = tuple(_number(token, outlet_line) for token in outlet[:-1])
+    coefficient, entrance, bend = dimensions[-3:]
+    weirs = _free_weirs(dimensions[:-3], coefficient)
+    pipes = tuple(_read_pipe_group(values[i : i + 5], entrance, bend, outlet_line) for i in range(0, len(values), 5))
+    storage = Storage(
+        identifier, "weir", name, weir=weirs[0], pipe=pipes[0], additional_weirs=weirs[1:], additional_pipes=pipes[1:]
+    )
+    outlet_spans = tuple(SourceSpan("combined_outlet", outlet_line, token) for token in outlet)
+    return storage, stop, (*outlet_spans, *spans)
+
+
+def _storage_discharge(
+    records: list[tuple[int, str]], start: int, identifier: str, name: str, line: int, flag: int, fields: list[str]
+) -> tuple[Storage, int, tuple[SourceSpan, ...]]:
+    try:
+        if flag == 0:
+            if _number(fields[4], line) != -99:
+                message = "Parametric storage coefficients must be followed by -99"
+                raise _problem(message, line)
+            storage = Storage(identifier, "parametric", name, ks=_number(fields[2], line), ms=_number(fields[3], line))
+            return (
+                storage,
+                start,
+                (SourceSpan("storage_ks", line, fields[2]), SourceSpan("storage_ms", line, fields[3])),
+            )
+        if flag == 2:
+            return _combined_storage(records, start, identifier, name, line, fields[2])
+        if flag == 3:
+            count = _outlet_count(fields[2], line, "weirs")
+            values, stop, spans = _terminated(records, start, "free_weir", storage_table=True, signed=True)
+            if len(values) != 2 * count + 1 or stop >= len(records):
+                message = (
+                    "Weir count must match crest/length pairs followed by one coefficient and elevation-storage data"
+                )
+                raise _problem(message, line)
+            weirs = _free_weirs(values[:-1], values[-1])
+            return Storage(identifier, "weir", name, weir=weirs[0], additional_weirs=weirs[1:]), stop, spans
+        count = _integer(fields[2], line, minimum=2, maximum=50_000)
+        values, stop, spans = _terminated(records, start, "storage_discharge", storage_table=True)
+        if len(values) != 2 * count or stop >= len(records):
+            message = "Storage table pair count differs or the elevation-relationship flag is missing"
+            raise _problem(message, line)
+        return Storage(identifier, "tabulated", name, tuple(zip(values[::2], values[1::2], strict=True))), stop, spans
+    except RorbFormatError:
+        raise
+    except ValueError as exc:
+        raise _problem(str(exc), line) from exc
 
 
 def parse_cmd_par(data: bytes) -> ParsedDocument[ParameterSet]:
@@ -1020,7 +1206,8 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     if not lines:
         message = "Empty RORB_GE catchment"
         raise _problem(message)
-    end, graphics = _graphical(lines)
+    empty_header = tuple(line.strip() for line in lines[1:3]) == ("C RORB_GE 002", "C END RORB_GE")
+    end, graphics = (2, lines[:3]) if empty_header else _graphical(lines)
     graphical_645 = any(line.strip() == "C RORB_GE 6.45" for line in graphics)
     graphical_652 = any(line.strip() == "C RORB_GE 6.52" for line in graphics)
     background_645 = graphical_645 and _background_645(graphics)
@@ -1049,10 +1236,13 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         if reach_mode != ReachMode.IMPLICIT_NATURAL or annotated_graphics
         else (1, 3, 4, 5, 7, 8, 9, 11, 18, 19)
     )
+    if not graphical_645 and not graphical_652:
+        allowed_codes = (*allowed_codes, 6, 16)
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
     names: list[str] = []
     prints: list[PrintLocation] = []
+    storages: list[Storage] = []
     spans = [SourceSpan("reach_mode", header_line, flag)] if reach_mode != ReachMode.IMPLICIT_NATURAL else []
     end_index: int | None = None
     cursor = 1
@@ -1094,6 +1284,13 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             step, cursor, io_spans = _parse_channel_io(code, lines, records, cursor)
             controls.append(step)
             spans.extend(io_spans)
+        elif code in (6, 16):
+            identifier = f"storage_{len(storages) + 1}"
+            storage, stop, storage_spans = _fixed_storage(records, cursor, identifier)
+            storages.append(storage)
+            spans.extend(storage_spans)
+            controls.append(ControlStep(code, label=raw.partition(",")[2].strip(), storage_id=identifier))
+            cursor = stop - 1
         else:
             parts = [part.strip() for part in raw.split(",", maxsplit=3)]
             if len(parts) > 2:
@@ -1135,6 +1332,20 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message)
     if controls and controls[0].code == 11 and len(prints) != 1:
         message = "Code 11 with multiple or missing ordinary prints is not characterised"
+        raise _problem(message, unsupported=True)
+    if (
+        empty_header
+        and tuple(step.code for step in controls) in ((9, 7, 6, 7), (9, 7, 16, 7))
+        and not names
+        and end_index == len(records)
+    ):
+        try:
+            model = CatchmentModel(lines[0].strip(), (), (), tuple(controls), tuple(prints), tuple(storages))
+        except ValueError as exc:
+            raise _problem(str(exc)) from exc
+        return ParsedDocument("rorb_ge_002", source, model, tuple(spans))
+    if empty_header:
+        message = "The empty GE 002 header is supported only for prescribed fixed storage"
         raise _problem(message, unsupported=True)
     areas, next_index, area_spans = _terminated(records, end_index, "subarea_area_km2")
     spans.extend(area_spans)
@@ -1181,6 +1392,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             tuple(reaches),
             tuple(controls),
             tuple(prints),
+            tuple(storages),
             reach_mode=reach_mode,
             unprinted_outlet_node=unprinted_outlet,
         )
@@ -1302,6 +1514,22 @@ def parse_design_stm(data: bytes) -> ParsedDocument[StormModel]:  # noqa: C901 -
         raise _problem(message)
     header_line, header = records[0]
     header_fields = _csv(header, header_line)
+    if len(header_fields) == 3 and _number(header_fields[2], header_line) == -99:
+        hydrographs, spans = _parse_prescribed_hydrographs(lines, records, 1)
+        try:
+            model = StormModel(
+                lines[0].strip(),
+                _number(header_fields[0], header_line),
+                _integer(header_fields[1], header_line, minimum=1),
+                0,
+                (),
+                (),
+                (),
+                prescribed_hydrographs=hydrographs,
+            )
+        except ValueError as exc:
+            raise _problem(str(exc), header_line) from exc
+        return ParsedDocument("design_explicit", source, model, spans)
     if len(header_fields) != 6:
         message = "Expected six DESIGN metadata values"
         raise _problem(message, header_line)
@@ -1563,6 +1791,9 @@ def render_catg_with_graphics(
     if any(reach.reach_type != ReachType.NATURAL for reach in model.reaches):
         message = "Edited extended-reach CATG export is unsupported by the pinned PyRomb renderer"
         raise CatgWriterLossError(message)
+    if model.storages:
+        message = "Edited storage CATG export is unsupported by the pinned PyRomb renderer"
+        raise CatgWriterLossError(message)
     _canonical_ids(model)
     try:
         writer = importlib.import_module("pyromb.models.rorb")
@@ -1653,6 +1884,8 @@ def serialize_design_stm(model: StormModel) -> bytes:
         ", ".join([*(str(item) for item in model.depths_mm), "-99"]),
         "",
     ]
+    if not model.depths_mm:
+        lines = [_safe_label(model.title), "DESIGN", f"{model.timestep_hours},{model.calculation_increments},-99", ""]
     if model.prescribed_hydrographs:
         clocks = [
             str(increment)
@@ -1715,6 +1948,9 @@ def to_s2_payload(model: RunModel) -> S2Payload:
         raise ValueError(message)
     if any(step.code in (9, 19) for step in catchment.controls):
         message = "The independent Python engine does not implement channel I/O"
+        raise ValueError(message)
+    if catchment.storages:
+        message = "The independent Python engine does not implement special-storage routing"
         raise ValueError(message)
     if any(step.code == 11 for step in catchment.controls):
         message = "The independent Python engine does not implement code-11 diagnostic output"
