@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Explicit Datapack ARR consumer (#407)](2026-12-06-issue407-datapack-arr-patterns.md) — prepared reference transport, source/wheel and actual-profile parity gates.
+
 **Combined integration:** [#400](https://github.com/Chain-Frost/pyrorb/pull/400) collects PYR4/PYR5. Component results below remain revision-specific; final combined qualification is pending.
 
 - [Fixed-storage profiles](2026-12-05-pyr5-fixed-storage.md), [nonlinear elevation reporting](2026-12-05-pyr5-storage-elevation-power.md), [formula ratings/drawdown](2026-12-05-pyr5-formula-outlet-ratings.md) and [nonlinear substep audit](2026-12-05-pyr5-nonlinear-storage-continuity.md) — retain printed agreement and measured physical residuals separately.

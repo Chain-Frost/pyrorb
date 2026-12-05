@@ -104,6 +104,7 @@ jobs:
             'tests/test_routing_diagnostic_outputs.py'
           ) | ForEach-Object { (Resolve-Path $_).Path }
           $publicDesignTests = (Resolve-Path 'tests/test_arr_design_batch.py').Path
+          $preparedARRTests = (Resolve-Path 'tests/test_arr_prepared.py').Path
           $publicSummaryTests = (Resolve-Path 'tests/test_arr_result_summary.py').Path
           $s5AcceptanceTests = (Resolve-Path 'tests/test_s5_workflow_acceptance.py').Path
           $savedParTests = (Resolve-Path 'tests/test_par_project_import.py').Path
@@ -155,7 +156,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -m pyrorb.regression_dataset preflight "$publicRegister" --set cmd-eligible --full-index
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -m pytest "$publicNativeTests" "$publicDatasetTests" "$publicScalarTests" "$publicBatchTests" "$publicDesignTests" "$publicSummaryTests" "$s5AcceptanceTests" "$publicFrequencyTests" -q --durations=10
+            python -m pytest "$publicNativeTests" "$publicDatasetTests" "$publicScalarTests" "$publicBatchTests" "$publicDesignTests" "$preparedARRTests" "$publicSummaryTests" "$s5AcceptanceTests" "$publicFrequencyTests" -q --durations=10
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -m pytest "${savedParTests}::test_saved_design_public_combined_preburst_matches_cmd_parameters" -q --durations=10
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
