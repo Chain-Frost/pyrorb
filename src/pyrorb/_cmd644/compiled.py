@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from array import array
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from fractions import Fraction
 from functools import lru_cache
 from importlib import import_module
@@ -18,10 +18,10 @@ from itertools import chain
 from typing import ParamSpec, TypeVar, cast
 
 from .geometry import Geometry, ReachGeometry
-from .models import Control, Event, PrescribedIO
+from .models import Control, Event
 from .power import EXP_C, LOG_C, LOG_FACTOR, MAGIC, TABLE
 from .precision import UnsupportedNumericPath, store
-from .preparation import LossCrossing, Preparation
+from .preparation import LossCrossing, Preparation, prepare
 from .routing import (
     FixedStorageResult,
     NetworkResult,
@@ -29,7 +29,7 @@ from .routing import (
     PrintResult,
     ReachResult,
     fill_storage_deficit,
-    prescribed_transfer,
+    route_network,
 )
 
 _numpy = import_module("numpy")
@@ -315,8 +315,10 @@ def _step(
 def _nonlinear(
     incoming: array[float], q: array[float], s: array[float], a: float, dt: float, m: float, budget: float, limit: int
 ) -> int:
-    q[0] = 0.0
-    s[0] = a if m == 0.0 else 0.0
+    q[0] = incoming[0]
+    s[0] = 0.0
+    if m == 0.0 or q[0] != 0.0:
+        s[0] = a if m == 0.0 else _internal(_safe(a * _power(q[0], m)))
     for i in range(1, len(incoming)):
         before, current = incoming[i - 1], incoming[i]
         pq, ps = q[i - 1], s[i - 1]
@@ -439,8 +441,8 @@ def _storage_into(
 
 
 @_compile
-def _validate(incoming: array[float]) -> None:
-    if len(incoming) < 2 or incoming[0] != 0.0:
+def _validate(incoming: array[float], allow_wet_start: bool) -> None:
+    if len(incoming) < 2 or (not allow_wet_start and incoming[0] != 0.0):
         message = "reach requires initial zero and nonempty horizon"
         raise UnsupportedNumericPath(message)
     for value in incoming:
@@ -462,8 +464,9 @@ def _reach_into(
     hours: float,
     has_hours: bool,
     limit: int,
+    allow_wet_start: bool,
 ) -> tuple[float, float, float, float, float, float, bool, int]:
-    _validate(incoming)
+    _validate(incoming, allow_wet_start)
     m = _store(exponent)
     if m < 0.0:
         message = "negative exponents unsupported"
@@ -514,6 +517,7 @@ def route_reach_compiled(
     exponent: float = 0.8,
     limit: int = 50,
     hours: float | None = None,
+    allow_wet_start: bool = False,
 ) -> ReachResult:
     """Return complete Q/S with no diagnostic State or candidate allocations."""
     if type(limit) is not int or not 1 <= limit <= 50:
@@ -534,6 +538,7 @@ def route_reach_compiled(
         hours if hours is not None else 0.0,
         hours is not None,
         limit,
+        allow_wet_start,
     )
     _require_convergence(geometry.reach_id, failed, limit)
     return ReachResult(
@@ -634,6 +639,8 @@ def _validate_impervious(value: float, source_id: int) -> None:
 
 def prepare_compiled(event: Event) -> Preparation:
     """Apply the existing loss equations using ordinary p53 operations and stores."""
+    if not event.source_count:
+        return prepare(event)
     weights = array("d", (weight.stored for weight in event.weights))
     denominator, duration, allowance = _prepare_header(
         weights, event.n, event.h.stored, event.cl.stored, event.loss_model
@@ -785,6 +792,7 @@ def _network_into(
                 hours,
                 True,
                 50,
+                False,
             )
             if failed:
                 return right, failed
@@ -876,6 +884,8 @@ def _route_buffers(event: Event, geometry: Geometry, preparation: Preparation) -
 
 def route_network_compiled(event: Event, geometry: Geometry, preparation: Preparation) -> NetworkResult:
     """Execute immutable control bindings with complete immutable reach results."""
+    if event.needs_ordered_compiled_routing:
+        return route_network(event, geometry, preparation, compiled=True)
     buffers = _route_buffers(event, geometry, preparation)
     plan, flows, storage, metadata = buffers.plan, buffers.flows, buffers.storage, buffers.metadata
     horizon = event.n + 1
@@ -1021,11 +1031,14 @@ def compute_compiled(event: Event, geometry: Geometry) -> tuple[Preparation, Net
     return preparation, network
 
 
-def _compiled_fixed_storage(event: Event, control: Control, incoming: tuple[float, ...]) -> FixedStorageResult:
+def route_fixed_storage_compiled(
+    incoming: tuple[float, ...] | None, control: Control, hours: float, seconds: float, index: int
+) -> FixedStorageResult:
+    if incoming is None:
+        message = "Fixed storage needs a running hydrograph"
+        raise UnsupportedNumericPath(message)
     k = 0.0 if control.storage_ks is None else control.storage_ks.stored
     exponent = 1.0 if control.storage_ms is None else control.storage_ms.stored
-    hours = event.h.stored
-    seconds = store(hours * 3600.0)
     rating = control.resolve_storage_rating(incoming)
     if rating is None and (k <= 0 or exponent <= 0):
         message = "Fixed storage needs a supported positive relation and timestep"
@@ -1042,41 +1055,29 @@ def _compiled_fixed_storage(event: Event, control: Control, incoming: tuple[floa
         message = f"Fixed storage sample {failed}: no candidate accepted within 50 updates"
         raise UnsupportedNumericPath(message)
     return FixedStorageResult(
-        len(event.controls) - 1,
+        index,
         incoming,
         tuple(outflow),
         filling_volume + tuple(volume[len(filling_volume) :]),
     )
 
 
-def _compiled_storage_sites(event: Event, geometry: Geometry) -> NetworkSites:
-    control = event.controls[-2]
-    if control.code not in (6, 16) or event.controls[-1].code != 7:
-        message = "Compiled fixed storage must immediately precede the terminal print"
-        raise UnsupportedNumericPath(message)
-    if event.areas:
-        # The storage consumes the compiled prefix outlet. Keep all earlier
-        # print identities and replace the temporary terminal print.
-        prefix = replace(event, controls=(*event.controls[:-2], event.controls[-1]))
-        sites = _materialise_sites(prefix, geometry, _prepared_route_buffers(prefix, geometry))
-        storage = _compiled_fixed_storage(event, control, sites.outlet)
-        terminal = replace(sites.prints[-1], q=storage.outflow, control_index_one_based=len(event.controls))
-        return replace(sites, outlet=storage.outflow, prints=(*sites.prints[:-1], terminal), storage=storage)
-    prescribed = event.controls[0].io_definition
-    if not isinstance(prescribed, PrescribedIO) or tuple(c.code for c in event.controls) != (9, 7, control.code, 7):
-        message = "Compiled area-free storage requires a prescribed inlet and two prints"
-        raise UnsupportedNumericPath(message)
-    incoming = prescribed_transfer(prescribed, event.n + 1)
-    storage = _compiled_fixed_storage(event, control, incoming)
-    prints = (PrintResult(2, (), incoming), PrintResult(4, (), storage.outflow))
-    return NetworkSites(0, 0, storage.outflow, prints, None, None, storage)
-
-
 def compute_compiled_sites(event: Event, geometry: Geometry) -> NetworkSites:
     """For validated engine inputs, retain full numeric routing but box only physical outputs."""
     try:
-        if any(control.code in (6, 16) for control in event.controls):
-            return _compiled_storage_sites(event, geometry)
+        if event.needs_ordered_compiled_routing:
+            preparation, network = compute_compiled(event, geometry)
+            return NetworkSites(
+                event.source_count,
+                len(network.reaches),
+                network.outlet,
+                network.prints,
+                preparation.hydrographs[0] if event.source_count else None,
+                network.reaches[0] if network.reaches else None,
+                network.storages,
+                network.translations,
+                network.channel_io,
+            )
         buffers = _prepared_route_buffers(event, geometry)
     except _NUMBA_ERROR as exc:
         message = f"Numba CMD compilation/execution unavailable: {exc}"
