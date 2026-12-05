@@ -149,6 +149,8 @@ class NetworkSites:
     first_source: tuple[float, ...] | None
     first_reach: ReachResult | None
     storages: tuple[FixedStorageResult, ...] = ()
+    translations: tuple[TranslationResult, ...] = ()
+    channel_io: tuple[ChannelIOResult, ...] = ()
 
 
 def _residual(q: float, s: float, target: float, dt: float) -> float:

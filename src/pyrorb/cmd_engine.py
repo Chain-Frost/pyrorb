@@ -30,7 +30,7 @@ from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, targ
 from ._cmd644.power import bounded_power
 from ._cmd644.precision import UnsupportedNumericPath, store
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
-from ._cmd644.routing import ChannelIOResult, FixedStorageResult, NetworkSites, storage_interpolate
+from ._cmd644.routing import ChannelIOResult, FixedStorageResult, NetworkSites, TranslationResult, storage_interpolate
 from .engine_types import (
     DiagnosticFlowKind,
     EngineDiagnosticFlow,
@@ -181,14 +181,6 @@ def _check_code11_scope(loaded: LoadedProject) -> None:
 
 def _check_storage_scope(loaded: LoadedProject) -> None:
     catchment = loaded.run.catchment
-    if not catchment.storages:
-        return
-    if any(step.code in (8, 18, 19) or (step.code == 9 and catchment.subareas) for step in catchment.controls) or any(
-        reach.reach_type != ReachType.NATURAL for reach in catchment.reaches
-    ):
-        _unsupported(
-            "cmd_storage_combination", "Storage with translation, channel I/O or extended reaches is unqualified"
-        )
     codes = (step.code for step in catchment.controls if step.storage_id is not None)
     for storage, code in zip(catchment.storages, codes, strict=True):
         _check_storage_relation(storage, code, loaded.run.storm.timestep_hours)
@@ -479,6 +471,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
     run = loaded.run
     if (
         run.catchment.subareas
+        and not run.catchment.storages
         and any(step.code in (8, 18) for step in run.catchment.controls)
         and any(reach.reach_type != ReachType.NATURAL for reach in run.catchment.reaches)
     ):
@@ -593,6 +586,8 @@ def _network_sites(result: CandidateResult) -> NetworkSites:
         sources[0] if sources else None,
         network.reaches[0] if network.reaches else None,
         network.storages,
+        network.translations,
+        network.channel_io,
     )
 
 
@@ -638,9 +633,8 @@ def _code11_flows(loaded: LoadedProject, event: Event, sites: NetworkSites) -> t
     )
 
 
-def _translation_flows(event: Event, result: CandidateResult | None) -> tuple[EngineDiagnosticFlow, ...]:
+def _translation_flows(event: Event, translations: tuple[TranslationResult, ...]) -> tuple[EngineDiagnosticFlow, ...]:
     expected = tuple(index for index, control in enumerate(event.controls, start=1) if control.code == 18)
-    translations = () if result is None else result.network.translations
     if tuple(record.control_index_one_based for record in translations) != expected:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_translation_identity", "Code-18 diagnostic order differs")
     flows: list[EngineDiagnosticFlow] = []
@@ -677,8 +671,13 @@ def _code19_flows(results: tuple[ChannelIOResult, ...], catchment: CatchmentMode
 def _validate_cmd_implementation(event: Event, implementation: CmdImplementation, detailed_diagnostics: bool) -> None:
     if implementation not in ("reference", "numba"):
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_implementation", "Unknown CMD implementation")
-    if implementation == "numba" and any(control.code in (8, 18) for control in event.controls):
-        _unsupported("cmd_compiled_translation", "Hydrograph translation requires the reference CMD implementation")
+    if implementation == "numba":
+        translations = tuple(control for control in event.controls if control.code in (8, 18))
+        if translations and (
+            not any(control.code in (6, 16) for control in event.controls)
+            or any((control.translation_increments or 0) <= 0 for control in translations)
+        ):
+            _unsupported("cmd_compiled_translation", "Compiled translation requires fixed storage and a forward shift")
     if implementation == "numba" and detailed_diagnostics:
         raise CmdBoundaryError(
             _UNSUPPORTED_FEATURE, "cmd_compiled_diagnostics", "Compiled CMD requires compact diagnostics"
@@ -736,8 +735,9 @@ def run_cmd_model(
         implementation == "numba"
         and loaded.run.catchment.subareas
         and any(step.io_type is not None for step in event.controls)
+        and (not loaded.run.catchment.storages or any(step.io_reaches for step in event.controls))
     ):
-        _unsupported("cmd_compiled_channel_io", "Channel I/O requires the reference implementation")
+        _unsupported("cmd_compiled_channel_io", "Compiled channel I/O requires concentrated flows in a storage network")
     if implementation == "numba" and loaded.run.catchment.raw_excess_subarea_ids:
         _unsupported(
             "cmd_compiled_raw_excess", "Selected raw rainfall excess requires the reference CMD implementation"
@@ -809,8 +809,8 @@ def _checked_cmd_output(
         clock,
         diagnostics,
         _code11_flows(loaded, event, sites)
-        + _translation_flows(event, full_result)
-        + (_code19_flows(full_result.network.channel_io, loaded.run.catchment) if full_result is not None else ())
+        + _translation_flows(event, sites.translations)
+        + _code19_flows(sites.channel_io, loaded.run.catchment)
         + storage_flows
         + (_routing_diagnostic_flows(loaded, event, full_result) if detailed_diagnostics else ()),
         _raw_rainfall_excess(loaded.run.catchment, full_result) if detailed_diagnostics else (),

@@ -1060,6 +1060,8 @@ def compute_compiled_sites(event: Event, geometry: Geometry) -> NetworkSites:
                 preparation.hydrographs[0] if event.source_count else None,
                 network.reaches[0] if network.reaches else None,
                 network.storages,
+                network.translations,
+                network.channel_io,
             )
         buffers = _prepared_route_buffers(event, geometry)
     except _NUMBA_ERROR as exc:
