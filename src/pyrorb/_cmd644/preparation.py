@@ -55,9 +55,9 @@ def _effective_excess(after: float, allowance: Fraction, coefficient: float, mod
 
 
 def _source_loss_parameters(event: Event, source_index: int, allowance: Fraction) -> tuple[float, Fraction]:
-    downstream = event.downstream
-    if downstream is not None and source_index > downstream.upstream_source_count:
-        return downstream.il.stored, mul53(fraction(downstream.cl.stored), fraction(event.h.stored))
+    if event.interstation:
+        area = next(area for area in event.interstation if source_index <= area.end_source)
+        return area.il.stored, mul53(fraction(area.cl.stored), fraction(event.h.stored))
     return event.il.stored, allowance
 
 
