@@ -912,16 +912,17 @@ def _645_print_span(
     remaining: dict[int, tuple[int, str]],
     nodes: dict[int, tuple[int, tuple[str, ...]]],
     *,
-    gauging: bool = False,
+    code: int | FractionalControlCode = 7,
 ) -> SourceSpan:
     if node is None or node not in remaining:
         message = "Code 7 does not bind a remaining graphical print node"
         raise _problem(message, unsupported=True)
     line, label = remaining.pop(node)
-    if (_integer(nodes[node][1][-3], line) == 72) != gauging:
+    expected = 71 if code == "7.1" else 72 if code == "7.2" else 70
+    if _integer(nodes[node][1][-3], line) != expected:
         message = "Computational print code disagrees with the graphical print flag"
         raise _problem(message, line, unsupported=True)
-    if point.label != label:
+    if point.label != ("" if code == "7.1" else label):
         message = "Code-7 location does not match the graphical print node label"
         raise _problem(message, line, unsupported=True)
     return SourceSpan(f"{point.identifier}_graphical_node_id", line, nodes[node][1][1])
@@ -1102,7 +1103,7 @@ def _walk_graphical_prints(  # noqa: C901 -- ordered reach, stack, storage, tran
             node = physical_points.get(point.label) if aliases else running
             if node is not None and aliases.get(node, node) != running:
                 node = None
-            spans.append(_645_print_span(node, point, points, nodes, gauging=step.code == "7.2"))
+            spans.append(_645_print_span(node, point, points, nodes, code=step.code))
     if storage is not None:
         message = "Graphical storage declaration has no remaining computational storage control"
         raise _problem(message, storage.line, unsupported=True)
@@ -1134,6 +1135,7 @@ def _validate_annotated_node(
     storage: bool,
     translation_645: bool,
     ge649: bool,
+    gauging: bool,
 ) -> None:
     """Validate the bounded annotated node record and preserve raw excess metadata."""
     widths = (13, 14)
@@ -1157,9 +1159,9 @@ def _validate_annotated_node(
     if not area_valid or fi != 0 or area_comment not in ((0, 1) if ge649 and source else (0,)):
         message = "Annotated graphical source area, impervious fraction or comment field is uncharacterised"
         raise _problem(message, line, unsupported=True)
-    terminal_print = 72 if ge649 else 0 if translation_645 else 70
+    terminal_flags = (72,) if ge649 else (0,) if translation_645 else (70, 71) if gauging else (70,)
     if (end == 1) != (downstream == 0) or (
-        end == 1 and (source != 0 or ((background_645 or ge649) and native_print != terminal_print))
+        end == 1 and (source != 0 or ((background_645 or ge649) and native_print not in terminal_flags))
     ):
         message = "Annotated graphical profile requires a terminal non-source node and characterised print selection"
         raise _problem(message, line, unsupported=True)
@@ -1168,13 +1170,64 @@ def _validate_annotated_node(
     if len(tokens) == 13 and not background_645 and not unnamed_valid:
         message = "Unnamed annotated node is outside the characterised layout"
         raise _problem(message, line, unsupported=True)
-    print_flags = (0, 70, 72) if ge649 or (storage and not (source or end)) else (0, 70)
+    print_flags = (0, 70, 71, 72) if gauging else (0, 70, 72) if ge649 or (storage and not (source or end)) else (0, 70)
     if native_print not in print_flags or excess not in allowed_excess:
         message = "Uncharacterised annotated graphical ordinary print or excess flag"
         raise _problem(message, line, unsupported=True)
 
 
 _AnnotatedNodes = tuple[dict[int, tuple[int, tuple[str, ...]]], dict[int, tuple[int, str]], int, tuple[SourceSpan, ...]]
+
+
+def _annotated_gauging_layout(controls: list[ControlStep], *, background_645: bool, reference_652: bool) -> bool:
+    """Recognise only the retained graphical gauging control populations.
+
+    This is source admission. RunModel still checks the selected event's
+    observed inputs, local ISA closure and supported numerical combinations.
+    """
+    codes = tuple(step.code for step in controls)
+    prints = tuple(code for code in codes if code in (7, "7.1", "7.2"))
+    if not any(code in _GAUGING_CONTROLS for code in prints):
+        return False
+    shifts = tuple(step.translation_increments for step in controls if step.code == 8)
+    if reference_652:
+        valid = prints == ("7.1",) and codes[-1] == "7.1" and not shifts
+    else:
+        valid = (
+            background_645
+            and prints in ((7, "7.2", 7), ("7.1", "7.1", "7.1"))
+            and codes[-1] == prints[-1]
+            and shifts == (2,)
+            and 18 not in codes
+        )
+    if not valid:
+        message = "Uncharacterised annotated graphical gauging control layout"
+        raise _problem(message, unsupported=True)
+    return True
+
+
+def _bind_annotated_graphical_point(
+    header: tuple[str, ...],
+    points: dict[int, tuple[int, str]],
+    spans: list[SourceSpan],
+    node: int,
+    line: int,
+    tokens: tuple[str, ...],
+    *,
+    raw_excess: bool,
+    storage: bool,
+) -> None:
+    following = header[line].strip() if line < len(header) else ""
+    unnamed_terminal = raw_excess and _integer(tokens[6], line) == 1 and following == "C"
+    observed = _integer(tokens[-3], line) == 71
+    attached = _is_node_text(following.split())
+    if (not storage and _integer(tokens[5], line) != 0) or not (attached or unnamed_terminal or observed):
+        message = "Annotated ordinary prints require an attached physical location on a non-source node"
+        raise _problem(message, line, unsupported=True)
+    label = following[1:].strip() if attached else ""
+    points[node] = (line, label)
+    if not observed or attached:
+        spans.append(SourceSpan("graphical_print_label", line + 1, label))
 
 
 def _annotated_graphical_nodes(
@@ -1185,6 +1238,7 @@ def _annotated_graphical_nodes(
     storage: bool = False,
     translation_645: bool = False,
     ge649: bool = False,
+    gauging: bool = False,
 ) -> _AnnotatedNodes:
     rows = _graphic_entity_rows(header, "#NODES", columns=13, ge649=ge649)
     nodes: dict[int, tuple[int, tuple[str, ...]]] = {}
@@ -1204,6 +1258,7 @@ def _annotated_graphical_nodes(
             storage=storage,
             translation_645=translation_645,
             ge649=ge649,
+            gauging=gauging,
         )
         node = _integer(tokens[1], line, minimum=1)
         nodes[node] = (line, tokens)
@@ -1214,20 +1269,20 @@ def _annotated_graphical_nodes(
             outlets.append(node)
             # No extra ordinary print is inferred from this graphical flag.
             spans.append(SourceSpan("graphical_excess_flag", line, tokens[-2]))
-        if _integer(tokens[-3], line) in (70, 72):
-            following = header[line].strip() if line < len(header) else ""
-            unnamed_terminal = raw_excess and _integer(tokens[6], line) == 1 and following == "C"
-            if (not storage and _integer(tokens[5], line) != 0) or not (
-                _is_node_text(following.split()) or unnamed_terminal
-            ):
-                message = "Annotated ordinary prints require an attached physical location on a non-source node"
-                raise _problem(message, line, unsupported=True)
-            points[node] = (line, following[1:].strip())
-            spans.append(SourceSpan("graphical_print_label", line + 1, following[1:].strip()))
+        if _integer(tokens[-3], line) in (70, 71, 72):
+            _bind_annotated_graphical_point(
+                header, points, spans, node, line, tokens, raw_excess=raw_excess, storage=storage
+            )
     if len(outlets) != 1:
         message = "Annotated graphical profile requires exactly one physical terminal"
         raise _problem(message, unsupported=True)
     terminal_printed = outlets[0] in points
+    if gauging:
+        names = tuple(label for node, (_, label) in points.items() if nodes[node][1][-3] != "71")
+        if not terminal_printed or len(set(names)) != len(names):
+            message = "Annotated gauging layout requires a terminal and distinct ordinary or dummy print names"
+            raise _problem(message, unsupported=True)
+        return nodes, points, outlets[0], tuple(spans)
     allows_one_or_two = background_645 or raw_excess or (reference_652 and terminal_printed)
     counts = (1, 2) if allows_one_or_two and not translation_645 else (2,) if terminal_printed else (1,)
     line, terminal = nodes[outlets[0]]
@@ -1668,8 +1723,15 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             allowed_codes = (*allowed_codes, *(code for code in (9, 19) if code not in allowed_codes))
     if not graphical_645 and not graphical_652:
         allowed_codes = (*allowed_codes, "7.2")
-        if reach_mode == ReachMode.IMPLICIT_NATURAL:
+        if reach_mode == ReachMode.IMPLICIT_NATURAL or (
+            reach_mode == ReachMode.EXPLICIT_REACH_TYPES
+            and sum(raw.partition(",")[0].strip() == "7.1" for _, raw in records) == 3
+        ):
             allowed_codes = (*allowed_codes, "7.1")
+    elif background_645:
+        allowed_codes = (*allowed_codes, "7.1", "7.2")
+    elif reference_652:
+        allowed_codes = (*allowed_codes, "7.1")
     if ge649:
         allowed_codes = (1, 3, 4, 5, 7, "7.2")
     if graphical_storage is not None:
@@ -1853,8 +1915,16 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     if len(areas) != len(names):
         message = f"Subarea count {len(areas)} differs from source controls {len(names)}"
         raise _problem(message)
+    gauging = (
+        annotated_graphics
+        and not (ge649 or graphical_storage)
+        and _annotated_gauging_layout(controls, background_645=background_645, reference_652=reference_652)
+    )
     translation_645 = (
-        background_645 and not zero_impervious_table and [step.code for step in controls if step.code in (8, 18)] == [8]
+        background_645
+        and not zero_impervious_table
+        and not gauging
+        and [step.code for step in controls if step.code in (8, 18)] == [8]
     )
     if ge649 and (not controls or controls[-1].code != "7.2" or sum(step.code == "7.2" for step in controls) != 2):
         message = "GE 6.49 requires one intermediate and one terminal dummy gauge"
@@ -1867,6 +1937,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             storage=graphical_storage is not None,
             translation_645=translation_645,
             ge649=ge649,
+            gauging=gauging,
         )
         if annotated_graphics and not zero_impervious_table
         else None
@@ -1896,7 +1967,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             reference_652=reference_652,
             storage=graphical_storage,
             allow_zero_terminal=implicit_645_prints,
-            translation_645=translation_645,
+            translation_645=translation_645 or (gauging and background_645),
             ge649=ge649,
         )
         flag_fields = {span.field for span in graphical_spans}

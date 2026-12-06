@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
-from itertools import pairwise
 from math import fsum
 
 from .models import Event, NumberInput
@@ -59,7 +58,7 @@ def _effective_excess(after: float, allowance: Fraction, coefficient: float, mod
 def source_loss_parameters(event: Event, source_index: int, allowance: Fraction) -> tuple[float, Fraction]:
     """Resolve the initial loss and per-step continuing loss for one source."""
     if event.interstation:
-        area = next(area for area in event.interstation if source_index <= area.end_source)
+        area = next(area for area in event.interstation if source_index in area.source_ids)
         return area.il.stored, mul53(fraction(area.cl.stored), fraction(event.h.stored))
     return event.il.stored, allowance
 
@@ -67,19 +66,20 @@ def source_loss_parameters(event: Event, source_index: int, allowance: Fraction)
 def fit_observed_losses(event: Event, observations: tuple[tuple[float, ...], ...]) -> tuple[float, ...]:
     """Balance net observed runoff against rainfall excess for each ordered area."""
     prepared = prepare(event)
-    bounds = (0, *(area.end_source for area in event.interstation)) if event.interstation else (0, event.source_count)
-    volumes = (0.0, *(fsum(values) * prepared.seconds for values in observations))
+    volumes = tuple(fsum(values) * prepared.seconds for values in observations)
+    if not event.interstation:
+        return (_balance_area_loss(event, prepared, tuple(range(1, event.source_count + 1)), volumes[0]),)
     return tuple(
-        _balance_area_loss(event, prepared, start, end, downstream - upstream)
-        for (start, end), (upstream, downstream) in zip(pairwise(bounds), pairwise(volumes), strict=True)
+        _balance_area_loss(event, prepared, area.source_ids, volume - fsum(volumes[i] for i in area.upstream_areas))
+        for area, volume in zip(event.interstation, volumes, strict=True)
     )
 
 
-def _balance_area_loss(event: Event, prepared: Preparation, start: int, stop: int, target: float) -> float:
+def _balance_area_loss(event: Event, prepared: Preparation, source_ids: tuple[int, ...], target: float) -> float:
     bins = sorted(
-        (fraction(depth), fraction(area.stored) * 1000)
-        for area, source in zip(event.areas[start:stop], prepared.after_initial[start:stop], strict=True)
-        for depth in source
+        (fraction(depth), fraction(event.areas[source_id - 1].stored) * 1000)
+        for source_id in source_ids
+        for depth in prepared.after_initial[source_id - 1]
         if depth > 0
     )
     volume = sum((depth * scale for depth, scale in bins), Fraction())
