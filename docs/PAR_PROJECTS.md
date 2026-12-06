@@ -155,6 +155,11 @@ stored by duration. It applies the saved storm area to rainfall preparation and
 keeps CATG subarea areas and computational order for routing. These profiles use
 the active saved routing and loss pair.
 
+For the characterised spatial point-pattern saves, PyRORB also applies
+embedded-burst filtering on the saved timestep grid. When the Data Hub omits
+the nine-hour preburst row, this profile carries forward the six-hour preburst
+depth and redistributes it on the nine-hour storm grid.
+
 The canonical result reader can inspect RORBwin 6.52 Monte Carlo reports with
 multiple durations. `mc_duration_events` preserves the printed duration, division,
 run, rainfall, loss and peak tokens. `mc_duration_outputs` retains each peak

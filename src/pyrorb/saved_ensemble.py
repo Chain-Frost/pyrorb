@@ -161,6 +161,10 @@ def _probability_id(probability: BoMProbability) -> str:
     return probability.label.casefold().replace("%", "pct").replace(".", "p").replace(" ", "")
 
 
+def _saved_design_band(aep: Decimal) -> Literal["frequent", "intermediate", "rare"]:
+    return "frequent" if aep >= Decimal("14.4") else "intermediate" if aep >= 5 else "rare"
+
+
 def _prepare_probability(
     settings: SavedEnsembleSettings,
     probability: BoMProbability,
@@ -175,9 +179,7 @@ def _prepare_probability(
 ) -> tuple[tuple[str, StormModel], ...]:
     point = settings.pattern_kind == "point"
     aep = _probability_aep(probability)
-    band: Literal["frequent", "intermediate", "rare"] = (
-        "frequent" if aep >= Decimal("14.4") else "intermediate" if aep >= 5 else "rare"
-    )
+    band = _saved_design_band(aep)
     offset = {"frequent": 0, "intermediate": 10, "rare": 20}[band] if point else 0
     probability_id = _probability_id(probability)
     storms: list[tuple[str, StormModel]] = []
@@ -264,7 +266,7 @@ def _saved_long_arf(area_km2: Decimal, duration_min: int, aep_percent: Decimal, 
 
 def _written_spatial_depths(settings: SavedEnsembleSettings, depth: Decimal) -> tuple[Decimal, ...]:
     stored_depth = store(float(depth))
-    if settings.last_duration_row == 7:
+    if settings.last_duration_row == 7 or settings.pattern_kind == "point":
         return tuple(
             Decimal(store(stored_depth * store(float(percent / 100)))).quantize(Decimal("0.01"))
             for percent in settings.spatial_factors_percent
@@ -327,6 +329,17 @@ def _prepare_spatial_storms(
     probabilities = ifd.probabilities[settings.first_probability_column - 1 : settings.last_probability_column]
     labels = tuple(probability.label for probability in probabilities)
     frequent = ("50%", "20%", "10%", "5%", "2%", "1%")
+    if settings.pattern_kind == "point":
+        if ifd.durations_min[:6] != (60, 120, 180, 360, 540, 720) or labels != frequent:
+            message = "Saved filtered point ensemble requires the witnessed IFD rows and probability columns"
+            raise NotImplementedError(message)
+        return tuple(
+            event
+            for probability in probabilities
+            for event in _prepare_filtered_point_probability(
+                settings, source_ids, ifd, patterns, factors, preburst, region, area, probability
+            )
+        )
     if settings.spatial_factors_by_duration:
         durations_min = (30, 45, 60, 120, 180, 360, 540, 720, 1440, 2160, 2880, 4320, 5760, 7200, 8640, 10080)
         admitted = {
@@ -392,6 +405,76 @@ def _saved_ensemble_filter_arf(area: Decimal, minutes: int, aep: Decimal, factor
         .calculate(aep, allow_rare_aep_extension=aep < 1, division_boundary=aep > 50)
         .factor
     )
+
+
+def _prepare_filtered_point_probability(
+    settings: SavedEnsembleSettings,
+    source_ids: tuple[str, ...],
+    ifd: BoMIFD,
+    patterns: PatternSet,
+    factors: ARFCoefficients,
+    preburst: LegacyPreburst,
+    region: str,
+    area: Decimal,
+    probability: BoMProbability,
+) -> tuple[tuple[str, StormModel], ...]:
+    aep = _probability_aep(probability)
+    band = _saved_design_band(aep)
+    offset = {"frequent": 0, "intermediate": 10, "rare": 20}[band]
+    areal_depths: dict[int, Decimal] = {}
+    stored_depths: dict[int, Decimal] = {}
+    for minutes in ifd.durations_min[:6]:
+        point_depth = ifd.depth_mm_at(minutes, probability)
+        arf = _saved_ensemble_filter_arf(area, minutes, aep, factors)
+        areal_depths[minutes] = point_depth * arf
+        stored_depths[minutes] = Decimal(store(store(float(point_depth)) * store(float(arf))))
+    storms: list[tuple[str, StormModel]] = []
+    for duration, step in ((360, 15), (540, 30), (720, 30)):
+        ensemble = select_arr2019_ensemble(
+            patterns,
+            catchment_area_km2=area,
+            duration_min=duration,
+            aep_percent=aep,
+            region=region,
+            saved_rorbwin_point=True,
+            saved_rorbwin_aep_band=band,
+        )
+        if any(pattern.timestep_min != step for pattern in ensemble.patterns) or stored_depths[duration] <= 0:
+            message = f"Saved {duration}-minute point ensemble requires positive depth and a {step}-minute grid"
+            raise NotImplementedError(message)
+        ratio_duration = 360 if duration == 540 and 540 not in preburst.durations_min else duration
+        if ratio_duration not in preburst.durations_min or aep not in preburst.aep_percent:
+            message = "Saved filtered point ensemble requires the witnessed Data Hub pre-burst rows"
+            raise ValueError(message)
+        ratio = preburst.ratios[preburst.durations_min.index(ratio_duration)][preburst.aep_percent.index(aep)]
+        # With no nine-hour row the saved profile carries forward the six-hour pre-burst depth.
+        ratio = ratio * stored_depths[ratio_duration] / stored_depths[duration]
+        prefix = select_rorbwin_preburst_pattern(duration, area, "inland").written_prefix(
+            duration, duration // step, ratio
+        )
+        limits = tuple(
+            (minutes // step, 100 * depth / areal_depths[duration])
+            for minutes, depth in areal_depths.items()
+            if minutes < duration and minutes % step == 0
+        )
+        for ordinal, pattern in enumerate(ensemble.patterns, offset + 1):
+            key = f"aep{_probability_id(probability)}-{duration}min-tp{ordinal}"
+            burst = _filtered_burst(pattern, limits)
+            storms.append(
+                (
+                    key,
+                    _spatial_storm(
+                        settings,
+                        key,
+                        source_ids,
+                        pattern,
+                        prefix=prefix,
+                        burst=burst,
+                        depth=stored_depths[duration] * (1 + ratio),
+                    ),
+                )
+            )
+    return tuple(storms)
 
 
 def _prepare_spatial_probability(

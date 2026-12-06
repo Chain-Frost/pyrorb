@@ -808,15 +808,16 @@ def _saved_filtered_spatial_parameters(lines: tuple[str, ...], records: tuple[st
 
 
 def _parse_saved_wrapped_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ...]) -> SavedEnsembleSettings:
-    """Bind 12- to 72-hour ensembles whose spatial vectors wrap at ten fields."""
+    """Bind areal and point ensembles whose spatial vectors wrap at ten fields."""
     axes = records[13].split()
     subareas = {f"F {count}": count for count in (11, 12, 15, 19, 20)}.get(records[526])
-    if subareas is None or axes[:7] != ["7", "12", "3", "7", "1", "400", "1"] or len(axes) != 8:
+    point = subareas == 11 and axes[:7] == ["3", "8", "4", "6", "1", "200", "1"]
+    if subareas is None or len(axes) != 8 or (not point and axes[:7] != ["7", "12", "3", "7", "1", "400", "1"]):
         message = "Unsupported wrapped spatial ensemble selectors at record 14 or 527"
         raise NotImplementedError(message)
     _saved_spatial_ensemble_header(records)
     bin_code = records[536]
-    if bin_code not in {"STANDARDAREA 1", "STANDARDAREA 4"}:
+    if bin_code not in ({"STANDARDAREA 1"} if point else {"STANDARDAREA 1", "STANDARDAREA 4"}):
         message = "Unsupported wrapped spatial ensemble area bin at record 537"
         raise NotImplementedError(message)
     for line, expected in {
@@ -832,7 +833,7 @@ def _parse_saved_wrapped_spatial_ensemble(lines: tuple[str, ...], records: tuple
         530: " ".join(("1.00",) * 30),
         534: "1 0",
         538: " ".join(("1",) * 30),
-        539: "1",
+        539: records[538] if point and records[538] in {"0", "1"} else "1",
         540: "",
         541: "1 0 1 1 1 1 0 0 0 -999",
         542: "0",
@@ -841,12 +842,12 @@ def _parse_saved_wrapped_spatial_ensemble(lines: tuple[str, ...], records: tuple
     }.items():
         _saved_profile_record(records, line, expected)
     _saved_ensemble_generation_records(lines, records, 1)
-    spatial = _saved_wrapped_spatial_factors(records, subareas)
+    spatial = _saved_wrapped_spatial_factors(records, subareas, active_rows=17 if point else 10)
     _saved_ensemble_parameter_table(records, _saved_design_pair(lines, 23))
     _saved_inactive_depth_table(records, 602, 785)
     area = exact_number(axes[7])
-    if not 140 <= area <= 1000:
-        message = "Wrapped spatial ensembles require the witnessed 140 to 1000 km² storm area"
+    if not (0 < area <= 75 if point else 140 <= area <= 1000):
+        message = "Wrapped spatial ensembles require a storm area in the witnessed pattern range"
         raise NotImplementedError(message)
     kc, m, il, cl = _saved_validated_run_values(lines)
     return SavedEnsembleSettings(
@@ -854,13 +855,13 @@ def _parse_saved_wrapped_spatial_ensemble(lines: tuple[str, ...], records: tuple
         lines[531].strip(),
         lines[532].strip(),
         lines[535].strip(),
-        "areal",
+        "point" if point else "areal",
         subareas,
-        7,
-        12,
-        3,
-        7,
-        400,
+        int(axes[0]),
+        int(axes[1]),
+        int(axes[2]),
+        int(axes[3]),
+        int(axes[5]),
         kc,
         m,
         il,
@@ -872,15 +873,15 @@ def _parse_saved_wrapped_spatial_ensemble(lines: tuple[str, ...], records: tuple
     )
 
 
-def _saved_wrapped_spatial_factors(records: tuple[str, ...], count: int) -> tuple[Decimal, ...]:
+def _saved_wrapped_spatial_factors(records: tuple[str, ...], count: int, *, active_rows: int) -> tuple[Decimal, ...]:
     spatial = (*_saved_numeric_record(records, 528, 10), *_saved_numeric_record(records, 529, count - 10))
     if any(value <= 0 for value in spatial):
         message = "Wrapped spatial ensemble requires positive rainfall factors"
         raise NotImplementedError(message)
     defaults = (Decimal(100),) * count
-    for line in range(544, 602, 2):
+    for index, line in enumerate(range(544, 602, 2)):
         saved = (*_saved_numeric_record(records, line, 10), *_saved_numeric_record(records, line + 1, count - 10))
-        if saved != (spatial if line < 564 else defaults):
+        if saved != (spatial if index < active_rows else defaults):
             message = f"Unsupported wrapped spatial rainfall factors at record {line}"
             raise NotImplementedError(message)
     return spatial
