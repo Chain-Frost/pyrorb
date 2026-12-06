@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from dataclasses import replace
 from decimal import Decimal, getcontext
+from math import log10
 from pathlib import Path
 from typing import Literal
 
@@ -13,7 +15,7 @@ from .arr_arf import ARFCoefficients, PreparedARR2019ARF, calculate_arr2019_arf,
 from .arr_data import LegacyPreburst
 from .arr_import import parse_arr_txt
 from .arr_patterns import Pattern, PatternSet, parse_pattern_csv
-from .arr_selection import select_arr2019_ensemble
+from .arr_selection import arr2019_area_bin, select_arr2019_ensemble
 from .bom_ifd import BoMIFD, BoMProbability, parse_bom_ifd_csv
 from .par_project_import import resolve_par_reference_path
 from .project_batch import ProjectBatchReport, ProjectEvent, run_project_events, write_batch_results
@@ -207,7 +209,8 @@ def _prepare_probability(
 def _filtered_burst(pattern: Pattern, window_limits: tuple[tuple[int, Decimal], ...]) -> tuple[Decimal, ...]:
     """Blend wet increments towards their mean until embedded areal limits hold."""
     weights = pattern.increments_percent
-    mean = Decimal(100) / sum(value > 0 for value in weights)
+    wet_count = sum(value > 0 for value in weights)
+    mean = Decimal(100) / wet_count
     slope = Decimal(1)
     for length, limit in window_limits:
         for start in range(len(weights) - length + 1):
@@ -218,10 +221,38 @@ def _filtered_burst(pattern: Pattern, window_limits: tuple[tuple[int, Decimal], 
                 slope = min(slope, max(Decimal(0), (limit - uniform) / (raw - uniform)))
     if slope == 1:
         return weights
-    if slope == 0:
-        # The native full-filter branch also replaces the originally dry bins.
+    if slope == 0 and pattern.duration_min == 720 and len(weights) == 24 and wet_count == 18:
+        # This native 12-hour full-filter profile also replaces the six dry bins.
         return (mean.quantize(Decimal("0.01")),) * len(weights)
     return tuple((mean + (value - mean) * slope).quantize(Decimal("0.01")) if value else value for value in weights)
+
+
+def _saved_long_arf(area_km2: Decimal, duration_min: int, aep_percent: Decimal, factors: ARFCoefficients) -> float:
+    """Evaluate the saved RORBwin long-duration ARF at its single-precision boundaries."""
+    a, b, c, d, e, f, g, h, i = (store(float(value)) for value in factors.values)
+    area = store(float(area_km2))
+    duration = store(float(duration_min))
+    probability = store(store(float(aep_percent)) / 100)
+    frequency = store(store(0.3) + store(log10(probability)))
+    area_term = store(store(area**b) - store(c * store(log10(duration))))
+    base = store(1 - store(store(a * area_term) * store(duration**-d)))
+    middle = store(store(store(e * store(area**f)) * store(duration**g)) * frequency or 0.0)
+    tail_exponent = store(store(store(i * area) * duration) / 1440)
+    tail = store(store(h * 10**tail_exponent) * frequency or 0.0)
+    return min(1.0, store(store(base + middle) + tail))
+
+
+def _written_spatial_depths(settings: SavedEnsembleSettings, depth: Decimal) -> tuple[Decimal, ...]:
+    stored_depth = store(float(depth))
+    if settings.last_duration_row == 7:
+        return tuple(
+            Decimal(store(stored_depth * store(float(percent / 100)))).quantize(Decimal("0.01"))
+            for percent in settings.spatial_factors_percent
+        )
+    return tuple(
+        Decimal(store(stored_depth * store(float(percent)) / 100)).quantize(Decimal("0.01"))
+        for percent in settings.spatial_factors_percent
+    )
 
 
 def _spatial_storm(
@@ -242,10 +273,7 @@ def _spatial_storm(
         basis = PatternBasis.RELATIVE_WEIGHTS
     elif abs(sum(weights, Decimal(0)) - 100) > Decimal("0.05"):
         basis = PatternBasis.COMBINED_PREBURST_PERCENT
-    depths = tuple(
-        Decimal(store(store(float(depth)) * store(float(percent)) / 100)).quantize(Decimal("0.01"))
-        for percent in settings.spatial_factors_percent
-    )
+    depths = _written_spatial_depths(settings, depth)
     return StormModel(
         key,
         timestep_hours,
@@ -279,6 +307,9 @@ def _prepare_spatial_storms(
         message = "Saved spatial ensemble requires the witnessed 12- and 24-hour IFD axis"
         raise NotImplementedError(message)
     durations = ifd.durations_min[settings.first_duration_row - 1 : settings.last_duration_row]
+    if settings.last_duration_row == 7 and durations != (720, 1440, 2160, 2880, 4320):
+        message = "Wrapped spatial ensemble requires the witnessed 12- to 72-hour IFD rows"
+        raise NotImplementedError(message)
     return tuple(
         storm
         for probability in probabilities
@@ -306,6 +337,9 @@ def _prepare_spatial_probability(
         raise ValueError(message)
     ratios = dict(zip(preburst.aep_percent, preburst.ratios[preburst.durations_min.index(duration)], strict=True))
     aep = _probability_aep(probability)
+    if settings.standard_area_bin is not None and arr2019_area_bin(area) != settings.standard_area_bin:
+        message = "The saved explicit areal bin must match the witnessed storm-area interval"
+        raise NotImplementedError(message)
     ensemble = select_arr2019_ensemble(
         patterns,
         catchment_area_km2=area,
@@ -321,17 +355,29 @@ def _prepare_spatial_probability(
         if minutes <= duration
     }
     nominal = areal_depths.pop(duration)
-    timestep = 30 if duration == 720 else 60
+    if nominal <= 0:
+        message = "Saved embedded-burst filtering requires positive areal design rainfall"
+        raise ValueError(message)
+    timestep = {720: 30, 1440: 60, 2160: 120, 2880: 120, 4320: 180}[duration]
     if any(pattern.timestep_min != timestep for pattern in ensemble.patterns):
         message = f"Saved {duration}-minute spatial ensemble requires a {timestep}-minute pattern grid"
         raise NotImplementedError(message)
     ratio = ratios.get(aep, Decimal(0))
     prefix_pattern = select_rorbwin_preburst_pattern(duration, area, "inland")
     prefix = prefix_pattern.written_prefix(duration, duration // timestep, ratio)
-    limits = tuple((minutes // timestep, 100 * depth / nominal) for minutes, depth in areal_depths.items())
+    limits = tuple(
+        (minutes // timestep, 100 * depth / nominal)
+        for minutes, depth in areal_depths.items()
+        if minutes % timestep == 0
+    )
     storms: list[tuple[str, StormModel]] = []
     key_prefix = f"aep{_probability_id(probability)}-{duration}min"
-    combined_depth = nominal * (1 + ratio)
+    depth = nominal
+    if settings.last_duration_row == 7:
+        point_depth = store(float(ifd.depth_mm_at(duration, probability)))
+        native_arf = _saved_long_arf(area, duration, aep, factors) if duration >= 1440 else float(nominal) / point_depth
+        depth = Decimal(store(point_depth * store(native_arf)))
+    combined_depth = depth * (1 + ratio)
     for ordinal, pattern in enumerate(ensemble.patterns, 1):
         key = f"{key_prefix}-tp{ordinal}"
         burst = _filtered_burst(pattern, limits)
@@ -358,8 +404,14 @@ def _load_saved_ensemble(
     catg = parse_catg(cat_data)
     source_ids = tuple(item.identifier for item in catg.model.subareas)
     if len(source_ids) != settings.subarea_count:
-        message = f"Saved ensemble requires {settings.subarea_count} CATG subareas"
-        raise ValueError(message)
+        if settings.standard_area_bin == "500" and settings.subarea_count == 11 and len(source_ids) == 19:
+            # The untouched trailing computational subareas use unity in this saved layout.
+            settings = replace(
+                settings, spatial_factors_percent=(*settings.spatial_factors_percent, *(Decimal(100),) * 8)
+            )
+        else:
+            message = f"Saved ensemble requires {settings.subarea_count} CATG subareas"
+            raise ValueError(message)
     prepared = _prepare_storms(
         settings,
         area=sum((item.area_km2 for item in catg.model.subareas), Decimal(0)),

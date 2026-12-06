@@ -155,3 +155,34 @@ The package code fingerprint is
 With 26 of the 38 eleven-subarea comparisons now complete in both
 runtimes, the verified total reaches 47 of the 128 native-completed
 original projects. The remaining comparisons are in progress.
+
+## Wrapped spatial ensembles with 400 calculation increments
+
+Six 785-record originals now prepare and route 12- to 72-hour ensembles.
+The reader resolves the two-row spatial vector without reordering the
+CATG. One retained save supplies 11 factors for 19 computational subareas.
+The remaining eight use unity, as shown by the native storm depths.
+The runner uses the saved storm area, regional ARF coefficients and Inland
+pre-burst row on the original temporal-pattern grid. The slope-zero filter
+keeps the observed dry bins except for the previously witnessed full
+12-hour replacement profile.
+
+The source and isolated-wheel exports reproduce the clocks, weights and
+source order for all 1,800 captured STMs. Four projects match every
+written rainfall depth. Two projects retain a 0.01 mm difference in
+one or three selected subareas at the 20% and 2% 36-hour probabilities.
+Their other depths agree. Full routed comparisons are running. This
+increment does not yet qualify those six full original projects.
+
+All 50 public CMD case reports agree between source and the installed
+wheel and retain native printed discharge agreement. The existing two
+zero-flow scalar checks remain incomplete. The CPython 3.14.6 Windows
+wheel SHA-256 is
+`3ac247c3f7829264a2058be0252ddcf60b61c39434b9467412d6835cedbf04f4`.
+Its package code fingerprint is
+`59906d0b069446b717b0f3c0f2671b836595dd88ca05485f77b884a6afe8c708`.
+
+At this checkpoint 33 of 38 earlier eleven-subarea cases complete
+the source and installed routing comparison. With the supplied-storm,
+earlier uniform and spatial cases, 54 of 128 native-completed original
+projects are numerically qualified.

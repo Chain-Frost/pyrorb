@@ -333,6 +333,7 @@ class SavedEnsembleSettings:
     spatial_factors_percent: tuple[Decimal, ...] = ()
     storm_area_km2: Decimal | None = None
     regional_losses: bool = False
+    standard_area_bin: str | None = None
 
 
 def resembles_supplied_design(lines: tuple[str, ...]) -> bool:
@@ -652,19 +653,7 @@ def _saved_inactive_depth_table(records: tuple[str, ...], start: int, stop: int)
             raise NotImplementedError(message)
 
 
-def _parse_saved_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ...]) -> SavedEnsembleSettings:
-    """Bind the verified 100 km² filtered design profile."""
-    axes = records[13].split()
-    subareas = {"F 9": 9, "F 10": 10}.get(records[526])
-    if (
-        subareas is None
-        or tuple(axes[:2]) not in {("1", "7"), ("2", "7"), ("3", "8")}
-        or axes[2:4] not in (["3", "4"], ["4", "4"])
-        or axes[4:7] != ["1", "200", "1"]
-        or len(axes) != 8
-    ):
-        message = "Unsupported saved spatial ensemble selectors at record 14 or 527"
-        raise NotImplementedError(message)
+def _saved_spatial_ensemble_header(records: tuple[str, ...]) -> None:
     for line, expected in {
         2: "3",
         3: "",
@@ -682,6 +671,22 @@ def _parse_saved_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ..
         20: "1 11 1 1 11 12 12 5 1 4 2 2 1 1 100",
     }.items():
         _saved_profile_record(records, line, expected)
+
+
+def _parse_saved_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ...]) -> SavedEnsembleSettings:
+    """Bind the verified 100 km² filtered design profile."""
+    axes = records[13].split()
+    subareas = {"F 9": 9, "F 10": 10}.get(records[526])
+    if (
+        subareas is None
+        or tuple(axes[:2]) not in {("1", "7"), ("2", "7"), ("3", "8")}
+        or axes[2:4] not in (["3", "4"], ["4", "4"])
+        or axes[4:7] != ["1", "200", "1"]
+        or len(axes) != 8
+    ):
+        message = "Unsupported saved spatial ensemble selectors at record 14 or 527"
+        raise NotImplementedError(message)
+    _saved_spatial_ensemble_header(records)
     _saved_design_tables(lines, records, ensemble=True, spatial_subareas=subareas, generated=True)
     spatial_factors = _saved_numeric_record(records, 528, subareas)
     for line in range(543, 553):
@@ -719,6 +724,85 @@ def _parse_saved_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ..
     )
 
 
+def _parse_saved_wrapped_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ...]) -> SavedEnsembleSettings:
+    """Bind 12- to 72-hour ensembles whose spatial vectors wrap at ten fields."""
+    axes = records[13].split()
+    subareas = {f"F {count}": count for count in (11, 12, 15, 19, 20)}.get(records[526])
+    if subareas is None or axes[:7] != ["7", "12", "3", "7", "1", "400", "1"] or len(axes) != 8:
+        message = "Unsupported wrapped spatial ensemble selectors at record 14 or 527"
+        raise NotImplementedError(message)
+    _saved_spatial_ensemble_header(records)
+    bin_code = records[536]
+    if bin_code not in {"STANDARDAREA 1", "STANDARDAREA 4"}:
+        message = "Unsupported wrapped spatial ensemble area bin at record 537"
+        raise NotImplementedError(message)
+    for line, expected in {
+        516: " ".join(("1.00",) * 20),
+        517: " ".join(("1.00",) * 20),
+        520: "0 0 0 0",
+        521: "1",
+        522: "0.0000E+00" * 4,
+        523: "0.0000E+00" * 3,
+        524: "0.0000E+00" * 2,
+        525: "0.0000E+00" * 2,
+        526: "100 50 10 3.1900 2.2600 1.7100 1.4000 1.2000 1.0000 0.8500 0.6800 0.5300 0.3900 0.1400",
+        530: " ".join(("1.00",) * 30),
+        534: "1 0",
+        538: " ".join(("1",) * 30),
+        539: "1",
+        540: "",
+        541: "1 0 1 1 1 1 0 0 0 -999",
+        542: "0",
+        543: "0.00 0.00 0.00 0.00",
+        785: " ".join(("0",) * 20),
+    }.items():
+        _saved_profile_record(records, line, expected)
+    _saved_ensemble_generation_records(lines, records, 1)
+    spatial = _saved_wrapped_spatial_factors(records, subareas)
+    _saved_ensemble_parameter_table(records, _saved_design_pair(lines, 23))
+    _saved_inactive_depth_table(records, 602, 785)
+    area = exact_number(axes[7])
+    if not 140 <= area <= 1000:
+        message = "Wrapped spatial ensembles require the witnessed 140 to 1000 km² storm area"
+        raise NotImplementedError(message)
+    kc, m, il, cl = _saved_validated_run_values(lines)
+    return SavedEnsembleSettings(
+        lines[3].strip(),
+        lines[531].strip(),
+        lines[532].strip(),
+        lines[535].strip(),
+        "areal",
+        subareas,
+        7,
+        12,
+        3,
+        7,
+        400,
+        kc,
+        m,
+        il,
+        cl,
+        _saved_numeric_record(records, 535, 9),
+        spatial_factors_percent=spatial,
+        storm_area_km2=area,
+        standard_area_bin="500" if bin_code == "STANDARDAREA 4" else None,
+    )
+
+
+def _saved_wrapped_spatial_factors(records: tuple[str, ...], count: int) -> tuple[Decimal, ...]:
+    spatial = (*_saved_numeric_record(records, 528, 10), *_saved_numeric_record(records, 529, count - 10))
+    if any(value <= 0 for value in spatial):
+        message = "Wrapped spatial ensemble requires positive rainfall factors"
+        raise NotImplementedError(message)
+    defaults = (Decimal(100),) * count
+    for line in range(544, 602, 2):
+        saved = (*_saved_numeric_record(records, line, 10), *_saved_numeric_record(records, line + 1, count - 10))
+        if saved != (spatial if line < 564 else defaults):
+            message = f"Unsupported wrapped spatial rainfall factors at record {line}"
+            raise NotImplementedError(message)
+    return spatial
+
+
 def _saved_validated_run_values(
     lines: tuple[str, ...], *, loss_line: int = 22
 ) -> tuple[Decimal, Decimal, Decimal, Decimal]:
@@ -736,6 +820,8 @@ def _saved_validated_run_values(
 def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettings:
     """Bind the observed fixed-loss ARR2016 ensemble layouts."""
     anchor = _arr2016_anchor(lines)
+    if anchor == 531 and len(lines) == 785:
+        return _parse_saved_wrapped_spatial_ensemble(lines, tuple(" ".join(line.split()) for line in lines))
     if anchor == 530 and len(lines) == 755:
         return _parse_saved_spatial_ensemble(lines, tuple(" ".join(line.split()) for line in lines))
     if anchor not in (530, 531) or len(lines) not in (754, 784):

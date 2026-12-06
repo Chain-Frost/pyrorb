@@ -1088,6 +1088,70 @@ def test_export_saved_spatial_preburst_ensemble(
     assert par.read_bytes() == originals
 
 
+def test_export_wrapped_spatial_ensemble_preserves_trailing_subareas(tmp_path: Path) -> None:
+    base = (
+        _saved_spatial_design_bytes(
+            10,
+            changes={
+                2: "3",
+                11: "3",
+                14: "7 12 3 7 1 400 1 650.00",
+                527: "F 11",
+                531: "ifd.csv",
+                532: "data.txt",
+                534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
+                535: "patterns.csv",
+                536: "STANDARDAREA 4",
+            },
+        )
+        .decode()
+        .splitlines()
+    )
+    base.insert(528, "105.00")
+    spatial = [base[527], base[528]]
+    defaults = [" ".join(("100.00",) * 10), "100.00"]
+    base[543:572] = spatial * 10 + defaults * 19
+    assert len(base) == 785
+    par = tmp_path / "wrapped.par"
+    par.write_text("\n".join(base), encoding="ascii")
+    catg = _intermediate_direct_catg(19)
+    (tmp_path / "catchment.catg").write_bytes(catg)
+    source = (Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt").read_bytes()
+    prefix_rows = (
+        b"720 (12.0),0.0 (0.000),5.0 (0.050),\n1440 (24.0),0.0 (0.000),0.0 (0.000),\n"
+        b"2160 (36.0),0.0 (0.000),0.0 (0.000),\n2880 (48.0),0.0 (0.000),0.0 (0.000),\n"
+        b"4320 (72.0),0.0 (0.000),0.0 (0.000),\n"
+    )
+    (tmp_path / "data.txt").write_bytes(source.replace(b"[PREBURST_META]", prefix_rows + b"[PREBURST_META]"))
+    durations = (360, 540, 720, 1440, 2160, 2880, 4320)
+    labels = "12EY,6EY,4EY,3EY,2EY,63.20%,50%,20%,10%,5%,2%,1%"
+    ifd = ["IFD Design Rainfall Depth (mm)", f"Duration,Duration in min,{labels}"]
+    ifd.extend(
+        f"{duration} min,{duration}," + ",".join((str(depth),) * 12)
+        for duration, depth in zip(durations, (45, 65, 95, 125, 155, 190, 215), strict=True)
+    )
+    (tmp_path / "ifd.csv").write_text("\n".join(ifd), encoding="ascii")
+    pattern_rows = ["EventID,Duration,TimeStep,Region,Area,Increments"]
+    for duration, step in zip(durations[2:], (30, 60, 120, 120, 180), strict=True):
+        weights = ",".join((*("10",) * 10, *("0",) * (duration // step - 10)))
+        pattern_rows.extend(
+            f"{duration * 100 + ordinal},{duration},{step},Synthetic Areal Region,500,{weights}"
+            for ordinal in range(1, 11)
+        )
+    (tmp_path / "patterns.csv").write_text("\n".join(pattern_rows), encoding="ascii")
+    directory = tmp_path / "storms"
+    assert saved_ensemble_main([str(par), str(directory), "--stm-only"]) == 0
+    assert len(tuple(directory.glob("*.stm"))) == 300
+    model = parse_catg(catg).model
+    storm = bind_stm((directory / "aep1pct-720min-tp1.stm").read_bytes(), model).model
+    assert (storm.timestep_hours, storm.preburst_bins, storm.calculation_increments) == (Decimal("0.5"), 48, 400)
+    assert len(storm.depths_mm) == 19
+    assert storm.depths_mm[10] > storm.depths_mm[11]
+    assert len(set(storm.depths_mm[11:])) == 1
+    final = bind_stm((directory / "aep50pct-4320min-tp10.stm").read_bytes(), model).model
+    assert final.timestep_hours == 3
+
+
 @pytest.mark.parametrize(
     ("point", "multiple", "large_layout"),
     [(False, False, False), (True, False, False), (True, True, False), (False, True, True)],
