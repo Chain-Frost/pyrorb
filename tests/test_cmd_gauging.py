@@ -542,6 +542,28 @@ def test_free_weir_interstation_intermediate_print_preserves_terminal_geometry(t
     assert areas[-1]["reach_ids"] == ("reach_3", "reach_4")
 
 
+def test_ordered_event_losses_retain_existing_interstation_identities(tmp_path: Path) -> None:
+    model = parse_run_bytes(*((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
+    path = tmp_path / "by-isa.json"
+    write_project(path, Project("isa-losses", "legacy-rorb", EmbeddedRun(model)))
+    losses = [{"isa": 1, "initial_loss_mm": "0"}, {"isa": 2, "initial_loss_mm": "100"}]
+    result = run_project_events(
+        path,
+        (
+            ProjectEvent("base"),
+            ProjectEvent("ordered", losses={"by_isa": losses}),
+            ProjectEvent("reordered", losses={"by_isa": losses[::-1]}),
+        ),
+    )
+    base, ordered, reordered = result.outcomes
+    assert ordered.status == base.status == "computed_unvalidated"
+    assert tuple(graph.print_id for graph in ordered.hydrographs) == tuple(graph.print_id for graph in base.hydrographs)
+    assert ordered.hydrographs != base.hydrographs
+    assert reordered.status == "invalid_input"
+    assert reordered.diagnostics[0].code == "loss_isa"
+    assert losses == [{"isa": 1, "initial_loss_mm": "0"}, {"isa": 2, "initial_loss_mm": "100"}]
+
+
 @pytest.mark.parametrize("case", tuple(_ISA_CONTROLS))
 def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
     native = _ISA_CONTROLS[case]

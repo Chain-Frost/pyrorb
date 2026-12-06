@@ -181,9 +181,14 @@ python -m pyrorb.saved_monte_carlo model.par --seed 413 --samples-per-division 5
 
 The command runs new seeded draws through the reference `python-cmd` backend.
 It reads the saved catchment, rainfall settings and all selected durations.
-The current profile covers one routing area, pervious subareas, constant loss
-factors and areal patterns on the saved 12- to 72-hour duration slice. The
-default is 100 rainfall divisions, as in the archived runs. `--divisions` adjusts
+The supported original profiles use point or areal temporal patterns, pervious
+subareas and constant loss factors in one or two routing areas. For the
+two-area profiles, the saved routing coefficients are applied in computational
+order and the same sampled loss adjustment is applied in each area. PyRORB
+reads the saved pattern CSV to select the appropriate pattern pool and retains
+the original duration selection. Its large-area short-duration ARF calculation
+uses the same saved division boundaries as the other durations. The default is
+100 rainfall divisions, as in the archived runs. `--divisions` adjusts
 the allocation for an explicitly different run. Use `--catchment`, `--ifd`,
 `--data-hub` or `--patterns` for relocated dependencies.
 
@@ -191,6 +196,8 @@ The Python API `pyrorb.saved_monte_carlo.iter_saved_monte_carlo` yields each
 sample, its effective rainfall and loss and the complete selected-engine outcome.
 The command writes those same records to standard output. Results are reported
 as new seeded PyRORB draws with numerical status `computed_unvalidated`.
+If an individual event exceeds a fixed storage's rated range, its record
+contains a numerical error and the iterator continues with the remaining draws.
 
 To run the same generated storms in `python-cmd`, omit `--stm-only` and
 provide a new result prefix such as `results/run`. The command writes

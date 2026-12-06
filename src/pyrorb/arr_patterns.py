@@ -142,11 +142,10 @@ def _decode_csv(raw: bytes, encoding: str) -> list[list[str]]:
         raise ARRFormatError(msg) from exc
 
 
-def _csv_patterns(raw: bytes, *, kind: PatternKind, encoding: str) -> tuple[Pattern, ...]:
-    rows = _decode_csv(raw, encoding)
-    if not rows or len(rows) > MAX_PATTERN_ROWS + 1:
-        _invalid("Missing/oversized ARR temporal-pattern CSV")
-    header = tuple(part.strip().lower().replace(" ", "") for part in rows[0])
+def _pattern_header(row: list[str], kind: PatternKind | None) -> tuple[PatternKind, tuple[str, ...]]:
+    header = tuple(part.strip().lower().replace(" ", "") for part in row)
+    if kind is None:
+        kind = "point" if header[: len(_HEADER_POINT)] == _HEADER_POINT else "areal"
     supported = (_HEADER_AREAL, _HEADER_AREAL_NO_AEP) if kind == "areal" else (_HEADER_POINT,)
     expected = next(
         (
@@ -158,6 +157,14 @@ def _csv_patterns(raw: bytes, *, kind: PatternKind, encoding: str) -> tuple[Patt
     )
     if expected is None:
         _invalid("Unrecognised ARR temporal-pattern CSV column order / area-bin layout")
+    return kind, expected
+
+
+def _csv_patterns(raw: bytes, *, kind: PatternKind | None, encoding: str) -> tuple[PatternKind, tuple[Pattern, ...]]:
+    rows = _decode_csv(raw, encoding)
+    if not rows or len(rows) > MAX_PATTERN_ROWS + 1:
+        _invalid("Missing/oversized ARR temporal-pattern CSV")
+    kind, expected = _pattern_header(rows[0], kind)
     increments_index = len(expected) - 1
     patterns: list[Pattern] = []
     for index, row in enumerate(rows[1:], start=2):
@@ -189,19 +196,19 @@ def _csv_patterns(raw: bytes, *, kind: PatternKind, encoding: str) -> tuple[Patt
                 area_bin=row[4].strip() if kind == "areal" else None,
             )
         )
-    return tuple(patterns)
+    return kind, tuple(patterns)
 
 
 def parse_pattern_csv(
     raw: bytes,
     *,
-    kind: PatternKind,
+    kind: PatternKind | None,
     locator: str | None = None,
     encoding: str = "utf-8-sig",
     rounding_budget_percent: Decimal = Decimal(0),
 ) -> PatternSet:
-    """Import a single ARR Increments.csv (point or areal explicitly selected)."""
-    patterns = _csv_patterns(raw, kind=kind, encoding=encoding)
+    """Import a single ARR Increments.csv, with optional detection from its source header."""
+    kind, patterns = _csv_patterns(raw, kind=kind, encoding=encoding)
     return PatternSet(
         kind=kind,
         source_sha256=hashlib.sha256(raw).hexdigest(),
@@ -275,7 +282,8 @@ def parse_pattern_zip(
                     continue
                 payload = archive.read(info)
                 sources.append(PatternSource(info.filename, hashlib.sha256(payload).hexdigest(), len(payload)))
-                patterns.extend(_csv_patterns(payload, kind=kind, encoding=encoding))
+                _, entries = _csv_patterns(payload, kind=kind, encoding=encoding)
+                patterns.extend(entries)
     except (zipfile.BadZipFile, RuntimeError, EOFError, OSError) as exc:
         msg = "Invalid or unsupported ARR temporal-pattern ZIP archive"
         raise ARRFormatError(msg) from exc

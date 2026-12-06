@@ -11,7 +11,7 @@ from itertools import tee
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from .arr_arf import PreparedARR2019ARF, legacy_datahub_coefficients
+from .arr_arf import PreparedARR2019ARF, calculate_saved_rorbwin_short_filter_arf, legacy_datahub_coefficients
 from .arr_import import parse_arr_txt
 from .arr_patterns import parse_pattern_csv
 from .arr_selection import arr2019_area_bin
@@ -34,9 +34,12 @@ if TYPE_CHECKING:
     from .bom_ifd import BoMIFD
     from .engine_types import EngineOutcome
     from .monte_carlo_plan import SamplePlan, SampleRecord
+    from .rorb_model import CatchmentModel
     from .rorb_readers.parameter_reader import SavedMonteCarloSettings
 
 _DURATIONS = (720, 1440, 2160, 2880, 4320)
+_EXTENDED_DURATIONS = (5760, 7200, 8640, 10080)
+_POINT_DURATIONS = ((60, 120, 180, 360, 540, 720, 1440), (180, 360, 540, 720, 1440, 2160, 2880))
 _AREA_SELECTORS = {2: "100", 4: "500", 5: "1000", 7: "5000"}
 
 
@@ -77,6 +80,20 @@ class _Division:
         )
 
 
+def _boundary_factors(
+    area: Decimal, minutes: int, coefficients: ARFCoefficients, bounds: tuple[tuple[Decimal, Decimal], ...]
+) -> tuple[Decimal, ...]:
+    if area > 1000 and minutes <= 720:
+        return tuple(
+            calculate_saved_rorbwin_short_filter_arf(area, minutes, upper * 100, division_boundary=True)
+            for upper, _ in bounds
+        )
+    arf = PreparedARR2019ARF(area, minutes, coefficients, MC_ARR_DECIMAL_CONTEXT)
+    return tuple(
+        arf.calculate(upper * 100, allow_rare_aep_extension=True, division_boundary=True).factor for upper, _ in bounds
+    )
+
+
 def _prepare_divisions(
     plan: SamplePlan,
     ifd: BoMIFD,
@@ -89,27 +106,25 @@ def _prepare_divisions(
 ) -> dict[str, _Division]:
     strata = cast("list[dict[str, object]]", plan.spec()["strata"])
     bounds = tuple((Decimal(str(row["aep_upper"])), Decimal(str(row["aep_lower"]))) for row in strata)
-    burst_arf = PreparedARR2019ARF(area, duration, coefficients, MC_ARR_DECIMAL_CONTEXT)
+    factors = _boundary_factors(area, duration, coefficients, bounds)
     short_depths: dict[int, tuple[tuple[Decimal, Decimal], ...]] = {}
     for minutes in ifd.durations_min:
         if filtering and minutes < duration and minutes % step == 0:
             depths = native_division_depth_bounds(ifd, minutes, bounds)
-            arf = PreparedARR2019ARF(area, minutes, coefficients, MC_ARR_DECIMAL_CONTEXT)
             short_depths[minutes // step] = tuple(
                 (frequent * factor, rare * factor)
-                for (frequent, rare), (upper, _) in zip(depths, bounds, strict=True)
-                for factor in (
-                    arf.calculate(upper * 100, allow_rare_aep_extension=True, division_boundary=True).factor,
+                for (frequent, rare), factor in zip(
+                    depths, _boundary_factors(area, minutes, coefficients, bounds), strict=True
                 )
             )
     return {
         str(row["id"]): _Division(
             Decimal(str(row["z_frequent"])),
             Decimal(str(row["z_rare"])),
-            burst_arf.calculate(upper * 100, allow_rare_aep_extension=True, division_boundary=True).factor,
+            factor,
             tuple((bins, *depths[index]) for bins, depths in short_depths.items()),
         )
-        for index, (row, (upper, _)) in enumerate(zip(strata, bounds, strict=True))
+        for index, (row, factor) in enumerate(zip(strata, factors, strict=True))
     }
 
 
@@ -118,8 +133,8 @@ def _event_for_draw(
     patterns: PatternSet,
     settings: SavedMonteCarloSettings,
     division: _Division,
-    preburst: NativeMCPreburstRatios,
-    continuing_loss: Decimal,
+    preburst: NativeMCPreburstRatios | None,
+    controls: ParameterSet,
 ) -> tuple[ProjectEvent, Decimal, Decimal, Decimal]:
     score = sample.rainfall_normal_z
     if score is None:
@@ -128,7 +143,7 @@ def _event_for_draw(
     pattern = patterns.patterns[sample.tp_source_order - 1]
     with localcontext(MC_ARR_DECIMAL_CONTEXT):
         depth = sample.gross_ifd_depth_mm * division.burst_factor
-        prefix_depth = depth * preburst.ratio_at(score)
+        prefix_depth = depth * preburst.ratio_at(score) if preburst is not None else Decimal(0)
         weights = (
             filter_saved_rorbwin_burst(pattern, division.filter_limits(score, depth))
             if depth > 0
@@ -152,9 +167,42 @@ def _event_for_draw(
             "depths_mm": spatial_depths,
             "pattern_basis": str(basis),
         },
-        losses={"initial_loss_mm": str(effective_il), "continuing": str(continuing_loss)},
+        losses={
+            "by_isa": [
+                {"isa": row.isa, "initial_loss_mm": str(effective_il), "continuing": str(row.continuing)}
+                for row in controls.losses
+            ]
+        },
     )
     return event, depth, prefix_depth, effective_il
+
+
+def _saved_controls(lines: tuple[str, ...], settings: SavedMonteCarloSettings, cat: CatchmentModel) -> ParameterSet:
+    lumped = lines[9].strip() == "T"
+    boundaries = sum(control.code == "7.2" for control in cat.controls)
+    if boundaries != (0 if lumped else 1) or any(
+        tuple(map(Decimal, lines[i].split())) != (Decimal(1),) * 20 for i in (515, 516)
+    ):
+        message = "Saved Monte Carlo requires a recognised routing-area layout and constant loss factors"
+        raise NotImplementedError(message)
+    pairs = tuple(
+        saved_routing_and_loss_values(lines, routing_line=line, loss_line=line + 1)
+        for line in range(21, 26 + 5 * boundaries, 5)
+    )
+    if len({values[2:] for values in pairs}) != 1:
+        message = "Saved interstation Monte Carlo requires shared initial and continuing loss settings"
+        raise NotImplementedError(message)
+    return ParameterSet(
+        settings.catchment_reference,
+        "generated-monte-carlo.stm",
+        lumped,
+        3,
+        1,
+        len(pairs),
+        1,
+        tuple(RoutingValue(i, kc, m) for i, (kc, m, _, _) in enumerate(pairs, 1)),
+        tuple(LossValue(i, 1, il, cl) for i, (_, _, il, cl) in enumerate(pairs, 1)),
+    )
 
 
 def iter_saved_monte_carlo(
@@ -168,20 +216,17 @@ def iter_saved_monte_carlo(
     data_hub: Path | None = None,
     patterns: Path | None = None,
 ) -> Iterator[SavedMonteCarloResult]:
-    """Run fresh draws for a supported one-area areal PAR with the reference Python-CMD backend."""
+    """Run fresh draws for a supported original PAR with the reference Python-CMD backend."""
     path = parameters.absolute()
     raw = read_bounded_source_bytes(path)
     lines = SourceDocument.from_bytes(raw).lines
     settings = parse_saved_monte_carlo_settings(lines)
-    if lines[9].strip() != "T" or any(tuple(map(Decimal, lines[i].split())) != (Decimal(1),) * 20 for i in (515, 516)):
-        message = "Saved Monte Carlo routing requires one saved routing area and constant loss factors"
-        raise NotImplementedError(message)
-    kc, m, il, cl = saved_routing_and_loss_values(lines)
     cat_raw = read_saved_dependency(path, settings.catchment_reference, catchment, "catchment")
     ifd_raw = read_saved_dependency(path, settings.ifd_reference, ifd, "ifd")
     hub_raw = read_saved_dependency(path, settings.data_hub_reference, data_hub, "data-hub")
     pattern_raw = read_saved_dependency(path, settings.pattern_reference, patterns, "patterns")
     cat = parse_catg(cat_raw)
+    controls = _saved_controls(lines, settings, cat.model)
     source_ids = tuple(item.identifier for item in cat.model.subareas)
     if len(source_ids) != len(settings.spatial_factors_percent) or any(
         item.impervious_fraction for item in cat.model.subareas
@@ -190,20 +235,31 @@ def iter_saved_monte_carlo(
         raise NotImplementedError(message)
     area = settings.storm_area_km2 or sum((item.area_km2 for item in cat.model.subareas), Decimal(0))
     area_bin = arr2019_area_bin(area)
-    if area_bin is None or area > 1000 or settings.standard_area_selector not in (1, *_AREA_SELECTORS):
-        message = "Saved Monte Carlo routing requires a supported areal pattern selector and ARF area"
+    pattern_data = parse_pattern_csv(pattern_raw, kind=None)
+    if pattern_data.kind == "point" and settings.standard_area_selector == 1:
+        pool_area = Decimal(0)
+        expected_durations = _POINT_DURATIONS
+    elif (
+        pattern_data.kind == "areal"
+        and area_bin is not None
+        and settings.standard_area_selector in (1, *_AREA_SELECTORS)
+    ):
+        pool_area = Decimal(_AREA_SELECTORS.get(settings.standard_area_selector, area_bin))
+        expected_durations = (_DURATIONS, _DURATIONS + _EXTENDED_DURATIONS)
+    else:
+        message = "Saved Monte Carlo routing requires a supported pattern pool selector"
         raise NotImplementedError(message)
-    pool_area = Decimal(_AREA_SELECTORS.get(settings.standard_area_selector, area_bin))
     ifd_data = parse_bom_ifd_csv(ifd_raw, allow_exact_terminal_repeat=True)
     durations = ifd_data.durations_min[settings.first_duration_row - 1 : settings.last_duration_row]
-    if durations != _DURATIONS:
-        message = "Saved Monte Carlo routing requires the witnessed 12- to 72-hour IFD duration slice"
+    if durations not in expected_durations:
+        message = "Saved Monte Carlo routing requires a witnessed IFD duration slice for its pattern pool"
         raise NotImplementedError(message)
     hub = parse_arr_txt(hub_raw, legacy_profile="arr2016")
     coefficients = legacy_datahub_coefficients(hub)
-    pattern_data = parse_pattern_csv(pattern_raw, kind="areal")
     regions = {normalise_saved_region_label(item.region) for item in pattern_data.patterns}
-    declared = {normalise_saved_region_label(item.label) for item in hub.legacy_tp_regions if item.kind == "areal"}
+    declared = {
+        normalise_saved_region_label(item.label) for item in hub.legacy_tp_regions if item.kind == pattern_data.kind
+    }
     median = next((row for row in hub.legacy_preburst if row.percentile == 50), None)
     if coefficients.values != settings.arf_coefficients or regions != declared or len(regions) != 1 or median is None:
         message = "Saved Monte Carlo requires matching Data Hub ARF coefficients, pattern region and median preburst"
@@ -228,17 +284,6 @@ def iter_saved_monte_carlo(
             "values": [str(value) for value in coefficients.values],
         }
     )
-    controls = ParameterSet(
-        settings.catchment_reference,
-        "generated-monte-carlo.stm",
-        True,
-        3,
-        1,
-        1,
-        1,
-        (RoutingValue(1, kc, m),),
-        (LossValue(1, 1, il, cl),),
-    )
     storm = StormModel(
         "Saved Monte Carlo seed model",
         Decimal(1),
@@ -254,15 +299,14 @@ def iter_saved_monte_carlo(
         project, run, project_to_json(project).encode(), hashes, catchment_source_dialect=cat.dialect
     )
     engine = prepare_project_events(path, _loaded_project=loaded, _detailed_cmd_diagnostics=False)
-    prepared: list[tuple[SamplePlan, dict[str, _Division], NativeMCPreburstRatios]] = []
-    for duration, step in zip(durations, (30, 60, 120, 120, 180), strict=True):
-        if any(
-            p.timestep_min != step
-            for p in pattern_data.patterns
-            if p.duration_min == duration and p.area_bin == str(pool_area)
-        ):
+    prepared: list[tuple[SamplePlan, dict[str, _Division], NativeMCPreburstRatios | None]] = []
+    for duration in durations:
+        pool_bin = str(pool_area) if pool_area else None
+        steps = {p.timestep_min for p in pattern_data.patterns if p.duration_min == duration and p.area_bin == pool_bin}
+        if len(steps) != 1:
             message = f"Saved {duration}-minute Monte Carlo pattern pool has an unsupported timestep"
             raise NotImplementedError(message)
+        step = next(iter(steps))
         plan = create_native_areal_sample_plan(
             scenario_id=f"saved-{duration}min",
             duration_min=duration,
@@ -273,8 +317,8 @@ def iter_saved_monte_carlo(
             samples_per_division=samples_per_division,
             seed=seed,
             arf=arf,
-            initial_loss_mm=il,
-            continuing_loss_mm_h=cl,
+            initial_loss_mm=controls.losses[0].initial_loss_mm,
+            continuing_loss_mm_h=controls.losses[0].continuing,
             stochastic_initial_loss=True,
             saved_par_sha256=digests["parameters"],
             data_hub_sha256=digests["data_hub"],
@@ -283,11 +327,17 @@ def iter_saved_monte_carlo(
             division = _prepare_divisions(
                 plan, ifd_data, area, coefficients, duration, step, filtering=settings.embedded_burst_filter
             )
-        prepared.append((plan, division, NativeMCPreburstRatios.from_table(median, duration)))
+        ratio_duration = 360 if duration == 540 and 540 not in median.durations_min else duration
+        ratios = (
+            None
+            if duration in _EXTENDED_DURATIONS and duration not in median.durations_min
+            else NativeMCPreburstRatios.from_table(median, ratio_duration)
+        )
+        prepared.append((plan, division, ratios))
 
     for plan, division, preburst in prepared:
         records, events = tee(
-            (sample, *_event_for_draw(sample, pattern_data, settings, division[sample.stratum_id], preburst, cl))
+            (sample, *_event_for_draw(sample, pattern_data, settings, division[sample.stratum_id], preburst, controls))
             for sample in iter_plan_samples(plan)
         )
         outcomes = engine.iter_events(event for _, event, _, _, _ in events)

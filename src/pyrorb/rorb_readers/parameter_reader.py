@@ -1278,10 +1278,10 @@ def _saved_point_override_generation(lines: tuple[str, ...], records: tuple[str,
 
 
 def saved_routing_and_loss_values(
-    lines: tuple[str, ...], *, loss_line: int = 22
+    lines: tuple[str, ...], *, routing_line: int = 21, loss_line: int = 22
 ) -> tuple[Decimal, Decimal, Decimal, Decimal]:
-    """Read the first saved routing pair and the profile-selected active loss pair."""
-    kc, m = _saved_design_pair(lines, 21)
+    """Read the profile-selected saved routing and active loss pairs."""
+    kc, m = _saved_design_pair(lines, routing_line)
     il, cl = _saved_design_pair(lines, loss_line)
     if kc <= 0 or m <= 0 or il < 0 or cl < 0:
         message = "Saved routing must be positive and IL/CL nonnegative"

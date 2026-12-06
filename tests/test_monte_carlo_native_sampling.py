@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from pyrorb.arr_arf import published_coefficients
-from pyrorb.arr_patterns import read_pattern_file
+from pyrorb.arr_patterns import parse_pattern_csv, read_pattern_file
 from pyrorb.bom_ifd import read_bom_ifd_csv
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import (
@@ -47,6 +47,45 @@ from pyrorb.project_json import EmbeddedRun, Project, load_project, write_projec
 from pyrorb.rorb_model import RunModel, from_json
 
 REGION = "South-West Western Australia"
+
+
+def test_saved_point_mc_bands_preserve_source_order_and_global_rank(tmp_path: Path) -> None:
+    _, ifd_path, _, _ = _spec(tmp_path)
+    rows = ["EventID,Duration,TimeStep,Region,AEP,Increments"]
+    for group, band in enumerate(("frequent", "intermediate", "rare"), start=1):
+        rows.extend(f"{100 * group + i},1440,60,Control,{band},100" + ",0" * 23 for i in range(1, 11))
+    patterns = parse_pattern_csv("\n".join(rows).encode(), kind=None)
+    arf = published_coefficients(REGION)
+    datahub_sha = "3" * 64
+    plan = create_native_areal_sample_plan(
+        scenario_id="saved-point-control",
+        duration_min=1440,
+        ifd_source=read_bom_ifd_csv(ifd_path),
+        pattern_source=patterns,
+        pool_area_km2=Decimal(0),
+        division_count=8,
+        samples_per_division=10,
+        seed=32,
+        arf=NativeARFSelection.from_dict(
+            {
+                "source_kind": "datahub",
+                "region": REGION,
+                "source_id": datahub_sha,
+                "values": [str(value) for value in arf.values],
+            }
+        ),
+        initial_loss_mm=Decimal(10),
+        continuing_loss_mm_h=Decimal(2),
+        stochastic_initial_loss=True,
+        saved_par_sha256="2" * 64,
+        data_hub_sha256=datahub_sha,
+    )
+    assert select_temporal_pattern(plan, Decimal("0.032"), Decimal("0.1")) == ("intermediate", "202", 12)
+    assert select_temporal_pattern(plan, Decimal("0.144"), Decimal("0.1")) == ("frequent", "102", 2)
+    samples = tuple(iter_plan_samples(plan))
+    assert {sample.tp_bin_id for sample in samples} == {"frequent", "intermediate", "rare"}
+    assert all(sample.tp_pool_rank == sample.tp_source_order for sample in samples)
+    validate_sample_records(plan, samples)
 
 
 def _spec(root: Path, *, unity: bool = False) -> tuple[Path, Path, Path, dict[str, Any]]:

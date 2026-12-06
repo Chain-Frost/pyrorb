@@ -46,6 +46,9 @@ NATIVE_LOSS_SOURCE = (
     "ARR Book 5 v4.2 Table 5.3.13 / SHA-256 28f8b8d8a4a9806d78557487e0a97a8832064909cc83af9306ee38c64096e1e7"
 )
 _NATIVE_IL_FACTORS = ("0.14", "0.39", "0.53", "0.68", "0.85", "1", "1.20", "1.40", "1.71", "2.26", "3.19")
+_SAVED_POINT_CUTS = (Decimal("0.032"), Decimal("0.144"))
+_SAVED_POINT_BANDS = ("rare", "intermediate", "frequent")
+_NATIVE_POINT_RANK_OFFSET = {"rare": 20, "intermediate": 10, "frequent": 0}
 MAX_SAMPLES = 1_000_000
 MAX_STRATA = 1000
 
@@ -410,8 +413,8 @@ def _check_temporal_patterns(spec: dict[str, object], strata: list[object], *, n
     bins = _list(spec["tp_bins"], "tp_bins")
     if not 1 <= len(bins) <= 128:
         _fail("Temporal-pattern bins must be nonempty and bounded")
-    if native and len(bins) != 1:
-        _fail("Native sampling requires a single explicit areal pool")
+    if native:
+        _check_native_tp_layout(spec, bins)
     expected_lo = _prob(_obj(strata[0], "stratum")["aep_lower"], "stratum.aep_lower")
     bin_ids: set[str] = set()
     for index, value in enumerate(bins):
@@ -426,14 +429,28 @@ def _check_temporal_patterns(spec: dict[str, object], strata: list[object], *, n
         if lo != expected_lo or hi <= lo:
             _fail("TP conditional bins must cover all modelled rainfall AEP values without gaps/overlap")
         expected_lo = hi
-        if native:
-            if bin_id != "areal":
-                _fail("Native areal pool requires the areal bin identity")
-        else:
+        if not native:
             _check_extended_tp_band(spec, bin_id, lo, hi)
         _check_tp_choices(_list(band["choices"], "tp choices"), native=native)
     if expected_lo != _prob(_obj(strata[-1], "stratum")["aep_upper"], "stratum.aep_upper"):
         _fail("TP bins do not cover the entire rainfall probability domain")
+
+
+def _check_native_tp_layout(spec: dict[str, object], bins: list[object]) -> None:
+    rows = tuple(_obj(item, "native TP bin") for item in bins)
+    identities = tuple(row.get("id") for row in rows)
+    if (
+        spec["preburst_policy"] == SAVED_RORBWIN_PREBURST_POLICY
+        and _decimal(spec.get("tp_pool_area_km2"), "pool area") == 0
+    ):
+        if identities != _SAVED_POINT_BANDS or any(
+            len(_list(row["choices"], "point TP members")) != 10 for row in rows
+        ):
+            _fail("Saved point patterns require ten members in each ordered probability band")
+        if tuple(_prob(row["aep_upper"], "point TP boundary") for row in rows[:-1]) != _SAVED_POINT_CUTS:
+            _fail("Saved point pattern bands must retain their source AEP boundaries")
+    elif identities != ("areal",):
+        _fail("Native sampling requires a single explicit areal pool")
 
 
 def _check_extended_tp_band(spec: dict[str, object], bin_id: str, lo: Decimal, hi: Decimal) -> None:
@@ -521,7 +538,10 @@ def _check_native_inputs(spec: dict[str, object], sources: dict[str, object], st
         NativeARFSelection.from_dict(spec.get("native_arf"))
     except (TypeError, ValueError) as exc:
         raise SamplePlanError(str(exc)) from exc
-    if _decimal(spec.get("tp_pool_area_km2"), "explicit TP pool area") <= 0:
+    if (
+        _decimal(spec.get("tp_pool_area_km2"), "explicit TP pool area") == 0
+        and spec["preburst_policy"] != SAVED_RORBWIN_PREBURST_POLICY
+    ):
         _fail("Native sampling requires positive explicit areal pool area")
     _check_native_duration(spec, sources)
     if "initial_loss" in sources:
@@ -544,8 +564,23 @@ def _check_native_inputs(spec: dict[str, object], sources: dict[str, object], st
 def _check_native_duration(spec: dict[str, object], sources: dict[str, object]) -> None:
     duration = _int(spec["duration_min"], "duration", 1, 10080)
     if spec["preburst_policy"] == SAVED_RORBWIN_PREBURST_POLICY:
-        if not {"parameters", "data_hub"}.issubset(sources) or duration not in (720, 1440, 2160, 2880, 4320):
-            _fail("Saved native sampling requires PAR and Data Hub identities and a witnessed 12- to 72-hour duration")
+        if not {"parameters", "data_hub"}.issubset(sources) or duration not in (
+            60,
+            120,
+            180,
+            360,
+            540,
+            720,
+            1440,
+            2160,
+            2880,
+            4320,
+            5760,
+            7200,
+            8640,
+            10080,
+        ):
+            _fail("Saved native sampling requires PAR and Data Hub identities and a witnessed saved duration")
         arf = _obj(spec["native_arf"], "native ARF")
         if arf["source_kind"] != "datahub" or arf["source_id"] != sources["data_hub"]:
             _fail("Saved native sampling ARF must bind its original Data Hub source")
@@ -676,6 +711,23 @@ def native_areal_tp_bin(
             choice["probability"] = str(Decimal(1) / len(choices))
     _check_tp_choices(choices, native=True)
     return {"id": "areal", "aep_lower": str(lower), "aep_upper": str(upper), "choices": choices}
+
+
+def _saved_point_tp_bins(
+    source: PatternSet, duration_min: int, lower: Decimal, upper: Decimal
+) -> list[dict[str, object]]:
+    edges = (lower, *_SAVED_POINT_CUTS, upper)
+    bins: list[dict[str, object]] = []
+    for band, (lo, hi) in zip(_SAVED_POINT_BANDS, pairwise(edges), strict=True):
+        choices = [
+            {"event_id": pattern.event_id, "source_order": order, "probability": "0.1"}
+            for order, pattern in enumerate(source.patterns, 1)
+            if pattern.duration_min == duration_min and pattern.aep_band == band
+        ]
+        if len(choices) != 10:
+            _fail("Saved point patterns require ten source members per duration and probability band")
+        bins.append({"id": band, "aep_lower": str(lo), "aep_upper": str(hi), "choices": choices})
+    return bins
 
 
 def _extended_bom_aep(probability: BoMProbability) -> Decimal:
@@ -1051,13 +1103,8 @@ def create_native_areal_sample_plan(
     """Build the versioned plan from caller-selected and source-identified inputs."""
     ifd = native_ifd_from_bom(ifd_source, duration_min)
     strata = native_rainfall_divisions(ifd, division_count, samples_per_division)
-    pool = native_areal_tp_bin(
-        pattern_source,
-        duration_min,
-        pool_area_km2,
-        _prob(strata[0]["aep_lower"], "rare sampling support"),
-        _prob(strata[-1]["aep_upper"], "frequent sampling support"),
-    )
+    lower = _prob(strata[0]["aep_lower"], "rare sampling support")
+    upper = _prob(strata[-1]["aep_upper"], "frequent sampling support")
     sources = {"ifd": ifd_source.sha256, "temporal_patterns": pattern_source.source_sha256}
     sampling_policy, preburst_policy = NATIVE_SAMPLING_POLICY, NO_PREBURST_POLICY
     if saved_par_sha256 is not None and data_hub_sha256 is not None:
@@ -1065,6 +1112,11 @@ def create_native_areal_sample_plan(
         sampling_policy, preburst_policy = SAVED_RORBWIN_SAMPLING_POLICY, SAVED_RORBWIN_PREBURST_POLICY
     elif saved_par_sha256 is not None or data_hub_sha256 is not None:
         _fail("Saved Monte Carlo sampling requires both the PAR and Data Hub source SHA-256 values")
+    bins = (
+        _saved_point_tp_bins(pattern_source, duration_min, lower, upper)
+        if sampling_policy == SAVED_RORBWIN_SAMPLING_POLICY and pattern_source.kind == "point" and pool_area_km2 == 0
+        else [native_areal_tp_bin(pattern_source, duration_min, pool_area_km2, lower, upper)]
+    )
     policy_id, version = sampling_policy.rsplit("/", 1)
     return SamplePlan.create(
         {
@@ -1078,7 +1130,7 @@ def create_native_areal_sample_plan(
             "strata": strata,
             "ifd": ifd,
             "tp_pool_area_km2": str(pool_area_km2),
-            "tp_bins": [pool],
+            "tp_bins": bins,
             "loss": native_arr_initial_loss(initial_loss_mm, stochastic=stochastic_initial_loss),
             "fixed_parameters": [{"name": "continuing", "value": str(continuing_loss_mm_h), "unit": "mm/h"}],
             "arf_policy": CMD_DIVISION_ARF_POLICY,
@@ -1233,15 +1285,25 @@ def _native_pool_rank(u: Decimal, size: int) -> int:
         return min(1 + int(size * u), size)
 
 
+def _native_sample_rank(u: Decimal, size: int, bin_id: str) -> int:
+    return _native_pool_rank(u, size) + _NATIVE_POINT_RANK_OFFSET.get(bin_id, 0)
+
+
 def _plan_tp_selection(p: Decimal, u: Decimal, bins: list[object], *, native: bool) -> tuple[str, str, int]:
     if not native:
         return _tp_selection(p, u, bins)
-    pool = _obj(bins[0], "areal TP pool")
-    if not _prob(pool["aep_lower"], "pool lower AEP") <= p <= _prob(pool["aep_upper"], "pool upper AEP"):
-        _fail("Native sample AEP is outside the finite areal TP pool domain")
-    choices = _list(pool["choices"], "areal TP members")
-    member = _obj(choices[_native_pool_rank(u, len(choices)) - 1], "areal TP member")
-    return "areal", _name(member["event_id"], "TP EventID"), _int(member["source_order"], "TP order", 1, 1_000_000)
+    for index, value in enumerate(bins):
+        pool = _obj(value, "native TP pool")
+        low, high = (_prob(pool[key], key) for key in ("aep_lower", "aep_upper"))
+        if low <= p < high or (p == high and index == len(bins) - 1):
+            choices = _list(pool["choices"], "native TP members")
+            member = _obj(choices[_native_pool_rank(u, len(choices)) - 1], "native TP member")
+            return (
+                _name(pool["id"], "native pool ID"),
+                _name(member["event_id"], "TP EventID"),
+                _int(member["source_order"], "TP order", 1, 1_000_000),
+            )
+    _fail("Native sample AEP is outside the finite TP pool domain")
 
 
 def select_temporal_pattern(plan: SamplePlan, aep_fraction: Decimal, uniform: Decimal) -> tuple[str, str, int]:
@@ -1416,7 +1478,7 @@ def iter_stratum_samples(
             event_probability_weight=weight,
             gross_ifd_depth_mm=depth,
             rainfall_normal_z=normal_z,
-            tp_pool_rank=_native_pool_rank(tp_u, pool_size) if native else None,
+            tp_pool_rank=_native_sample_rank(tp_u, pool_size, tp_bin_id) if native else None,
             tp_bin_id=tp_bin_id,
             tp_event_id=event_id,
             tp_source_order=source_order,
@@ -1534,7 +1596,7 @@ def _validate_sample_tp_and_loss(spec: dict[str, object], sample: SampleRecord) 
     native = spec["within_stratum"] == NATIVE_WITHIN_STRATUM
     bins = _list(spec["tp_bins"], "TP bins")
     tp_id, event_id, source_order = _plan_tp_selection(sample.aep_fraction, sample.tp_uniform, bins, native=native)
-    rank = _native_pool_rank(sample.tp_uniform, _native_pool_size(bins)) if native else None
+    rank = _native_sample_rank(sample.tp_uniform, _native_pool_size(bins), tp_id) if native else None
     if sample.tp_pool_rank != rank:
         _fail("Sample temporal-pattern rank differs from the declared ordered pool")
     if (tp_id, event_id, source_order) != (sample.tp_bin_id, sample.tp_event_id, sample.tp_source_order):
