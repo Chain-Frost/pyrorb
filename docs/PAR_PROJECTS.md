@@ -132,6 +132,21 @@ observed discharge at the terminal gauge. The original observed data
 remain intact when the source observation extends past the calculation
 horizon. Native equivalence for this event uses the unchanged saved losses.
 
+## Generated areal ensemble
+
+The supported generated areal ensemble can run directly from its saved PAR:
+
+```sh
+python -m pyrorb.saved_ensemble model.par results/run \
+  --catchment model.catg --ifd ifd.csv --data-hub data.txt --patterns increments.csv
+```
+
+The input flags override historical paths when locating the original files.
+The runner reads the saved 50% AEP and long-duration selectors, and uses the
+100 km² areal patterns, file ARF values and fixed saved IL/CL. It writes the
+standard batch JSON, CSV and text results. Output files must have a new prefix
+in an existing directory. See the [bounded native comparison](work/2026-12-06-issue413-original-generated-ensemble.md).
+
 ## Read-only ARR2016 candidate inspection
 
 For other observed 754/755/758/784/785/818-record saved ARR2016 ensemble

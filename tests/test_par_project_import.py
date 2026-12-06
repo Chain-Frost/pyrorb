@@ -54,6 +54,7 @@ from pyrorb.rorb_model import (
 )
 from pyrorb.rorb_par import inspect_par_bytes, read_par_file
 from pyrorb.rorb_readers.readers import read_rorb_bytes
+from pyrorb.saved_ensemble import run_saved_ensemble
 
 
 def _inputs(
@@ -1012,6 +1013,59 @@ def test_saved_fit_selects_first_pair_over_retained_alternate_settings() -> None
     document = read_rorb_bytes(raw)
     assert document.original_bytes == raw
     assert document.metadata["arr2016_reference_record"] == 533
+
+
+def test_saved_areal_ensemble_rejoins_resources_and_runs_saved_axis(tmp_path: Path) -> None:
+    records = (
+        _saved_design_bytes(
+            changes={
+                2: "3",
+                11: "1",
+                14: "7 7 19 26 1 200 0 0.00",
+                15: "ARR2016 EnsARR16",
+                527: "T 7",
+                528: " ".join(("100.00",) * 7),
+                531: "ifd.csv",
+                532: "data.txt",
+                533: "1 0",
+                534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
+                535: "increments.csv",
+                540: "0 0 0 0 1 1 0 0 0-999",
+                **dict.fromkeys(range(543, 572), " ".join(("100.00",) * 7)),
+            }
+        )
+        .decode()
+        .splitlines()
+    )
+    records.pop(540)
+    for line in range(23, 516):
+        if (line - 21) % 5:
+            records[line - 1] = f"{'100.000':>10}{'NaN':>10}"
+    par = tmp_path / "ensemble.par"
+    original = ("\r\n".join(records) + "\r\n").encode()
+    par.write_bytes(original)
+    catg = _intermediate_direct_catg(7).replace(b"2.000000", b"18.000000").replace(b"2.00000,", b"18.00000,")
+    (tmp_path / "catchment.catg").write_bytes(catg)
+    arr_source = Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt"
+    (tmp_path / "data.txt").write_bytes(arr_source.read_bytes())
+    durations = (720, 1080, 1440, 1800, 2160, 2880, 4320, 5760)
+    ifd = ["IFD Design Rainfall Depth (mm)", "Duration,Duration in min,12EY,6EY,4EY,3EY,2EY,63.20%,50%"]
+    ifd.extend(f"{n} min,{n}," + ",".join(("80",) * 7) for n in (*range(1, 19), *durations))
+    (tmp_path / "ifd.csv").write_text("\n".join(ifd), encoding="utf-8")
+    increments = ["EventID,Duration,TimeStep,Region,Area,Increments"]
+    for duration in durations:
+        if duration != 1800:
+            weights = ",".join(("100", *("0",) * (duration // 60 - 1)))
+            increments.extend(f"{duration + i},{duration},60,Synthetic Areal Region,100,{weights}" for i in range(10))
+    (tmp_path / "increments.csv").write_text("\n".join(increments), encoding="utf-8")
+    result = run_saved_ensemble(par)
+    assert result.succeeded
+    assert len(result.outcomes) == 70
+    assert result.outcomes[0].event_id == "aep50pct-720min-tp1"
+    assert result.outcomes[-1].event_id == "aep50pct-5760min-tp10"
+    assert all(len(event.physical_time_hours) == 201 for event in result.outcomes)
+    assert max(result.outcomes[0].hydrographs[0].discharge_m3_s) > 0
+    assert par.read_bytes() == original
 
 
 @pytest.mark.parametrize(

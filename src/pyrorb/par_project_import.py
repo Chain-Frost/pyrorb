@@ -25,7 +25,7 @@ InputOrigin = Literal["explicit", "embedded", "override"]
 SelectedSource = tuple[InputRole, str, str, InputOrigin, Path, bytes]
 
 
-def _reference_path(token: str, *, role: InputRole, base: Path, override_flag: str) -> Path:
+def resolve_par_reference_path(token: str, *, role: str, base: Path, override_flag: str) -> Path:
     """Resolve a token deliberately, without foreign drive mapping or CWD search."""
     from .project_json import ProjectError  # noqa: PLC0415 -- import boundary avoids cycle
 
@@ -64,7 +64,7 @@ def _selected_input(
     selected = str(explicit) if explicit is not None else declared
     origin: InputOrigin = "override" if explicit is not None else "embedded"
     flag = f"--{role}"
-    path = _reference_path(selected, role=role, base=base, override_flag=flag)
+    path = resolve_par_reference_path(selected, role=role, base=base, override_flag=flag)
     if not path.is_file():
         message = (
             f"Missing {role} input: declared {declared!r}, selected {selected!r}. "

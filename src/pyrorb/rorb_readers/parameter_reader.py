@@ -309,6 +309,25 @@ class SuppliedDesignSettings:
     additional_areas: tuple[tuple[Decimal, Decimal, Decimal, Decimal], ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class SavedEnsembleSettings:
+    """Saved long-duration ARR2016 ensemble controls, before binding the input files."""
+
+    catchment_reference: str
+    ifd_reference: str
+    data_hub_reference: str
+    pattern_reference: str
+    probability_column: int
+    first_duration_row: int
+    last_duration_row: int
+    calculation_increments: int
+    kc: Decimal
+    m: Decimal
+    initial_loss_mm: Decimal
+    continuing_loss_mm_h: Decimal
+    arf_coefficients: tuple[Decimal, ...]
+
+
 def resembles_supplied_design(lines: tuple[str, ...]) -> bool:
     """Recognise the observed input-mode and dormant design-marker combination."""
     return len(lines) >= 15 and lines[1].strip() == "2" and lines[14].split() == ["ARR", "SinglARR87"]
@@ -619,6 +638,89 @@ def _saved_inactive_depth_table(records: tuple[str, ...], start: int, stop: int)
         if any(value < 0 and value != -999 for value in _saved_numeric_record(records, line, 10)):
             message = f"Unsupported saved data/sentinel layout at record {line}"
             raise NotImplementedError(message)
+
+
+def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettings:
+    """Bind the observed uniform, fixed-loss areal ARR2016 ensemble layout."""
+    if len(lines) != 754 or _arr2016_anchor(lines) != 530:
+        message = "Unsupported ARR2016 saved ensemble layout"
+        raise NotImplementedError(message)
+    records = tuple(" ".join(line.split()) for line in lines)
+    _saved_areal_ensemble_controls(records)
+    _saved_ensemble_generation_records(lines, records)
+    for line in range(23, 516):
+        if (line - 21) % 5 == 0:
+            _saved_profile_record(records, line, "0.000 0.800")
+        else:
+            raw = lines[line - 1]
+            if len(raw) != 20 or raw[10:].strip() != "NaN":
+                message = f"Expected an inactive fixed-width loss at record {line}"
+                raise NotImplementedError(message)
+            exact_number(raw[:10].strip())
+    _saved_inactive_depth_table(records, 571, 754)
+    kc, m = _saved_design_pair(lines, 21)
+    il, cl = _saved_design_pair(lines, 22)
+    if kc <= 0 or m <= 0 or il < 0 or cl < 0:
+        message = "Saved routing must be positive and IL/CL nonnegative"
+        raise ValueError(message)
+    catchment = lines[3].strip()
+    if not catchment.lower().endswith(".catg"):
+        message = "Saved ensemble requires an original graphical CATG reference"
+        raise NotImplementedError(message)
+    probability, _, first, last, _, increments, _, _ = records[13].split()
+    return SavedEnsembleSettings(
+        catchment,
+        lines[530].strip(),
+        lines[531].strip(),
+        lines[534].strip(),
+        int(probability),
+        int(first),
+        int(last),
+        int(increments),
+        kc,
+        m,
+        il,
+        cl,
+        _saved_numeric_record(records, 534, 9),
+    )
+
+
+def _saved_areal_ensemble_controls(records: tuple[str, ...]) -> None:
+    for line, expected in {
+        2: "3",
+        3: "",
+        6: "",
+        7: "",
+        8: "",
+        9: "3",
+        10: "T",
+        11: "1",
+        12: "3",
+        13: "1",
+        14: "7 7 19 26 1 200 0 0.00",
+        15: "ARR2016 EnsARR16",
+        16: "T F",
+        18: "",
+        20: "1 11 1 1 11 12 12 5 1 4 2 2 1 1 100",
+        516: " ".join(("1.00",) * 20),
+        517: " ".join(("1.00",) * 20),
+        520: "0 0 0 0",
+        521: "1",
+        527: "T 7",
+        528: " ".join(("100.00",) * 7),
+        529: " ".join(("1.00",) * 30),
+        533: "1 0",
+        536: "STANDARDAREA 1",
+        537: " ".join(("1",) * 30),
+        538: "1",
+        539: "",
+        540: "0 0 0 0 1 1 0 0 0-999",
+        541: "0.00 0.00 0.00 0.00",
+        754: " ".join(("0",) * 20),
+    }.items():
+        _saved_profile_record(records, line, expected)
+    for line in range(542, 571):
+        _saved_profile_record(records, line, " ".join(("100.00",) * 7))
 
 
 def _parse_supplied_fit(lines: tuple[str, ...], records: tuple[str, ...]) -> SuppliedDesignSettings:
