@@ -624,13 +624,13 @@ def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
         "isa-terminal-storage",
         "isa-branch",
         "isa-cross-boundary-inflow",
+        "translated-branch-dummy",
     ],
 )
 def test_compiled_interstation_control_combinations(tmp_path: Path, case: str) -> None:
     pytest.importorskip("numba")
-    case_dir = DUMMY.with_name("isa-three")
-    if case == "isa-branch":
-        fixture = case_dir.with_name(case)
+    if case in ("isa-branch", "translated-branch-dummy"):
+        fixture = DUMMY.with_name(case)
         par, catchment, storm = ((fixture / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
         run = parse_run_bytes(par, catchment, storm).model
     else:
@@ -644,6 +644,8 @@ def test_compiled_interstation_control_combinations(tmp_path: Path, case: str) -
     assert compiled.hydrographs == reference.hydrographs
     assert compiled.physical_time_hours == reference.physical_time_hours
     assert compiled.diagnostic_flows == reference.diagnostic_flows
+    if case == "translated-branch-dummy":
+        _assert_translated_branch_hydrographs(DUMMY.with_name(case), compiled.hydrographs, compiled.physical_time_hours)
 
 
 @pytest.mark.parametrize(

@@ -130,9 +130,25 @@ class Event:
         return self.m.stored
 
     @property
+    def has_two_area_forward_translation(self) -> bool:
+        """Identify the validated two-area dummy gauge with its single forward shift."""
+        return (
+            len(self.interstation) == 2
+            and self.n >= 2
+            and tuple(
+                (control.code, control.translation_increments) for control in self.controls if control.code in (8, 18)
+            )
+            == ((8, 2),)
+        )
+
+    @property
     def needs_ordered_compiled_routing(self) -> bool:
         """Use the shared control traversal when the ordinary fused planner lacks a control."""
-        return not self.source_count or any(control.code in (6, 9, 16, 19) for control in self.controls)
+        return (
+            not self.source_count
+            or self.has_two_area_forward_translation
+            or any(control.code in (6, 9, 16, 19) for control in self.controls)
+        )
 
     def validate_code11_layout(self) -> None:
         """Do not reinterpret arbitrary diagnostic placement in the internal kernel."""
