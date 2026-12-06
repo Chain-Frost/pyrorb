@@ -79,11 +79,19 @@ variation accepted by these structural software guards.
 ## Read-only ARR2016 candidate inspection
 
 For other observed 754/755/758/784/785/818-record saved ARR2016 ensemble
-and MC layouts outside the effective profiles, the canonical reader exposes the reference block at its
-observed record position, the raw input-mode token and stored mode marker.
-It retains the routing/loss candidate pairs at records 21 and 22 with exact
-decimal source tokens. These are **partial inspection only**: neither
-the mode marker nor the first pair establishes active settings.
+and MC layouts outside the effective profiles, the canonical reader exposes
+the saved controls, selector record, candidate references and all 495 pairs
+in the fixed-width parameter table. The source token `NaN` is preserved and
+its numeric view is `None`. The original routing/loss candidates at records
+21 and 22 remain available under `parameter_candidates`. Activity is unverified.
+
+```sh
+python -m pyrorb.project_json inspect-par "/existing/inputs/model.par" --source-fields
+```
+
+The optional `source_fields` JSON array contains record numbers and raw text.
+Inspection of a scenario whose active settings are unverified exits with status 1
+and still emits its available source fields.
 
 ```python
 from pathlib import Path
@@ -91,11 +99,9 @@ from pyrorb.rorb_readers.readers import read_rorb_file
 
 document = read_rorb_file(Path("model.par"))
 if document.kind == "saved_settings" and document.status == "partial":
-    for section in document.sections:
-        if section.name == "parameter_candidates" and section.valid:
-            candidate = section.source_decimal(0, "first")
-            # A saved token, not a verified effective routing coefficient.
-            print(candidate)
+    table = document.section("saved_parameter_table")
+    for row, tokens in zip(table.rows, table.source_tokens, strict=True):
+        print(row["line"], row["slot"], row["pair"], tokens)
 ```
 
 The rows retain `active=None` for unproved references and parameters.

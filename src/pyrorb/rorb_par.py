@@ -22,10 +22,13 @@ from .rorb_documents import (
 )
 from .rorb_readers.parameter_reader import (
     parse_supplied_design_settings,
+    read_saved_settings,
     recognises_rorbwin_saved_par,
+    resembles_saved_settings,
     resembles_supplied_design,
     resembles_supplied_ensemble_design,
 )
+from .rorb_readers.reader_types import RorbDocument
 
 
 @dataclass(slots=True)
@@ -142,12 +145,7 @@ def _inspect_saved_design(source: RorbSource) -> Inspection:
     try:
         saved = parse_supplied_design_settings(source.lines)
     except NotImplementedError as exc:
-        return Inspection(
-            "rorbwin_saved_par",
-            "unsupported",
-            source,
-            (Diagnostic("saved_design_unsupported", str(exc), "unsupported"),),
-        )
+        return _inspect_saved_candidates(source, Diagnostic("saved_design_unsupported", str(exc), "unsupported"))
     except ValueError as exc:
         return Inspection(
             "rorbwin_saved_par",
@@ -200,22 +198,46 @@ def read_par_file(path: Path) -> Inspection:
     return inspect_par_bytes(path.read_bytes(), source_path=path.absolute())
 
 
+def _inspect_saved_candidates(source: RorbSource, diagnostic: Diagnostic) -> Inspection:
+    """Expose parsed records even when the selected native scenario is unverified."""
+    if not resembles_saved_settings(source.lines):
+        return Inspection("rorbwin_saved_par", "unsupported", source, (diagnostic,))
+    document = RorbDocument(source.path, "saved_settings", source.encoding, source.sha256, source.lines)
+    read_saved_settings(document)
+    fields: list[SourceField] = []
+    for section in document.sections:
+        if section.name == "parameter_candidates":
+            continue
+        if section.name == "saved_selectors":
+            raw = source.lines[13]
+            fields.append(SourceField(14, "saved_selectors", raw.strip(), raw))
+            continue
+        for row in section.rows:
+            line = int(str(row["line"]))
+            raw = source.lines[line - 1]
+            label = row.get("field") or row.get("role") or row.get("record") or section.name
+            fields.append(SourceField(line, str(label), raw.strip(), raw))
+    errors = tuple(
+        Diagnostic(issue.code, issue.message, "error", issue.line)
+        for issue in document.diagnostics
+        if issue.severity == "error"
+    )
+    if errors:
+        return Inspection("rorbwin_saved_par", "invalid", source, errors, tuple(fields))
+    return Inspection("rorbwin_saved_par", "unsupported", source, (diagnostic,), tuple(fields))
+
+
 def inspect_cmd_parameters(source: RorbSource) -> Inspection:
     """Only the documented CMD V2 signature is accepted; GUI .par is not CMD."""
     lines = source.lines
     if not lines or lines[0] != "# BEGIN":
         if recognises_rorbwin_saved_par(lines):
-            return Inspection(
-                "rorbwin_saved_par",
-                "unsupported",
+            return _inspect_saved_candidates(
                 source,
-                (
-                    Diagnostic(
-                        "rorbwin_saved_par_deferred",
-                        "Recognised RORBwin saved PAR outside this CMD parser. "
-                        "Use saved-PAR inspection; never treat GUI settings as CMD.",
-                        "unsupported",
-                    ),
+                Diagnostic(
+                    "rorbwin_saved_par_deferred",
+                    "Recognised RORBwin saved PAR. The saved selector and effective run settings are unverified.",
+                    "unsupported",
                 ),
             )
         return Inspection(
