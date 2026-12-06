@@ -5,9 +5,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import asdict, dataclass
 from decimal import Decimal, localcontext
-from itertools import tee
+from itertools import chain, groupby, tee
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -16,7 +17,14 @@ from .arr_import import parse_arr_txt
 from .arr_patterns import parse_pattern_csv
 from .arr_selection import arr2019_area_bin
 from .bom_ifd import parse_bom_ifd_csv
-from .monte_carlo_effective import MC_ARR_DECIMAL_CONTEXT, MC_SAMPLE_DECIMAL_CONTEXT, event_id_for_sample
+from .monte_carlo_effective import MC_ARR_DECIMAL_CONTEXT, MC_SAMPLE_DECIMAL_CONTEXT, MCInputError, event_id_for_sample
+from .monte_carlo_native_frequency import (
+    NATIVE_FREQUENCY_POLICY,
+    NativeFrequencyAnchor,
+    NativeFrequencyDivision,
+    NativeFrequencyMetadata,
+    native_frequency,
+)
 from .monte_carlo_native_sampling import NativeARFSelection, NativeMCPreburstRatios
 from .monte_carlo_plan import create_native_areal_sample_plan, iter_plan_samples, native_division_depth_bounds
 from .project_batch import ProjectEvent, prepare_project_events
@@ -33,6 +41,7 @@ if TYPE_CHECKING:
     from .arr_patterns import PatternSet
     from .bom_ifd import BoMIFD
     from .engine_types import EngineOutcome
+    from .monte_carlo_native_frequency import NativeFrequencyTarget
     from .monte_carlo_plan import SamplePlan, SampleRecord
     from .rorb_model import CatchmentModel
     from .rorb_readers.parameter_reader import SavedMonteCarloSettings
@@ -217,6 +226,30 @@ def iter_saved_monte_carlo(
     patterns: Path | None = None,
 ) -> Iterator[SavedMonteCarloResult]:
     """Run fresh draws for a supported original PAR with the reference Python-CMD backend."""
+    for _, _, result in _iter_saved_monte_carlo(
+        parameters,
+        seed=seed,
+        samples_per_division=samples_per_division,
+        division_count=division_count,
+        catchment=catchment,
+        ifd=ifd,
+        data_hub=data_hub,
+        patterns=patterns,
+    ):
+        yield result
+
+
+def _iter_saved_monte_carlo(
+    parameters: Path,
+    *,
+    seed: int,
+    samples_per_division: int,
+    division_count: int = 100,
+    catchment: Path | None = None,
+    ifd: Path | None = None,
+    data_hub: Path | None = None,
+    patterns: Path | None = None,
+) -> Iterator[tuple[SamplePlan, str | None, SavedMonteCarloResult]]:
     path = parameters.absolute()
     raw = read_bounded_source_bytes(path)
     lines = SourceDocument.from_bytes(raw).lines
@@ -342,7 +375,189 @@ def iter_saved_monte_carlo(
         )
         outcomes = engine.iter_events(event for _, event, _, _, _ in events)
         for (sample, _, depth, prefix, loss), outcome in zip(records, outcomes, strict=True):
-            yield SavedMonteCarloResult(seed, sample, depth, prefix, loss, outcome)
+            yield (
+                plan,
+                ifd_data.probabilities[-1].label if ifd_data.terminal_probability_repeated else None,
+                SavedMonteCarloResult(seed, sample, depth, prefix, loss, outcome),
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class _FrequencySite:
+    print_id: str
+    status: str
+    zero_peak_count: int
+    targets: tuple[NativeFrequencyTarget, ...] = ()
+    reliability_bounds_m3_s: tuple[float, float] | None = None
+    detail: str | None = None
+
+
+def _site_frequency(
+    metadata: NativeFrequencyMetadata,
+    peaks: dict[str, list[float]],
+    repeated_label: str | None,
+) -> _FrequencySite:
+    site = metadata.physical_site_id
+    zero_peaks = sum(peak == 0 for values in peaks.values() for peak in values)
+    if any(len(values) != metadata.samples_per_division for values in peaks.values()):
+        return _FrequencySite(
+            site, "incomplete", zero_peaks, detail="Missing successful peaks in one or more divisions"
+        )
+    if repeated_label is not None and repeated_label != metadata.anchors[0].source_label:
+        return _FrequencySite(site, "unsupported", zero_peaks, detail="Repeated column is not the rare IFD anchor")
+    if len(metadata.anchors) == 2 and repeated_label is None:
+        return _FrequencySite(site, "unsupported", zero_peaks, detail="No interior IFD report targets")
+    try:
+        result = native_frequency(
+            metadata,
+            {division: tuple(values) for division, values in peaks.items()},
+            include_repeated_rare_anchor=repeated_label is not None,
+        )
+    except MCInputError as exc:
+        return _FrequencySite(site, "unsupported", zero_peaks, detail=str(exc))
+    return _FrequencySite(site, "computed_unvalidated", zero_peaks, result.targets, result.reliability_bounds_m3_s)
+
+
+def _duration_frequency(
+    plan: SamplePlan, group: Iterator[tuple[SamplePlan, str | None, SavedMonteCarloResult]]
+) -> tuple[SavedMonteCarloResult, str | None, Counter[str], tuple[_FrequencySite, ...]]:
+    _, repeated_label, first = next(group)
+    draws = (draw for _, _, draw in group)
+    spec = plan.spec()
+    strata = cast("list[dict[str, object]]", spec["strata"])
+    divisions = tuple(
+        NativeFrequencyDivision(str(row["id"]), float(str(row["aep_upper"])), float(str(row["aep_lower"])))
+        for row in reversed(strata)
+    )
+    ifd = cast("dict[str, object]", spec["ifd"])
+    anchors = tuple(
+        NativeFrequencyAnchor(str(point["label"]), float(str(point["aep"])))
+        for point in cast("list[dict[str, object]]", ifd["points"])
+    )
+    peaks: dict[str, dict[str, list[float]]] = {
+        site: {division.stratum_id: [] for division in divisions} for site in first.outcome.requested_print_ids
+    }
+    statuses: Counter[str] = Counter()
+    for draw in chain((first,), draws):
+        statuses[str(draw.outcome.status)] += 1
+        if draw.outcome.status == "computed_unvalidated":
+            for graph in draw.outcome.hydrographs:
+                if graph.print_id in peaks and graph.discharge_m3_s:
+                    peaks[graph.print_id][draw.sample.stratum_id].append(max(graph.discharge_m3_s))
+    sites = tuple(
+        _site_frequency(
+            NativeFrequencyMetadata(
+                plan.plan_id,
+                plan.population_id,
+                first.sample.scenario_id,
+                first.sample.duration_min,
+                site,
+                dict(first.outcome.source_file_hashes)["ifd"],
+                int(str(strata[0]["count"])),
+                anchors,
+                divisions,
+            ),
+            site_peaks,
+            repeated_label,
+        )
+        for site, site_peaks in peaks.items()
+    )
+    return first, repeated_label, statuses, sites
+
+
+def _critical_durations(
+    by_duration: dict[int, tuple[_FrequencySite, ...]],
+) -> list[dict[str, object]]:
+    peaks: dict[tuple[str, float], list[tuple[int, NativeFrequencyTarget]]] = {}
+    for duration, sites in by_duration.items():
+        for site in sites:
+            for target in site.targets:
+                peaks.setdefault((site.print_id, target.aep), []).append((duration, target))
+    rows: list[dict[str, object]] = []
+    for (site_id, aep), series in peaks.items():
+        # A failed or unsupported duration can still contain the critical peak.
+        if len(series) != len(by_duration):
+            continue
+        maximum = max(target.peak_m3_s for _, target in series)
+        winners = [(duration, target) for duration, target in series if target.peak_m3_s == maximum]
+        rows.append(
+            {
+                "print_id": site_id,
+                "aep": aep,
+                "source_label": series[0][1].source_label,
+                "peak_m3_s": maximum,
+                "critical_durations_min": [duration for duration, _ in winners],
+                "native_interval_warning": any(target.native_interval_warning for _, target in winners),
+            }
+        )
+    return rows
+
+
+def summarize_saved_monte_carlo(
+    parameters: Path,
+    *,
+    seed: int,
+    samples_per_division: int,
+    division_count: int = 100,
+    catchment: Path | None = None,
+    ifd: Path | None = None,
+    data_hub: Path | None = None,
+    patterns: Path | None = None,
+) -> dict[str, object]:
+    """Route seeded draws once and report the saved project's source-bound frequency targets."""
+    draws = _iter_saved_monte_carlo(
+        parameters,
+        seed=seed,
+        samples_per_division=samples_per_division,
+        division_count=division_count,
+        catchment=catchment,
+        ifd=ifd,
+        data_hub=data_hub,
+        patterns=patterns,
+    )
+    durations: list[dict[str, object]] = []
+    by_duration: dict[int, tuple[_FrequencySite, ...]] = {}
+    source_hashes: tuple[tuple[str, str], ...] = ()
+    revision = None
+    for plan, group in groupby(draws, key=lambda item: item[0]):
+        first, repeated_label, counts, sites = _duration_frequency(plan, group)
+        duration = first.sample.duration_min
+        source_hashes = first.outcome.source_file_hashes
+        revision = first.outcome.implementation_revision
+        by_duration[duration] = sites
+        status = "no_print_sites"
+        if sites:
+            status = (
+                "computed_unvalidated" if all(site.status == "computed_unvalidated" for site in sites) else "incomplete"
+            )
+        durations.append(
+            {
+                "duration_min": duration,
+                "frequency_status": status,
+                "sampling_policy": plan.spec()["policy"],
+                "plan_sha256": plan.plan_id,
+                "sample_population_id": plan.population_id,
+                "repeated_terminal_ifd_label": repeated_label,
+                "draw_status_counts": dict(counts),
+                "sites": [asdict(site) for site in sites],
+            }
+        )
+    complete = bool(durations) and all(item["frequency_status"] == "computed_unvalidated" for item in durations)
+    return {
+        "format": "pyrorb-saved-mc-frequency-summary",
+        "schema_version": 1,
+        "engine": "python-cmd",
+        "result_policy_id": NATIVE_FREQUENCY_POLICY,
+        "status": "computed_unvalidated" if complete else "incomplete",
+        "native_parity_status": "not_assessed",
+        "seed": seed,
+        "division_count": division_count,
+        "samples_per_division": samples_per_division,
+        "source_file_hashes": dict(source_hashes),
+        "implementation_revision": revision,
+        "durations": durations,
+        "critical_durations": _critical_durations(by_duration),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -352,21 +567,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--samples-per-division", type=int, required=True)
     parser.add_argument("--divisions", type=int, default=100)
+    parser.add_argument(
+        "--frequency-summary", action="store_true", help="write a peak-frequency and critical-duration JSON report"
+    )
     for name in ("catchment", "ifd", "data-hub", "patterns"):
         parser.add_argument(f"--{name}", type=Path)
     args = parser.parse_args(argv)
+    options = {
+        "seed": args.seed,
+        "samples_per_division": args.samples_per_division,
+        "division_count": args.divisions,
+        "catchment": args.catchment,
+        "ifd": args.ifd,
+        "data_hub": args.data_hub,
+        "patterns": args.patterns,
+    }
     failed = False
     try:
-        for result in iter_saved_monte_carlo(
-            args.parameters,
-            seed=args.seed,
-            samples_per_division=args.samples_per_division,
-            division_count=args.divisions,
-            catchment=args.catchment,
-            ifd=args.ifd,
-            data_hub=args.data_hub,
-            patterns=args.patterns,
-        ):
+        if args.frequency_summary:
+            summary = summarize_saved_monte_carlo(args.parameters, **options)
+            print(json.dumps(summary, separators=(",", ":"), allow_nan=False))
+            return int(summary["status"] != "computed_unvalidated")
+        for result in iter_saved_monte_carlo(args.parameters, **options):
             print(json.dumps(result.to_dict(), separators=(",", ":")))
             failed |= result.outcome.status != "computed_unvalidated"
     except (OSError, ValueError, NotImplementedError) as exc:

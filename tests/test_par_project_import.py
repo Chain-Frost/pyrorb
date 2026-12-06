@@ -20,7 +20,7 @@ from pyrorb.engine_types import EngineOutcome, EngineSelection
 from pyrorb.integration import prepare_model_gross_rainfall
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
-from pyrorb.project_batch import ProjectBatchReport, ProjectEvent, iter_project_events
+from pyrorb.project_batch import PreparedProjectEvents, ProjectBatchReport, ProjectEvent, iter_project_events
 from pyrorb.project_json import (
     LegacyRunFiles,
     LoadedProject,
@@ -63,6 +63,7 @@ from pyrorb.rorb_readers.readers import read_rorb_bytes
 from pyrorb.saved_ensemble import main as saved_ensemble_main
 from pyrorb.saved_ensemble import run_saved_ensemble
 from pyrorb.saved_monte_carlo import iter_saved_monte_carlo
+from pyrorb.saved_monte_carlo import main as saved_mc_main
 
 
 def _inputs(
@@ -1005,7 +1006,7 @@ def test_active_saved_monte_carlo_selectors_and_dependencies() -> None:
     assert not any(r["active"] for r in invalid.section("reference_candidates").rows)
 
 
-def test_saved_monte_carlo_routes_new_seeded_draws_from_original_resources(tmp_path: Path) -> None:
+def _saved_mc_inputs(tmp_path: Path) -> tuple[Path, bytes, tuple[int, ...]]:
     raw = _saved_design_bytes(
         changes={
             2: "3",
@@ -1045,6 +1046,11 @@ def test_saved_monte_carlo_routes_new_seeded_draws_from_original_resources(tmp_p
         )
     (tmp_path / "patterns.csv").write_text("\n".join(pattern_lines), encoding="ascii")
 
+    return par, raw, durations
+
+
+def test_saved_monte_carlo_routes_new_seeded_draws_from_original_resources(tmp_path: Path) -> None:
+    par, raw, durations = _saved_mc_inputs(tmp_path)
     outcomes = tuple(iter_saved_monte_carlo(par, seed=47, samples_per_division=1, division_count=2))
     assert tuple(row.sample.duration_min for row in outcomes) == tuple(d for d in durations for _ in range(2))
     assert len({row.outcome.event_id for row in outcomes}) == 10
@@ -1053,6 +1059,77 @@ def test_saved_monte_carlo_routes_new_seeded_draws_from_original_resources(tmp_p
     assert any(row.preburst_mm > 0 for row in outcomes)
     assert all(row.effective_initial_loss_mm <= row.sample.storm_initial_loss_mm for row in outcomes)
     assert par.read_bytes() == raw
+
+
+def _saved_mc_frequency_arguments(tmp_path: Path) -> tuple[list[str], tuple[int, ...]]:
+    par, _, durations = _saved_mc_inputs(tmp_path)
+    ifd = tmp_path / "depth.csv"
+    header, columns, *rows = ifd.read_text(encoding="ascii").splitlines()
+    ifd.write_text(
+        "\n".join((header, f"{columns},1%", *(f"{row},{row.rsplit(',', 1)[-1]}" for row in rows))) + "\n",
+        encoding="ascii",
+    )
+    return [
+        str(par),
+        "--seed",
+        "47",
+        "--samples-per-division",
+        "1",
+        "--divisions",
+        "4",
+        "--frequency-summary",
+    ], durations
+
+
+def test_saved_mc_cli_frequency_preserves_repeated_rare_anchor_and_all_durations(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args, durations = _saved_mc_frequency_arguments(tmp_path)
+    assert saved_mc_main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["engine"] == "python-cmd"
+    assert report["native_parity_status"] == "not_assessed"
+    assert report["status"] == "computed_unvalidated"
+    assert [item["duration_min"] for item in report["durations"]] == list(durations)
+    for item in report["durations"]:
+        assert item["draw_status_counts"] == {"computed_unvalidated": 4}
+        assert item["repeated_terminal_ifd_label"] == "1%"
+        assert len(item["sites"]) == 1
+        [target] = item["sites"][0]["targets"]
+        assert target["aep"] == 0.01
+    [critical] = report["critical_durations"]
+    assert critical["aep"] == 0.01
+    assert set(critical["critical_durations_min"]) <= set(durations)
+    assert critical["peak_m3_s"] == max(item["sites"][0]["targets"][0]["peak_m3_s"] for item in report["durations"])
+
+
+def test_saved_mc_frequency_keeps_failed_duration_out_of_critical_selection(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args, durations = _saved_mc_frequency_arguments(tmp_path)
+
+    original = PreparedProjectEvents.iter_events
+    failed = False
+
+    def fail_one(engine: PreparedProjectEvents, events: Iterable[object]) -> Iterator[EngineOutcome]:
+        nonlocal failed
+        for outcome in original(engine, events):
+            if not failed:
+                failed = True
+                yield replace(outcome, status="numerical_error", hydrographs=())
+            else:
+                yield outcome
+
+    monkeypatch.setattr(PreparedProjectEvents, "iter_events", fail_one)
+    assert saved_mc_main(args) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "incomplete"
+    assert report["critical_durations"] == []
+    assert report["durations"][0]["duration_min"] == durations[0]
+    assert report["durations"][0]["draw_status_counts"]["numerical_error"] == 1
+    assert report["durations"][0]["sites"][0]["status"] == "incomplete"
+    assert report["durations"][0]["sites"][0]["targets"] == []
+    assert all(item["sites"][0]["status"] == "computed_unvalidated" for item in report["durations"][1:])
 
 
 def test_saved_fit_selects_first_pair_over_retained_alternate_settings() -> None:

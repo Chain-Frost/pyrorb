@@ -223,6 +223,25 @@ as new seeded PyRORB draws with numerical status `computed_unvalidated`.
 If an individual event exceeds a fixed storage's rated range, its record
 contains a numerical error and the iterator continues with the remaining draws.
 
+
+Add `--frequency-summary` to write one JSON report of the peaks at each
+original IFD target by duration and print site, followed by the critical
+durations for each target. The Python API is
+`pyrorb.saved_monte_carlo.summarize_saved_monte_carlo`.
+
+```bash
+python -m pyrorb.saved_monte_carlo model.par --seed 413 --samples-per-division 50 --frequency-summary > frequency.json
+```
+
+The report uses all successful peaks, including zeros, and retains the
+frequency reliability flags. It includes the rare target when the original IFD
+contains a verified repeated terminal rare column. A duration with missing
+or failed draws reports its status and draw counts. A critical duration is only
+reported for a site and target that could be evaluated at every saved duration.
+The report uses the original targets, while the native comparison is assessed
+from 50% AEP and rarer. Numerical parity with RORBwin is reported as unassessed.
+
+
 To run the same generated storms in `python-cmd`, omit `--stm-only` and
 provide a new result prefix such as `results/run`. The command writes
 the standard batch JSON, CSV and text reports. Python callers can use

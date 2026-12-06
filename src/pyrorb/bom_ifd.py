@@ -113,6 +113,7 @@ class BoMIFD:
     values: tuple[tuple[Decimal, ...], ...]
     raw_preamble: tuple[tuple[str, ...], ...]
     source_system: str = "BoM Design Rainfall System (2016 methodology)"
+    terminal_probability_repeated: bool = False
 
     def __post_init__(self) -> None:
         _validate_bom_axes(self)
@@ -356,6 +357,7 @@ def parse_bom_ifd_csv(
         duration_labels=tuple(duration_labels),
         values=tuple(values),
         raw_preamble=tuple(tuple(row) for row in preamble),
+        terminal_probability_repeated=repeated_terminal,
     )
 
 
