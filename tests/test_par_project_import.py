@@ -1020,15 +1020,20 @@ def test_saved_fit_selects_first_pair_over_retained_alternate_settings() -> None
     assert document.metadata["arr2016_reference_record"] == 533
 
 
-def test_export_saved_spatial_preburst_ensemble(tmp_path: Path) -> None:
+@pytest.mark.parametrize("regional_losses", [False, True])
+def test_export_saved_spatial_preburst_ensemble(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], regional_losses: bool
+) -> None:
     par = tmp_path / "model.par"
     originals = _saved_spatial_design_bytes(
         9,
         changes={
             2: "3",
             11: "3",
+            14: f"2 7 {'3' if regional_losses else '4'} 4 1 200 1 120.00",
             531: "ifd.csv",
             532: "data.txt",
+            533: "1 1" if regional_losses else "1 0",
             534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
             535: "patterns.csv",
         },
@@ -1037,8 +1042,11 @@ def test_export_saved_spatial_preburst_ensemble(tmp_path: Path) -> None:
     catg = _intermediate_direct_catg(9)
     (tmp_path / "catchment.catg").write_bytes(catg)
     source = (Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt").read_bytes()
-    (tmp_path / "data.txt").write_bytes(
-        source.replace(b"[PREBURST_META]", b"1440 (24.0),0.0 (0.000),5.0 (0.050),\n[PREBURST_META]")
+    preburst_rows = b"720 (12.0),0.0 (0.000),5.0 (0.050),\n1440 (24.0),0.0 (0.000),5.0 (0.050),"
+    data = source.replace(b"[PREBURST_META]", preburst_rows + b"\n[PREBURST_META]")
+    data_hub = tmp_path / "data.txt"
+    data_hub.write_bytes(
+        data.replace(b"Losses (mm),21.0", b"Losses (mm),35.0").replace(b"Losses (mm/h),2.00", b"Losses (mm/h),4.0")
     )
     (tmp_path / "ifd.csv").write_text(
         "IFD Design Rainfall Depth (mm)\nDuration,Duration in min,63.20%,50%,20%,10%,5%,2%,1%\n"
@@ -1049,14 +1057,16 @@ def test_export_saved_spatial_preburst_ensemble(tmp_path: Path) -> None:
         encoding="ascii",
     )
     weights = ",".join(("34", "20", "10", "6", "5", "4", "3", "2", *("1",) * 16))
+    burst_rows = [f"{i},1440,60,Synthetic Areal Region,100,{weights}" for i in range(1, 11)]
+    if regional_losses:
+        flattened = ",".join(("83", *("1",) * 17, *("0",) * 6))
+        burst_rows.extend(f"{100 + i},720,30,Synthetic Areal Region,100,{flattened}" for i in range(1, 11))
     (tmp_path / "patterns.csv").write_text(
-        "EventID,Duration,TimeStep,Region,Area,Increments\n"
-        + "\n".join(f"{i},1440,60,Synthetic Areal Region,100,{weights}" for i in range(1, 11)),
-        encoding="ascii",
+        "EventID,Duration,TimeStep,Region,Area,Increments\n" + "\n".join(burst_rows), encoding="ascii"
     )
     directory = tmp_path / "storms"
     assert saved_ensemble_main([str(par), str(directory), "--stm-only"]) == 0
-    assert len(tuple(directory.glob("*.stm"))) == 60
+    assert len(tuple(directory.glob("*.stm"))) == (120 if regional_losses else 60)
     model = parse_catg(catg).model
     dry_prefix = bind_stm((directory / "aep50pct-1440min-tp1.stm").read_bytes(), model).model
     assert dry_prefix.percentages[:21] == (Decimal(0),) * 21
@@ -1065,6 +1075,16 @@ def test_export_saved_spatial_preburst_ensemble(tmp_path: Path) -> None:
     assert max(combined.percentages[:21]) > 0
     assert 2 < max(combined.percentages[21:]) < 34
     assert combined.depths_mm[0] > combined.depths_mm[2] > combined.depths_mm[1]
+    if regional_losses:
+        wet = bind_stm((directory / "aep1pct-720min-tp1.stm").read_bytes(), model).model
+        assert wet.timestep_hours == Decimal("0.5")
+        assert wet.pattern_basis == "relative_weights"
+        assert wet.percentages[-24:] == (Decimal("5.56"),) * 24
+        data_hub.write_bytes(data)
+        with pytest.raises(SystemExit) as exc:
+            saved_ensemble_main([str(par), str(tmp_path / "mismatched"), "--stm-only"])
+        assert exc.value.code == 1
+        assert "Saved regional loss pair differs" in capsys.readouterr().err
     assert par.read_bytes() == originals
 
 

@@ -128,3 +128,30 @@ the 128 native-completed originals. All 25,890 eleven-subarea storms
 also match from the installed export. The remaining routing comparisons
 for that cohort continue. The 12-hour spatial relative-weight case and
 the saved regional-loss selection are outside this increment.
+
+## Spatial 12- and 24-hour ensemble with regional losses
+
+The saved `1 1` control selects regional losses. The active saved pair
+agrees with the original Data Hub storm-loss row and every retained
+RORBwin run for this project. All 140 storms now export from the original
+inputs in source and the wheel. Seven fully filtered 12-hour storms
+have 24 recorded burst weights of 5.56 each. PyRORB writes those events
+as relative weights with their original pre-burst bins and complete
+denominator. This preserves the native gross rainfall representation
+without broadening the validation of ordinary 100% DESIGN storms.
+
+All 28,140 discharge ordinates, the 140 peak indices and the 140
+physical-volume intervals agree with the retained native outputs.
+Complete source and isolated-wheel results agree. The prior 250
+spatial storms also match the latest source and wheel STM exports.
+All 50 public CMD cases retain printed discharge agreement and the
+two existing incomplete scalar checks.
+
+The CPython 3.14.6 Windows wheel SHA-256 is
+`6f9549858267037c3e84d5d7b60227919665f32f5fdb6be07eacd6cd9c1608c4`.
+The package code fingerprint is
+`b15d38b25d6f32427d4389bc38b42c260769cf724802b3158ba3be7726c93a90`.
+
+With 26 of the 38 eleven-subarea comparisons now complete in both
+runtimes, the verified total reaches 47 of the 128 native-completed
+original projects. The remaining comparisons are in progress.

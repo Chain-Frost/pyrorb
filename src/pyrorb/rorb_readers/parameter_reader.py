@@ -332,6 +332,7 @@ class SavedEnsembleSettings:
     arf_coefficients: tuple[Decimal, ...]
     spatial_factors_percent: tuple[Decimal, ...] = ()
     storm_area_km2: Decimal | None = None
+    regional_losses: bool = False
 
 
 def resembles_supplied_design(lines: tuple[str, ...]) -> bool:
@@ -528,6 +529,7 @@ def _saved_design_tables(
     generated: bool = False,
 ) -> None:
     # Match the observed saved generation controls before selecting active fields.
+    use_regional_losses = generated and records[532] == "1 1"
     for line, expected in {
         516: " ".join(("1.00",) * 20),
         517: " ".join(("1.00",) * 20),
@@ -541,7 +543,7 @@ def _saved_design_tables(
         525: "0.0000E+00" * 2,
         529: " ".join(("1.00",) * 30),
         530: "ARR2016",
-        533: "1 0" if spatial_subareas else "1 1",
+        533: "1 0" if spatial_subareas and not use_regional_losses else "1 1",
         536: "STANDARDAREA 2" if spatial_subareas else "STANDARDAREA 1",
         537: " ".join(("1",) * 30),
         538: records[537] if generated and records[537] in {"0", "1"} else "1",
@@ -651,13 +653,14 @@ def _saved_inactive_depth_table(records: tuple[str, ...], start: int, stop: int)
 
 
 def _parse_saved_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ...]) -> SavedEnsembleSettings:
-    """Bind the verified 24-hour 100 km² fixed-loss, filtered design profile."""
+    """Bind the verified 100 km² filtered design profile."""
     axes = records[13].split()
     subareas = {"F 9": 9, "F 10": 10}.get(records[526])
     if (
         subareas is None
         or tuple(axes[:2]) not in {("1", "7"), ("2", "7"), ("3", "8")}
-        or axes[2:7] != ["4", "4", "1", "200", "1"]
+        or axes[2:4] not in (["3", "4"], ["4", "4"])
+        or axes[4:7] != ["1", "200", "1"]
         or len(axes) != 8
     ):
         message = "Unsupported saved spatial ensemble selectors at record 14 or 527"
@@ -685,8 +688,10 @@ def _parse_saved_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ..
         if _saved_numeric_record(records, line, subareas) != spatial_factors:
             message = f"Saved spatial ensemble rainfall factors differ at record {line}"
             raise NotImplementedError(message)
-    _saved_ensemble_parameter_table(records, _saved_design_pair(lines, 23))
-    kc, m, il, cl = _saved_validated_run_values(lines)
+    regional_losses = records[532] == "1 1"
+    dormant_loss = _saved_design_pair(lines, 23)
+    _saved_ensemble_parameter_table(records, dormant_loss)
+    kc, m, il, cl = _saved_validated_run_values(lines, loss_line=23 if regional_losses else 22)
     area = exact_number(axes[7])
     if not 75 <= area < 140:
         message = "Saved 100 km² areal bin requires the characterised storm-area interval"
@@ -700,8 +705,8 @@ def _parse_saved_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ..
         subareas,
         int(axes[0]),
         int(axes[1]),
-        4,
-        4,
+        int(axes[2]),
+        int(axes[3]),
         200,
         kc,
         m,
@@ -710,12 +715,15 @@ def _parse_saved_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ..
         _saved_numeric_record(records, 534, 9),
         spatial_factors,
         area,
+        regional_losses,
     )
 
 
-def _saved_validated_run_values(lines: tuple[str, ...]) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+def _saved_validated_run_values(
+    lines: tuple[str, ...], *, loss_line: int = 22
+) -> tuple[Decimal, Decimal, Decimal, Decimal]:
     kc, m = _saved_design_pair(lines, 21)
-    il, cl = _saved_design_pair(lines, 22)
+    il, cl = _saved_design_pair(lines, loss_line)
     if kc <= 0 or m <= 0 or il < 0 or cl < 0:
         message = "Saved routing must be positive and IL/CL nonnegative"
         raise ValueError(message)

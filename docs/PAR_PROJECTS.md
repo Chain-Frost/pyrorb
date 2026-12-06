@@ -159,9 +159,11 @@ The supported fixed-loss profiles include saved 50% AEP, 0.5 EY, 0.2 EY
 and selected AEPs down to 1 in 500. Long durations use the witnessed
 100 or 500 km² areal patterns. Short-duration runs use the saved
 point-pattern file, including cases above the published areal threshold.
-The supported 24-hour spatial ensembles also bind the saved storm-area
-override, ordered subarea rainfall factors, embedded-burst filter and
-median pre-burst table. The exported storms and routed results have
+The supported 12- and 24-hour spatial ensembles also bind the saved
+storm-area override, ordered subarea rainfall factors, embedded-burst
+filter and median pre-burst table. These profiles use the saved fixed
+losses or the verified regional losses selected by the PAR. The exported
+storms and routed results have
 separate validation receipts.
 See the [bounded native comparison](work/2026-12-06-issue413-original-generated-ensemble.md).
 

@@ -19,7 +19,15 @@ from .par_project_import import resolve_par_reference_path
 from .project_batch import ProjectBatchReport, ProjectEvent, run_project_events, write_batch_results
 from .project_json import EmbeddedRun, LoadedProject, Project, project_to_json, read_bounded_source_bytes
 from .rorb_codec import SourceDocument, parse_catg, serialize_design_stm
-from .rorb_model import LossValue, ParameterSet, PatternBasis, RoutingValue, RunModel, StormModel
+from .rorb_model import (
+    LossValue,
+    ParameterSet,
+    PatternBasis,
+    RoutingValue,
+    RunModel,
+    StormModel,
+    matches_filtered_dry_burst,
+)
 from .rorb_readers.parameter_reader import SavedEnsembleSettings, parse_saved_ensemble_settings
 from .rorbwin_preburst import select_rorbwin_preburst_pattern
 
@@ -67,6 +75,14 @@ def _prepare_storms(
         message = "Saved IFD selectors exceed the supplied table axes"
         raise ValueError(message)
     region = next(iter(regions))
+    losses = data_hub.legacy_losses
+    if settings.regional_losses and (
+        losses is None
+        or (losses.initial_loss_mm, losses.continuing_loss_mm_per_hour)
+        != (settings.initial_loss_mm, settings.continuing_loss_mm_h)
+    ):
+        message = "Saved regional loss pair differs from the supplied Data Hub storm losses"
+        raise ValueError(message)
     if settings.storm_area_km2 is not None:
         preburst = next((table for table in data_hub.legacy_preburst if table.percentile == 50), None)
         if preburst is None:
@@ -202,6 +218,9 @@ def _filtered_burst(pattern: Pattern, window_limits: tuple[tuple[int, Decimal], 
                 slope = min(slope, max(Decimal(0), (limit - uniform) / (raw - uniform)))
     if slope == 1:
         return weights
+    if slope == 0:
+        # The native full-filter branch also replaces the originally dry bins.
+        return (mean.quantize(Decimal("0.01")),) * len(weights)
     return tuple((mean + (value - mean) * slope).quantize(Decimal("0.01")) if value else value for value in weights)
 
 
@@ -216,21 +235,27 @@ def _spatial_storm(
     depth: Decimal,
 ) -> StormModel:
     weights = (*prefix, *burst)
-    combined = abs(sum(weights, Decimal(0)) - 100) > Decimal("0.05")
+    timestep_hours = (Decimal(pattern.timestep_min) / 60).quantize(Decimal("0.00001"))
+    basis = PatternBasis.PERCENT_OF_DEPTH
+    if matches_filtered_dry_burst(timestep_hours, len(prefix), burst):
+        # The native fully filtered vector uses its written total as the denominator.
+        basis = PatternBasis.RELATIVE_WEIGHTS
+    elif abs(sum(weights, Decimal(0)) - 100) > Decimal("0.05"):
+        basis = PatternBasis.COMBINED_PREBURST_PERCENT
     depths = tuple(
         Decimal(store(store(float(depth)) * store(float(percent)) / 100)).quantize(Decimal("0.01"))
         for percent in settings.spatial_factors_percent
     )
     return StormModel(
         key,
-        (Decimal(pattern.timestep_min) / 60).quantize(Decimal("0.00001")),
+        timestep_hours,
         settings.calculation_increments,
         0,
         weights,
         depths,
         source_ids,
-        pattern_basis=PatternBasis.COMBINED_PREBURST_PERCENT if combined else PatternBasis.PERCENT_OF_DEPTH,
-        preburst_bins=len(prefix) if combined else 0,
+        pattern_basis=basis,
+        preburst_bins=len(prefix) if basis == PatternBasis.COMBINED_PREBURST_PERCENT else 0,
     )
 
 
@@ -250,54 +275,68 @@ def _prepare_spatial_storms(
     probabilities = ifd.probabilities[settings.first_probability_column - 1 : settings.last_probability_column]
     labels = tuple(probability.label for probability in probabilities)
     frequent = ("50%", "20%", "10%", "5%", "2%", "1%")
-    duration = 1440
-    if labels not in {frequent, ("63.20%", *frequent)} or ifd.durations_min[:4] != (360, 540, 720, duration):
-        message = "Saved spatial ensemble requires the witnessed 24-hour IFD axis"
+    if labels not in {frequent, ("63.20%", *frequent)} or ifd.durations_min[:4] != (360, 540, 720, 1440):
+        message = "Saved spatial ensemble requires the witnessed 12- and 24-hour IFD axis"
         raise NotImplementedError(message)
-    if duration not in preburst.durations_min:
-        message = "Saved spatial ensemble requires a 24-hour Data Hub pre-burst row"
-        raise ValueError(message)
-    preburst_ratios = dict(
-        zip(preburst.aep_percent, preburst.ratios[preburst.durations_min.index(duration)], strict=True)
-    )
-    prefix_pattern = select_rorbwin_preburst_pattern(duration, area, "inland")
-    arf_by_duration = {
-        minutes: PreparedARR2019ARF(area, minutes, factors, getcontext()) for minutes in ifd.durations_min[:4]
-    }
-    storms: list[tuple[str, StormModel]] = []
-    for probability in probabilities:
-        aep = _probability_aep(probability)
-        ensemble = select_arr2019_ensemble(
-            patterns,
-            catchment_area_km2=area,
-            duration_min=duration,
-            aep_percent=aep,
-            region=region,
-            saved_rorbwin_aep_band="frequent" if aep >= 20 else "intermediate" if aep >= 5 else "rare",
+    durations = ifd.durations_min[settings.first_duration_row - 1 : settings.last_duration_row]
+    return tuple(
+        storm
+        for probability in probabilities
+        for duration in durations
+        for storm in _prepare_spatial_probability(
+            settings, source_ids, ifd, patterns, factors, preburst, region, area, probability, duration
         )
-        areal_depths = {
-            minutes: ifd.depth_mm_at(minutes, probability) * policy.calculate(aep, division_boundary=aep > 50).factor
-            for minutes, policy in arf_by_duration.items()
-        }
-        nominal = areal_depths.pop(duration)
-        if any(pattern.timestep_min != 60 for pattern in ensemble.patterns):
-            message = "Saved 24-hour spatial ensemble requires the witnessed 60-minute pattern grid"
-            raise NotImplementedError(message)
-        ratio = preburst_ratios.get(aep, Decimal(0))
-        prefix = prefix_pattern.written_prefix(duration, duration // 60, ratio)
-        limits = tuple((minutes // 60, 100 * depth / nominal) for minutes, depth in areal_depths.items())
-        key_prefix = f"aep{_probability_id(probability)}-{duration}min"
-        for ordinal, pattern in enumerate(ensemble.patterns, 1):
-            burst = _filtered_burst(pattern, limits)
-            key = f"{key_prefix}-tp{ordinal}"
-            storms.append(
-                (
-                    key,
-                    _spatial_storm(
-                        settings, key, source_ids, pattern, prefix=prefix, burst=burst, depth=nominal * (1 + ratio)
-                    ),
-                )
-            )
+    )
+
+
+def _prepare_spatial_probability(
+    settings: SavedEnsembleSettings,
+    source_ids: tuple[str, ...],
+    ifd: BoMIFD,
+    patterns: PatternSet,
+    factors: ARFCoefficients,
+    preburst: LegacyPreburst,
+    region: str,
+    area: Decimal,
+    probability: BoMProbability,
+    duration: int,
+) -> tuple[tuple[str, StormModel], ...]:
+    if duration not in preburst.durations_min:
+        message = f"Saved spatial ensemble requires a {duration}-minute Data Hub pre-burst row"
+        raise ValueError(message)
+    ratios = dict(zip(preburst.aep_percent, preburst.ratios[preburst.durations_min.index(duration)], strict=True))
+    aep = _probability_aep(probability)
+    ensemble = select_arr2019_ensemble(
+        patterns,
+        catchment_area_km2=area,
+        duration_min=duration,
+        aep_percent=aep,
+        region=region,
+        saved_rorbwin_aep_band="frequent" if aep >= 20 else "intermediate" if aep >= 5 else "rare",
+    )
+    areal_depths = {
+        minutes: ifd.depth_mm_at(minutes, probability)
+        * PreparedARR2019ARF(area, minutes, factors, getcontext()).calculate(aep, division_boundary=aep > 50).factor
+        for minutes in ifd.durations_min
+        if minutes <= duration
+    }
+    nominal = areal_depths.pop(duration)
+    timestep = 30 if duration == 720 else 60
+    if any(pattern.timestep_min != timestep for pattern in ensemble.patterns):
+        message = f"Saved {duration}-minute spatial ensemble requires a {timestep}-minute pattern grid"
+        raise NotImplementedError(message)
+    ratio = ratios.get(aep, Decimal(0))
+    prefix_pattern = select_rorbwin_preburst_pattern(duration, area, "inland")
+    prefix = prefix_pattern.written_prefix(duration, duration // timestep, ratio)
+    limits = tuple((minutes // timestep, 100 * depth / nominal) for minutes, depth in areal_depths.items())
+    storms: list[tuple[str, StormModel]] = []
+    key_prefix = f"aep{_probability_id(probability)}-{duration}min"
+    combined_depth = nominal * (1 + ratio)
+    for ordinal, pattern in enumerate(ensemble.patterns, 1):
+        key = f"{key_prefix}-tp{ordinal}"
+        burst = _filtered_burst(pattern, limits)
+        storm = _spatial_storm(settings, key, source_ids, pattern, prefix=prefix, burst=burst, depth=combined_depth)
+        storms.append((key, storm))
     return tuple(storms)
 
 
