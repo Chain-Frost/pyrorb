@@ -132,6 +132,17 @@ observed discharge at the terminal gauge. The original observed data
 remain intact when the source observation extends past the calculation
 horizon. Native equivalence for this event uses the unchanged saved losses.
 
+## Run an original saved RORBwin project
+
+The [combined candidate](https://github.com/Chain-Frost/pyrorb/pull/430) supports characterised original saved profiles through the following entry points. Keep the original PAR, CATG and rainfall resources together, or pass explicit file overrides if the saved paths came from a different machine.
+
+| Saved project | Entry point |
+| --- | --- |
+| DESIGN or FIT with an active supplied storm | [Import the PAR with its CATG and STM](#import-by-following-the-filenames-in-a-supported-par) |
+| ARR2016 deterministic ensemble | [Generate DESIGN STM files or run the ensemble](#generate-or-run-saved-arr2016-ensembles) |
+| Uniform point ensemble with the characterised long-duration generation discrepancy | [Run the archived storms with the original project](#route-captured-filtered-point-storms) |
+| ARR2016 Monte Carlo | [Run new seeded draws and optionally produce a frequency summary](#run-a-supported-saved-monte-carlo-project) |
+
 ## Generate or run saved ARR2016 ensembles
 
 Use the saved PAR and its referenced CATG, BoM IFD table, Data Hub text

@@ -2,7 +2,7 @@
 
 This topic candidate brings the original CATG, STM, saved-PAR and engineering
 engine work together for review against main `32f97b36962e9e739c6bbe3f1013079b7d8448da`.
-The component heads are in its merge ancestry.
+The table records the original reviewed source heads and corresponding pull requests.
 
 | Component | Original head |
 | --- | --- |
@@ -17,14 +17,16 @@ applies pending saved-PAR compatibility. The 15 component pull requests
 #406, #415–#426, #428 and #429 are marked merged by GitHub. The original
 CATG stack and observed DESIGN changes landed on topic branches and joined
 the PAR and STM work at `integration/original-project-intake`, whose final
-component merge is `ba96f529665ce70cf76ce31ce2ccfd1744c47e0c`. Its package
-tree matches the package code in this candidate. Datapack intake under #409
+component merge is `ba96f529665ce70cf76ce31ce2ccfd1744c47e0c`. At integration
+snapshot `e057e44c321174ea906b44e53bfb9c7c4fd01746`, its package tree matched
+the candidate package code. Seven merges were recorded on component topic
+branches. GitHub retains those merge records on their pull requests. Datapack intake under #409
 has separate ownership and acceptance evidence.
 
 Native RORBwin 6.52 produced fresh references for 128 original PAR locators
 (122 distinct byte objects). The separate source ledger retains 42 missing
-supplied-storm references and four native refusals. The direct saved-project
-admission count remains 0/174 under #413. Replaying a separately captured
+supplied-storm references and four native refusals. At this integration snapshot, the direct saved-project admission count was
+0/174. The [current candidate status](../STATUS.md) tracks the later #413 qualification. Replaying a separately captured
 ensemble STM with parameters bound through saved and report evidence is an
 event-level diagnostic. A complete saved-project validation also needs active
 mode, dependencies and generated forcing to be preserved on import.
