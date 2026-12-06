@@ -17,6 +17,7 @@ from .arr_import import parse_arr_txt
 from .arr_patterns import parse_pattern_csv
 from .arr_selection import arr2019_area_bin
 from .bom_ifd import parse_bom_ifd_csv
+from .cmd_engine import cmd_implementation_identity
 from .monte_carlo_effective import MC_ARR_DECIMAL_CONTEXT, MC_SAMPLE_DECIMAL_CONTEXT, MCInputError, event_id_for_sample
 from .monte_carlo_native_frequency import (
     NATIVE_FREQUENCY_POLICY,
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
     from .arr_arf import ARFCoefficients
     from .arr_patterns import PatternSet
     from .bom_ifd import BoMIFD
+    from .cmd_engine import CmdImplementation
     from .engine_types import EngineOutcome
     from .monte_carlo_native_frequency import NativeFrequencyTarget
     from .monte_carlo_plan import SamplePlan, SampleRecord
@@ -220,17 +222,19 @@ def iter_saved_monte_carlo(
     seed: int,
     samples_per_division: int,
     division_count: int = 100,
+    cmd_implementation: CmdImplementation = "reference",
     catchment: Path | None = None,
     ifd: Path | None = None,
     data_hub: Path | None = None,
     patterns: Path | None = None,
 ) -> Iterator[SavedMonteCarloResult]:
-    """Run fresh draws for a supported original PAR with the reference Python-CMD backend."""
+    """Run fresh draws for a supported original PAR with the selected Python-CMD implementation."""
     for _, _, result in _iter_saved_monte_carlo(
         parameters,
         seed=seed,
         samples_per_division=samples_per_division,
         division_count=division_count,
+        cmd_implementation=cmd_implementation,
         catchment=catchment,
         ifd=ifd,
         data_hub=data_hub,
@@ -245,6 +249,7 @@ def _iter_saved_monte_carlo(
     seed: int,
     samples_per_division: int,
     division_count: int = 100,
+    cmd_implementation: CmdImplementation = "reference",
     catchment: Path | None = None,
     ifd: Path | None = None,
     data_hub: Path | None = None,
@@ -331,7 +336,12 @@ def _iter_saved_monte_carlo(
     loaded = LoadedProject(
         project, run, project_to_json(project).encode(), hashes, catchment_source_dialect=cat.dialect
     )
-    engine = prepare_project_events(path, _loaded_project=loaded, _detailed_cmd_diagnostics=False)
+    engine = prepare_project_events(
+        path,
+        _loaded_project=loaded,
+        _detailed_cmd_diagnostics=False,
+        cmd_implementation=cmd_implementation,
+    )
     prepared: list[tuple[SamplePlan, dict[str, _Division], NativeMCPreburstRatios | None]] = []
     for duration in durations:
         pool_bin = str(pool_area) if pool_area else None
@@ -499,6 +509,7 @@ def summarize_saved_monte_carlo(
     seed: int,
     samples_per_division: int,
     division_count: int = 100,
+    cmd_implementation: CmdImplementation = "reference",
     catchment: Path | None = None,
     ifd: Path | None = None,
     data_hub: Path | None = None,
@@ -510,6 +521,7 @@ def summarize_saved_monte_carlo(
         seed=seed,
         samples_per_division=samples_per_division,
         division_count=division_count,
+        cmd_implementation=cmd_implementation,
         catchment=catchment,
         ifd=ifd,
         data_hub=data_hub,
@@ -547,6 +559,8 @@ def summarize_saved_monte_carlo(
         "format": "pyrorb-saved-mc-frequency-summary",
         "schema_version": 1,
         "engine": "python-cmd",
+        "cmd_implementation": cmd_implementation,
+        "compiler_runtime": cmd_implementation_identity(cmd_implementation),
         "result_policy_id": NATIVE_FREQUENCY_POLICY,
         "status": "computed_unvalidated" if complete else "incomplete",
         "native_parity_status": "not_assessed",
@@ -567,6 +581,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--samples-per-division", type=int, required=True)
     parser.add_argument("--divisions", type=int, default=100)
+    parser.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
     parser.add_argument(
         "--frequency-summary", action="store_true", help="write a peak-frequency and critical-duration JSON report"
     )
@@ -577,6 +592,7 @@ def main(argv: list[str] | None = None) -> int:
         "seed": args.seed,
         "samples_per_division": args.samples_per_division,
         "division_count": args.divisions,
+        "cmd_implementation": args.cmd_implementation,
         "catchment": args.catchment,
         "ifd": args.ifd,
         "data_hub": args.data_hub,

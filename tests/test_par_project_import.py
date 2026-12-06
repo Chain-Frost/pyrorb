@@ -1103,6 +1103,20 @@ def test_saved_mc_cli_frequency_preserves_repeated_rare_anchor_and_all_durations
     assert critical["peak_m3_s"] == max(item["sites"][0]["targets"][0]["peak_m3_s"] for item in report["durations"])
 
 
+def test_saved_mc_cli_compiled_frequency_matches_reference(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    pytest.importorskip("numba")
+    args, _ = _saved_mc_frequency_arguments(tmp_path)
+    assert saved_mc_main(args) == 0
+    reference = json.loads(capsys.readouterr().out)
+    assert saved_mc_main([*args, "--cmd-implementation", "numba"]) == 0
+    compiled = json.loads(capsys.readouterr().out)
+    assert reference.pop("cmd_implementation") == "reference"
+    assert reference.pop("compiler_runtime") == {}
+    assert compiled.pop("cmd_implementation") == "numba"
+    assert compiled.pop("compiler_runtime")["cmd_numba_version"] != "unavailable"
+    assert compiled == reference
+
+
 def test_saved_mc_frequency_keeps_failed_duration_out_of_critical_selection(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

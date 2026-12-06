@@ -206,7 +206,11 @@ native run reports supply the captured sample count. The seed remains unbound.
 python -m pyrorb.saved_monte_carlo model.par --seed 413 --samples-per-division 50 > simulation.jsonl
 ```
 
-The command runs new seeded draws through the reference `python-cmd` backend.
+The command runs new seeded draws through `python-cmd` and defaults to the
+reference implementation. Use `--cmd-implementation numba` with the optional
+`compiled` dependencies to select the existing compiled implementation.
+Saved controls outside the compiled implementation's supported profiles return
+an explicit unsupported result. The reference implementation remains available.
 It reads the saved catchment, rainfall settings and all selected durations.
 The supported original profiles use point or areal temporal patterns, pervious
 subareas and constant loss factors in one or two routing areas. For the
@@ -241,8 +245,8 @@ frequency reliability flags. It includes the rare target when the original IFD
 contains a verified repeated terminal rare column. A duration with missing
 or failed draws reports its status and draw counts. A critical duration is only
 reported for a site and target that could be evaluated at every saved duration.
-The report uses the original targets, while the native comparison is assessed
-from 50% AEP and rarer. Numerical parity with RORBwin is reported as unassessed.
+The report retains the original targets. The saved-PAR native regression scores
+20% AEP and rarer. A fresh seeded report records RORBwin parity as unassessed.
 
 
 To run the same generated storms in `python-cmd`, omit `--stm-only` and
