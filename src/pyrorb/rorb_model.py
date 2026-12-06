@@ -1066,6 +1066,14 @@ class StormModel:
         validate_storm(self)
 
 
+def matches_filtered_dry_burst(
+    timestep_hours: Decimal | float, preburst_bins: int, burst_weights: tuple[Decimal, ...] | tuple[float, ...]
+) -> bool:
+    """Recognise the characterised written suffix after a known dry prefix."""
+    weight = Decimal("5.56") if isinstance(timestep_hours, Decimal) else 5.56
+    return timestep_hours == 0.5 and preburst_bins == 48 and burst_weights == (weight,) * 24
+
+
 def _validate_pattern_basis(model: StormModel) -> None:
     """Separate the strict 100% convention from native relative weights."""
     total = sum(model.percentages, Decimal(0))
@@ -1082,9 +1090,15 @@ def _validate_pattern_basis(model: StormModel) -> None:
             message = "Combined pre-burst storm requires a validated positive prefix and separate burst"
             raise ValueError(message)
         prefix = sum(model.percentages[: model.preburst_bins], Decimal(0))
-        burst = sum(model.percentages[model.preburst_bins :], Decimal(0))
-        if prefix <= 0 or abs(burst - Decimal(100)) > Decimal("0.05"):
-            message = "Combined pre-burst requires positive preceding weights and a full 100% burst segment"
+        burst_weights = model.percentages[model.preburst_bins :]
+        burst = sum(burst_weights, Decimal(0))
+        valid_burst = (
+            matches_filtered_dry_burst(model.timestep_hours, model.preburst_bins, burst_weights)
+            if prefix == 0
+            else abs(burst - Decimal(100)) <= Decimal("0.05")
+        )
+        if not valid_burst:
+            message = "Combined pre-burst requires a full 100% burst or the characterised filtered dry prefix"
             raise ValueError(message)
     else:
         message = "Unknown temporal pattern basis"

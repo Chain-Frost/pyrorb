@@ -224,7 +224,7 @@ def test_supplied_combined_spatial_project_recovers_and_routes_original_stm(tmp_
         (b"1 hour", b"0.75 hour", "exact positive count"),
         (b"1 hour", b"2 hours", "leaves no pre-burst"),
         (b"0.5,12,", b"0.5,3,", "horizon must cover"),
-        (b"20,0,40,60", b"0,0,55.56,77.88", "positive pre-burst"),
+        (b"20,0,40,60", b"0,0,55.56,77.88", "Dry pre-burst"),
         (b"Non-uniform", b"Uniform", "Non-uniform spatial pattern"),
         (b"21.00 mm)", b"25.00 mm)", "outside the supplied sub-area"),
         (b"21.00 mm)", b"21.00 mm)\nC detached annotation", "above the depth record"),
@@ -234,6 +234,97 @@ def test_supplied_combined_spatial_project_recovers_and_routes_original_stm(tmp_
 def test_combined_spatial_stm_refuses_unbound_timing_or_depths(before: bytes, after: bytes, message: str) -> None:
     with pytest.raises(FormatProblem, match=message):
         parse_design_stm(SPATIAL_STM.replace(before, after))
+
+
+def _rounded_spatial_stm() -> bytes:
+    return (
+        SPATIAL_STM.replace(b"17.5", b"20.62")
+        .replace(b"3.5", b"0.38")
+        .replace(b"0.5,12,", b"0.5,200,")
+        .replace(b"0,4\n", b"0,50\n")
+        .replace(b"20,0,40,60,-99", b"0.04," * 48 + b"40.00,60.00,-99")
+    )
+
+
+def test_spatial_combined_print_precision_corroborates_split_without_altering_values() -> None:
+    raw = _rounded_spatial_stm()
+    parsed = parse_design_stm(raw)
+    assert parsed.model.preburst_bins == 48
+    assert parsed.model.percentages == (Decimal("0.04"),) * 48 + (Decimal("40.00"), Decimal("60.00"))
+    assert parsed.model.depths_mm == (Decimal(12), Decimal(24))
+    assert original_bytes(parsed) == raw
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "message"),
+    [
+        (b"0.38", b"0.28", "do not reconcile"),
+        (b"20.62", b"20.64", "do not reconcile"),
+        (b"40.00", b"40.02", "do not reconcile"),
+        (b"40.00", b"40.000", "do not reconcile"),
+        (b"12,24,-99", b"21,21,-99", "do not reconcile"),
+    ],
+)
+def test_spatial_combined_rounding_does_not_excuse_incompatible_annotations(
+    before: bytes, after: bytes, message: str
+) -> None:
+    with pytest.raises(FormatProblem, match=message):
+        parse_design_stm(_rounded_spatial_stm().replace(before, after))
+
+
+def _filtered_dry_stm() -> bytes:
+    return (
+        SPATIAL_STM.replace(b"1 hour", b"12 hour")
+        .replace(b"17.5", b"21.00")
+        .replace(b"3.5", b"0.00")
+        .replace(b"0.5,12,", b"0.5,400,")
+        .replace(b"0,4\n", b"0,72\n")
+        .replace(b"20,0,40,60,-99", b"0.00," * 48 + b"5.56," * 24 + b"-99")
+    )
+
+
+def test_filtered_dry_prefix_is_preserved_through_file_backed_project(tmp_path: Path) -> None:
+    raw = _filtered_dry_stm()
+    (tmp_path / "authored.catg").write_bytes(CATG)
+    (tmp_path / "authored.stm").write_bytes(raw)
+    par = tmp_path / "authored.par"
+    parameters = replace(
+        _model().parameters,
+        routing=(RoutingValue(1, Decimal(3), Decimal(1)),),
+        losses=(LossValue(1, 1, Decimal(1), Decimal("0.5")),),
+    )
+    par.write_bytes(serialize_cmd_par(parameters))
+    manifest = tmp_path / "imported.json"
+    project = import_rorb_project(manifest, identifier="dry-prefix", rainfall_profile="legacy-rorb", parameters=par)
+    write_project(manifest, project)
+    parsed = load_project(manifest).run.storm
+    assert parsed.preburst_bins == 48
+    assert parsed.percentages == (Decimal("0.00"),) * 48 + (Decimal("5.56"),) * 24
+    assert parsed.calculation_increments == 400
+    assert original_bytes(parse_design_stm(raw)) == raw
+    for engine in ("python-cmd", "python"):
+        outcome = run_engine_project(manifest, selection=EngineSelection.for_engine(engine))
+        assert outcome.status == "computed_unvalidated", outcome.diagnostics
+        q = outcome.hydrographs[0].discharge_m3_s
+        assert q[:49] == (0.0,) * 49
+        assert max(q[49:]) > 0.0
+        assert Decimal(outcome.physical_time_hours[-1]) == 200
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (b"C Embedded burst filtering applied\n", b""),
+        (b"0.00\nC Embedded", b"0.01\nC Embedded"),
+        (b"5.56,-99", b"5.57,-99"),
+        (b"12 hour", b"11.5 hour"),
+    ],
+)
+def test_filtered_dry_prefix_refuses_other_layouts(before: bytes, after: bytes) -> None:
+    raw = _filtered_dry_stm()
+    assert raw != raw.replace(before, after)
+    with pytest.raises(FormatProblem, match=r"Dry pre-burst|independent 100%"):
+        parse_design_stm(raw.replace(before, after))
 
 
 def test_spatial_gross_export_refuses_wrong_dimensions_and_shifted_clock() -> None:

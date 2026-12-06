@@ -13,6 +13,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from typing import Generic, Literal, cast
 
@@ -49,6 +50,7 @@ from .rorb_model import (
     StormModel,
     SubArea,
     VolumeDrawdown,
+    matches_filtered_dry_burst,
 )
 from .rorb_par import inspect_cmd_parameters
 
@@ -1532,23 +1534,93 @@ def _original_combined_preburst(
         message = "Original design-burst duration is not an exact positive count of storm increments"
         raise _problem(message, duration_line, unsupported=True)
     split = len(percentages) - int(burst_bins)
-    prefix = sum(percentages[:split], Decimal(0))
-    suffix = sum(percentages[split:], Decimal(0))
-    total = prefix + suffix
-    if prefix <= 0 or abs(suffix - Decimal(100)) > Decimal("0.05") or total <= 0:
-        message = "Combined storm must have a positive pre-burst and an independent 100% design burst"
-        raise _problem(message, unsupported=True)
     depth, depth_spans = _preburst_reference_depth(lines, depths, depth_line)
-    if (
-        preburst_depth <= 0
-        or burst_depth <= 0
-        or abs(depth - (preburst_depth + burst_depth)) > Decimal("0.01")
-        or abs(depth * prefix / total - preburst_depth) > Decimal("0.01")
-        or abs(depth * suffix / total - burst_depth) > Decimal("0.01")
-    ):
+    _check_supplied_preburst(
+        lines, dt, percentages, split, (depth, preburst_depth, burst_depth), spatial=bool(depth_spans)
+    )
+    return split, (*annotations, *depth_spans)
+
+
+def _check_supplied_preburst(
+    lines: tuple[str, ...],
+    dt: Decimal,
+    weights: tuple[Decimal, ...],
+    split: int,
+    depths: tuple[Decimal, Decimal, Decimal],
+    *,
+    spatial: bool,
+) -> None:
+    depth, preburst, burst = depths
+    prefix, suffix = weights[:split], weights[split:]
+    if not any(prefix):
+        # Observed filtered 12-hour storm with a dry 24-hour prefix. CMD uses
+        # the 24 equal weights over the supplied total spatial depths.
+        if (
+            spatial
+            and matches_filtered_dry_burst(dt, split, suffix)
+            and preburst == 0
+            and burst > 0
+            and abs(depth - burst) <= Decimal("0.01")
+            and sum(" ".join(line.casefold().split()) == "c embedded burst filtering applied" for line in lines) == 1
+        ):
+            return
+        message = "Dry pre-burst requires the characterised filtered pattern and matching burst depth"
+        raise _problem(message, unsupported=True)
+    if abs(sum(suffix, Decimal(0)) - Decimal(100)) > Decimal("0.05"):
+        message = "Combined storm must have an independent 100% design burst"
+        raise _problem(message, unsupported=True)
+    if not _preburst_depths_reconcile(depth, preburst, burst, prefix, suffix, spatial=spatial):
         message = "Original pre-burst/burst depths do not reconcile with the recorded nonunit pattern"
         raise _problem(message, unsupported=True)
-    return split, (*annotations, *depth_spans)
+
+
+def _preburst_depths_reconcile(
+    depth: Decimal,
+    preburst: Decimal,
+    burst: Decimal,
+    prefix: tuple[Decimal, ...],
+    suffix: tuple[Decimal, ...],
+    *,
+    spatial: bool,
+) -> bool:
+    if preburst <= 0 or burst <= 0:
+        return False
+    prefix_total, suffix_total = sum(prefix, Decimal(0)), sum(suffix, Decimal(0))
+    total = prefix_total + suffix_total
+    if (
+        abs(depth - (preburst + burst)) <= Decimal("0.01")
+        and abs(depth * prefix_total / total - preburst) <= Decimal("0.01")
+        and abs(depth * suffix_total / total - burst) <= Decimal("0.01")
+    ):
+        return True
+    if not spatial or any(number.as_tuple().exponent != -2 for number in (depth, preburst, burst, *prefix, *suffix)):
+        return False
+    return _spatial_preburst_rounding_consistent(depth, preburst, burst, prefix, suffix)
+
+
+def _spatial_preburst_rounding_consistent(
+    depth: Decimal, preburst: Decimal, burst: Decimal, prefix: tuple[Decimal, ...], suffix: tuple[Decimal, ...]
+) -> bool:
+    # Each supplied token represents a two-decimal display. The burst sums to
+    # 100% before printing, and prefix weights are percentages of burst depth.
+    # These bounds corroborate the split without altering any routing input.
+    half = Fraction(1, 200)
+    if not (
+        sum(max(Fraction(0), Fraction(weight) - half) for weight in suffix)
+        <= 100
+        <= sum(Fraction(weight) + half for weight in suffix)
+    ):
+        return False
+    ratio_low = sum(max(Fraction(0), Fraction(weight) - half) for weight in prefix) / Fraction(100)
+    ratio_high = sum(Fraction(weight) + half for weight in prefix) / Fraction(100)
+    depth_low, depth_high = Fraction(depth) - half, Fraction(depth) + half
+    pre_low, pre_high = Fraction(preburst) - half, Fraction(preburst) + half
+    burst_low, burst_high = Fraction(burst) - half, Fraction(burst) + half
+    # Intersect the allowed burst depths B for which the printed prefix depth,
+    # the implied prefix depth (B * ratio), and the total (B + prefix) can agree.
+    low = max(burst_low, depth_low - pre_high, pre_low / ratio_high, depth_low / (1 + ratio_high))
+    high = min(burst_high, depth_high - pre_low, depth_high / (1 + ratio_low))
+    return low <= high and low * ratio_low <= pre_high
 
 
 def _parse_prescribed_hydrographs(
