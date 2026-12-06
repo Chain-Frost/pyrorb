@@ -8,8 +8,11 @@
 preserving the previous 29. The reference `python-cmd/cmd-6.44` path matches 189 wet authored CMD
 ordinates for natural-reach DESIGN with an ordinary print and dummy gauge, and supplied TEST with three
 observed gauges. Both witnesses include one +2 code-8 translation and a pending branch at the middle
-gauge. Original observed-event equivalence, wider combinations and compiled support remain open.
+gauge. The compact compiled path also matches the authored dummy-gauge DESIGN
+witness and the previously reference-only saved Monte Carlo profiles with that
+translation. Original observed-event equivalence and wider combinations remain open.
 [Work record](work/2026-12-06-issue414-original-gauging-catg.md).
+[Compiled Monte Carlo comparison](work/2026-12-06-issue413-saved-monte-carlo-expanded.md#compiled-routing-for-the-translated-dummy-gauge).
 
 **#411/#420 direct-depth DESIGN candidate:** the reference `python-cmd`
 and file-backed `rorb-cmd` paths execute the bounded lumped natural IL/CL
