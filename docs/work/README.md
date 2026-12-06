@@ -1,6 +1,11 @@
 # Current work and evidence index
 
-**Combined integration:** [#400](https://github.com/Chain-Frost/pyrorb/pull/400) collects PYR4/PYR5. Component results below remain revision-specific; final combined qualification is pending.
+**Combined integration:** [#400](https://github.com/Chain-Frost/pyrorb/pull/400) merged PYR4/PYR5. [PYR6-A exact-tree audit and branch dispositions](2026-12-06-pyr6-a-integration.md) records the verified combined software results and current coordination. Component results below remain revision-specific; scientific acceptance is separate.
+
+- [PYR6-B — original project admission](2026-12-06-pyr6-original-project-admission.md) — 29/47 bounded candidate admissions and retained adverse projected comparisons.
+- [PYR6-C — mixed routing controls](2026-12-06-pyr6-mixed-routing-controls.md) — four matched wet witnesses, 670 printed Q and remaining refusals.
+- [PYR6-D — nonlinear storage continuity](2026-12-06-pyr6-nonlinear-storage-continuity.md) — audit and research-only conservative proposal.
+- [PYR6-G — bounded MVP acceptance](2026-12-06-pyr6-mvp-acceptance.md) — published v26.12.5.1 verification and final candidate preparation.
 
 - [Fixed-storage profiles](2026-12-05-pyr5-fixed-storage.md), [nonlinear elevation reporting](2026-12-05-pyr5-storage-elevation-power.md), [formula ratings/drawdown](2026-12-05-pyr5-formula-outlet-ratings.md) and [nonlinear substep audit](2026-12-05-pyr5-nonlinear-storage-continuity.md) — retain printed agreement and measured physical residuals separately.
 - [Area-free river/reservoir networks](2026-12-05-pyr5-river-reservoir.md), [mixed storage controls](2026-12-05-pyr5-mixed-storage-controls.md), [lateral flow/backward shift](2026-12-05-pyr5-storage-lateral-shift.md) and [compiled distributed controls](2026-12-05-pyr5-compiled-distributed-controls.md) — bounded combinations and explicit exclusions.
@@ -8,7 +13,7 @@
 - [Supplied FIT/TEST](2026-12-05-pyr5-observed-events.md), [multiple observed gauges and IL/RoC](2026-12-05-pyr5-observed-interstation-events.md), [explicit ordered FIT trials](2026-12-05-pyr5-explicit-fit-trials.md) and [storage design trial applicability](2026-12-05-pyr5-storage-design-trials.md) — text-file workflows; interactive qualification remains open.
 
 - [Specialised routing (PYR4-I)](2026-12-04-pyr4-i-specialised-routing.md) — retained native applicability, adverse reservoir residual and unsupported file-only design trials.
-- [Area-free prescribed-inflow channel routing (#351)](2026-12-05-issue351-channel-only-routing.md) — bounded reference candidate; original component replay retained, final combined acceptance pending.
+- [Area-free prescribed-inflow channel routing (#351)](2026-12-05-issue351-channel-only-routing.md) — bounded reference implementation; original component replay retained, combined software verified.
 
 - [Fixed-storage outlet applicability (PYR4-E)](2026-12-04-pyr4e-outlet-applicability.md) — retained original wet witness; later bounded routing candidate under #362, general qualification open.
 
@@ -16,8 +21,8 @@
 
 - [Ordinary CMD reach types 2-4 (PYR4-B)](2026-12-04-pyr4-b-ordinary-reaches.md) - wet CMD 6.44 author comparison, source grammar and runtime boundaries.
 
-- [Explicit paired fixed-loss cases (#313)](2026-12-04-issue313-paired-loss-cases.md) — #354 integrated into #355 after exact component quality and reconstruction review; final combined qualification pending.
-- [K4 bounded completion (#329)](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7397314654) — retained native cohort and saved Python population; [independent receipt review](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7431722911); statistically inconclusive, no additional native launch required.
+- [Explicit paired fixed-loss cases (#313)](2026-12-04-issue313-paired-loss-cases.md) — #354 integrated into #355 after exact component quality and reconstruction review; #355 merged and released as v26.12.5.1.
+- [K4 bounded numerical completion (#329)](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7447244187) — original adverse comparison and subsequently accepted recovered-state/seed-level numerical scope, not broader annual/site acceptance.
 
 - [Channel I/O, diversion and lateral transfers (#347)](2026-12-04-issue347-distributed-channel-io.md) links the five PYR4-F slices and their matched CMD 6.44 observations.
 
@@ -29,7 +34,7 @@
 - [Native areal sampling (#189)](2026-12-03-issue189-native-areal-sampling.md) — bounded finite division geometry and explicit ARF/loss/TP context; separate annual qualification.
 - [CMD division-edge ARF and MC workflows (#324)](2026-12-03-issue324-division-arf.md) — shared CMD preparation, saved native execution and Python in-memory simulation; exact component evidence retained.
 - [Automatic RORBwin preburst (issue #323)](2026-12-03-rorbwin-preburst-323.md) — bounded written-storm implementation and retained native comparisons.
-- [Remaining native rainfall and selection (PYR6-F)](2026-12-06-pyr6-f-native-rainfall.md) — evidence-dependent dispositions and retained wet low-IL arithmetic discriminator; no new native rule.
+- [Remaining native rainfall and selection (PYR6-F)](2026-12-06-pyr6-f-native-rainfall.md) — evidence-dependent dispositions; no new native rule.
 - [Native imported-IFD frequency (#190)](2026-12-03-issue190-native-frequency.md) — bounded K3-A result convention, same-ledger comparison and verified report entry points.
 - [Practical engineering integration (L, #1)](2026-12-03-practical-engineering-integration.md) — reviewed component squash merges, combined software gates, frozen J qualification and separate K science; #322 merged and v26.12.4.1 published; see appended release receipt.
 - [Explicit conservative routing (#4)](2026-12-02-issue4-conservative-routing.md) — finite wet candidate and adverse resolution evidence; no persisted profile admission.
@@ -112,7 +117,7 @@
 
 **Live work is tracked in the [public backlog](../BACKLOG.md) and [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1)**. This directory contains dated receipts, not a second active-owner table, capability matrix, command runner or acceptance policy. Recheck exact GitHub heads and current source before treating an older record as a proposed next action. The current [quickstart](../QUICKSTART.md) and [public regression guide](../REGRESSION_DATASET.md) are the normal user entry points.
 
-**Current navigation:** [STATUS.md](../STATUS.md), [BACKLOG.md](../BACKLOG.md) and [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1). #322 merged and [v26.12.4.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.4.1) published; #316/#324/#189/#190 closed. PYR3-A coordinates combined software acceptance in #355; B/C components integrated, D's bounded assignment complete, E's desk assessment complete. Later PYR4 feature work is tracked independently in #1. Earlier assignments, heads and evidence in this index are historical. #148 retained fixed-cohort comparison and stopped confirmation remain distinct; no repeat. #150 parked; #329 limited compatibility and #9/#228 science remain separate.
+**Current navigation:** [STATUS.md](../STATUS.md), [BACKLOG.md](../BACKLOG.md), [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1). #355 merged and v26.12.5.1 published; #400 merged and verified. PYR6-A coordinates final combined integration; B (#197/#144) owns original admission, C (#396/#397) bounded mixed controls, D (#395/#103) continuity audit, E's bounded #329 numerical scope is complete (#150 remains evidence-dependent), F (#323/#273/#152) rainfall/selection limits and G (#10/#213) final MVP assessment. [Roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) is the live allocation register. #407 is a separately owned Datapack consumer task. Earlier assignments and evidence remain revision-specific. #148 stopped confirmation is distinct; no repeat.
 
 ## Delivered implementation and regression receipts
 
