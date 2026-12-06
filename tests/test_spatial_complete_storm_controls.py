@@ -143,9 +143,15 @@ def test_authored_spatial_gross_conservation_and_existing_tuflow_columns() -> No
     assert boundary.columns == ("area_1", "area_2")
     assert tuple(row.depths_mm for row in boundary.rows[1:5]) == tuple(zip(*GROSS, strict=True))
     assert boundary.to_csv().startswith("Time_hours,area_1,area_2\n")
-    # The text storm export still refuses unsupported nonuniform annotations.
-    with pytest.raises(ValueError, match="uniform source depths"):
+    with pytest.raises(ValueError, match="requires ordered nonnegative subarea areas"):
         serialize_design_stm(model.storm)
+    exported = serialize_design_stm(
+        model.storm, subarea_areas_km2=tuple(area.area_km2 for area in model.catchment.subareas)
+    )
+    assert b"areally weighted average depth = 21 mm" in exported
+    assert b"C ARF*BurDepth(mm): 17.5" in exported
+    assert b"C Pre-burst depth(mm): 3.5" in exported
+    assert parse_design_stm(exported).model == model.storm
 
 
 @pytest.mark.parametrize("ids", [("area_2", "area_1"), ("area_1", "unknown")])
