@@ -271,14 +271,6 @@ def _fixed_storage(
     storage, stop, table_spans = _storage_discharge(records, start + 3, identifier, name, flag_line, flag, fields)
     relation, following, elevation_spans = _storage_elevation(records, stop, graphical=graphical)
     initial = _number(fields[1], flag_line)
-    if (
-        graphical
-        and initial > 0
-        and isinstance(relation, StorageElevationTable)
-        and not relation.pairs[0][0] <= initial <= relation.pairs[-1][0]
-    ):
-        message = "Original storage initial elevation is outside the supplied elevation-storage table"
-        raise _problem(message, flag_line, unsupported=True)
     try:
         drawdown: VolumeDrawdown | InitialStorageElevation | None = None
         if initial < 0:

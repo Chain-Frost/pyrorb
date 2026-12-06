@@ -497,6 +497,10 @@ class Storage:
             if self.weir is not None:
                 outlet = self.weir.crest_m if self.pipe is None else self.pipe.invert_m
                 cease_to_flow_m3 = relation.volume_at(outlet)
+                if self.pipe is None:
+                    # The fixed free-weir profile uses the first table volume for
+                    # initial levels below the table, as observed in CMD 6.44.
+                    initial = max(initial, relation.pairs[0][0])
             below_cease_to_flow = relation.volume_at(initial) < cease_to_flow_m3
         else:
             message = "Initial elevation requires an elevation-storage relation"
@@ -695,15 +699,26 @@ def _validate_code11_layout(model: CatchmentModel) -> None:
 
 
 def _validate_unprinted_outlet(model: CatchmentModel) -> None:
-    """Admit only the explicit positive natural-reach intermediate-only contract."""
+    """Require the bounded intermediate print layout and an explicit physical terminal."""
     node = model.unprinted_outlet_node
     if node is None:
         return
+    # A gauged free-weir catchment can retain additional intermediate prints.
+    # The run-level interstation gate still checks event applicability separately.
+    gauged_storage = (
+        len(model.storages) == 1
+        and model.storages[0].weir is not None
+        and model.storages[0].pipe is None
+        and isinstance(model.storages[0].elevation_storage, StorageElevationTable)
+        and model.controls[-1].code == 5
+        and sum(step.code == "7.2" for step in model.controls) == 1
+        and all(step.code in (1, 2, 3, 4, 5, 6, 7, 16, "7.2") for step in model.controls)
+    )
     if (
         type(node) is not int
         or node <= 0
         or model.reach_mode != "implicit_natural"
-        or len(model.print_locations) != 1
+        or (len(model.print_locations) != 1 and not gauged_storage)
         or model.controls[-1].code == 7
         or any(reach.length_km <= 0 for reach in model.reaches)
         or any(area.impervious_fraction != 0 for area in model.subareas)

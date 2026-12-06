@@ -140,14 +140,62 @@ def test_graphical_storage_keeps_fractional_gauging_identity() -> None:
     assert model.print_locations[0].label == "Inlet observation"
 
 
-def test_graphical_storage_does_not_extrapolate_initial_state() -> None:
-    header = _HEADER.replace("3 10 1 1", "3 8 1 1")
-    body = _BODY.replace("3,10,1,", "3,8,1,")
+def test_graphical_storage_preserves_gauge_print_and_unprinted_terminal() -> None:
+    header = (
+        _HEADER.replace("C #NODES\nC 4", "C #NODES\nC 5")
+        .replace("70 0 0\nC Inlet", "72 0 0\nC Inlet")
+        .replace("C 4 3 0 1 0 1 0 End", "C 4 3 0 1 0 0 5 Mid")
+        .replace("C #REACHES\nC 2", "C 5 4 0 1 0 1 0 End 0.000000 0 0 0 0\nC #REACHES\nC 3")
+        .replace("C #STORAGES", "C 3 Final 4 5 0 1 0 0.5 0 1 0\nC 3.5\nC 0\nC #STORAGES")
+    )
+    body = _BODY.replace("7,PRINT\nInlet", "7.2,PRINT\nInlet").replace(
+        "Outlet observation\n0\n", "Outlet observation\n5,0.5,-99,Reach 3 Reach Final - Route\n0\n"
+    )
+    doc = parse_catg((header + body).encode())
+    assert tuple(step.code for step in doc.model.controls) == (1, "7.2", 16, 5, 7, 5)
+    assert tuple(point.label for point in doc.model.print_locations) == ("Inlet observation", "Outlet observation")
+    assert doc.model.unprinted_outlet_node == 5
+    assert from_json(to_json(doc.model)) == doc.model
+
+
+def test_graphical_storage_below_table_matches_explicit_first_point_deficit(tmp_path: Path) -> None:
+    header = _HEADER.replace("3 10 1 1", "3 8 1 1").replace("C 0 1000000 2000000", "C 1000 10000 100000")
+    body = (
+        _BODY.replace("3,10,1,", "3,8,1,")
+        .replace("9,0,", "9,1000,")
+        .replace("1000000,", "10000,")
+        .replace("2000000,", "100000,")
+    )
+    doc = parse_catg((header + body).encode())
+    assert original_bytes(doc) == (header + body).encode()
+    assert from_json(to_json(doc.model)) == doc.model
+    assert doc.model.storages[0].drawdown is not None
+    assert any(span.field == "storage_initial_state" and span.source_text == "8" for span in doc.source_map)
+
+    example = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
+    run = from_json(example.read_text(encoding="utf-8"))
+    assert isinstance(run, RunModel)
+    deficit = parse_catg((header + body).replace("3 8 1 1", "3 -9000 1 1").replace("3,8,1,", "3,-9000,1,").encode())
+    for name, model in (("below", doc.model), ("explicit", deficit.model)):
+        path = tmp_path / f"{name}.json"
+        write_project(path, Project(name, "legacy-rorb", EmbeddedRun(replace(run, catchment=model))))
+    below = run_engine_project(tmp_path / "below.json")
+    explicit = run_engine_project(tmp_path / "explicit.json")
+    assert below.status == explicit.status == "computed_unvalidated"
+    assert below.physical_time_hours == explicit.physical_time_hours
+    assert below.hydrographs == explicit.hydrographs
+    assert below.diagnostic_flows == explicit.diagnostic_flows
+    assert max(below.hydrographs[-1].discharge_m3_s) > 0
+
+
+def test_graphical_storage_does_not_extrapolate_above_table() -> None:
+    header = _HEADER.replace("3 10 1 1", "3 13 1 1")
+    body = _BODY.replace("3,10,1,", "3,13,1,")
     source = header + body
-    with pytest.raises(RorbFormatError, match="initial elevation is outside") as problem:
+    with pytest.raises(RorbFormatError, match="Water elevation is outside the storage table") as problem:
         parse_catg(source.encode())
-    assert problem.value.status == "unsupported"
-    assert problem.value.line == source.splitlines().index("3,8,1,Spillway data") + 1
+    assert problem.value.status == "invalid"
+    assert problem.value.line == source.splitlines().index("3,13,1,Spillway data") + 1
 
 
 def test_graphical_pipe_only_storage_reaches_computational_boundary() -> None:
