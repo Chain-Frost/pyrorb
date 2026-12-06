@@ -5,6 +5,8 @@ import re
 
 from .reader_types import Record, RorbDocument, Section, integer, number, validate_series
 
+_DUMMY_GAUGE_DESCRIPTION = "Calc. hyd. for ungauged interstation site at:"
+
 
 def _ends_at_gauge_reports(doc: RorbDocument, boundary: int, section: Section) -> bool:
     if doc.lines[boundary].strip() or len(section.rows) < 2:
@@ -19,7 +21,7 @@ def _ends_at_gauge_reports(doc: RorbDocument, boundary: int, section: Section) -
     )
     if gauges:
         return gauges == expected
-    dummy_prefix = "*** Calc. hyd. for ungauged interstation site at:"
+    dummy_prefix = f"*** {_DUMMY_GAUGE_DESCRIPTION}"
     dummy_gauges = tuple(
         line.strip().removeprefix(dummy_prefix).strip() for line in lines if line.lstrip().startswith(dummy_prefix)
     )
@@ -190,7 +192,11 @@ def read_sites(doc: RorbDocument, marker: str, prefix: str) -> Section:
         identifier = f"{prefix}{int(match[1]):04d}"
         description = match[2]
         role_match = re.fullmatch(r"(.+?) hydrograph[:,]\s*(.*)", description, re.IGNORECASE)
-        role, name = (role_match[1], role_match[2]) if role_match else (None, None)
+        if description.startswith(_DUMMY_GAUGE_DESCRIPTION):
+            role = "Calculated"
+            name = description.removeprefix(_DUMMY_GAUGE_DESCRIPTION).strip()
+        else:
+            role, name = (role_match[1], role_match[2]) if role_match else (None, None)
         if identifier in seen:
             doc.issue(
                 "duplicate_site", f"Repeated site {identifier}; multiple blocks are not conflated.", i + 1, error=True

@@ -819,6 +819,9 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     _validate_unprinted_outlet(model)
     _validate_distributed_channel_io(model)
     _validate_raw_excess_selection(model)
+    if model.controls and model.controls[-1].code == "7.2" and sum(step.code == "7.2" for step in model.controls) != 2:
+        message = "A terminal dummy gauge requires one intermediate dummy gauge"
+        raise ValueError(message)
     # The natural-reach stack semantics do not depend on the source wire encoding.
     # CATG dialect-specific admission (including implicit code 2) belongs to the reader.
     zero_reaches = {reach.identifier for reach in model.reaches if reach.length_km == 0}
@@ -940,7 +943,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
         or reach_cursor != len(reaches)
         or print_cursor != len(prints)
         or storage_cursor != len(model.storages)
-        or (model.unprinted_outlet_node is None and model.controls[-1].code not in (7, "7.1"))
+        or (model.unprinted_outlet_node is None and model.controls[-1].code not in (7, "7.1", "7.2"))
     ):
         message = "Unbalanced catchment vector or missing final complete outlet print"
         raise ValueError(message)
@@ -1196,8 +1199,8 @@ class RunModel:
         return tuple(
             index
             for index, step in enumerate(self.catchment.controls)
-            if step.code == "7.2"
-            or (include_observed and step.code == "7.1" and index + 1 < len(self.catchment.controls))
+            if index + 1 < len(self.catchment.controls)
+            and (step.code == "7.2" or (include_observed and step.code == "7.1"))
         )
 
     def __post_init__(self) -> None:
@@ -1251,12 +1254,17 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
     outlet_code = "7.1" if observed else 7
     allowed_codes = (1, 2, 3, 4, 5, "7.1") if observed else (1, 2, 3, 4, 5, 6, 9, 16, 19, "7.2")
     unprinted = catchment.unprinted_outlet_node is not None
+    terminal_dummy = not observed and codes[-1] == "7.2"
+    if terminal_dummy:
+        outlet_code = "7.2"
+        allowed_codes = (1, 3, 4, 5, 7, "7.2")
     if not observed and _has_gauged_free_weir_layout(catchment):
         allowed_codes = (*allowed_codes, 7)
         if unprinted:
             outlet_code = 5
     if (
         (observed and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL)
+        or (terminal_dummy and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL)
         or (unprinted and outlet_code != 5)
         or codes[0] != 1
         or codes[-1] != outlet_code
@@ -1277,6 +1285,9 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         if observed
         else tuple(site.label for site in catchment.print_locations)
     )
+    if terminal_dummy:
+        dummy_ids = {step.print_id for step in catchment.controls if step.code == "7.2"}
+        names = tuple(site.label for site in catchment.print_locations if site.identifier in dummy_ids)
     folded = {name.casefold() for name in names}
     if (
         any(not name or len(name) > 28 or name != " ".join(name.split()) for name in names)
