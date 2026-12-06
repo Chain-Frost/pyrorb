@@ -10,8 +10,10 @@ CSV/ZIP, normalise increments or change the selector. The descriptor hash binds
 the exact resource pins and component selection for existing plan/replay
 identities. Existing CSV/ZIP readers and numerical methods remain unchanged.
 Source-bound RecIFD admission continues to require its original source.
-The resource names/schema IDs are explicitly supplied by the verified registry,
-not guessed. Coordinate final canonical schema identifiers with PMP6-B/C.
+The resource names/schema IDs are explicitly supplied by the verified registry.
+The four identities, version `1.0.0` and corresponding `-v1` resource schemas
+are now pinned to the [installed readback](https://github.com/Chain-Frost/pmp-toolkit/pull/80#issuecomment-7450192063).
+The pack envelope version remains independently pinned, not inferred.
 
 Synthetic source tests include matching point and areal selections and gross
 rainfall, explicit member naming, extra metadata, incomplete-ensemble refusal
@@ -26,3 +28,37 @@ Investigate a shared prepared input conversion through PyTUFLOW's existing
 in-memory interface rather than replacing its scientific rules or making a second
 Parquet reader. All other output/report workflows consume results rather than
 canonical temporal patterns.
+
+
+## Production donor replay
+
+Previous source/wheel candidate `399db696c3c43010380b04d62418a5864b3063f1`
+passed [CI 47599756553](https://github.com/Chain-Frost/pyrorb/actions/runs/47599756553)
+and [review](https://github.com/Chain-Frost/pyrorb/pull/409#issuecomment-7450201235).
+Canonical resource checks were subsequently committed at
+`ed7eedacff70360aba429e3eba781877f17ecd29`; final head requires fresh CI/review.
+
+The offline replay entry point
+`repo-scripts/check_arr_prepared_donor.py` consumes the existing archive cache
+and verified installed profile, with no downloads or conversion. Use the
+[exact donor inventory](https://github.com/Chain-Frost/hydrology-datapack/blob/d9621d16c7fae2ec50f8fcbfa35bf4e88d1514d3/docs/evidence/arr-temporal-patterns-donor-inventory.json)
+(Git blob `f081696daae879e8da60a8e3484e81be25068451`).
+Run with the exact candidate wheel installed outside the source checkout:
+
+```text
+python /path/to/pyrorb/repo-scripts/check_arr_prepared_donor.py --inventory /path/to/arr-temporal-patterns-donor-inventory.json --archives /path/to/original-cache --installed-profile /path/to/verified-profile --index-sha256 INDEX_SHA256 --manifest-sha256 MANIFEST_SHA256 --receipt /path/to/new-receipt.json
+```
+
+For the retained historical donor, index SHA-256 is
+`ad07ba39e5a58aac1d27becfbc97233d01336022c28ef05d02fe80082b642a0e`
+and manifest SHA-256 is
+`16224ab67f20e0d642837be20a51cd2ba45413ce48b1e81f4c531d3eaa3af15e`.
+For a newly verified v2 envelope supply its own reviewed digests and keep
+the four payloads byte-identical. The script verifies all source/payload
+hashes, all component pattern rows and AllStats cells, combined archive
+order, the 2,880 point/10,680 areal selections and 120 matching areal refusals,
+and the historical FLTeast ZIP refusal. Timings distinguish loading and
+selection. The receipt is a new artifact; no prior data or evidence is
+overwritten. These are predeclared acceptance conditions, not claims of a
+completed actual-data replay. Preserve exact wheel hash and commit with
+the receipt through the coordinator's existing installed campaign.
