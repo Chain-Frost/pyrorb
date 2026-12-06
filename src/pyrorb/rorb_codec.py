@@ -1567,7 +1567,7 @@ def _check_supplied_preburst(
         message = "Dry pre-burst requires the characterised filtered pattern and matching burst depth"
         raise _problem(message, unsupported=True)
     if abs(sum(suffix, Decimal(0)) - Decimal(100)) > Decimal("0.05"):
-        message = "Combined storm must have an independent 100% design burst"
+        message = "Combined storm must have a positive pre-burst and an independent 100% design burst"
         raise _problem(message, unsupported=True)
     if not _preburst_depths_reconcile(depth, preburst, burst, prefix, suffix, spatial=spatial):
         message = "Original pre-burst/burst depths do not reconcile with the recorded nonunit pattern"

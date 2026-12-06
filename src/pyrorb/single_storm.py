@@ -361,7 +361,11 @@ def _validate_temporal_basis(storm: Storm, total_percent: float) -> None:
             else lower <= burst <= upper
         )
         if not valid_burst:
-            message = "Combined pre-burst requires a full 100% burst or the characterised filtered dry prefix."
+            message = (
+                "Dry pre-burst requires the characterised filtered pattern."
+                if prefix == 0
+                else "Combined pre-burst requires positive weights and a full 100% burst segment."
+            )
             raise RoutingDomainError(message)
         return
     if storm.preburst_bins != 0:

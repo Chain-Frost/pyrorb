@@ -1098,7 +1098,11 @@ def _validate_pattern_basis(model: StormModel) -> None:
             else abs(burst - Decimal(100)) <= Decimal("0.05")
         )
         if not valid_burst:
-            message = "Combined pre-burst requires a full 100% burst or the characterised filtered dry prefix"
+            message = (
+                "Dry pre-burst requires the characterised filtered pattern"
+                if prefix == 0
+                else "Combined pre-burst requires positive preceding weights and a full 100% burst segment"
+            )
             raise ValueError(message)
     else:
         message = "Unknown temporal pattern basis"
