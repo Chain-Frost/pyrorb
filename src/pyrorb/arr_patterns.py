@@ -1,4 +1,4 @@
-"""Safe offline ARR point/areal temporal-pattern increment CSV and ZIP readers."""
+"""Safe offline ARR temporal-pattern CSV, ZIP and prepared-resource readers."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import io
 import re
 import stat
 import zipfile
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal, Never
@@ -83,7 +83,7 @@ class Pattern:
 
 @dataclass(frozen=True, slots=True)
 class PatternSource:
-    """Each CSV source hash is independently traceable, even within a ZIP archive."""
+    """Hash of an original CSV member or a verified prepared resource file."""
 
     locator: str
     sha256: str
@@ -91,8 +91,76 @@ class PatternSource:
 
 
 @dataclass(frozen=True, slots=True)
+class PreparedResourcePin:
+    """Exact resource identity and content digest obtained from a trusted registry."""
+
+    path: str
+    resource_id: str
+    resource_version: str
+    schema_id: str
+    sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedComponent:
+    """Explicit original member names, without ZIP name rewriting."""
+
+    increments: str
+    allstats: str
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedPatternReference:
+    """Selection and immutable pack identity; not itself proof of pack admission."""
+
+    pack_version: str
+    profile: str
+    manifest_sha256: str
+    trusted_index_sha256: str
+    archive_code: str
+    components: tuple[PreparedComponent, ...]
+    patterns: PreparedResourcePin
+    allstats: PreparedResourcePin
+
+    def audit(self) -> dict[str, object]:
+        """Small report record; exclude the actual rainfall and metadata rows."""
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedSourceRow:
+    """Original member and one-based CSV line number, within the selected archive."""
+
+    member: str
+    row: int
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedAllStatsRow:
+    """Source metadata, independent of increment rows and without an EventID join."""
+
+    identity: PreparedSourceRow
+    values: tuple[tuple[str, str | None], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedPatternProvenance:
+    """Original row identities aligned with patterns, plus all selected AllStats rows."""
+
+    reference: PreparedPatternReference
+    pattern_rows: tuple[PreparedSourceRow, ...]
+    allstats_rows: tuple[PreparedAllStatsRow, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class PatternSet:
-    """One ordered collection of ARR temporal patterns; source ZIP/CSV bytes preserved."""
+    """Ordered ARR patterns bound to the exact selected input bytes.
+
+    For CSV/ZIP, raw_bytes and source_sha256 retain the original input.
+    For prepared data they bind the explicit JSON reference, including the
+    two verified Parquet digests and exact archive/component selection.
+    Prepared members are the two Parquet resources, not original CSV bytes.
+    """
 
     kind: PatternKind
     source_sha256: str
@@ -101,6 +169,7 @@ class PatternSet:
     members: tuple[PatternSource, ...]
     patterns: tuple[Pattern, ...]
     rounding_budget_percent: Decimal
+    prepared: PreparedPatternProvenance | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if hashlib.sha256(self.raw_bytes).hexdigest() != self.source_sha256:
@@ -299,7 +368,7 @@ def read_pattern_file(
     encoding: str = "utf-8-sig",
     rounding_budget_percent: Decimal = Decimal(0),
 ) -> PatternSet:
-    """Read local ARR CSV or ZIP with strict size bounds and no extraction/network activity."""
+    """Read explicit ARR CSV, ZIP or prepared JSON reference without network access."""
     limit = MAX_PATTERN_ZIP_BYTES if path.suffix.lower() == ".zip" else MAX_PATTERN_CSV_BYTES
     with path.open("rb") as stream:
         raw = stream.read(limit + 1)
@@ -312,4 +381,13 @@ def read_pattern_file(
         return parse_pattern_csv(
             raw, kind=kind, locator=locator, encoding=encoding, rounding_budget_percent=rounding_budget_percent
         )
-    _invalid("ARR temporal patterns must be supplied as CSV or ZIP")
+    if path.suffix.lower() == ".json":
+        try:
+            from pyrorb.arr_prepared import parse_prepared_pattern_reference  # noqa: PLC0415
+        except ImportError as exc:
+            msg = "Prepared ARR temporal patterns require PyArrow; install pyrorb[arr]"
+            raise ARRFormatError(msg) from exc
+        return parse_prepared_pattern_reference(
+            raw, path=path, kind=kind, rounding_budget_percent=rounding_budget_percent
+        )
+    _invalid("ARR temporal patterns must be supplied as CSV, ZIP or a prepared JSON reference")

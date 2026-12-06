@@ -20,7 +20,7 @@ from .arr_arf import CMD_DIVISION_ARF_POLICY, EXTENDED_MC_ARF_POLICY
 from .arr_design_batch import PreburstProfile, read_arr_loss_config
 from .arr_import import read_arr_file
 from .arr_losses import PreburstLossSelection, select_legacy_preburst_loss
-from .arr_patterns import PatternKind, read_pattern_file
+from .arr_patterns import PatternKind, PatternSet, read_pattern_file
 from .bom_ifd import BoMIFD, read_bom_ifd_csv
 from .engine_types import EngineSelection
 from .monte_carlo_effective import (
@@ -219,6 +219,27 @@ def _source_files(spec: dict[str, object], source_root: Path, paths: Mapping[str
     return tuple(result)
 
 
+def _read_bound_patterns(path: Path, kind: PatternKind, expected_sha256: str) -> PatternSet:
+    patterns = read_pattern_file(path, kind=kind)
+    if patterns.source_sha256 != expected_sha256:
+        _fail("Temporal-pattern source changed after the saved sample-plan source check")
+    return patterns
+
+
+def _prepared_member_sources(patterns: PatternSet, reference_path: Path, source_root: Path) -> tuple[SourceFile, ...]:
+    """Bind prepared resource payloads to every effective request, including Decimal replay."""
+    if patterns.prepared is None:
+        return ()
+    parent = source_root.absolute()
+    result: list[SourceFile] = []
+    for member in patterns.members:
+        path = reference_path.absolute().parent / member.locator
+        if not is_contained_mc_source(path, parent) or sha256_file(path) != member.sha256:
+            _fail("Prepared temporal-pattern resource changed or is outside the effective-request directory")
+        result.append(SourceFile(path.relative_to(parent).as_posix(), member.sha256))
+    return tuple(result)
+
+
 def _check_fixed(spec: dict[str, object], model: RunModel) -> None:
     parameters = model.parameters
     if (
@@ -342,9 +363,7 @@ def _materialised(
     records: Iterable[SavedSampleView],
     *,
     model: RunModel,
-    patterns_path: Path,
-    pattern_kind: str,
-    pattern_sha256: str,
+    patterns: PatternSet,
     strata: tuple[MCAllocation, ...],
     bom_sha256: str,
     arf_region: str,
@@ -357,11 +376,6 @@ def _materialised(
     division_edges: dict[str, Decimal] | None = None,
     native_sampling: NativeSamplingContext | None = None,
 ) -> Iterator[EffectiveMCEvent]:
-    if pattern_kind not in {"point", "areal"}:
-        _fail("Unexpected pattern source kind")
-    patterns = read_pattern_file(patterns_path, kind=cast("PatternKind", pattern_kind))
-    if patterns.source_sha256 != pattern_sha256:
-        _fail("Temporal-pattern source changed after the saved sample-plan source check")
     materialiser: PreparedARRMaterialiser | None = None
     allocation = {item.stratum_id: item for item in strata}
     for record in records:
@@ -422,10 +436,9 @@ def _native_draw(record: SavedSampleView) -> NativeSampleDraw:
 
 
 def _native_context(
-    spec: dict[str, object], patterns_path: Path, area_km2: Decimal, arf_region: str, dry_tail_min: int
+    spec: dict[str, object], source: PatternSet, area_km2: Decimal, arf_region: str, dry_tail_min: int
 ) -> NativeSamplingContext:
     duration = cast("int", spec["duration_min"])
-    source = read_pattern_file(patterns_path, kind="areal")
     pool_area = _decimal(spec["tp_pool_area_km2"], "explicit TP pool area")
     bins = _list(spec["tp_bins"], "TP bins")
     pool = _obj(bins[0], "native areal pool")
@@ -618,7 +631,10 @@ def prepare_mc_stream(
     )
     with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
         area_km2 = sum((s.area_km2 for s in model.catchment.subareas), Decimal(0))
-    native_sampling = _native_context(spec, patterns_path, area_km2, arf_region, dry_tail_min) if native else None
+    kind: PatternKind = "point" if not native and area_km2 < 75 else "areal"
+    patterns = _read_bound_patterns(patterns_path, kind, pattern_hash)
+    sources += _prepared_member_sources(patterns, patterns_path, source_root)
+    native_sampling = _native_context(spec, patterns, area_km2, arf_region, dry_tail_min) if native else None
     header = MCRequestHeader(
         plan_sha256=plan.plan_id,
         policy_id=_policy_id(spec) if preburst.selection is None else CONDITIONAL_PREBURST_POLICY,
@@ -633,15 +649,12 @@ def prepare_mc_stream(
         float64_context=context,
         native_sampling=native_sampling,
     )
-    kind = "point" if native_sampling is None and area_km2 < 75 else "areal"
     if records is None:
         records = api.iter_plan_samples(plan)
     events = _materialised(
         records,
         model=model,
-        patterns_path=patterns_path,
-        pattern_kind=kind,
-        pattern_sha256=pattern_hash,
+        patterns=patterns,
         strata=allocations,
         bom_sha256=bom_hash,
         arf_region=arf_region,
