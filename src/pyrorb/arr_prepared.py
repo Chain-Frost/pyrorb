@@ -184,7 +184,7 @@ def _check_stats_schema(schema: pa.Schema) -> None:
     if not any(name.startswith("source_") and name not in _IDENTITY for name in schema.names):
         _fail("Prepared ARR AllStats source columns are absent")
     for name in schema.names:
-        column = cast("pa.Field[pa.DataType]", schema.field(name))
+        column = cast("pa.Field[pa.DataType]", schema.field(name))  # pyright: ignore[reportUnknownMemberType]
         if column.name in _IDENTITY:
             expected = _IDENTITY[column.name]
         elif column.name.startswith("source_"):
