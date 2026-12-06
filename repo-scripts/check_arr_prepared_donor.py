@@ -256,6 +256,10 @@ def peak_python_bytes(load: Callable[[], PatternSet]) -> int:
         tracemalloc.stop()
 
 
+def _empty_peak_allocations() -> dict[str, dict[str, int]]:
+    return {}
+
+
 @dataclass
 class Result:
     point: int = 0
@@ -271,7 +275,7 @@ class Result:
     prepared_load_seconds: float = 0.0
     csv_selection_seconds: float = 0.0
     prepared_selection_seconds: float = 0.0
-    python_peak_allocations: dict[str, dict[str, int]] = field(default_factory=dict)
+    python_peak_allocations: dict[str, dict[str, int]] = field(default_factory=_empty_peak_allocations)
 
 
 def compare_component(
