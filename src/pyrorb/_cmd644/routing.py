@@ -276,8 +276,11 @@ def _linear_states(incoming: tuple[float, ...], k: float, hours: float) -> tuple
     carried = incoming[0]
     states = [State(carried, internal_store(safe64(safe64(3600 * k) * carried)), 0.0)]
     for before, current in pairwise(incoming):
-        carried = max(0.0, safe64(safe64(safe64(before + current) * inflow_factor) + safe64(carried * retention)))
-        states.append(State(internal_store(carried), internal_store(safe64(safe64(3600 * k) * carried)), 0.0))
+        forcing = safe64(safe64(before + current) * inflow_factor)
+        # In a long recession the live carry may enter binary64 underflow
+        # after the emitted binary32 discharge has already rounded to zero.
+        carried = max(0.0, forcing + carried * retention)
+        states.append(State(internal_store(carried), internal_store(safe64(3600 * k) * carried), 0.0))
     return tuple(states)
 
 

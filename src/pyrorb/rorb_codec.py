@@ -1108,6 +1108,7 @@ def _annotated_graphical_reaches(
     background_645: bool,
     reference_652: bool,
     storage: _GraphicalStorage | None = None,
+    allow_zero_terminal: bool = False,
 ) -> dict[int, tuple[_GraphicalReach, Decimal]]:
     columns = 11 if background_645 or reference_652 else 12
     coordinate_points_max = 5 if reference_652 else 2 if background_645 else 1
@@ -1127,7 +1128,8 @@ def _annotated_graphical_reaches(
         length = _number(tokens[-4], line)
         flags = tuple(_integer(tokens[offset], line) for offset in (-7, -6, -5, -1))
         point_count = _integer(tokens[-2], line)
-        if flags != (0, 1, 0, 0) or not 1 <= point_count <= coordinate_points_max or length <= 0:
+        length_valid = length > 0 or (length == 0 and allow_zero_terminal and finish == outlet)
+        if flags != (0, 1, 0, 0) or not 1 <= point_count <= coordinate_points_max or not length_valid:
             message = "Annotated graphical profile requires positive natural reaches and characterised coordinates"
             raise _problem(message, line, unsupported=True)
         if start == finish or start in starts or _integer(node_tokens[7], node_line) != finish:
@@ -1198,6 +1200,7 @@ def _bind_annotated_graphics(
     background_645: bool,
     reference_652: bool,
     storage: _GraphicalStorage | None = None,
+    allow_zero_terminal: bool = False,
 ) -> tuple[SourceSpan, ...]:
     """Bind the unchanged computation vector by explicit IDs, not drawing order or unique lengths."""
     nodes, points, outlet, node_spans = node_binding
@@ -1205,7 +1208,13 @@ def _bind_annotated_graphics(
         message = "Ordinary print count differs from the annotated graphical selection"
         raise _problem(message, unsupported=True)
     graphics = _annotated_graphical_reaches(
-        header, nodes, outlet, background_645=background_645, reference_652=reference_652, storage=storage
+        header,
+        nodes,
+        outlet,
+        background_645=background_645,
+        reference_652=reference_652,
+        storage=storage,
+        allow_zero_terminal=allow_zero_terminal,
     )
     lengths = {reach.identifier: reach.length_km for reach in model.reaches}
     areas = {area.identifier: area for area in model.subareas}
@@ -1452,7 +1461,15 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     if reach_mode is None or (background_645 and reach_mode != ReachMode.IMPLICIT_NATURAL):
         message = "Unsupported reach mode for the declared graphical dialect"
         raise _problem(message, header_line, unsupported=True)
-    ordinary_codes = (1, 2, 3, 4, 5, 7) if reference_652 else (1, 2, 3, 4, 5, 7, 8, 18)
+    implicit_645_prints = (
+        graphical_645
+        and multiple_graphical_prints
+        and reach_mode == ReachMode.IMPLICIT_NATURAL
+        and len(records) > 1
+        and _ANNOTATED_REACH_LABEL.search(records[1][1]) is not None
+    )
+    annotated_graphics = annotated_graphics or implicit_645_prints
+    ordinary_codes = (1, 2, 3, 4, 5, 7) if reference_652 or implicit_645_prints else (1, 2, 3, 4, 5, 7, 8, 18)
     if reach_mode != ReachMode.IMPLICIT_NATURAL or annotated_graphics:
         allowed_codes = ordinary_codes
     elif graphical_645:
@@ -1643,7 +1660,10 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message)
     node_binding = (
         _annotated_graphical_nodes(
-            graphics, background_645=background_645, reference_652=reference_652, storage=graphical_storage is not None
+            graphics,
+            background_645=background_645 or implicit_645_prints,
+            reference_652=reference_652,
+            storage=graphical_storage is not None,
         )
         if annotated_graphics
         else None
@@ -1672,6 +1692,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             background_645=background_645,
             reference_652=reference_652,
             storage=graphical_storage,
+            allow_zero_terminal=implicit_645_prints,
         )
         flag_fields = {span.field for span in graphical_spans}
         model = replace(

@@ -235,6 +235,31 @@ def _intermediate_652() -> str:
     return _bounded_652().replace("70 7 0\nC Final observation", "0 7 0").replace("7,PRINT\nFinal observation\n", "")
 
 
+def test_645_implicit_multiprint_binds_code_two_and_terminal_copy() -> None:
+    source = (
+        _bounded_652()
+        .replace("Synthetic GE 6.52", "Synthetic GE 6.45")
+        .replace("C RORB_GE 6.52", "C RORB_GE 6.45")
+        .replace("70 7 0\nC Final observation", "70 0 0\nC Final observation")
+        .replace("4 5 0 1 0 3 0.1", "4 5 0 1 0 0 0.1")
+        .replace("5,3,-99,Reach 2", "5,0,-99,Reach 2")
+    )
+    doc = parse_catg(source.encode())
+    assert original_bytes(doc) == source.encode()
+    assert tuple(step.code for step in doc.model.controls) == (1, 2, 3, 1, 4, 7, 5, 7)
+    assert doc.model.reaches[-1].length_km == 0
+    assert tuple(point.label for point in doc.model.print_locations) == (
+        "Intermediate observation",
+        "Final observation",
+    )
+    source_map = {span.field: span.source_text for span in doc.source_map}
+    assert source_map["reach_1_graphical_reach_id"] == "3"
+    assert source_map["reach_3_graphical_reach_id"] == "1"
+    assert source_map["print_2_graphical_node_id"] == "5"
+    with pytest.raises(FormatProblem, match="exact graphical length"):
+        parse_catg(source.replace("5,0,-99,Reach 2", "5,0,-99,Reach 1").encode())
+
+
 def _reference_652(layout: str) -> str:
     """Authored analogue of an ordinary GE 6.52 opaque background-reference profile."""
     source = (
