@@ -235,6 +235,14 @@ def _intermediate_652() -> str:
     return _bounded_652().replace("70 7 0\nC Final observation", "0 7 0").replace("7,PRINT\nFinal observation\n", "")
 
 
+def _zero_print_652() -> str:
+    return (
+        _intermediate_652()
+        .replace("70 0 0\nC Intermediate observation", "0 0 0")
+        .replace("7,PRINT\nIntermediate observation\n", "")
+    )
+
+
 def test_645_implicit_multiprint_binds_code_two_and_terminal_copy() -> None:
     source = (
         _bounded_652()
@@ -441,13 +449,7 @@ def test_inspect_catg_exposes_partial_records_without_admitting_a_model(
 
 
 def test_inspect_zero_print_catg_through_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    raw = (
-        _bounded_652()
-        .replace("70 0 0\nC Intermediate observation", "0 0 0")
-        .replace("70 7 0\nC Final observation", "0 7 0")
-        .replace("7,PRINT\nIntermediate observation\n", "")
-        .replace("7,PRINT\nFinal observation\n", "")
-    ).encode()
+    raw = _zero_print_652().encode()
     path = tmp_path / "model.catg"
     path.write_bytes(raw)
     cli = _ROOT / "repo-scripts" / "rorb_inspect.py"
@@ -455,11 +457,10 @@ def test_inspect_zero_print_catg_through_cli(tmp_path: Path, capsys: pytest.Capt
 
     assert main([str(path)]) == 0
     result = json.loads(capsys.readouterr().out)
-    assert result["status"] == "partial"
-    assert result["catchment"] is None
-    assert any(field["label"] == "#NODES count" for field in result["fields"])
-    assert any(field["label"] == "#REACHES record" for field in result["fields"])
-    assert all(field["value"] != "7,PRINT" for field in result["fields"])
+    assert result["status"] == "parsed"
+    assert result["catchment"]["print_locations"] == []
+    assert result["catchment"]["unprinted_outlet_node"] == 5
+    assert path.read_bytes() == raw
 
 
 def test_inspect_catg_with_unbounded_header_stays_unsupported(tmp_path: Path) -> None:
@@ -483,6 +484,23 @@ def _wet_run(source: str) -> RunModel:
         depths_mm=(Decimal(20),) * len(catchment.subareas),
     )
     return RunModel(template.parameters, catchment, storm)
+
+
+@pytest.mark.parametrize("detailed", [True, False])
+def test_zero_print_652_preserves_outlet_as_a_diagnostic(tmp_path: Path, detailed: bool) -> None:
+    no_print = _wet_run(_zero_print_652())
+    printed = _wet_run(_bounded_652())
+    paths = (tmp_path / "no-print.json", tmp_path / "printed.json")
+    for path, model in zip(paths, (no_print, printed), strict=True):
+        write_project(path, Project(path.stem, "legacy-rorb", EmbeddedRun(model)))
+    result, reference = (run_engine_project(path, detailed_cmd_diagnostics=detailed) for path in paths)
+    assert result.status == reference.status == "computed_unvalidated"
+    assert result.requested_print_ids == result.hydrographs == ()
+    assert result.physical_time_hours == reference.physical_time_hours
+    assert result.python_diagnostics is not None
+    assert result.python_diagnostics["unprinted_outlet_node"] == 5
+    assert result.python_diagnostics["unprinted_outlet_m3_s"] == reference.hydrographs[-1].discharge_m3_s
+    assert max(reference.hydrographs[-1].discharge_m3_s) > 0
 
 
 @pytest.mark.parametrize("engine", ["python-cmd", "python"])

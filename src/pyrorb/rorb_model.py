@@ -716,11 +716,12 @@ def _validate_unprinted_outlet(model: CatchmentModel) -> None:
     if node is None:
         return
     gauged_storage = model.controls[-1].code == 5 and _has_gauged_free_weir_layout(model)
+    no_print = not model.print_locations and all(step.code in (1, 2, 3, 4, 5) for step in model.controls)
     if (
         type(node) is not int
         or node <= 0
         or model.reach_mode != "implicit_natural"
-        or (len(model.print_locations) != 1 and not gauged_storage)
+        or (len(model.print_locations) != 1 and not (gauged_storage or no_print))
         or model.controls[-1].code == 7
         or any(reach.length_km <= 0 for reach in model.reaches)
         or any(area.impervious_fraction != 0 for area in model.subareas)
@@ -939,7 +940,6 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
         or reach_cursor != len(reaches)
         or print_cursor != len(prints)
         or storage_cursor != len(model.storages)
-        or not prints
         or (model.unprinted_outlet_node is None and model.controls[-1].code not in (7, "7.1"))
     ):
         message = "Unbalanced catchment vector or missing final complete outlet print"

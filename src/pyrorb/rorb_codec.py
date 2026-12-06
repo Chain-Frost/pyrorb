@@ -1100,7 +1100,8 @@ def _annotated_graphical_nodes(
     if not (background_645 or raw_excess or reference_652 or storage) and terminal[-2] != "7":
         message = "Uncharacterised annotated graphical ordinary print or excess flag"
         raise _problem(message, line, unsupported=True)
-    if (not points or (not storage and len(points) not in counts)) or len(
+    no_print = not points and terminal[-2] == "7" and not (background_645 or raw_excess or reference_652 or storage)
+    if (not no_print and (not points or (not storage and len(points) not in counts))) or len(
         {label for _, label in points.values()}
     ) != len(points):
         message = "Annotated graphical profile requires one outlet and distinct named ordinary prints"
