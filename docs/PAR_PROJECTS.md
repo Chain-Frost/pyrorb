@@ -160,6 +160,27 @@ embedded-burst filtering on the saved timestep grid. When the Data Hub omits
 the nine-hour preburst row, this profile carries forward the six-hour preburst
 depth and redistributes it on the nine-hour storm grid.
 
+### Route captured filtered point storms
+
+The long-duration uniform point profile can route the complete set of DESIGN
+STMs from a retained RORBwin run. Use a directory containing either the original
+RORBwin event filenames or PyRORB's canonical event filenames. Supply one file
+per saved probability, duration and pattern. Use the original IFD, Data Hub and
+pattern files to resolve those selections.
+
+```sh
+python -m pyrorb.saved_ensemble model.par results/replay \
+  --captured-storms native-stms --catchment model.catg --ifd ifd.csv \
+  --data-hub data.txt --patterns increments.csv
+```
+
+The command checks the captured timestep, dry prefix, calculation horizon and
+uniform rainfall depth layout against the saved profile before routing. It
+retains a digest binding ordered event IDs to captured STM bytes with the original
+input hashes. It uses the PAR's routing and loss settings and the CATG's print
+sites. A CATG with no print sites produces an internal outlet diagnostic. The
+long-duration regeneration discrepancy remains open for this profile.
+
 The canonical result reader can inspect RORBwin 6.52 Monte Carlo reports with
 multiple durations. `mc_duration_events` preserves the printed duration, division,
 run, rainfall, loss and peak tokens. `mc_duration_outputs` retains each peak

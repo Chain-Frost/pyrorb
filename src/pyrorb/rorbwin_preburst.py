@@ -88,6 +88,12 @@ class RORBwinPreburstPattern:
         _, source_step, _, tokens = _ROWS[self.row_id]
         return len(tokens.split()) * source_step // self._event_step(duration_min, burst_bins)
 
+    def saved_dry_prefix_steps(self, duration_min: int, burst_bins: int) -> int:
+        """Return the witnessed dry prefix in the saved filtered point ensemble."""
+        _, source_step, _, tokens = _ROWS[self.row_id]
+        # The all-zero prefix retains 47 leading source intervals before the default row.
+        return (47 + len(tokens.split())) * source_step // self._event_step(duration_min, burst_bins)
+
     def written_storm(
         self,
         duration_min: int,

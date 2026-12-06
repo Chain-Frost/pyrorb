@@ -338,6 +338,7 @@ class SavedEnsembleSettings:
     standard_area_bin: str | None = None
     additional_areas: tuple[tuple[Decimal, Decimal, Decimal, Decimal], ...] = ()
     spatial_factors_by_duration: tuple[tuple[Decimal, ...], ...] = ()
+    captured_storms_required: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -554,11 +555,11 @@ def _saved_mode_selectors(
         _saved_profile_record(records, 15, "ARR2016 EnsARR16" if ensemble else "ARR SinglARR87")
 
 
-def _saved_default_parameter_table(records: tuple[str, ...]) -> None:
+def _saved_default_parameter_table(records: tuple[str, ...], *, inactive_loss: str = "0.000 0.000") -> None:
     # Only the first routing/loss pair is admitted. Every unused record in
     # the witnessed table must retain its observed default state.
     for line in range(23, 516):
-        expected = "0.000 0.800" if (line - 21) % 5 == 0 else "0.000 0.000"
+        expected = "0.000 0.800" if (line - 21) % 5 == 0 else inactive_loss
         _saved_profile_record(records, line, expected)
 
 
@@ -1203,21 +1204,25 @@ def _saved_unfiltered_spatial_factors(records: tuple[str, ...], offset: int) -> 
 def _parse_saved_point_override(lines: tuple[str, ...], records: tuple[str, ...], offset: int) -> SavedEnsembleSettings:
     """Bind witnessed uniform point ensembles with a saved storm area."""
     axes = records[13].split()
-    count = {"T 9": 9, "T 10": 10, "T 12": 12}.get(records[526])
-    if count is None or (count == 12) != bool(offset) or len(axes) != 8:
+    captured = offset == 1 and records[526] == "T 11" and axes[:7] == ["7", "12", "10", "25", "1", "400", "1"]
+    count = 11 if captured else {"T 9": 9, "T 10": 10, "T 12": 12}.get(records[526])
+    if count is None or (count >= 11) != bool(offset) or len(axes) != 8:
         message = "Unsupported saved point catchment layout"
         raise NotImplementedError(message)
     limit = "400" if offset else "200"
-    if axes[:7] != ["3", "8", "10", "19", "1", limit, "1"]:
+    if not captured and axes[:7] != ["3", "8", "10", "19", "1", limit, "1"]:
         message = "Unsupported saved point probability, duration or storm-area selector"
         raise NotImplementedError(message)
     _saved_spatial_ensemble_header(records)
-    _saved_point_override_generation(lines, records, count, offset)
-    _saved_ensemble_parameter_table(records, _saved_design_pair(lines, 23))
+    _saved_point_override_generation(lines, records, count, offset, captured=captured)
+    if captured:
+        _saved_default_parameter_table(records, inactive_loss="NaN NaN")
+    else:
+        _saved_ensemble_parameter_table(records, _saved_design_pair(lines, 23))
     kc, m, il, cl = saved_routing_and_loss_values(lines)
     area = exact_number(axes[7])
-    if not 75 <= area <= 1000:
-        message = "Saved point storm area must be in the witnessed 75 to 1000 km² interval"
+    if not (0 < area <= 75 if captured else 75 <= area <= 1000):
+        message = "Saved point storm area is outside the witnessed interval for its controls"
         raise NotImplementedError(message)
     return SavedEnsembleSettings(
         lines[3].strip(),
@@ -1226,10 +1231,10 @@ def _parse_saved_point_override(lines: tuple[str, ...], records: tuple[str, ...]
         lines[534 + offset].strip(),
         "point",
         count,
-        3,
-        8,
-        10,
-        19,
+        int(axes[0]),
+        int(axes[1]),
+        int(axes[2]),
+        int(axes[3]),
         int(limit),
         kc,
         m,
@@ -1237,10 +1242,13 @@ def _parse_saved_point_override(lines: tuple[str, ...], records: tuple[str, ...]
         cl,
         _saved_numeric_record(records, 534 + offset, 9),
         storm_area_km2=area,
+        captured_storms_required=captured,
     )
 
 
-def _saved_point_override_generation(lines: tuple[str, ...], records: tuple[str, ...], count: int, offset: int) -> None:
+def _saved_point_override_generation(
+    lines: tuple[str, ...], records: tuple[str, ...], count: int, offset: int, *, captured: bool
+) -> None:
     for line, expected in {
         516: " ".join(("1.00",) * 20),
         517: " ".join(("1.00",) * 20),
@@ -1258,7 +1266,7 @@ def _saved_point_override_generation(lines: tuple[str, ...], records: tuple[str,
         536: f"STANDARDAREA {1 if offset else 2}",
         538: "1",
         539: "",
-        540: "0 0 0 0 1 1 0 0 0 -999",
+        540: "1 0 0 1 0 1 0 0 0 -999" if captured else "0 0 0 0 1 1 0 0 0 -999",
         541: "0",
         542: "0.00 0.00 0.00 0.00",
     }.items():

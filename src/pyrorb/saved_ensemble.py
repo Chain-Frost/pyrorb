@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 from dataclasses import replace
 from decimal import Decimal, getcontext
 from math import log10
@@ -26,8 +27,9 @@ from .bom_ifd import BoMIFD, BoMProbability, parse_bom_ifd_csv
 from .par_project_import import resolve_par_reference_path
 from .project_batch import ProjectBatchReport, ProjectEvent, run_project_events, write_batch_results
 from .project_json import EmbeddedRun, LoadedProject, Project, project_to_json, read_bounded_source_bytes
-from .rorb_codec import SourceDocument, parse_catg, serialize_design_stm
+from .rorb_codec import SourceDocument, bind_stm, parse_catg, serialize_design_stm
 from .rorb_model import (
+    CatchmentModel,
     LossValue,
     ParameterSet,
     PatternBasis,
@@ -58,12 +60,12 @@ def normalise_saved_region_label(region: str) -> str:
 def _prepare_storms(
     settings: SavedEnsembleSettings,
     *,
-    area: Decimal,
-    source_ids: tuple[str, ...],
+    catchment: CatchmentModel,
     ifd_data: bytes,
     data_hub_data: bytes,
     pattern_data: bytes,
-) -> tuple[tuple[str, StormModel], ...]:
+    captured_storms: Path | None = None,
+) -> tuple[tuple[tuple[str, StormModel], ...], str | None]:
     ifd = parse_bom_ifd_csv(
         ifd_data,
         allow_exact_terminal_repeat=bool(settings.spatial_factors_by_duration)
@@ -71,8 +73,7 @@ def _prepare_storms(
     )
     data_hub = parse_arr_txt(data_hub_data, legacy_profile="arr2016")
     factors = legacy_datahub_coefficients(data_hub)
-    table = data_hub.legacy_arf
-    if table is None or tuple(value for _, value in table.coefficients) != settings.arf_coefficients:
+    if factors.values != settings.arf_coefficients:
         message = "Saved ARF coefficients differ from the supplied Data Hub coefficients"
         raise ValueError(message)
     patterns = parse_pattern_csv(pattern_data, kind=settings.pattern_kind)
@@ -97,15 +98,35 @@ def _prepare_storms(
     ):
         message = "Saved regional loss pair differs from the supplied Data Hub storm losses"
         raise ValueError(message)
+    if captured_storms is not None:
+        return _captured_point_storms(captured_storms, settings, catchment, ifd, patterns, region)
+
+    source_ids = tuple(item.identifier for item in catchment.subareas)
+    area = sum((item.area_km2 for item in catchment.subareas), Decimal(0))
     if settings.spatial_factors_percent:
         preburst = next((table for table in data_hub.legacy_preburst if table.percentile == 50), None)
         if preburst is None:
             message = "Saved spatial ensemble requires the Data Hub median pre-burst table"
             raise ValueError(message)
-        return _prepare_spatial_storms(
-            settings, source_ids, ifd, patterns, factors, preburst, region, settings.storm_area_km2 or area
+        return (
+            _prepare_spatial_storms(
+                settings, source_ids, ifd, patterns, factors, preburst, region, settings.storm_area_km2 or area
+            ),
+            None,
         )
 
+    return _prepare_uniform_storms(settings, source_ids, ifd, patterns, factors, region, area), None
+
+
+def _prepare_uniform_storms(
+    settings: SavedEnsembleSettings,
+    source_ids: tuple[str, ...],
+    ifd: BoMIFD,
+    patterns: PatternSet,
+    factors: ARFCoefficients,
+    region: str,
+    area: Decimal,
+) -> tuple[tuple[str, StormModel], ...]:
     probabilities = ifd.probabilities[settings.first_probability_column - 1 : settings.last_probability_column]
     labels = ("50%", "0.5EY", "20%", "0.2EY", "10%", "5%", "2%", "1%", "1 in 200", "1 in 500")
     point_override = settings.pattern_kind == "point" and settings.storm_area_km2 is not None
@@ -165,6 +186,96 @@ def _probability_id(probability: BoMProbability) -> str:
 
 def _saved_design_band(aep: Decimal) -> Literal["frequent", "intermediate", "rare"]:
     return "frequent" if aep >= Decimal("14.4") else "intermediate" if aep >= 5 else "rare"
+
+
+_NATIVE_POINT_STORM = re.compile(r"aep(\d+)_du(\d+(?:_\d+)?)(hour|min)tp(\d+)\.stm\Z", re.IGNORECASE)
+_CAPTURED_POINT_DURATIONS = (30, 45, 60, 90, 120, 180, 270, 360, 540, 720, 1080, 1440, 1800, 2160, 2880, 4320)
+_DRY_PREFIX_DURATIONS = frozenset({60, 120, 180, 360, 540, 720, 1440, 2160, 2880, 4320})
+
+
+def _captured_point_paths(directory: Path) -> dict[str, Path]:
+    paths: dict[str, Path] = {}
+    for path in directory.glob("*.stm"):
+        match = _NATIVE_POINT_STORM.search(path.name)
+        key = path.stem.casefold()
+        if match is not None:
+            duration = Decimal(match[2].replace("_", ".")) * (60 if match[3].casefold() == "hour" else 1)
+            if duration != duration.to_integral_value():
+                message = f"Captured DESIGN storm duration is not a whole minute in {path.name}"
+                raise ValueError(message)
+            key = f"aep{match[1]}pct-{int(duration)}min-tp{int(match[4])}"
+        if key in paths:
+            message = f"Multiple captured DESIGN storm files for {key}"
+            raise ValueError(message)
+        paths[key] = path
+    return paths
+
+
+def _captured_point_storms(
+    directory: Path,
+    settings: SavedEnsembleSettings,
+    catchment: CatchmentModel,
+    ifd: BoMIFD,
+    patterns: PatternSet,
+    region: str,
+) -> tuple[tuple[tuple[str, StormModel], ...], str]:
+    probabilities = ifd.probabilities[settings.first_probability_column - 1 : settings.last_probability_column]
+    durations = ifd.durations_min[settings.first_duration_row - 1 : settings.last_duration_row]
+    labels = tuple(p.label for p in probabilities)
+    if labels != ("50%", "20%", "10%", "5%", "2%", "1%") or durations != _CAPTURED_POINT_DURATIONS:
+        message = "Captured point ensemble requires the witnessed IFD probability and duration axes"
+        raise NotImplementedError(message)
+    area = settings.storm_area_km2
+    if area is None:
+        message = "Captured point ensemble requires a saved storm area"
+        raise ValueError(message)
+    paths = _captured_point_paths(directory.absolute())
+    digest = hashlib.sha256()
+    storms: list[tuple[str, StormModel]] = []
+    for probability in probabilities:
+        aep = _probability_aep(probability)
+        band = _saved_design_band(aep)
+        first = {"frequent": 1, "intermediate": 11, "rare": 21}[band]
+        for duration in durations:
+            selected = select_arr2019_ensemble(
+                patterns,
+                catchment_area_km2=area,
+                duration_min=duration,
+                aep_percent=aep,
+                region=region,
+                saved_rorbwin_point=True,
+                saved_rorbwin_aep_band=band,
+            )
+            for ordinal, pattern in enumerate(selected.patterns, first):
+                key = f"aep{_probability_id(probability)}-{duration}min-tp{ordinal}"
+                path = paths.get(key)
+                if path is None:
+                    message = f"Missing captured DESIGN storm {key}"
+                    raise ValueError(message)
+                raw = read_bounded_source_bytes(path)
+                storm = bind_stm(raw, catchment).model
+                step = (Decimal(pattern.timestep_min) / 60).quantize(Decimal("0.00001"))
+                burst_bins = len(pattern.increments_percent)
+                prefix_bins = 0
+                if duration in _DRY_PREFIX_DURATIONS:
+                    timing = select_rorbwin_preburst_pattern(duration, area, "inland")
+                    prefix_bins = timing.saved_dry_prefix_steps(duration, burst_bins)
+                if (
+                    storm.timestep_hours != step
+                    or storm.calculation_increments != settings.calculation_increments
+                    or storm.start_increment != 0
+                    or storm.mode != "DESIGN"
+                    or storm.observations
+                    or storm.prescribed_hydrographs
+                    or len(storm.percentages) != prefix_bins + burst_bins
+                    or any(storm.percentages[:prefix_bins])
+                    or len(set(storm.depths_mm)) != 1
+                ):
+                    message = f"Captured DESIGN storm {path.name} differs from the saved uniform point profile"
+                    raise ValueError(message)
+                digest.update(key.encode("ascii") + b"\0" + hashlib.sha256(raw).digest())
+                storms.append((key, storm))
+    return tuple(storms), digest.hexdigest()
 
 
 def _prepare_probability(
@@ -566,10 +677,18 @@ def _load_saved_ensemble(
     ifd: Path | None,
     data_hub: Path | None,
     patterns: Path | None,
+    captured_storms: Path | None = None,
 ) -> tuple[LoadedProject, tuple[tuple[str, StormModel], ...]]:
     par = parameters.absolute()
     raw = read_bounded_source_bytes(par)
     settings = parse_saved_ensemble_settings(SourceDocument.from_bytes(raw).lines)
+    if settings.captured_storms_required != (captured_storms is not None):
+        message = (
+            "Saved long-duration filtered point ensemble requires --captured-storms"
+            if settings.captured_storms_required
+            else "Captured storms are supported only for the saved long-duration filtered point ensemble"
+        )
+        raise NotImplementedError(message)
     cat_data = read_saved_dependency(par, settings.catchment_reference, catchment, "catchment")
     ifd_data = read_saved_dependency(par, settings.ifd_reference, ifd, "ifd")
     data = read_saved_dependency(par, settings.data_hub_reference, data_hub, "data-hub")
@@ -585,13 +704,13 @@ def _load_saved_ensemble(
         else:
             message = f"Saved ensemble requires {settings.subarea_count} CATG subareas"
             raise ValueError(message)
-    prepared = _prepare_storms(
+    prepared, capture_digest = _prepare_storms(
         settings,
-        area=sum((item.area_km2 for item in catg.model.subareas), Decimal(0)),
-        source_ids=source_ids,
+        catchment=catg.model,
         ifd_data=ifd_data,
         data_hub_data=data,
         pattern_data=pattern_data,
+        captured_storms=captured_storms,
     )
     area_values = (
         (settings.kc, settings.m, settings.initial_loss_mm, settings.continuing_loss_mm_h),
@@ -599,7 +718,7 @@ def _load_saved_ensemble(
     )
     params = ParameterSet(
         settings.catchment_reference,
-        "generated-design.stm",
+        "captured-design.stm" if capture_digest is not None else "generated-design.stm",
         not settings.additional_areas,
         3,
         1,
@@ -620,6 +739,8 @@ def _load_saved_ensemble(
             ("patterns", pattern_data),
         )
     )
+    if capture_digest is not None:
+        hashes += (("captured_storms", capture_digest),)
     loaded = LoadedProject(
         project, run, project_to_json(project).encode(), hashes, catchment_source_dialect=catg.dialect
     )
@@ -633,10 +754,13 @@ def run_saved_ensemble(
     ifd: Path | None = None,
     data_hub: Path | None = None,
     patterns: Path | None = None,
+    captured_storms: Path | None = None,
 ) -> ProjectBatchReport:
     """Run one supported saved PAR with original resources and explicit relocation overrides."""
     par = parameters.absolute()
-    loaded, prepared = _load_saved_ensemble(par, catchment=catchment, ifd=ifd, data_hub=data_hub, patterns=patterns)
+    loaded, prepared = _load_saved_ensemble(
+        par, catchment=catchment, ifd=ifd, data_hub=data_hub, patterns=patterns, captured_storms=captured_storms
+    )
     requests = (
         ProjectEvent(
             key,
@@ -694,9 +818,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("parameters", type=Path)
     parser.add_argument("output", type=Path, help="new result prefix, or new directory with --stm-only")
     parser.add_argument("--stm-only", action="store_true", help="write DESIGN storm files without running an engine")
+    parser.add_argument("--captured-storms", type=Path, help="directory with the complete captured DESIGN STM ensemble")
     for name in ("catchment", "ifd", "data-hub", "patterns"):
         parser.add_argument(f"--{name}", type=Path)
     args = parser.parse_args(argv)
+    if args.stm_only and args.captured_storms is not None:
+        parser.error("--captured-storms is for routing and cannot be combined with --stm-only")
     try:
         if args.stm_only:
             export_saved_ensemble_stms(
@@ -714,6 +841,7 @@ def main(argv: list[str] | None = None) -> int:
             ifd=args.ifd,
             data_hub=args.data_hub,
             patterns=args.patterns,
+            captured_storms=args.captured_storms,
         )
         write_batch_results(args.output, result)
     except (OSError, ValueError, NotImplementedError) as exc:

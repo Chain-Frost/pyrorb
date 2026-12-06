@@ -20,9 +20,10 @@ from pyrorb.engine_types import EngineOutcome, EngineSelection
 from pyrorb.integration import prepare_model_gross_rainfall
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
-from pyrorb.project_batch import ProjectBatchReport, ProjectEvent
+from pyrorb.project_batch import ProjectBatchReport, ProjectEvent, run_project_events
 from pyrorb.project_json import (
     LegacyRunFiles,
+    LoadedProject,
     ProjectError,
     import_rorb_project,
     load_project,
@@ -1404,6 +1405,107 @@ def test_export_wrapped_spatial_ensemble_preserves_trailing_subareas(tmp_path: P
     assert near_midpoint.depths_mm[0] == Decimal("114.61")
     final = bind_stm((directory / "aep50pct-4320min-tp10.stm").read_bytes(), model).model
     assert final.timestep_hours == 3
+
+
+def test_saved_long_point_ensemble_routes_captured_storms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    uniform = " ".join(("100.00",) * 10)
+    records = (
+        _saved_spatial_design_bytes(
+            10,
+            changes={
+                2: "3",
+                14: "7 12 10 25 1 400 1 60.00",
+                527: "T 11",
+                528: uniform,
+                531: "ifd.csv",
+                532: "data.txt",
+                534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
+                535: "patterns.csv",
+                536: "STANDARDAREA 1",
+                540: "1 0 0 1 0 1 0 0 0 -999",
+                **dict.fromkeys((line for line in range(23, 516) if (line - 21) % 5), "NaN NaN"),
+            },
+        )
+        .decode()
+        .splitlines()
+    )
+    records.insert(528, "100.00")
+    records[543:572] = [uniform, "100.00"] * 29
+    par = tmp_path / "captured.par"
+    original = "\n".join(records).encode("ascii")
+    par.write_bytes(original)
+    catg = _intermediate_direct_catg(11)
+    (tmp_path / "catchment.catg").write_bytes(catg)
+    source = Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt"
+    (tmp_path / "data.txt").write_bytes(source.read_bytes())
+    grids = (
+        (30, 5, 0),
+        (45, 5, 0),
+        (60, 5, 171),
+        (90, 5, 0),
+        (120, 5, 324),
+        (180, 15, 59),
+        (270, 15, 0),
+        (360, 15, 204),
+        (540, 30, 102),
+        (720, 30, 104),
+        (1080, 30, 0),
+        (1440, 60, 162),
+        (1800, 60, 0),
+        (2160, 120, 56),
+        (2880, 120, 52),
+        (4320, 180, 49),
+    )
+    labels = "12EY,6EY,4EY,3EY,2EY,63.20%,50%,20%,10%,5%,2%,1%"
+    ifd = ["IFD Design Rainfall Depth (mm)", f"Duration,Duration in min,{labels}"]
+    minutes = (1, 2, 3, 4, 5, 10, 15, 20, 25, *(grid[0] for grid in grids))
+    ifd.extend(f"{duration} min,{duration}," + ",".join(("100",) * 12) for duration in minutes)
+    (tmp_path / "ifd.csv").write_text("\n".join(ifd), encoding="ascii")
+
+    storms = tmp_path / "captured"
+    storms.mkdir()
+    source_ids = tuple(item.identifier for item in parse_catg(catg).model.subareas)
+    patterns = ["EventID,Duration,TimeStep,Region,AEP,Increments"]
+    for duration, step, prefix in grids:
+        burst = (Decimal(100), *((Decimal(0),) * (duration // step - 1)))
+        captured = StormModel(
+            "Captured test storm",
+            (Decimal(step) / 60).quantize(Decimal("0.00001")),
+            400,
+            0,
+            (*((Decimal(0),) * prefix), *burst),
+            (Decimal(80),) * 11,
+            source_ids,
+        )
+        payload = serialize_design_stm(captured)
+        weights = ",".join(map(str, burst))
+        for first, band, aeps in ((1, "frequent", (50, 20)), (11, "intermediate", (10, 5)), (21, "rare", (2, 1))):
+            for ordinal in range(first, first + 10):
+                patterns.append(f"{duration * 100 + ordinal},{duration},{step},Synthetic Point Region,{band},{weights}")
+                for aep in aeps:
+                    (storms / f"native_aep{aep}_du{duration}mintp{ordinal}.stm").write_bytes(payload)
+    (tmp_path / "patterns.csv").write_text("\n".join(patterns), encoding="ascii")
+
+    def run_sample(
+        source: Path, events: Iterable[ProjectEvent], *, _loaded_project: LoadedProject
+    ) -> ProjectBatchReport:
+        selected = tuple(events)
+        assert len(selected) == 960
+        assert selected[0].event_id == "aep50pct-30min-tp1"
+        assert selected[-1].event_id == "aep1pct-4320min-tp30"
+        return run_project_events(source, selected[:1], _loaded_project=_loaded_project)
+
+    monkeypatch.setattr("pyrorb.saved_ensemble.run_project_events", run_sample)
+    with pytest.raises(NotImplementedError, match="requires --captured-storms"):
+        run_saved_ensemble(par)
+    report = run_saved_ensemble(par, captured_storms=storms)
+    assert report.succeeded
+    assert len(dict(report.outcomes[0].source_file_hashes)["captured_storms"]) == 64
+    assert par.read_bytes() == original
+
+    (storms / "native_aep50_du30mintp1.stm").unlink()
+    with pytest.raises(ValueError, match="Missing captured DESIGN storm aep50pct-30min-tp1"):
+        run_saved_ensemble(par, captured_storms=storms)
 
 
 def test_saved_filtered_point_ensemble_carries_preburst_depth_to_missing_duration(tmp_path: Path) -> None:
