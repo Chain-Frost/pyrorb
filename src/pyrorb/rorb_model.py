@@ -1335,6 +1335,26 @@ def _validate_observed_profile(model: RunModel) -> None:
         raise ValueError(message)
 
 
+def _supports_cross_boundary_inflow(model: RunModel, codes: tuple[int | str, ...]) -> bool:
+    """The two-area serial DESIGN profile with one prescribed input witnessed in #397."""
+    catchment, storm = model.catchment, model.storm
+    if codes != (1, 19, 2, "7.2", 2, 5, 7) or len(storm.prescribed_hydrographs) != 1:
+        return False
+    transfer = catchment.controls[1]
+    (inflow,) = storm.prescribed_hydrographs
+    return (
+        storm.mode == "DESIGN"
+        and storm.observed_hydrograph is None
+        and 0 < inflow.start_increment <= inflow.finish_increment <= storm.calculation_increments
+        and transfer.requires_prescribed_hydrograph
+        and transfer.channel_io_type == 1
+        and transfer.channel_io_reaches == 2
+        and catchment.reach_mode == ReachMode.EXPLICIT_REACH_TYPES
+        and tuple(reach.reach_type for reach in catchment.reaches)
+        == (ReachType.NATURAL, ReachType.UNLINED, ReachType.NATURAL, ReachType.LINED)
+    )
+
+
 def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...]) -> None:
     """Check the supplied forcing and the supported interstation branch profile."""
     catchment, parameters, storm = model.catchment, model.parameters, model.storm
@@ -1363,7 +1383,10 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         or any(code not in allowed_codes for code in codes[:-1])
         or any(reach.length_km <= 0 for reach in catchment.reaches)
         or any(area.impervious_fraction != 0 for area in catchment.subareas)
-        or any(step.channel_io_reaches for step in catchment.controls)
+        or (
+            any(step.channel_io_reaches for step in catchment.controls)
+            and not _supports_cross_boundary_inflow(model, codes)
+        )
     ):
         message = "Code 7.2 requires positive pervious reaches and concentrated channel flows"
         raise ValueError(message)

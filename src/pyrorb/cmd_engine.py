@@ -51,10 +51,12 @@ from .project_json import LoadedProject
 from .rorb_model import (
     MAX_FIXED_OUTLETS,
     CatchmentModel,
+    ControlStep,
     FreeWeir,
     InitialStorageElevation,
     ObservedHydrograph,
     PipeOutlet,
+    ReachMode,
     ReachType,
     RoutingValue,
     RunModel,
@@ -567,6 +569,40 @@ def _storage_rating_and_deficit(
         raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_storage_relation", str(exc)) from exc
 
 
+def _supports_mixed_storage_shifts(run: RunModel, translations: tuple[ControlStep, ...]) -> bool:
+    """The serial, pervious storage and formula-withdrawal profile witnessed in #396."""
+    catchment, storm = run.catchment, run.storm
+    shifts = tuple(step.translation_increments or 0 for step in translations)
+    if len(shifts) not in (1, 2) or not 0 < shifts[0] <= storm.calculation_increments:
+        return False
+    # The repeated witness reverses past the first shift with full edge clearing at each step.
+    if len(shifts) == 2 and not -((storm.calculation_increments + 1) // 2) <= shifts[1] < -shifts[0]:
+        return False
+    codes = tuple(step.code for step in catchment.controls)
+    if codes != (1, 16, 19, 5, 5, 7, *(18,) * len(shifts), 5, 7) or len(catchment.storages) != 1:
+        return False
+    withdrawal = catchment.controls[2]
+    (storage,) = catchment.storages
+    return (
+        catchment.reach_mode == ReachMode.EXPLICIT_REACH_TYPES
+        and tuple(reach.reach_type for reach in catchment.reaches)
+        == (ReachType.NATURAL, ReachType.UNLINED, ReachType.LINED, ReachType.UNLINED)
+        and all(reach.length_km > 0 for reach in catchment.reaches)
+        and withdrawal.channel_io_type == 0
+        and withdrawal.channel_io_formula is not None
+        and withdrawal.channel_io_reaches == 2
+        and storage.kind == "parametric"
+        and storage.ms == 1
+        and storage.drawdown is None
+        and storage.elevation_storage is None
+        and storm.mode == "DESIGN"
+        and storm.start_increment == 0
+        and storm.pattern_basis == "relative_weights"
+        and run.parameters.loss_model == 1
+        and all(area.impervious_fraction == 0 for area in catchment.subareas)
+    )
+
+
 def _check_channel_io_combination(run: RunModel) -> None:
     catchment = run.catchment
     channel_controls = tuple(step for step in catchment.controls if step.code in (9, 19))
@@ -583,6 +619,7 @@ def _check_channel_io_combination(run: RunModel) -> None:
                 or translations[0].code != 18
                 or (translations[0].translation_increments or 0) >= 0
             )
+            and not _supports_mixed_storage_shifts(run, translations)
         )
     ):
         _unsupported("cmd_channel_io_combination", "Channel I/O with these translation controls is unqualified")
