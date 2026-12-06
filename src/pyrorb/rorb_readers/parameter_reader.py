@@ -334,6 +334,16 @@ def resembles_supplied_interstation_design(lines: tuple[str, ...]) -> bool:
     )
 
 
+def resembles_supplied_fit(lines: tuple[str, ...]) -> bool:
+    """Identify the mode-2 save with a retained FIT input and dormant MC tables."""
+    return (
+        len(lines) == 758
+        and lines[1].strip() == "2"
+        and lines[14].split() == ["ARR2016", "MCARR16"]
+        and _arr2016_anchor(lines) == 533
+    )
+
+
 def _saved_profile_record(records: tuple[str, ...], line: int, expected: str) -> None:
     if records[line - 1] != expected:
         message = f"Unsupported RORBwin supplied DESIGN settings at record {line}"
@@ -382,6 +392,11 @@ def _saved_profile_header(
 def _saved_mode_selectors(
     records: tuple[str, ...], *, ensemble: bool, spatial_subareas: int | None, interstation: bool
 ) -> None:
+    if spatial_subareas == 6:
+        _saved_profile_record(records, 11, "3")
+        _saved_profile_record(records, 14, "0 0 3 7 1 200 0 0.00")
+        _saved_profile_record(records, 15, "ARR2016 MCARR16")
+        return
     if interstation:
         _saved_profile_record(records, 14, "0 0 8 12 1 200 0 0.00")
         _saved_profile_record(records, 15, "ARR2016 MCARR16")
@@ -596,10 +611,60 @@ def _saved_interstation_generation(records: tuple[str, ...], lines: tuple[str, .
     for line in (529, *range(544, 601, 2)):
         _saved_profile_record(records, line, "100.00")
     _saved_ensemble_generation_records(lines, records, 1)
-    for line in range(601, 784):
+    _saved_inactive_depth_table(records, 601, 784)
+
+
+def _saved_inactive_depth_table(records: tuple[str, ...], start: int, stop: int) -> None:
+    for line in range(start, stop):
         if any(value < 0 and value != -999 for value in _saved_numeric_record(records, line, 10)):
             message = f"Unsupported saved data/sentinel layout at record {line}"
             raise NotImplementedError(message)
+
+
+def _parse_supplied_fit(lines: tuple[str, ...], records: tuple[str, ...]) -> SuppliedDesignSettings:
+    _saved_profile_header(lines, records, ensemble=False, spatial_subareas=6)
+    kc, m = _saved_design_pair(lines, 21)
+    initial, continuing = _saved_design_pair(lines, 22)
+    if kc <= 0 or m <= 0 or initial < 0 or continuing < 0:
+        message = "Saved routing must be positive and IL/CL nonnegative"
+        raise ValueError(message)
+    for line in range(23, 516):
+        if line in (26, 27):
+            _saved_design_pair(lines, line)
+        else:
+            expected = "0.000 0.800" if (line - 21) % 5 == 0 else "0.000 0.000"
+            _saved_profile_record(records, line, expected)
+    _saved_fit_generation(lines, records)
+    return SuppliedDesignSettings(lines[3].strip(), lines[4].strip(), kc, m, initial, continuing, 6)
+
+
+def _saved_fit_generation(lines: tuple[str, ...], records: tuple[str, ...]) -> None:
+    for line, expected in {
+        520: "3 1 3 0",
+        521: "1",
+        530: "F 6",
+        533: "ARR2016",
+        536: "1 0",
+        539: "STANDARDAREA 1",
+        541: "0",
+        542: "",
+        543: "1 0 1 1 1 1 0 0 0 -999",
+        544: "0",
+        545: "0.00 0.00 0.00 0.00",
+        758: " ".join(("0",) * 20),
+    }.items():
+        _saved_profile_record(records, line, expected)
+    for line, width in enumerate((4, 3, 2, 2, 2, 2, 2), 522):
+        raw = records[line - 1]
+        if len(raw) != width * 10:
+            message = f"Unsupported inactive FIT record width at record {line}"
+            raise NotImplementedError(message)
+        for start in range(0, len(raw), 10):
+            exact_number(raw[start : start + 10])
+    for line in (531, *range(546, 575)):
+        _saved_profile_record(records, line, " ".join(("100.00",) * 6))
+    _saved_ensemble_generation_records(lines, records, 3)
+    _saved_inactive_depth_table(records, 575, 758)
 
 
 def parse_supplied_design_settings(lines: tuple[str, ...]) -> SuppliedDesignSettings:
@@ -612,6 +677,8 @@ def parse_supplied_design_settings(lines: tuple[str, ...]) -> SuppliedDesignSett
     """
     if resembles_supplied_interstation_design(lines):
         return _parse_interstation_design(lines, tuple(" ".join(line.split()) for line in lines))
+    if resembles_supplied_fit(lines):
+        return _parse_supplied_fit(lines, tuple(" ".join(line.split()) for line in lines))
     if len(lines) != 755:
         message = "Only the characterised 755-record supplied DESIGN layout is supported"
         raise NotImplementedError(message)
@@ -639,7 +706,11 @@ def parse_supplied_design_settings(lines: tuple[str, ...]) -> SuppliedDesignSett
 
 
 def _read_effective_ensemble_settings(doc: RorbDocument) -> bool:
-    if not (resembles_supplied_ensemble_design(doc.lines) or resembles_supplied_interstation_design(doc.lines)):
+    if not (
+        resembles_supplied_ensemble_design(doc.lines)
+        or resembles_supplied_interstation_design(doc.lines)
+        or resembles_supplied_fit(doc.lines)
+    ):
         return False
     try:
         settings = parse_supplied_design_settings(doc.lines)
@@ -684,8 +755,8 @@ def _record_supplied_design_settings(doc: RorbDocument, settings: SuppliedDesign
             {"line": 17, "role": "ifd_map", "reference": doc.lines[16].rstrip(), "active": False},
         ]
     )
-    if marker in ("ARR2016 EnsARR16", "ARR2016 MCARR16"):
-        anchor = 531 if settings.additional_areas else 530
+    anchor = _arr2016_anchor(doc.lines) if marker in ("ARR2016 EnsARR16", "ARR2016 MCARR16") else None
+    if anchor is not None:
         doc.metadata["arr2016_reference_record"] = anchor
         for line, role in ((anchor + 1, "design_depths"), (anchor + 2, "data_hub"), (anchor + 5, "temporal_patterns")):
             references.rows.append(

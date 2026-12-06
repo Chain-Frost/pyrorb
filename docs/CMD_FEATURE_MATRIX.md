@@ -115,6 +115,9 @@ The [interstation follow-up](work/2026-12-06-issue413-original-interstation-desi
 adds three original saved projects with three observed gauges, ordered local
 parameters and direct-depth DESIGN. Their 18 calculated and observed native
 hydrographs contribute another 828 printed ordinate matches.
+The [direct FIT follow-up](work/2026-12-06-issue413-original-direct-fit.md)
+adds 206 matching RORBwin ordinates from an original terminal-gauge project
+using fixed saved IL/CL and a supplied direct-depth rainfall series.
 The [sole live workpack register](https://github.com/Chain-Frost/pyrorb/issues/1) controls sequencing.
 Preserve source recognition, admission, effective parameters, execution, physical output binding, and
 numerical/scientific acceptance separately; no new reference, tolerance or engine-default change.

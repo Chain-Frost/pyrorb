@@ -241,6 +241,7 @@ def check_direct_cmd_scope(run: RunModel) -> None:
         return
     catchment, params = run.catchment, run.parameters
     observed = bool(run.storm.observations)
+    fixed_fit = run.storm.mode == "FIT"
     allowed = (1, 2, 3, 4, 5, 8, "7.1") if observed else (1, 2, 3, 4, 5, 7)
     shifts = tuple(step.translation_increments for step in catchment.controls if step.code == 8)
     if (
@@ -251,7 +252,10 @@ def check_direct_cmd_scope(run: RunModel) -> None:
         or catchment.raw_excess_subarea_ids
         or any(step.code not in allowed for step in catchment.controls)
         or any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
-        or (observed and (shifts != (2,) or any(area.impervious_fraction for area in catchment.subareas)))
+        or (
+            observed
+            and (shifts != (() if fixed_fit else (2,)) or any(area.impervious_fraction for area in catchment.subareas))
+        )
     ):
         _unsupported(
             "cmd_direct_depth_stm", "Direct CMD DESIGN requires the characterised lumped natural IL/CL profile"
@@ -736,14 +740,22 @@ def adapt_event(loaded: LoadedProject) -> Event:
         _interstation_areas(loaded),
         interval_depths=tuple(_number(value) for value in run.storm.interval_depths_mm),
         lumped_interstation_routing=bool(
-            run.storm.interval_depths_mm and run.storm.observations and parameters.lumped_kc
+            run.storm.mode == "DESIGN"
+            and run.storm.interval_depths_mm
+            and run.storm.observations
+            and parameters.lumped_kc
         ),
     )
 
 
 def _interstation_areas(loaded: LoadedProject) -> tuple[InterstationArea, ...]:
     run = loaded.run
-    if run.storm.interval_depths_mm and run.storm.observations and run.parameters.lumped_kc:
+    if (
+        run.storm.mode == "DESIGN"
+        and run.storm.interval_depths_mm
+        and run.storm.observations
+        and run.parameters.lumped_kc
+    ):
         return _direct_observed_areas(run)
     boundaries = run.interstation_boundaries
     if not boundaries:
@@ -948,7 +960,9 @@ def run_cmd_model(
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
     _validate_cmd_implementation(event, implementation, detailed_diagnostics)
-    if loaded.run.storm.mode != "DESIGN":
+    # The direct-depth FIT profile uses the saved fixed losses, as witnessed
+    # by the native echo and the complete calculated series.
+    if loaded.run.storm.mode != "DESIGN" and not event.interval_depths:
         event = _fit_observed_event(loaded, event)
     if implementation == "numba" and loaded.run.catchment.raw_excess_subarea_ids:
         _unsupported(
@@ -1285,8 +1299,13 @@ def _observed_comparison(
 
 def _fit_statistics(calculated: tuple[float, ...], actual: tuple[float, ...], event: Event) -> dict[str, object]:
     hours = event.h.stored
-    weights = tuple(weight.stored for weight in event.weights)
-    rainfall_centroid = hours * math.fsum((i + 0.5) * weight for i, weight in enumerate(weights)) / math.fsum(weights)
+    weights = tuple(weight.stored for weight in (event.interval_depths or event.weights))
+    total_rainfall = math.fsum(weights)
+    rainfall_centroid = (
+        hours * math.fsum((i + 0.5) * weight for i, weight in enumerate(weights)) / total_rainfall
+        if total_rainfall
+        else None
+    )
     pairs = tuple(_fit_series_statistics(series, hours, rainfall_centroid) for series in (calculated, actual))
     mae = math.fsum(abs(model - observed) for model, observed in zip(calculated, actual, strict=True)) / len(actual)
     mean_actual = math.fsum(actual) / len(actual)
@@ -1299,7 +1318,7 @@ def _fit_statistics(calculated: tuple[float, ...], actual: tuple[float, ...], ev
 
 
 def _fit_series_statistics(
-    series: tuple[float, ...], hours: float, rainfall_centroid: float
+    series: tuple[float, ...], hours: float, rainfall_centroid: float | None
 ) -> dict[str, float | None]:
     total = math.fsum(series)
     peak = max(series)
@@ -1310,8 +1329,12 @@ def _fit_series_statistics(
         "time_to_peak_hours": peak_time,
         "native_inclusive_volume_m3": total * hours * 3600,
         "time_to_centroid_hours": centroid,
-        "lag_to_peak_hours": peak_time - rainfall_centroid if peak_time is not None else None,
-        "centroid_lag_hours": centroid - rainfall_centroid if centroid is not None else None,
+        "lag_to_peak_hours": peak_time - rainfall_centroid
+        if peak_time is not None and rainfall_centroid is not None
+        else None,
+        "centroid_lag_hours": centroid - rainfall_centroid
+        if centroid is not None and rainfall_centroid is not None
+        else None,
     }
 
 

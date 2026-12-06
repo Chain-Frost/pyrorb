@@ -1,6 +1,6 @@
 # PAR-led RORB project import — CLI and Python API
 
-The [bounded import scope #140](https://github.com/Chain-Frost/pyrorb/issues/140) supports **RORB CMD** saved parameter files with the characterised `# BEGIN`/`# END` field layout. The bounded RORBwin profiles support a supplied DESIGN STM, one burst and IL/CL. The five-subarea legacy and populated ARR2016 profiles come from [#144](https://github.com/Chain-Frost/pyrorb/issues/144). [#413](https://github.com/Chain-Frost/pyrorb/issues/413) covers nine- and ten-subarea lumped profiles and a three-interstation observed profile. Other recognised RORBwin saved PARs, old computational CAT and combined DAT inputs are outside this import scope.
+The [bounded import scope #140](https://github.com/Chain-Frost/pyrorb/issues/140) supports **RORB CMD** saved parameter files with the characterised `# BEGIN`/`# END` field layout. The bounded RORBwin profiles support supplied DESIGN and direct-depth FIT STMs with one burst and IL/CL. The five-subarea legacy and populated ARR2016 DESIGN profiles come from [#144](https://github.com/Chain-Frost/pyrorb/issues/144). [#413](https://github.com/Chain-Frost/pyrorb/issues/413) covers nine- and ten-subarea lumped DESIGN, three-interstation observed DESIGN and six-subarea direct FIT. Other recognised RORBwin saved PARs, old computational CAT and combined DAT inputs are outside this import scope.
 
 ## Inspect an existing PAR without loading its dependencies
 
@@ -124,6 +124,13 @@ three routing and loss pairs apply to their respective interstation areas.
 The run keeps the observed and calculated hydrographs at each site. This
 mode-2 profile can retain a saved Monte Carlo marker. The supplied STM
 controls the event, and the inactive Monte Carlo records stay in the PAR.
+
+The [fixed-loss direct FIT profile](work/2026-12-06-issue413-original-direct-fit.md)
+keeps the 758-record PAR, six-subarea CATG and named-pluviograph FIT STM.
+It uses the first Kc, exponent and IL/CL pairs and returns calculated and
+observed discharge at the terminal gauge. The original observed data
+remain intact when the source observation extends past the calculation
+horizon. Native equivalence for this event uses the unchanged saved losses.
 
 ## Read-only ARR2016 candidate inspection
 

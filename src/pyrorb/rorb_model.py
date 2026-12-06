@@ -966,6 +966,7 @@ class DirectDepthStorm:
     interval_depths_mm: tuple[Decimal, ...]
     start_increment: int = 0
     observations: tuple[ObservedHydrograph, ...] = ()
+    mode: Literal["DESIGN", "FIT"] = "DESIGN"
 
     def __post_init__(self) -> None:
         if (
@@ -991,7 +992,11 @@ class DirectDepthStorm:
             raise ValueError(message)
         for value in self.interval_depths_mm:
             _finite(value, "interval depth in mm")
-        if self.observations and (
+        if self.mode == "FIT":
+            if len(self.observations) != 1 or self.observations[0].start_increment > self.calculation_increments:
+                message = "Direct FIT requires one observed series overlapping the run grid"
+                raise ValueError(message)
+        elif self.observations and (
             len(self.observations) != 3
             or len({item.label.casefold() for item in self.observations}) != 3
             or len({(item.start_increment, item.finish_increment) for item in self.observations}) != 1
@@ -1093,6 +1098,7 @@ class StormModel:
             self.interval_depths_mm,
             self.start_increment,
             self.observations,
+            "FIT" if self.mode == "FIT" else "DESIGN",
         )
 
     @property
@@ -1205,7 +1211,7 @@ def _validate_direct_rainfall_binding(model: StormModel) -> None:
         not model.subarea_ids
         or any(type(count) is not int for count in (model.pluviograph_count, model.isa_count, model.burst_count))
         or (model.pluviograph_count, model.isa_count, model.burst_count) != (1, 1, 1)
-        or model.mode != "DESIGN"
+        or model.mode not in ("DESIGN", "FIT")
         or model.pattern_basis != PatternBasis.DIRECT_INTERVAL_DEPTH
         or type(model.preburst_bins) is not int
         or (model.observed_hydrograph is None and bool(model.additional_observed_hydrographs))

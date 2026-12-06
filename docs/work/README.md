@@ -6,6 +6,7 @@
 - [RORBwin saved-PAR parser (#413)](2026-12-06-issue413-saved-par-parser.md) — initial fixed-width settings inspection for 172 original locators, before runnable import.
 - [First runnable original RORBwin saved PARs (#413)](2026-12-06-issue413-original-supplied-design.md) — four supplied DESIGN projects and 404 matched native discharge ordinates.
 - [Original interstation saved PARs (#413)](2026-12-06-issue413-original-interstation-design.md) — seven runnable original projects in the combined candidate.
+- [Original supplied direct FIT (#413)](2026-12-06-issue413-original-direct-fit.md) — all eight original supplied-storm projects completed by RORBwin now run through the saved-PAR importer.
 - [Original-project MVP integration review](2026-12-06-original-project-mvp-review.md) — combined component ancestry and the saved-PAR compatibility gate.
 - [PYR6-C — mixed routing controls](2026-12-06-pyr6-mixed-routing-controls.md) — four matched wet witnesses, 670 printed Q and remaining refusals.
 - [PYR6-D — nonlinear storage continuity](2026-12-06-pyr6-nonlinear-storage-continuity.md) — audit and research-only conservative proposal.

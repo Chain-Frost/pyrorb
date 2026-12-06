@@ -976,6 +976,44 @@ def test_saved_interstation_design_decodes_three_ordered_active_pairs() -> None:
     assert inspect_par_bytes(_saved_interstation_design_bytes(input_mode="3")).status == "unsupported"
 
 
+def test_saved_fit_selects_first_pair_over_retained_alternate_settings() -> None:
+    spatial = " ".join(("100.00",) * 6)
+    records = (
+        _saved_design_bytes(
+            changes={
+                14: "0 0 3 7 1 200 0 0.00",
+                15: "ARR2016 MCARR16",
+                26: "41.000 0.800",
+                27: "55.000 4.300",
+                520: "3 1 3 0",
+                527: "F 6",
+                528: spatial,
+                531: "depths.csv",
+                532: "data.txt",
+                533: "1 0",
+                535: "patterns.csv",
+                538: "0",
+                540: "1 0 1 1 1 1 0 0 0 -999",
+                **dict.fromkeys(range(543, 572), spatial),
+            }
+        )
+        .decode()
+        .splitlines()
+    )
+    records[525:525] = ["0.0000E+00" * 2] * 3
+    raw = ("\r\n".join(records) + "\r\n").encode()
+    result = inspect_par_bytes(raw)
+    assert result.status == "parsed"
+    model = result.parameters
+    assert model is not None
+    assert (model.lumped_kc, model.saved_spatial_subareas) == (True, 6)
+    assert [item.kc for item in model.routing] == [Decimal("12.345")]
+    assert [item.continuing for item in model.losses] == [Decimal("2.456")]
+    document = read_rorb_bytes(raw)
+    assert document.original_bytes == raw
+    assert document.metadata["arr2016_reference_record"] == 533
+
+
 @pytest.mark.parametrize(
     ("kc", "initial", "continuing"),
     [("10.000", "20.000", "2.000"), ("12.000", "24.000", "5.000")],

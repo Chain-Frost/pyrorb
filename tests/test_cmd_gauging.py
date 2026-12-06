@@ -722,6 +722,40 @@ def test_distributed_direct_design_preserves_local_parameters_and_observed_sites
     )
 
 
+def test_direct_fit_retains_fixed_losses_and_observed_input_past_run_grid(tmp_path: Path) -> None:
+    supplied = (
+        b"Authored direct FIT\nFIT\n1,8,1,1,0,-99\n0,2\nRainfall station\n"
+        b"10\t35\n-99\n1,10,-99\nObserved Outlet\n0\t0\t0\t0\t0\t0\t0\t0\t2\t3\t-99\n"
+    )
+    run = parse_run_bytes((OBSERVED / "model.par").read_bytes(), (OBSERVED / "model.catg").read_bytes(), supplied).model
+    assert run.storm.mode == "FIT"
+    assert run.storm.interval_depths_mm == (Decimal(10), Decimal(35))
+    assert run.storm.observations[0].finish_increment == 10
+    target = tmp_path / "fixed-fit.json"
+    write_project(target, Project("fixed-direct-fit", "legacy-rorb", EmbeddedRun(run)))
+    result = run_engine_project(target)
+    assert result.status == "computed_unvalidated", result.diagnostics
+    calculated, actual = result.hydrographs
+    assert len(calculated.discharge_m3_s) == len(actual.discharge_m3_s) == 9
+    assert max(calculated.discharge_m3_s) > 0
+    assert actual.discharge_m3_s == (0.0,) * 9
+
+    dry = replace(
+        run.storm,
+        interval_depths_mm=(Decimal(0), Decimal(0)),
+        observed_hydrograph=replace(
+            run.storm.observations[0], discharge_m3_s=(Decimal(1), *run.storm.observations[0].discharge_m3_s[1:])
+        ),
+    )
+    dry_target = tmp_path / "dry-direct-fit.json"
+    write_project(dry_target, Project("dry-fixed-fit", "legacy-rorb", EmbeddedRun(replace(run, storm=dry))))
+    dry_result = run_engine_project(dry_target)
+    assert dry_result.status == "computed_unvalidated", dry_result.diagnostics
+    assert dry_result.python_diagnostics is not None
+    stats = cast("dict[str, dict[str, object]]", dry_result.python_diagnostics["observed_fit_statistics"])
+    assert stats["actual"]["centroid_lag_hours"] is None
+
+
 @pytest.mark.parametrize("variant", ["dummy", "observed"])
 def test_translated_branch_gauging_refuses_unqualified_shift(variant: str) -> None:
     fixture = OBSERVED.with_name(f"translated-branch-{variant}")

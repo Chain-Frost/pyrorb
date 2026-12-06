@@ -138,6 +138,8 @@ class Inspection:
             del data["storm"]["interval_depths_mm"]
         if isinstance(self.storm, DirectDepthStorm):
             data["storm"]["finish_increment"] = self.storm.finish_increment
+            if self.storm.mode == "DESIGN":
+                del data["storm"]["mode"]
             if not self.storm.observations:
                 del data["storm"]["observations"]
         return json.dumps(data, indent=2, sort_keys=True, default=str)

@@ -69,6 +69,7 @@ Dialect = Literal[
     "design_relative_weights",
     "design_preburst_combined",
     "design_direct_depth",
+    "fit_direct_depth",
 ]
 Status = Literal["invalid", "unsupported"]
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eEdD][+-]?[0-9]+)?\Z")
@@ -2407,51 +2408,68 @@ def _direct_design_header(records: list[tuple[int, str]]) -> tuple[Decimal, int,
 
 def parse_direct_design_stm(data: bytes) -> ParsedDocument[DirectDepthStorm]:
     """Read direct-depth DESIGN without normalising rainfall."""
-    return _parse_direct_design_stm(SourceDocument.from_bytes(data))
-
-
-def _parse_direct_design_stm(source: SourceDocument) -> ParsedDocument[DirectDepthStorm]:
-    lines = source.lines
-    if len(lines) < 4 or lines[1].strip() != "DESIGN":
+    source = SourceDocument.from_bytes(data)
+    if len(source.lines) < 2 or source.lines[1].strip() != "DESIGN":
         message = "Only title followed by a DESIGN storm is supported"
         raise _problem(message, unsupported=True)
+    return _parse_direct_depth_stm(source)
+
+
+def _parse_direct_depth_stm(source: SourceDocument) -> ParsedDocument[DirectDepthStorm]:
+    lines = source.lines
+    fit = lines[1].strip() == "FIT"
     records = _raw_records(lines, 2)
     if len(records) < 4:
         message = "Missing direct DESIGN storm records"
         raise _problem(message)
     dt, horizon, start, finish, header_spans = _direct_design_header(records)
     marker_line, marker = records[2]
-    if marker != "Pluviograph 1":
+    if (fit and (len(marker) > 28 or any(ord(char) < 32 for char in marker))) or (
+        not fit and marker != "Pluviograph 1"
+    ):
         message = "Only the Pluviograph 1 direct DESIGN layout is characterised"
         raise _problem(message, marker_line, unsupported=True)
-    depths, final_index, depth_spans = _terminated(records, 3, "interval_depth_mm")
+    depths, final_index, depth_spans = _terminated(records, 3, "interval_depth_mm", allow_tabs=fit)
     if len(depths) != finish - start:
         message = "Direct DESIGN rainfall length differs from the declared burst interval count"
         raise _problem(message, records[1][0])
-    observations, observation_spans = _direct_design_observations(records, final_index)
+    observations, observation_spans = _direct_depth_observations(records, final_index, fit=fit)
     try:
-        model = DirectDepthStorm(lines[0], dt, horizon, depths, start_increment=start, observations=observations)
+        model = DirectDepthStorm(
+            lines[0],
+            dt,
+            horizon,
+            depths,
+            start_increment=start,
+            observations=observations,
+            mode="FIT" if fit else "DESIGN",
+        )
     except ValueError as exc:
         raise _problem(str(exc)) from exc
     spans = (*header_spans, SourceSpan("pluviograph_name", marker_line, marker), *depth_spans, *observation_spans)
-    return ParsedDocument("design_direct_depth", source, model, spans)
+    return ParsedDocument("fit_direct_depth" if fit else "design_direct_depth", source, model, spans)
 
 
-def _direct_design_observations(
-    records: list[tuple[int, str]], start: int
+def _direct_depth_observations(
+    records: list[tuple[int, str]], start: int, *, fit: bool
 ) -> tuple[tuple[ObservedHydrograph, ...], tuple[SourceSpan, ...]]:
     if start == len(records):
         return (), ()
     line, timing = records[start]
     fields = _csv(timing, line)
-    if len(fields) != 7 or _number(fields[-1], line) != -99 or not any("\t" in raw for _, raw in records[start + 1 :]):
+    pair_fields = 3 if fit else 7
+    if (
+        len(fields) != pair_fields
+        or _number(fields[-1], line) != -99
+        or not any("\t" in raw for _, raw in records[start + 1 :])
+    ):
         message = "Trailing records after the direct DESIGN rainfall depths"
         raise _problem(message, line)
     return _parse_observed_hydrographs(records, start, allow_tabs=True)
 
 
 def _has_direct_design_signature(lines: tuple[str, ...]) -> bool:
-    if len(lines) < 3 or lines[1].strip() != "DESIGN":
+    if len(lines) < 3 or lines[1].strip() not in ("DESIGN", "FIT"):
         return False
     for line_number, line in enumerate(lines[2:], start=3):
         if not line.strip() or _is_comment(line):
@@ -2468,7 +2486,7 @@ def parse_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[StormMod
     """Dispatch a supplied STM by its DESIGN header; preserve the selected parser's diagnostics."""
     source = SourceDocument.from_bytes(data)
     if _has_direct_design_signature(source.lines):
-        return _parse_direct_design_stm(source)
+        return _parse_direct_depth_stm(source)
     return _parse_design_stm(source, observed=observed)
 
 
@@ -2492,6 +2510,7 @@ def bind_stm(data: bytes, catchment: CatchmentModel) -> ParsedDocument[StormMode
         pattern_basis=PatternBasis.DIRECT_INTERVAL_DEPTH,
         observed_hydrograph=direct.observations[0] if direct.observations else None,
         additional_observed_hydrographs=direct.observations[1:],
+        mode=direct.mode,
         interval_depths_mm=direct.interval_depths_mm,
     )
     return ParsedDocument(parsed.dialect, parsed.source, storm, parsed.source_map)
@@ -2500,6 +2519,9 @@ def bind_stm(data: bytes, catchment: CatchmentModel) -> ParsedDocument[StormMode
 def serialize_direct_design_stm(model: DirectDepthStorm) -> bytes:
     """Write direct mm depths, one per interval; no padding, scaling or clipping."""
     model.__post_init__()
+    if model.mode == "FIT":
+        message = "Edited direct FIT STM export is unsupported; retain the unchanged original bytes"
+        raise ValueError(message)
     lines = [
         model.title,
         "DESIGN",

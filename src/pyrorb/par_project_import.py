@@ -204,12 +204,18 @@ def bind_project_inputs_with_dialect(
         if parameters.lumped_kc and saved_spatial_subareas is None and len(catchment.model.subareas) != 5:
             message = "Saved RORBwin supplied DESIGN profile requires the characterised five-subarea catchment"
             raise ValueError(message)
-        if saved_spatial_subareas is not None and (
+        if saved_spatial_subareas == 6 and (
+            len(catchment.model.subareas) != 6 or not storm.interval_depths_mm or storm.mode != "FIT"
+        ):
+            message = "Saved direct FIT requires six CATG subareas and its observed FIT STM"
+            raise ValueError(message)
+        if saved_spatial_subareas in (9, 10) and (
             len(catchment.model.subareas) != saved_spatial_subareas
             or catchment.model.unprinted_outlet_node is None
             or len(catchment.model.print_locations) != 1
             or not storm.interval_depths_mm
             or bool(storm.observations)
+            or storm.mode != "DESIGN"
         ):
             message = (
                 f"Saved spatial DESIGN requires {saved_spatial_subareas} CATG subareas, one intermediate print, "

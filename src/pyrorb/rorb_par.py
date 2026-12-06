@@ -27,6 +27,7 @@ from .rorb_readers.parameter_reader import (
     resembles_saved_settings,
     resembles_supplied_design,
     resembles_supplied_ensemble_design,
+    resembles_supplied_fit,
     resembles_supplied_interstation_design,
 )
 from .rorb_readers.reader_types import RorbDocument
@@ -140,6 +141,7 @@ def inspect_par_bytes(data: bytes, *, source_path: Path | None = None) -> Inspec
         resembles_supplied_design(source.lines)
         or resembles_supplied_ensemble_design(source.lines)
         or resembles_supplied_interstation_design(source.lines)
+        or resembles_supplied_fit(source.lines)
     ):
         return _inspect_saved_design(source)
     return inspect_cmd_parameters(source)
