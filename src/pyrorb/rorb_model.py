@@ -498,6 +498,10 @@ class Storage:
             if self.weir is not None:
                 outlet = self.weir.crest_m if self.pipe is None else self.pipe.invert_m
                 cease_to_flow_m3 = relation.volume_at(outlet)
+                if self.pipe is None:
+                    # The fixed free-weir profile uses the first table volume for
+                    # initial levels below the table, as observed in CMD 6.44.
+                    initial = max(initial, relation.pairs[0][0])
             below_cease_to_flow = relation.volume_at(initial) < cease_to_flow_m3
         else:
             message = "Initial elevation requires an elevation-storage relation"
@@ -695,16 +699,30 @@ def _validate_code11_layout(model: CatchmentModel) -> None:
         raise ValueError(message)
 
 
+def _has_gauged_free_weir_layout(model: CatchmentModel) -> bool:
+    """Identify the single dummy gauge and tabulated free-weir control layout."""
+    return (
+        len(model.storages) == 1
+        and model.storages[0].weir is not None
+        and model.storages[0].pipe is None
+        and isinstance(model.storages[0].elevation_storage, StorageElevationTable)
+        and sum(step.code == "7.2" for step in model.controls) == 1
+        and all(step.code in (1, 2, 3, 4, 5, 6, 7, 16, "7.2") for step in model.controls)
+    )
+
+
 def _validate_unprinted_outlet(model: CatchmentModel) -> None:
-    """Admit only the explicit positive natural-reach intermediate-only contract."""
+    """Require the bounded intermediate print layout and an explicit physical terminal."""
     node = model.unprinted_outlet_node
     if node is None:
         return
+    gauged_storage = model.controls[-1].code == 5 and _has_gauged_free_weir_layout(model)
+    no_print = not model.print_locations and all(step.code in (1, 2, 3, 4, 5) for step in model.controls)
     if (
         type(node) is not int
         or node <= 0
         or model.reach_mode != "implicit_natural"
-        or len(model.print_locations) != 1
+        or (len(model.print_locations) != 1 and not (gauged_storage or no_print))
         or model.controls[-1].code == 7
         or any(reach.length_km <= 0 for reach in model.reaches)
         or any(area.impervious_fraction != 0 for area in model.subareas)
@@ -802,6 +820,9 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     _validate_unprinted_outlet(model)
     _validate_distributed_channel_io(model)
     _validate_raw_excess_selection(model)
+    if model.controls and model.controls[-1].code == "7.2" and sum(step.code == "7.2" for step in model.controls) != 2:
+        message = "A terminal dummy gauge requires one intermediate dummy gauge"
+        raise ValueError(message)
     # The natural-reach stack semantics do not depend on the source wire encoding.
     # CATG dialect-specific admission (including implicit code 2) belongs to the reader.
     zero_reaches = {reach.identifier for reach in model.reaches if reach.length_km == 0}
@@ -923,8 +944,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
         or reach_cursor != len(reaches)
         or print_cursor != len(prints)
         or storage_cursor != len(model.storages)
-        or not prints
-        or (model.unprinted_outlet_node is None and model.controls[-1].code not in (7, "7.1"))
+        or (model.unprinted_outlet_node is None and model.controls[-1].code not in (7, "7.1", "7.2"))
     ):
         message = "Unbalanced catchment vector or missing final complete outlet print"
         raise ValueError(message)
@@ -935,8 +955,9 @@ class DirectDepthStorm:
     """Single uniform DESIGN hyetograph, in mm per interval (not weights).
 
     This format-only model fixes one burst, one pluviograph (Pluviograph 1),
-    uniform rainfall flag 0 and start increment zero. No subarea mapping or
-    numerical execution is implied.
+    uniform rainfall flag 0 and start increment zero. The observed variant
+    preserves three gauge tables on a shared clock. Catchment binding and
+    numerical support are checked separately.
     """
 
     title: str
@@ -944,6 +965,7 @@ class DirectDepthStorm:
     calculation_increments: int
     interval_depths_mm: tuple[Decimal, ...]
     start_increment: int = 0
+    observations: tuple[ObservedHydrograph, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -969,6 +991,14 @@ class DirectDepthStorm:
             raise ValueError(message)
         for value in self.interval_depths_mm:
             _finite(value, "interval depth in mm")
+        if self.observations and (
+            len(self.observations) != 3
+            or len({item.label.casefold() for item in self.observations}) != 3
+            or len({(item.start_increment, item.finish_increment) for item in self.observations}) != 1
+            or any(item.finish_increment > self.calculation_increments for item in self.observations)
+        ):
+            message = "Direct observed DESIGN requires three distinct gauges on one grid within the run horizon"
+            raise ValueError(message)
 
     @property
     def finish_increment(self) -> int:
@@ -1057,7 +1087,12 @@ class StormModel:
         if not self.interval_depths_mm:
             return None
         return DirectDepthStorm(
-            self.title, self.timestep_hours, self.calculation_increments, self.interval_depths_mm, self.start_increment
+            self.title,
+            self.timestep_hours,
+            self.calculation_increments,
+            self.interval_depths_mm,
+            self.start_increment,
+            self.observations,
         )
 
     @property
@@ -1155,14 +1190,13 @@ def _validate_direct_rainfall_binding(model: StormModel) -> None:
         or model.mode != "DESIGN"
         or model.pattern_basis != PatternBasis.DIRECT_INTERVAL_DEPTH
         or type(model.preburst_bins) is not int
+        or (model.observed_hydrograph is None and bool(model.additional_observed_hydrographs))
         or any(
             (
                 model.percentages,
                 model.depths_mm,
                 model.preburst_bins,
                 model.prescribed_hydrographs,
-                model.observed_hydrograph,
-                model.additional_observed_hydrographs,
             )
         )
     ):
@@ -1218,8 +1252,8 @@ class RunModel:
         return tuple(
             index
             for index, step in enumerate(self.catchment.controls)
-            if step.code == "7.2"
-            or (include_observed and step.code == "7.1" and index + 1 < len(self.catchment.controls))
+            if index + 1 < len(self.catchment.controls)
+            and (step.code == "7.2" or (include_observed and step.code == "7.1"))
         )
 
     def __post_init__(self) -> None:
@@ -1243,10 +1277,46 @@ class RunModel:
         _validate_observed_profile(self)
 
 
+def _branched_gauging_translation(model: RunModel) -> bool:
+    """Bound the translated gauge layout with a parked branch at the middle site."""
+    controls = model.catchment.controls
+    shifts = tuple((step.code, step.translation_increments) for step in controls if step.code in (8, 18))
+    if shifts != ((8, 2),) or any(reach.reach_type != ReachType.NATURAL for reach in model.catchment.reaches):
+        return False
+    sites: list[tuple[int | FractionalControlCode, int]] = []
+    depth = 0
+    for step in controls:
+        if step.code == 3:
+            depth += 1
+        elif step.code == 4:
+            depth -= 1
+        elif step.code == 8 and (len(sites) != 1 or depth < 1):
+            return False
+        elif step.print_id is not None:
+            sites.append((step.code, depth))
+    match model.storm.mode:
+        case "DESIGN":
+            return sites == [(7, 0), ("7.2", 1), (7, 0)]
+        case "TEST":
+            return sites == [("7.1", 0), ("7.1", 1), ("7.1", 0)]
+        case _:
+            return False
+
+
 def _validate_observed_profile(model: RunModel) -> None:
     catchment, storm = model.catchment, model.storm
     gauges = tuple(step for step in catchment.controls if step.code == "7.1")
     observed = storm.observations
+    if storm.interval_depths_mm and observed:
+        if (
+            len(gauges) != len(observed)
+            or gauges[-1] != catchment.controls[-1]
+            or tuple(gauge.print_id for gauge in gauges) != tuple(site.identifier for site in catchment.print_locations)
+        ):
+            message = "Direct observed DESIGN requires three ordered code-7.1 print bindings including the terminal"
+            raise ValueError(message)
+        return
+    allowed_codes = (1, 2, 3, 4, 5, "7.1", 8) if _branched_gauging_translation(model) else (1, 2, 3, 4, 5, "7.1")
     if (gauges or observed) and (
         len(gauges) != len(observed)
         or not gauges
@@ -1256,7 +1326,7 @@ def _validate_observed_profile(model: RunModel) -> None:
         or any(point.label for point in catchment.print_locations)
         or any(item.start_increment > storm.calculation_increments for item in observed)
         or len({item.label.casefold() for item in observed}) != len(observed)
-        or any(step.code not in (1, 2, 3, 4, 5, "7.1") for step in catchment.controls)
+        or any(step.code not in allowed_codes for step in catchment.controls)
         or any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
         or catchment.raw_excess_subarea_ids
         or storm.prescribed_hydrographs
@@ -1286,15 +1356,28 @@ def _supports_cross_boundary_inflow(model: RunModel, codes: tuple[int | str, ...
 
 
 def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...]) -> None:
-    """Check that each distributed area has local rainfall and closes its branches."""
+    """Check the supplied forcing and the supported interstation branch profile."""
     catchment, parameters, storm = model.catchment, model.parameters, model.storm
     codes = tuple(step.code for step in catchment.controls)
     observed = storm.mode != "DESIGN" and bool(storm.additional_observed_hydrographs)
     outlet_code = "7.1" if observed else 7
     allowed_codes = (1, 2, 3, 4, 5, "7.1") if observed else (1, 2, 3, 4, 5, 6, 9, 16, 19, "7.2")
+    unprinted = catchment.unprinted_outlet_node is not None
+    branched = _branched_gauging_translation(model)
+    terminal_dummy = not observed and codes[-1] == "7.2"
+    if branched:
+        allowed_codes = (1, 2, 3, 4, 5, 8, 7, "7.1", "7.2")
+    if terminal_dummy:
+        outlet_code = "7.2"
+        allowed_codes = (1, 3, 4, 5, 7, "7.2")
+    if not observed and _has_gauged_free_weir_layout(catchment):
+        allowed_codes = (*allowed_codes, 7)
+        if unprinted:
+            outlet_code = 5
     if (
-        (observed and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL)
-        or catchment.unprinted_outlet_node is not None
+        (observed and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL and not branched)
+        or (terminal_dummy and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL)
+        or (unprinted and outlet_code != 5)
         or codes[0] != 1
         or codes[-1] != outlet_code
         or any(code not in allowed_codes for code in codes[:-1])
@@ -1307,24 +1390,12 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
     ):
         message = "Code 7.2 requires positive pervious reaches and concentrated channel flows"
         raise ValueError(message)
-    for start, stop in pairwise((-1, *boundaries, len(codes) - 1)):
+    for start, stop in pairwise((-1, *boundaries, len(codes) - int(not unprinted))):
         segment = codes[start + 1 : stop]
-        if not any(code in (1, 2) for code in segment) or segment.count(3) != segment.count(4):
+        if not any(code in (1, 2) for code in segment) or (not branched and segment.count(3) != segment.count(4)):
             message = "Each interstation area needs a rainfall source and locally balanced branches"
             raise ValueError(message)
-    names = (
-        tuple(item.label for item in storm.observations)
-        if observed
-        else tuple(site.label for site in catchment.print_locations)
-    )
-    folded = {name.casefold() for name in names}
-    if (
-        any(not name or len(name) > 28 or name != " ".join(name.split()) for name in names)
-        or len(folded) != len(names)
-        or any(name.casefold() == "catchment outlet" for name in names[:-1])
-    ):
-        message = "Code 7.2 and the outlet require distinct native site names"
-        raise ValueError(message)
+    _validate_interstation_site_names(catchment, storm, observed=observed, terminal_dummy=terminal_dummy)
     if (
         parameters.lumped_kc
         or parameters.loss_model != 1
@@ -1337,6 +1408,27 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         message = (
             "Code 7.2 requires distributed kc and IL/CL with positive m and one supplied DESIGN percentage pattern"
         )
+        raise ValueError(message)
+
+
+def _validate_interstation_site_names(
+    catchment: CatchmentModel, storm: StormModel, *, observed: bool, terminal_dummy: bool
+) -> None:
+    names = (
+        tuple(item.label for item in storm.observations)
+        if observed
+        else tuple(site.label for site in catchment.print_locations)
+    )
+    if terminal_dummy:
+        dummy_ids = {step.print_id for step in catchment.controls if step.code == "7.2"}
+        names = tuple(site.label for site in catchment.print_locations if site.identifier in dummy_ids)
+    folded = {name.casefold() for name in names}
+    if (
+        any(not name or len(name) > 28 or name != " ".join(name.split()) for name in names)
+        or len(folded) != len(names)
+        or any(name.casefold() == "catchment outlet" for name in names[:-1])
+    ):
+        message = "Code 7.2 and the outlet require distinct native site names"
         raise ValueError(message)
 
 

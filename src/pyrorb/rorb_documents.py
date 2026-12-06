@@ -37,7 +37,11 @@ class RorbSource:
 
     @classmethod
     def read(cls, path: Path) -> RorbSource:
-        data = path.read_bytes()
+        return cls.from_bytes(path, path.read_bytes())
+
+    @classmethod
+    def from_bytes(cls, path: Path, data: bytes) -> RorbSource:
+        """Decode the same source bytes as the consuming parser."""
         try:
             text = data.decode("utf-8-sig")
             encoding = "utf-8-sig"
@@ -131,6 +135,8 @@ class Inspection:
             del data["storm"]["interval_depths_mm"]
         if isinstance(self.storm, DirectDepthStorm):
             data["storm"]["finish_increment"] = self.storm.finish_increment
+            if not self.storm.observations:
+                del data["storm"]["observations"]
         return json.dumps(data, indent=2, sort_keys=True, default=str)
 
 

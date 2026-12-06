@@ -93,6 +93,40 @@ def test_interstation_loss_rows_preserve_identity_units_and_provenance(interstat
 
 
 @pytest.mark.parametrize(
+    ("gauge_reports", "valid"),
+    [
+        (("Ridge", "Valley"), True),
+        (("Valley", "Ridge"), False),
+        (("Ridge",), False),
+        (("Ridge", "Valley", "Spur"), False),
+    ],
+)
+def test_interstation_routing_table_ends_with_matching_dummy_gauge_reports(
+    gauge_reports: tuple[str, ...], valid: bool
+) -> None:
+    params = (
+        "Model parameters             Kc       m      Initial loss (mm)   Cont. loss (mm/h)\n"
+        "   Interstation area above:\n"
+        "   Ridge                     5.00    0.82             19.00              0.25\n"
+        "   Valley                    7.00    0.73             11.00              0.45\n\n"
+    )
+    gauges = "".join(f" *** Calc. hyd. for ungauged interstation site at: {site}\n" for site in gauge_reports)
+    raw = output_text().replace("Hydrograph summary", params + gauges + "\nHydrograph summary").encode()
+    document = read_rorb_bytes(raw)
+    section = document.section("interstation_losses")
+    assert section.valid is valid
+    assert [row["area"] for row in section.rows] == ["Ridge", "Valley"]
+    assert document.original_bytes == raw
+    if valid:
+        assert section.completeness == "terminated"
+        assert [(row["kc"], row["m"]) for row in section.rows] == [(5, 0.82), (7, 0.73)]
+    else:
+        assert any(
+            detail.code == "interstation_losses" and detail.severity == "error" for detail in document.diagnostics
+        )
+
+
+@pytest.mark.parametrize(
     "row",
     [
         "   Synthetic-Ridge          17.25",

@@ -126,6 +126,7 @@ def result_dict(result: CandidateResult) -> dict[str, Any]:
         "depths": [v.lexeme for v in event.depths],
         "impervious": [v.lexeme for v in event.impervious],
         "weights": [v.lexeme for v in event.weights],
+        **({"interval_depths_mm": [v.lexeme for v in event.interval_depths]} if event.interval_depths else {}),
         "h": event.h.lexeme,
         "kc": event.kc.lexeme,
         "m": event.m.lexeme,
@@ -158,7 +159,7 @@ def result_dict(result: CandidateResult) -> dict[str, Any]:
             "reaches": [asdict(item) for item in geom.reaches],
         },
         "preparation": {
-            "denominator": _stored(prep.denominator) if event.source_count else None,
+            "denominator": _stored(prep.denominator) if event.weights else None,
             "rain": [[_stored(x) for x in row] for row in prep.rain],
             "after_initial": [[_stored(x) for x in row] for row in prep.after_initial],
             "excess": [[_stored(x) for x in row] for row in prep.excess],

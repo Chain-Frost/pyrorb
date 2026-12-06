@@ -45,10 +45,21 @@ exports its typed `direct_interval_depth` basis and `interval_depths_mm`.
 Percentage DESIGN files continue to use temporal percentages and separate
 subarea depths.
 
-Persist the independent Python engine at import with `--engine python`, or
-pass `engine=EngineSelection.for_engine("python")` to `import_rorb_project`.
-The engine applies the existing routing and loss limits. The `python-cmd`
-and `rorb-cmd` engines give explicit direct-depth profile refusals.
+The reference `python-cmd` implementation and the optional `rorb-cmd`
+adapter support the bounded natural-reach, lumped IL/CL profile. Both
+use the supplied interval depths directly. The compiled CMD implementation
+does not cover this profile. For supported rainfall-only inputs, persist
+the independent engine at import with `--engine python`, or pass
+`engine=EngineSelection.for_engine("python")` to `import_rorb_project`.
+
+The observed variant preserves three tab-separated discharge series on their
+common inclusive clock. Project import binds them in order to three
+computational `7.1` print sites, including the terminal site. The bounded
+observed CMD profile uses lumped routing with the supplied losses in the
+first interstation area and zero losses in the other two areas. It requires
+pervious natural reaches and the characterised +2 translation. Native
+configuration maps the calculated sites in order to `Hyd001`, `Hyd003`
+and `Hyd005`. The paired observations use the intervening columns.
 
 ```sh
 python -m pyrorb.project_json import-rorb example explicit model.par project.json --engine python

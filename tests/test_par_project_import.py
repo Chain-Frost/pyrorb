@@ -173,12 +173,15 @@ def test_direct_design_import_reopens_and_routes_with_selected_engine(tmp_path: 
     assert actual.hydrographs == expected.hydrographs
     assert actual.physical_time_hours == expected.physical_time_hours
 
-    for engine, code in (("python-cmd", "cmd_direct_depth_stm"), ("rorb-cmd", "native_direct_depth_stm")):
-        result = run_engine_project(project, selection=EngineSelection.for_engine(engine))
-        assert result.status == "unsupported_feature"
-        assert result.effective_selection.engine == engine
-        assert result.diagnostics[0].code == code
-        assert not result.hydrographs
+    compatible = EngineSelection.for_engine("python-cmd")
+    cmd_direct = run_engine_project(project, selection=compatible)
+    cmd_weighted = run_engine_project(weighted_path, selection=compatible)
+    assert cmd_direct.status == "computed_unvalidated"
+    assert cmd_direct.hydrographs == cmd_weighted.hydrographs
+    assert cmd_direct.physical_time_hours == cmd_weighted.physical_time_hours
+    native = run_engine_project(project, selection=EngineSelection.for_engine("rorb-cmd"))
+    assert native.status == "unavailable_engine"
+    assert native.diagnostics[0].code == "native_config_required"
 
 
 def test_direct_design_import_refuses_trailing_records_before_staging(tmp_path: Path) -> None:

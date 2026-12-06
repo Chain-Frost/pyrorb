@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
-from itertools import pairwise
 from math import sqrt
 
 from ..rorb_model import ReachType
@@ -49,8 +48,8 @@ def _source_distances(event: Event) -> tuple[list[float], list[Control], list[fl
     branches: list[set[int]] = []
     reach_controls: list[Control] = []
     source = 0
-    local_distances: list[float] = []
-    boundary_ends = {area.end_control: area.end_source for area in event.interstation}
+    local_distances = [0.0] * event.source_count if event.interstation else []
+    boundary_sources = {area.end_control: area.source_ids for area in event.interstation}
     for index, control in enumerate(event.controls):
         code = control.code
         if code in (2, 12) and active is None:
@@ -76,13 +75,13 @@ def _source_distances(event: Event) -> tuple[list[float], list[Control], list[fl
         ):
             # A recovered branch carries flow without claiming rainfall source distance.
             active = set()
-        if boundary_ends and index in boundary_ends:
-            local_distances.extend(distances[len(local_distances) : boundary_ends[index]])
         if code in (1, 2, 5, 11, 12, 15):
             active = _active_sources(active)
             length = control.length.stored
             reach_controls.append(control)
             _accumulate_reach_distance(distances, active, length)
+        for source_id in boundary_sources.get(index, ()):
+            local_distances[source_id - 1] = distances[source_id - 1]
     return distances, reach_controls, local_distances
 
 
@@ -162,10 +161,10 @@ def _local_geometry(
 ) -> tuple[tuple[float, ...], tuple[float, ...]]:
     means: list[float] = []
     factors: list[float] = []
-    bounds = (0, *(area.end_source for area in event.interstation))
-    for start, stop in pairwise(bounds):
+    for interstation in event.interstation:
         total = weighted = 0.0
-        for area, distance in zip(event.areas[start:stop], distances[start:stop], strict=True):
+        for source_id in interstation.source_ids:
+            area, distance = event.areas[source_id - 1], distances[source_id - 1]
             if distance <= 0:
                 message = "nonpositive local source-to-boundary distance"
                 raise UnsupportedNumericPath(message)
@@ -243,10 +242,10 @@ def _reach_coefficients(
 def _reach_routing_coefficient(
     event: Event, control: Control, reach_id: int, inverse: Fraction, local_factors: tuple[float, ...]
 ) -> tuple[float, float]:
-    if not event.interstation:
+    if not event.interstation or event.lumped_interstation_routing:
         relative = _relative_delay(control, inverse)
         return relative, store_rational(mul53(fraction(event.kc.stored), fraction(relative)))
-    index, area = next((index, area) for index, area in enumerate(event.interstation) if reach_id <= area.end_reach)
+    index, area = next((index, area) for index, area in enumerate(event.interstation) if reach_id in area.reach_ids)
     relative = _interstation_relative_delay(control, inverse)
     scaled_kc = mul53(fraction(local_factors[index]), fraction(area.kc.stored))
     return relative, store_rational(mul53(scaled_kc, fraction(relative)))
