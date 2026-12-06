@@ -2,7 +2,7 @@
 
 **Combined integration:** [#400](https://github.com/Chain-Frost/pyrorb/pull/400) collects PYR4/PYR5. Component results below remain revision-specific; final combined qualification is pending.
 
-- [#414 original graphical gauging controls](2026-12-06-issue414-original-gauging-catg.md) — bounded source admission candidate; current corpus/engine qualification separate.
+- [#414 original graphical gauging controls](2026-12-06-issue414-original-gauging-catg.md) — 33/47 original admissions and bounded CMD branch-gauging qualification.
 - [PYR6-B — original engineering project admission](2026-12-06-pyr6-original-project-admission.md) — bounded opaque-background candidate with 29/47 original admissions, source/wheel equivalence and two retained wet diagnostics; independent review pending.
 - [Fixed-storage profiles](2026-12-05-pyr5-fixed-storage.md), [nonlinear elevation reporting](2026-12-05-pyr5-storage-elevation-power.md), [formula ratings/drawdown](2026-12-05-pyr5-formula-outlet-ratings.md) and [nonlinear substep audit](2026-12-05-pyr5-nonlinear-storage-continuity.md) — retain printed agreement and measured physical residuals separately.
 - [Area-free river/reservoir networks](2026-12-05-pyr5-river-reservoir.md), [mixed storage controls](2026-12-05-pyr5-mixed-storage-controls.md), [lateral flow/backward shift](2026-12-05-pyr5-storage-lateral-shift.md) and [compiled distributed controls](2026-12-05-pyr5-compiled-distributed-controls.md) — bounded combinations and explicit exclusions.

@@ -1,6 +1,11 @@
 # CMD 6.44 capability and acceptance matrix — single maintained inventory
 
-**#414 candidate (6 December 2026):** bounded original graphical 7.1/7.2 admission with typed station and translation-edge bindings; four historical excluded locators identified, potential 33/47 after #406, not yet measured. Existing event/engine refusals for mixed gauging, ISA and translation remain. [Work record](work/2026-12-06-issue414-original-gauging-catg.md).
+**#414 candidate (6 December 2026):** 33/47 original CATG locators admitted in source and isolated wheel,
+preserving the previous 29. The reference `python-cmd/cmd-6.44` path matches 189 wet authored CMD
+ordinates for natural-reach DESIGN with an ordinary print and dummy gauge, and supplied TEST with three
+observed gauges. Both witnesses include one +2 code-8 translation and a pending branch at the middle
+gauge. Original observed-event equivalence, wider combinations and compiled support remain open.
+[Work record](work/2026-12-06-issue414-original-gauging-catg.md).
 
 **Combined candidate #400 (6 December 2026).** PYR4/PYR5 component changes are present in the proposed integration tree. The updated rows below describe bounded implementation and authored/retained CMD witnesses, not a fresh combined execution receipt or general scientific acceptance. Q remains U where independent qualification or wider feature coverage is outstanding. See the [work index](work/README.md) for dated component evidence. The original 50-case population, tolerances, adverse observations and reported-versus-physical volume distinction are unchanged.
 
