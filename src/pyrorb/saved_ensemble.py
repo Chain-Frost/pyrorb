@@ -268,7 +268,14 @@ def _saved_long_arf(area_km2: Decimal, duration_min: int, aep_percent: Decimal, 
 
 def _written_spatial_depths(settings: SavedEnsembleSettings, depth: Decimal) -> tuple[Decimal, ...]:
     stored_depth = store(float(depth))
-    if settings.last_duration_row == 7 or settings.pattern_kind == "point":
+    if settings.last_duration_row == 7:
+        # The saved areal profile multiplies the stored percentage by a stored reciprocal.
+        percent_to_fraction = store(0.01)
+        return tuple(
+            Decimal(store(stored_depth * store(store(float(percent)) * percent_to_fraction))).quantize(Decimal("0.01"))
+            for percent in settings.spatial_factors_percent
+        )
+    if settings.pattern_kind == "point":
         return tuple(
             Decimal(store(stored_depth * store(float(percent / 100)))).quantize(Decimal("0.01"))
             for percent in settings.spatial_factors_percent

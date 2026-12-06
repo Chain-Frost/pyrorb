@@ -1358,6 +1358,7 @@ def test_export_wrapped_spatial_ensemble_preserves_trailing_subareas(tmp_path: P
         .splitlines()
     )
     base.insert(528, "105.00")
+    base[527] = " ".join(("91.57", *base[527].split()[1:]))
     spatial = [base[527], base[528]]
     defaults = [" ".join(("100.00",) * 10), "100.00"]
     base[543:572] = spatial * 10 + defaults * 19
@@ -1376,10 +1377,11 @@ def test_export_wrapped_spatial_ensemble_preserves_trailing_subareas(tmp_path: P
     durations = (360, 540, 720, 1440, 2160, 2880, 4320)
     labels = "12EY,6EY,4EY,3EY,2EY,63.20%,50%,20%,10%,5%,2%,1%"
     ifd = ["IFD Design Rainfall Depth (mm)", f"Duration,Duration in min,{labels}"]
-    ifd.extend(
-        f"{duration} min,{duration}," + ",".join((str(depth),) * 12)
-        for duration, depth in zip(durations, (45, 65, 95, 125, 155, 190, 215), strict=True)
-    )
+    for duration, depth in zip(durations, (45, 65, 95, 125, 155, 190, 215), strict=True):
+        depths = [str(depth)] * 12
+        if duration == 2160:
+            depths[7] = "130.03"
+        ifd.append(f"{duration} min,{duration}," + ",".join(depths))
     (tmp_path / "ifd.csv").write_text("\n".join(ifd), encoding="ascii")
     pattern_rows = ["EventID,Duration,TimeStep,Region,Area,Increments"]
     for duration, step in zip(durations[2:], (30, 60, 120, 120, 180), strict=True):
@@ -1398,6 +1400,8 @@ def test_export_wrapped_spatial_ensemble_preserves_trailing_subareas(tmp_path: P
     assert len(storm.depths_mm) == 19
     assert storm.depths_mm[10] > storm.depths_mm[11]
     assert len(set(storm.depths_mm[11:])) == 1
+    near_midpoint = bind_stm((directory / "aep20pct-2160min-tp1.stm").read_bytes(), model).model
+    assert near_midpoint.depths_mm[0] == Decimal("114.61")
     final = bind_stm((directory / "aep50pct-4320min-tp10.stm").read_bytes(), model).model
     assert final.timestep_hours == 3
 
