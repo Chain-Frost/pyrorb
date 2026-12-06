@@ -523,3 +523,49 @@ A2/B2 result unchanged; do not repeat it. Reopen the implementation slice
 only when an unchanged original supplied-mode save has admitted
 dependencies, verified conditional settings and a matched wet reference.
 Assignment F may review and integrate this receipt independently of B.
+
+## 6 December 2026 — #413 original saved-project reassessment
+
+The source and isolated wheel at main `4d8967736eb2d05e6121ed679ab0617f4796ab12`
+(tree `3266ce66b48eaea41291d1c66ef7bc35de319da3`) reproduce **0/174** original saved
+PARs reaching dependency binding. All 174 first refusals agree individually.
+The 122 mode-3 locators and 41 mode-2 locators hit the deferred-layout guard,
+nine mode-2 locators hit the supplied-DESIGN selector guard at record 14, and
+two files have unknown signatures. Each original is byte-verified against
+the archive. [Private individual receipt](https://github.com/Chain-Frost/runoff-routing-investigations/blob/2487d2e119e5df23b145cdbe7ef90e91f3cd878d/evidence/issue144/original-project-413-20261206/README.md)
+
+The broader investigative rejoin yields 39 candidate pairs, including the six
+fixed-layout pairs. There are no literal archive path matches. Among the 50 mode-2
+locators, 42 have no matching retained STM locator under the documented mapping.
+Of 31 mode-3 pairs, 19 now have typed CATGs and STMs. Their stored mode and
+unverified activity prevent a supplied-storm claim.
+
+The eight mode-2 pairs are the closest supplied-storm leads. Four now have
+admitted CATGs. Their four STM locators, representing three byte objects, decode
+with byte recovery using the standalone direct-depth reader. The normal project
+path still refuses that STM profile (#411). These PARs also stop at record 14,
+and their two CATGs exceed the verified five-subarea binding profile. For the
+other four mode-2 pairs, the CATG is refused in each case. Three STM locators
+have trailing records refused by the direct-depth reader, and the fourth is a
+FIT storm refused by the observed-event reader.
+
+None of the eight mode-2 CATG/STM byte pairs matches the 394 retained attempts.
+Alias-matched paths and stored routing/loss tokens remain candidate evidence.
+No original triplet has verified active selectors and run settings. No original
+project reopened or ran, and no new numerical comparison was made. The matched
+A2/B2 control remains a separate result at its tested profile.
+
+The external Windows/Python 3.14.6 wheel SHA-256 is
+`bf58bff044e146c0d93e2cde78a208a57901590b6d09848bb3c7927b2782dea4`.
+Package-code SHA-256 fingerprint (v1) is
+`52d3a383af9657e5c0685f21932d1f5012c0896a948ef5c1aa4077bf62fc0014`.
+Local Windows/Python 3.14.6 repository checks, Ruff and strict Pyright passed.
+The local suite reported 2,923 passes and 96 skips. The complete public CMD
+source/wheel evidence for these identical package bytes was rechecked and reused. All 50 cases and 19,550 Q ordinates agree, with 48
+reporting-scalar passes and two undefined zero-flow peak times.
+
+Coordinate the four direct-depth leads with #411. Before extending the PAR
+importer, obtain independent activity and effective-setting evidence for one
+unchanged saved mode-2 triplet whose CATG and STM can both bind in the normal
+project path. Review the five-subarea restriction on that exact candidate.
+#413 and #144 remain open.
