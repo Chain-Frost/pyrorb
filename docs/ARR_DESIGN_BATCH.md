@@ -377,16 +377,22 @@ with reference.open("x", encoding="utf-8") as stream:
             "trusted_index_sha256": registry.trusted_index_sha256,
             "archive_code": "Rwest",
             "components": [{"increments": "Rwest_Increments.csv", "allstats": "Rwest_AllStats .csv"}],
-            "patterns": pin(point_pattern_resource_id, point_pattern_schema_id),
-            "allstats": pin(point_allstats_resource_id, point_allstats_schema_id),
+            "patterns": pin("arr.tp.point.patterns", "arr.tp.point.patterns-v1"),
+            "allstats": pin("arr.tp.point.allstats", "arr.tp.point.allstats-v1"),
         },
         stream,
     )
 patterns = read_pattern_file(reference, kind="point")
 ```
 
-Here `index_sha256` and the four resource/schema variables are the exact
-trusted profile pins, not inferred names. Set `temporal_patterns` in the
+The four verified local resource identities (version `1.0.0`) are
+`arr.tp.point.patterns`, `arr.tp.point.allstats`, `arr.tp.areal.patterns` and
+`arr.tp.areal.allstats`, each with its corresponding `-v1` schema.
+These are the actual manifest identifiers in the
+[installed transport receipt](https://github.com/Chain-Frost/pmp-toolkit/pull/80#issuecomment-7450192063).
+Set `index_sha256` to the independently obtained digest of the explicitly
+selected profile's index. The resource identifiers and schema versions do not
+depend on the pack envelope generation. Set `temporal_patterns` in the
 existing design JSON to the path of this reference; keep the explicit
 `pattern_kind`, `temporal_region`, area, duration and AEP axes. For a combined
 archive, explicitly list the selected component member pairs (including their

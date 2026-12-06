@@ -32,8 +32,8 @@ def _pin(path: Path, resource_id: str) -> dict[str, object]:
     return {
         "path": path.name,
         "resource_id": resource_id,
-        "resource_version": "1",
-        "schema_id": f"synthetic.{resource_id}.v1",
+        "resource_version": "1.0.0",
+        "schema_id": f"{resource_id}-v1",
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
 
@@ -129,8 +129,8 @@ def _fixture(root: Path, kind: PatternKind, *, count: int = 10) -> tuple[Path, P
         "trusted_index_sha256": "b" * 64,
         "archive_code": "Combined",
         "components": [{"increments": increment_name, "allstats": stats_name}],
-        "patterns": _pin(increments, "patterns"),
-        "allstats": _pin(allstats, "allstats"),
+        "patterns": _pin(increments, f"arr.tp.{kind}.patterns"),
+        "allstats": _pin(allstats, f"arr.tp.{kind}.allstats"),
     }
     reference = root / "prepared.json"
     reference.write_text(json.dumps(data), encoding="utf-8")
@@ -255,3 +255,19 @@ def test_prepared_design_config_routes_same_rainfall(tmp_path: Path) -> None:
     assert [outcome.hydrographs for outcome in prepared.routed.outcomes] == [
         outcome.hydrographs for outcome in original.routed.outcomes
     ]
+
+
+@pytest.mark.parametrize(
+    ("key", "wrong"),
+    [
+        ("resource_id", "arr.tp.areal.patterns"),
+        ("resource_version", "2.0.0"),
+        ("schema_id", "arr.tp.point.patterns-v2"),
+    ],
+)
+def test_prepared_resource_contract_is_explicit(tmp_path: Path, key: str, wrong: str) -> None:
+    reference, _, data = _fixture(tmp_path, "point")
+    cast("dict[str, object]", data["patterns"])[key] = wrong
+    reference.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ARRFormatError, match="Unsupported prepared ARR resource identity"):
+        read_pattern_file(reference, kind="point")

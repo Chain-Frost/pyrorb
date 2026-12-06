@@ -89,8 +89,15 @@ def _digest(value: object) -> str:
     return digest
 
 
-def _resource(value: object) -> PreparedResourcePin:
+def _resource(value: object, kind: PatternKind, role: str) -> PreparedResourcePin:
     row = _object(value, {"path", "resource_id", "resource_version", "schema_id", "sha256"})
+    resource_id = f"arr.tp.{kind}.{role}"
+    if (row["resource_id"], row["resource_version"], row["schema_id"]) != (
+        resource_id,
+        "1.0.0",
+        f"{resource_id}-v1",
+    ):
+        _fail(f"Unsupported prepared ARR resource identity, version or schema: {resource_id}")
     return PreparedResourcePin(
         _text(row["path"]),
         _text(row["resource_id"]),
@@ -140,8 +147,8 @@ def _reference(raw: bytes, kind: PatternKind) -> PreparedPatternReference:
     )
     if row["format"] != REFERENCE_FORMAT or row["family"] != kind:
         _fail("Prepared ARR reference format or point/areal family differs from the explicit selection")
-    patterns = _resource(row["patterns"])
-    allstats = _resource(row["allstats"])
+    patterns = _resource(row["patterns"], kind, "patterns")
+    allstats = _resource(row["allstats"], kind, "allstats")
     if patterns.resource_id == allstats.resource_id or patterns.path == allstats.path:
         _fail("Prepared ARR increment and AllStats resources must be distinct")
     return PreparedPatternReference(
