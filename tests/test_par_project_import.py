@@ -1134,6 +1134,51 @@ def test_saved_distributed_spatial_ensemble_keeps_active_area_pairs() -> None:
         parse_saved_ensemble_settings(tuple(records))
 
 
+@pytest.mark.parametrize("compact", [False, True])
+def test_saved_filtered_spatial_ensemble_uses_original_selectors_and_first_loss(compact: bool) -> None:
+    count = 8 if compact else 9
+    uniform = " ".join(("100.00",) * count)
+    spatial = " ".join(("90.00", "110.00", *("100.00",) * (count - 2)))
+    records = (
+        _saved_design_bytes(
+            changes={
+                2: "3",
+                14: "7 12 3 7 1 400 1 120.00" if compact else "7 12 19 19 1 200 0 0.00",
+                15: "ARR2016 EnsARR16",
+                526: "100 50 10 3.1900 2.2600 1.7100 1.4000 1.2000 1.0000 0.8500 0.6800 0.5300 0.3900 0.1400",
+                527: f"F {count}",
+                528: spatial,
+                531: "depth.csv",
+                532: "data.txt",
+                533: "1 0",
+                535: "patterns.csv",
+                536: f"STANDARDAREA {2 if compact else 1}",
+                537: " ".join(("4" if compact else "1",) * 30),
+                540: f"1 0 1 1 1 1 0 0 0 {'1' if compact else '-999'}",
+                **dict.fromkeys(range(543, 572), uniform),
+                **dict.fromkeys(range(543, 553 if compact else 571), spatial),
+                **({755: "0 0 0 0 0 0 1 0 1 0 1 1 1 1 0 0 0 0 0 0"} if compact else {}),
+            }
+        )
+        .decode()
+        .splitlines()
+    )
+    for line in range(23, 516):
+        if (line - 21) % 5:
+            records[line - 1] = "35.000 4.000" if compact else "       NaN       NaN"
+    settings = parse_saved_ensemble_settings(tuple(records))
+    assert settings.subarea_count == count
+    assert settings.initial_loss_mm == Decimal("20.123")
+    assert settings.continuing_loss_mm_h == Decimal("2.456")
+    assert settings.additional_areas == ()
+    assert (settings.first_duration_row, settings.last_duration_row) == ((3, 7) if compact else (19, 19))
+    assert settings.spatial_factors_percent[:2] == (Decimal(90), Decimal(110))
+
+    records[526] = "F 11"
+    with pytest.raises(NotImplementedError, match="record 527"):
+        parse_saved_ensemble_settings(tuple(records))
+
+
 def test_saved_unfiltered_spatial_ensemble_uses_duration_rows_and_active_loss() -> None:
     defaults = " ".join(("100.00",) * 6)
     active = "110.00 90.00 100.00 100.00 100.00 100.00"

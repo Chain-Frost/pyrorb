@@ -678,6 +678,11 @@ def _saved_spatial_ensemble_header(records: tuple[str, ...], *, distributed: boo
 def _parse_saved_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ...]) -> SavedEnsembleSettings:
     """Bind the verified 100 km² filtered design profile."""
     axes = records[13].split()
+    if len(axes) == 8 and axes[:7] in (
+        ["7", "12", "3", "7", "1", "400", "1"],
+        ["7", "12", "19", "19", "1", "200", "0"],
+    ):
+        return _parse_saved_filtered_spatial_ensemble(lines, records, compact_ifd=axes[2] == "3")
     subareas = {"F 9": 9, "F 10": 10}.get(records[526])
     if (
         subareas is None
@@ -724,6 +729,82 @@ def _parse_saved_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ..
         area,
         regional_losses,
     )
+
+
+def _parse_saved_filtered_spatial_ensemble(
+    lines: tuple[str, ...], records: tuple[str, ...], *, compact_ifd: bool
+) -> SavedEnsembleSettings:
+    """Bind the saved filtered six-probability projects and their active first parameter pair."""
+    _saved_spatial_ensemble_header(records)
+    count, increments, first, last = (8, 400, 3, 7) if compact_ifd else (9, 200, 19, 19)
+    for line, expected in {
+        516: " ".join(("1.00",) * 20),
+        517: " ".join(("1.00",) * 20),
+        520: "0 0 0 0",
+        521: "1",
+        522: "0.0000E+00" * 4,
+        523: "0.0000E+00" * 3,
+        524: "0.0000E+00" * 2,
+        525: "0.0000E+00" * 2,
+        527: f"F {count}",
+        529: " ".join(("1.00",) * 30),
+        533: "1 0",
+        536: f"STANDARDAREA {2 if compact_ifd else 1}",
+        537: " ".join(("4" if compact_ifd else "1",) * 30),
+        538: "1",
+        539: "",
+        540: f"1 0 1 1 1 1 0 0 0 {'1' if compact_ifd else '-999'}",
+        541: "0",
+        542: "0.00 0.00 0.00 0.00",
+        755: "0 0 0 0 0 0 1 0 1 0 1 1 1 1 0 0 0 0 0 0" if compact_ifd else " ".join(("0",) * 20),
+    }.items():
+        _saved_profile_record(records, line, expected)
+    _saved_ensemble_generation_records(lines, records)
+    _saved_inactive_depth_table(records, 572, 755)
+    _saved_filtered_spatial_parameters(lines, records, compact_ifd=compact_ifd)
+    spatial = _saved_numeric_record(records, 528, count)
+    active_rows = 10 if compact_ifd else 28
+    for index, line in enumerate(range(543, 572)):
+        expected_factors = spatial if index < active_rows else (Decimal(100),) * count
+        if _saved_numeric_record(records, line, count) != expected_factors:
+            message = f"Unexpected retained filtered spatial factors at record {line}"
+            raise NotImplementedError(message)
+    if any(value <= 0 for value in spatial):
+        message = "Saved filtered spatial rainfall factors must be positive"
+        raise NotImplementedError(message)
+    area = exact_number(records[13].split()[-1])
+    if not (75 <= area < 140 if compact_ifd else area == 0):
+        message = "Unsupported filtered spatial storm area"
+        raise NotImplementedError(message)
+    kc, m, il, cl = _saved_validated_run_values(lines)
+    return SavedEnsembleSettings(
+        lines[3].strip(),
+        lines[530].strip(),
+        lines[531].strip(),
+        lines[534].strip(),
+        "areal",
+        count,
+        7,
+        12,
+        first,
+        last,
+        increments,
+        kc,
+        m,
+        il,
+        cl,
+        _saved_numeric_record(records, 534, 9),
+        spatial_factors_percent=spatial,
+        storm_area_km2=area or None,
+    )
+
+
+def _saved_filtered_spatial_parameters(lines: tuple[str, ...], records: tuple[str, ...], *, compact_ifd: bool) -> None:
+    if compact_ifd:
+        _saved_ensemble_parameter_table(records, _saved_design_pair(lines, 23))
+        return
+    for line in range(23, 516):
+        _saved_profile_record(records, line, "NaN NaN" if (line - 21) % 5 else "0.000 0.800")
 
 
 def _parse_saved_wrapped_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ...]) -> SavedEnsembleSettings:
