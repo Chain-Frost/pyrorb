@@ -671,24 +671,56 @@ def _interstation_areas(loaded: LoadedProject) -> tuple[InterstationArea, ...]:
     if not boundaries:
         return ()
     controls = run.catchment.controls
-    starts = (0, *(index + 1 for index in boundaries))
     stops = (*boundaries, len(controls) - 1)
-    areas: list[InterstationArea] = []
-    sources = reaches = 0
-    for start, stop, routing, losses in zip(starts, stops, run.parameters.routing, run.parameters.losses, strict=True):
-        sources += sum(step.subarea_id is not None for step in controls[start:stop])
-        reaches += sum(step.reach_id is not None for step in controls[start:stop])
-        areas.append(
-            InterstationArea(
-                stop,
-                sources,
-                reaches,
-                _number(routing.kc),
-                _number(routing.m),
-                _number(losses.initial_loss_mm),
-                _number(losses.continuing),
-            )
+    members = _interstation_membership(run.catchment, stops)
+    return tuple(
+        InterstationArea(
+            stop,
+            sources,
+            reaches,
+            upstream,
+            _number(k.kc),
+            _number(k.m),
+            _number(loss.initial_loss_mm),
+            _number(loss.continuing),
         )
+        for stop, (sources, reaches, upstream), k, loss in zip(
+            stops, members, run.parameters.routing, run.parameters.losses, strict=True
+        )
+    )
+
+
+def _interstation_membership(
+    catchment: CatchmentModel, stops: tuple[int, ...]
+) -> tuple[tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]], ...]:
+    """Assign each source and reach to the next gauge on its running branch."""
+    source_ids = {area.identifier: index for index, area in enumerate(catchment.subareas, 1)}
+    reach_ids = {reach.identifier: index for index, reach in enumerate(catchment.reaches, 1)}
+    sources: list[int] = []
+    reaches: list[int] = []
+    upstream: list[int] = []
+    stack: list[tuple[list[int], list[int], list[int]]] = []
+    areas: list[tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]] = []
+    # The lists belong to the running branch. A gauge consumes its unassigned
+    # members and records its observation as the new upstream boundary.
+    for index, step in enumerate(catchment.controls):
+        if step.code == 3:
+            stack.append((sources, reaches, upstream))
+            sources, reaches, upstream = [], [], []
+        elif step.code == 4:
+            branch_sources, branch_reaches, branch_upstream = stack.pop()
+            sources.extend(branch_sources)
+            reaches.extend(branch_reaches)
+            upstream.extend(branch_upstream)
+        if step.subarea_id is not None:
+            sources.append(source_ids[step.subarea_id])
+        if step.reach_id is not None:
+            reaches.append(reach_ids[step.reach_id])
+        if index in stops:
+            if not sources or not reaches:
+                _unsupported("cmd_interstation_membership", "Each interstation area needs local rainfall and routing")
+            areas.append((tuple(sorted(sources)), tuple(sorted(reaches)), tuple(sorted(upstream))))
+            sources, reaches, upstream = [], [], [len(areas) - 1]
     return tuple(areas)
 
 
@@ -1110,26 +1142,23 @@ def _interstation_diagnostics(
     catchment, parameters = loaded.run.catchment, loaded.run.parameters
     source_ids = tuple(item.identifier for item in catchment.subareas)
     reach_ids = tuple(item.identifier for item in catchment.reaches)
-    source_bounds = (0, *(area.end_source for area in areas))
-    reach_bounds = (0, *(area.end_reach for area in areas))
+    gauge_points = {index: step.print_id for index, step in enumerate(catchment.controls) if step.print_id is not None}
     return tuple(
         {
             "isa": index + 1,
-            "downstream_site_id": catchment.print_locations[index].identifier,
-            "source_ids": source_ids[source_slice],
-            "reach_ids": reach_ids[reach_slice],
-            "local_source_distances_km": geometry.interstation_distances[source_slice],
+            "downstream_site_id": gauge_points[area.end_control],
+            "source_ids": tuple(source_ids[source_id - 1] for source_id in area.source_ids),
+            "reach_ids": tuple(reach_ids[reach_id - 1] for reach_id in area.reach_ids),
+            "local_source_distances_km": tuple(geometry.interstation_distances[i - 1] for i in area.source_ids),
             "local_mean_distance_km": geometry.interstation_means[index],
-            "routing_coefficients_hours": tuple(reach.coefficient for reach in geometry.reaches[reach_slice]),
+            "routing_coefficients_hours": tuple(geometry.reaches[i - 1].coefficient for i in area.reach_ids),
             "kc": str(parameters.routing[index].kc),
             "m": str(parameters.routing[index].m),
             "initial_loss_mm": str(parameters.losses[index].initial_loss_mm),
             "continuing_loss_mm_h": str(parameters.losses[index].continuing),
             "continuing_loss_mm_h_stored": areas[index].cl.stored,
         }
-        for index in range(len(areas))
-        for source_slice in (slice(source_bounds[index], source_bounds[index + 1]),)
-        for reach_slice in (slice(reach_bounds[index], reach_bounds[index + 1]),)
+        for index, area in enumerate(areas)
     )
 
 

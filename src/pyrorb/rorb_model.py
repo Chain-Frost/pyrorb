@@ -1204,10 +1204,37 @@ class RunModel:
         _validate_observed_profile(self)
 
 
+def _branched_gauging_translation(model: RunModel) -> bool:
+    """Bound the translated gauge layout with a parked branch at the middle site."""
+    controls = model.catchment.controls
+    shifts = tuple((step.code, step.translation_increments) for step in controls if step.code in (8, 18))
+    if shifts != ((8, 2),) or any(reach.reach_type != ReachType.NATURAL for reach in model.catchment.reaches):
+        return False
+    sites: list[tuple[int | FractionalControlCode, int]] = []
+    depth = 0
+    for step in controls:
+        if step.code == 3:
+            depth += 1
+        elif step.code == 4:
+            depth -= 1
+        elif step.code == 8 and (len(sites) != 1 or depth < 1):
+            return False
+        elif step.print_id is not None:
+            sites.append((step.code, depth))
+    match model.storm.mode:
+        case "DESIGN":
+            return sites == [(7, 0), ("7.2", 1), (7, 0)]
+        case "TEST":
+            return sites == [("7.1", 0), ("7.1", 1), ("7.1", 0)]
+        case _:
+            return False
+
+
 def _validate_observed_profile(model: RunModel) -> None:
     catchment, storm = model.catchment, model.storm
     gauges = tuple(step for step in catchment.controls if step.code == "7.1")
     observed = storm.observations
+    allowed_codes = (1, 2, 3, 4, 5, "7.1", 8) if _branched_gauging_translation(model) else (1, 2, 3, 4, 5, "7.1")
     if (gauges or observed) and (
         len(gauges) != len(observed)
         or not gauges
@@ -1217,7 +1244,7 @@ def _validate_observed_profile(model: RunModel) -> None:
         or any(point.label for point in catchment.print_locations)
         or any(item.start_increment > storm.calculation_increments for item in observed)
         or len({item.label.casefold() for item in observed}) != len(observed)
-        or any(step.code not in (1, 2, 3, 4, 5, "7.1") for step in catchment.controls)
+        or any(step.code not in allowed_codes for step in catchment.controls)
         or any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
         or catchment.raw_excess_subarea_ids
         or storm.prescribed_hydrographs
@@ -1227,14 +1254,17 @@ def _validate_observed_profile(model: RunModel) -> None:
 
 
 def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...]) -> None:
-    """Check that each distributed area has local rainfall and closes its branches."""
+    """Check the supplied forcing and the supported interstation branch profile."""
     catchment, parameters, storm = model.catchment, model.parameters, model.storm
     codes = tuple(step.code for step in catchment.controls)
     observed = storm.mode != "DESIGN" and bool(storm.additional_observed_hydrographs)
     outlet_code = "7.1" if observed else 7
     allowed_codes = (1, 2, 3, 4, 5, "7.1") if observed else (1, 2, 3, 4, 5, 6, 9, 16, 19, "7.2")
+    branched = _branched_gauging_translation(model)
+    if branched:
+        allowed_codes = (1, 2, 3, 4, 5, 8, 7, "7.1", "7.2")
     if (
-        (observed and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL)
+        (observed and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL and not branched)
         or catchment.unprinted_outlet_node is not None
         or codes[0] != 1
         or codes[-1] != outlet_code
@@ -1247,7 +1277,7 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         raise ValueError(message)
     for start, stop in pairwise((-1, *boundaries, len(codes) - 1)):
         segment = codes[start + 1 : stop]
-        if not any(code in (1, 2) for code in segment) or segment.count(3) != segment.count(4):
+        if not any(code in (1, 2) for code in segment) or (not branched and segment.count(3) != segment.count(4)):
             message = "Each interstation area needs a rainfall source and locally balanced branches"
             raise ValueError(message)
     names = (
