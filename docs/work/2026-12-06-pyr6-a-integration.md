@@ -58,3 +58,19 @@ Real Git merge ancestry retains the original main and exact component heads. Pro
 | [#406](https://github.com/Chain-Frost/pyrorb/pull/406) | `5b8e7b513e9188f808d2d87926be708575fbb135` |
 
 No merge of this candidate, native reruns, new release version or closure of B/C/D/G issues asserted. #407 remains separate.
+
+## Final integrated disposition and component merge records
+
+[PR #408](https://github.com/Chain-Frost/pyrorb/pull/408) was squash-merged at `b82cab1968159ce2f400a423f26c8f07a57152ff`; its exact qualified tree is `929e6945c923cb850c3fcb0394b0f2bddedb698c`. [Combined quality](https://github.com/Chain-Frost/pyrorb/actions/runs/47580754002) and [post-merge main quality](https://github.com/Chain-Frost/pyrorb/actions/runs/47615061177) passed. [Bounded integration and issue disposition](https://github.com/Chain-Frost/pyrorb/issues/1#issuecomment-7452613759) records #395/#396/#397 closure, distinct broader scientific gates and the newer #406 follow-up. [Historical branch retirement](https://github.com/Chain-Frost/pyrorb/issues/1#issuecomment-7450102527) is complete. The independently verified archive remains in private custody. Publication opted out; no new version selected.
+
+The owner requires actual GitHub PR merges rather than closing component PRs as incorporated by reference. The five unchanged components #401–#405 are reconciled on the already-qualified main tree. The original component heads remain in the history of the reconciled topic commits. #402 is the consolidation PR; other component PRs merge into its branch, carrying only their respective acceptance record below. No implementation, test, fixture, engine or tolerance change is reapplied. Final documentation-only integration retains normal main protection and CI. Intermediate component merge records do not constitute a new numerical qualification. #406 contains newer work and is not included in this reconciliation.
+
+| PR | Original qualified component head | Preserved scope and disposition |
+| --- | --- | --- |
+| [#402](https://github.com/Chain-Frost/pyrorb/pull/402) | `26bfb98b426529ad74fa166ca7b2480cc527117b` | Combined #399/#400 audit, roadmap allocation and branch custody; all substantive changes incorporated through #408. Consolidation and current acceptance receipt. |
+| [#401](https://github.com/Chain-Frost/pyrorb/pull/401) | `6f1aba96aca3b9160e9239fbf92be21cb4bfc968` | Native rainfall and selection evidence disposition; original rules, adverse findings and unsupported cases retained through #408. #323/#273/#152 remain open. |
+| [#403](https://github.com/Chain-Frost/pyrorb/pull/403) | `4897b734df0deb53587b5e17b3ed707af3b23586` | Bounded mixed-routing admission, native comparisons and regression coverage incorporated through #408; #396/#397 closed, broader routing and physical acceptance limits retained. |
+| [#404](https://github.com/Chain-Frost/pyrorb/pull/404) | `930a58149412c1a5a7161ea61634c17d5481e239` | Bounded published-artifact acceptance, executable documentation and quickstart regression incorporated through #408; final MVP scope, artifact qualification and #10/#213 remain separate. |
+| [#405](https://github.com/Chain-Frost/pyrorb/pull/405) | `de4c1193cec5ae77dd9830e4c1b6a5148142f5ae` | Independent continuity audit and instrumented regression incorporated through #408; adverse residuals retained, #395 closed, #103/#4 and engineering-method approval remain separate. |
+
+GitHub confirms actual component squash merges into the #402 consolidation branch: #401 `7606adbc77e054a9cfc776fd04694f5568c252b6`; #403 `bf05f713e1128e2a5f14328d66675c502dcfbbad`; #404 `b7e44212b8ff61f40fd0840e1abe5120a0e85342`; #405 `52ca6dd2c67a61a731bd244e8cd02d3b082242d6`. The final #402 diff against qualified main is documentation only. Its merge remains subject to the normal protected-main checks; intermediate receipt-only merges do not require separate native, performance or release qualification.
