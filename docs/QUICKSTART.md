@@ -9,10 +9,10 @@ Use Python 3.11–3.14 on Linux or Windows:
 
 ```sh
 python -m pip install pyrorb
-python -m pyrorb.project_json --help
+python -c "import pyrorb; print(pyrorb.__file__)"
 ```
 
-The distribution and sole import package are `pyrorb`. [v26.12.4.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.4.1) includes merged #322. Ordinary execution needs neither a private repository nor a native executable. Edited CATG writing uses the optional separately installed PyRomb writer; see [CATG authoring](RORB_GE_AUTHORING.md). For repository examples and developer/regression commands below, obtain the matching checkout; examples and test fixtures are not assumed to be installed with the wheel. See [naming](NAMING.md) and [status](STATUS.md).
+The distribution and sole import package are `pyrorb`. [v26.12.5.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.5.1) includes #322 and #355. The newer #400 main integration is not in that release. Use a matching release checkout, not arbitrary main examples, when validating the installed distribution. For a reproducible release check, install `pyrorb==26.12.5.1` rather than an unpinned package; see the [bounded MVP acceptance record](work/2026-12-06-pyr6-mvp-acceptance.md). The current project JSON module prints its usage with exit code 2 when invoked with `--help`; the import command above is the installation smoke check. Ordinary execution needs neither a private repository nor a native executable. Edited CATG writing uses the optional separately installed PyRomb writer; see [CATG authoring](RORB_GE_AUTHORING.md). For repository examples and developer/regression commands below, obtain the matching checkout; examples and test fixtures are not assumed to be installed with the wheel. See [naming](NAMING.md) and [status](STATUS.md).
 
 ## Run a supported project with the default engine
 
@@ -74,10 +74,9 @@ Use new result names; exclusive-create refuses overwrites. For **PAR-led import*
 
 ## 4. Delivered explicit-event batches and ARR design rainfall
 
-From the checkout with the public package installed, [#119's completed workflow](PROJECT_BATCH_MVP.md) runs ordered selected-engine event files, and outputs no-overwrite JSON/CSV/text:
+From the matching checkout with the public package installed and the example project already created in section 3 (create it once only), [#119's completed workflow](PROJECT_BATCH_MVP.md) runs ordered selected-engine event files, and outputs no-overwrite JSON/CSV/text:
 
 ```sh
-python examples/create_cmd_project.py
 mkdir -p .local
 python -m pyrorb.project_batch cmd-example-project.json .local/mvp-results --events examples/mvp-events.json
 python -m pyrorb.project_batch cmd-example-project.json .local/eng-results --events examples/mvp-events.json --engine python --numerical-profile engineering-v1
@@ -96,8 +95,19 @@ Its synthetic source CSVs are **not** real design rainfall. Six generated artifa
 
 ## Organise a practical engineering campaign
 
-Run the [deterministic design example](../examples/deterministic_design_workflow.py) for a synthetic selection and reporting recipe. Use the [synthetic engineering workflow](ENGINEERING_WORKFLOW.md) to keep base,
-near/far design scenarios and base-only Monte Carlo loss cases separate. It
+Run the [deterministic design example](../examples/deterministic_design_workflow.py) for synthetic engineering selection across two durations (not a native representative claim):
+
+```sh
+python examples/deterministic_design_workflow.py synthetic-design --initial-loss-mm 1 --continuing-loss-mm-per-hour 0.1 --representative upper_middle --loss-mode project_il_cl
+```
+
+Use a new output directory. The [synthetic engineering workflow](ENGINEERING_WORKFLOW.md) keeps base, near/far design scenarios and base-only Monte Carlo loss cases separate:
+
+```sh
+python examples/engineering_campaign.py --sources examples --output synthetic-campaign
+```
+
+To specify your own ordered list, save the JSON shown in the engineering workflow guide as a new `cases.json` and pass `--loss-cases cases.json` with a new campaign root. Cases share draws, not event IDs or independent replicates. It
 demonstrates staged publication, explicit roots, a relative file hash index,
 and persisted-result reporting without introducing a new project format.
 
@@ -133,6 +143,17 @@ The `--snapshot` path authenticates a historical candidate snapshot, *not* a fre
 
 ## RORB_GE 6.52 graphical source profiling
 
+To inspect a local CATG, run the inspector without profile flags:
+
+```sh
+python repo-scripts/rorb_inspect.py "path/to/catchment.catg"
+```
+
+If typed import refuses a CATG with a recognisable graphical envelope, the JSON reports
+`partial`. It includes graphical sections, declared counts, original records and the
+ordered computational tail with source line numbers. The `catchment` is null and the
+import diagnostic explains the first blocker. This output contains local source text.
+
 For a **private** CATG that is not yet admitted, run the read-only, redacted
 structural profiler to identify its graphical version, known section counts
 and record shapes without copying or modifying the model:
@@ -142,7 +163,7 @@ python repo-scripts/rorb_inspect.py "path/to/catchment.catg" --ge-profile
 ```
 
 A successful profile **does not** imply typed 6.52 import, executable
-support or numerical equivalence. The default JSON excludes model names,
+support or numerical equivalence. The redacted profile JSON excludes model names,
 paths, coordinates, operands, raw lines and the source SHA. See
 [the exact qualification boundary](GE_652_SOURCE_PROFILE.md).
 

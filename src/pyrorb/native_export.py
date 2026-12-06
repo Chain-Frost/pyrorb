@@ -238,6 +238,9 @@ def _edited_catg(event: NativeExportEvent) -> bytes:
 
 def _stage_event(root: Path, ordinal: int, event: NativeExportEvent, source: _OriginalInputs) -> dict[str, Any]:
     model = event.run
+    if model.storm.interval_depths_mm:
+        message = "Native CMD package export has no qualified direct interval-depth DESIGN STM profile"
+        raise NativeExportError(message)
     changed_catchment = model.catchment != source.run.catchment
     if event.catchment_drawing is not None and not changed_catchment:
         message = f"Event {event.event_id}: a catchment drawing was supplied without a CATG edit"

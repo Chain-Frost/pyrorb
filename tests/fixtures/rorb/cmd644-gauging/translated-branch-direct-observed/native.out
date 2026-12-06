@@ -1,0 +1,357 @@
+ RORBWin Output File
+ *******************
+ 
+ Program version 6.44 (last updated 12th March 2019)
+ Copyright Monash University and Sinclair Knight Merz
+ 
+ Date run: 06 Dec 2026 10:47
+
+ Vector file       : catchment.catg
+ Storm file        : storm.stm
+ Output information: Flows & all input data
+
+
+ Data checks:
+ ************
+ Next data to be read & checked:
+
+ Catchment name & reach type flag
+ Control vector & storage data
+ Sub-area areas
+ Impervious flag
+ Initial storm data
+ Rainfall burst times
+ Pluviograph 1
+ Hydrograph times
+   3 hydrograph(s) expected in data
+ Hydrograph  1
+ Hydrograph  2
+ Hydrograph  3
+
+ Data check completed
+
+
+
+ Data:
+ ****
+
+ PYR4 H synthetic chain                                              
+
+
+ Time data, in increments from initial time
+ Authored direct observed DESIGN                                     
+ Time increment (hours)=  0.50
+
+                   Start   Finish
+ Rainfall times:     0        4
+
+ Hydrograph times:
+   Hydrograph  1     0       20    Upper observation           
+   Hydrograph  2     0       20    Lower observation           
+   Hydrograph  3     0       20    Outlet observation          
+
+ End of hyeto/hydrographs:   20
+ Duration of calculations:   20
+
+
+
+ Pluviograph data (time in incs, rainfall in mm, in 
+                   increment following time shown)
+
+         1:Pluviograph 1               
+   Time     1
+     0    12.12
+     1     0.00
+     2     9.38
+     3     3.25
+
+   Total  24.8
+
+
+
+ Hydrograph data (time in incs, discharges in m³/s)
+
+      1:Upper observation           
+          I    2:Lower observation           
+          I        I    3:Outlet observation          
+ Time     1        2        3
+   0     0.00     0.00     0.00 
+   1     0.00     1.00     4.00 
+   2     1.00     3.00     8.00 
+   3     2.00     6.00    12.00 
+   4     4.00     9.00    16.00 
+   5     6.00    12.00    20.00 
+   6     5.00    10.00    20.00 
+   7     4.00     8.00    16.00 
+   8     3.00     7.00    15.00 
+   9     2.00     6.00    12.00 
+  10     2.00     5.00     9.00 
+  11     1.00     4.00     7.00 
+  12     1.00     3.00     5.00 
+  13     1.00     2.00     3.00 
+  14     0.00     1.00     2.00 
+  15     0.00     1.00     1.00 
+  16     0.00     1.00     1.00 
+  17     0.00     1.00     1.00 
+  18     0.00     1.00     1.00 
+  19     0.00     1.00     1.00 
+  20     0.00     0.00     0.00 
+
+ Total volumes
+  mm     19.2     12.3     10.7
+  m³ 5.76E+04 1.48E+05 2.77E+05
+
+
+
+ DESIGN run control vector
+
+ Step  Code              Description
+   1    1     Add sub-area 'A' inflow & route thru normal storage    1
+   2    7.1   Print results, Upper observation           
+   3    5     Route hydrograph thru normal storage    2
+   4    3     Store hydrograph from step    3; reset hydrograph to zero
+   5    1     Add sub-area 'B' inflow & route thru normal storage    3
+   6    8     Translate hydrograph
+   7    3     Store hydrograph from step    6; reset hydrograph to zero
+   8    1     Add sub-area 'C' inflow & route thru normal storage    4
+   9    4     Add h-graph ex step    7 to h-graph ex step    8
+  10    7.1   Print results, Lower observation           
+  11    4     Add h-graph ex step    4 to h-graph ex step   10
+  12    2     Add sub-area 'D' inflow & route thru normal storage    5
+  13    7.1   Print results, Outlet observation          
+  14    0     **********End of control vector**********
+
+
+
+ Sub-area data
+
+ Sub-     Area     Dist.     Intersta-  Part of sub-
+ area      km²      km*      tion area  catchment(s)
+
+   A    3.00E+00  1.50E+01        1      1 3
+   B    5.00E+00  9.00E+00        2      2 3
+   C    7.00E+00  1.00E+01        2      2 3
+   D    1.10E+01  6.00E+00        3      3
+
+ Total 2.600E+01
+
+ For whole catchment     ; Av. Dist., km* =       8.69
+ For interstation area  1; Av. Dist., km* =       2.00; ISA Factor =   4.346
+ For interstation area  2; Av. Dist., km* =       3.58; ISA Factor =   2.426
+ For interstation area  3; Av. Dist., km* =       6.00; ISA Factor =   1.449
+
+ * or other function of reach properties related to travel time
+
+
+
+ Normal storage data
+
+ Storage   Length   Rel. delay      Type         Slope
+   no.       km*       time                     percent 
+   1         2.0       0.230       Natural 
+   2         7.0       0.805       Natural 
+   3         3.0       0.345       Natural 
+   4         4.0       0.460       Natural 
+   5         6.0       0.690       Natural 
+
+ * or other function of reach properties related to travel time
+
+
+
+ Translation data
+
+ STEP  6 Hydrograph translated   2 incs.
+
+
+ Input of parameters:
+ ********************
+
+ PYR4 H synthetic chain                                              
+ DESIGN Run
+ Authored direct observed DESIGN                                     
+ Time increment = 0.50 hours
+
+ Constant loss model selected
+
+
+
+ Rainfall, mm, in time inc. following time shown
+ interstation area  1, above Upper observation           
+ Time Sub-  Inter
+      Catch stn.
+ incs ment area
+
+   0  12.1  12.1
+   1   0.0   0.0
+   2   9.4   9.4
+   3   3.2   3.2
+
+ Tot. 24.8  24.8
+
+
+
+ Rainfall-excess, mm, in time inc. following time shown
+ interstation area  1, above Upper observation           
+ Time Sub-  Inter
+      Catch stn.
+ incs ment area
+
+   0   9.6   9.6
+   1   0.0   0.0
+   2   8.9   8.9
+   3   2.8   2.8
+
+ Tot. 21.2  21.2
+
+
+
+ Rainfall, mm, in time inc. following time shown
+ interstation area  2, above Lower observation           
+ Time Sub-  Inter
+      Catch stn.
+ incs ment area
+
+   0  12.1  12.1
+   1   0.0   0.0
+   2   9.4   9.4
+   3   3.2   3.2
+
+ Tot. 24.8  24.8
+
+
+
+ Rainfall-excess, mm, in time inc. following time shown
+ interstation area  2, above Lower observation           
+ Time Sub-  Inter
+      Catch stn.
+ incs ment area
+
+   0  12.1  12.1
+   1   0.0   0.0
+   2   9.4   9.4
+   3   3.2   3.2
+
+ Tot. 24.8  24.8
+
+
+
+ Rainfall, mm, in time inc. following time shown
+ interstation area  3, above Outlet observation          
+ Time Sub-  Inter
+      Catch stn.
+ incs ment area
+
+   0  12.1  12.1
+   1   0.0   0.0
+   2   9.4   9.4
+   3   3.2   3.2
+
+ Tot. 24.8  24.8
+
+
+
+ Rainfall-excess, mm, in time inc. following time shown
+ interstation area  3, above Outlet observation          
+ Time Sub-  Inter
+      Catch stn.
+ incs ment area
+
+   0  11.8  12.1
+   1   0.0   0.0
+   2   9.3   9.4
+   3   3.2   3.2
+
+ Tot. 24.3  24.8
+
+
+ Routing results:
+ ****************
+ PYR4 H synthetic chain                                              
+ Authored direct observed DESIGN                                     
+ DESIGN run no.  1
+
+
+ Parameters:  kc =     2.00    m = 0.80
+
+ Loss parameters     Initial loss (mm)   Cont. loss (mm/h)
+   Interstation area above:
+   Upper observation        2.00              1.00
+   Lower observation        0.00              0.00
+   Outlet observation       0.00              0.00
+
+
+
+ *** Gauging station at: Upper observation                       
+
+                           Hydrograph          Error
+                          Calc.   Actual    Abs. Percent
+ Peak discharge,m³/s     9.736    6.000    3.736  62.3
+ Time to peak,h           2.00     2.50    -0.50 -20.0
+ Volume,m³            6.37E+04 5.76E+04 6.06E+03  10.5
+ Av.abs.ord.err,m³/s                         2.2 147.5 over dur. of calcs
+ Time to centroid,h       1.43     3.28    -1.86 -56.6
+ Lag (c.m. to c.m.),h     0.56     2.42    -1.86 -76.7
+ Lag to peak,h            1.14     1.64    -0.50 -30.5
+
+
+
+ *** Gauging station at: Lower observation                       
+
+                           Hydrograph          Error
+                          Calc.   Actual    Abs. Percent
+ Peak discharge,m³/s     39.57    12.00    27.57 229.7
+ Time to peak,h           2.00     2.50    -0.50 -20.0
+ Volume,m³            2.97E+05 1.48E+05 1.49E+05 101.1
+ Av.abs.ord.err,m³/s                         6.7 170.5 over dur. of calcs
+ Time to centroid,h       1.98     3.67    -1.69 -46.0
+ Lag (c.m. to c.m.),h     1.15     2.84    -1.69 -59.4
+ Lag to peak,h            1.17     1.67    -0.50 -29.9
+
+
+
+ *** Gauging station at: Outlet observation                      
+
+                           Hydrograph          Error
+                          Calc.   Actual    Abs. Percent
+ Peak discharge,m³/s     71.93    20.00    51.93 259.6
+ Time to peak,h           2.00     2.50    -0.50 -20.0
+ Volume,m³            6.31E+05 2.77E+05 3.54E+05 127.8
+ Av.abs.ord.err,m³/s                        11.2 152.8 over dur. of calcs
+ Time to centroid,h       2.32     3.44    -1.12 -32.6
+ Lag (c.m. to c.m.),h     1.49     2.61    -1.12 -42.9
+ Lag to peak,h            1.17     1.67    -0.50 -29.9
+
+
+ Hydrograph summary
+ ******************
+
+ Site  Description
+   01  Gauging station at: Upper observation - Calculated
+   02  Gauging station at: Upper observation - Actual
+   03  Gauging station at: Lower observation - Calculated
+   04  Gauging station at: Lower observation - Actual
+   05  Gauging station at: Outlet observation - Calculated
+   06  Gauging station at: Outlet observation - Actual
+
+ Inc    Time    Hyd001    Hyd002    Hyd003    Hyd004    Hyd005    Hyd006
+   1    0.50    0.0000    0.0000    0.0000    0.0000    0.0000    0.0000 
+   2    1.00    7.1456    0.0000   15.0093    1.0000   22.7685    4.0000 
+   3    1.50    8.0290    1.0000   21.4806    3.0000   44.4898    8.0000 
+   4    2.00    7.3748    2.0000   31.6449    6.0000   54.3916   12.0000 
+   5    2.50    9.7363    4.0000   39.5698    9.0000   71.9260   16.0000 
+   6    3.00    2.4418    6.0000   24.0617   12.0000   55.7411   20.0000 
+   7    3.50    0.4080    5.0000   20.5973   10.0000   37.3440   20.0000 
+   8    4.00    0.1241    4.0000    7.9173    8.0000   25.2097   16.0000 
+   9    4.50    0.0507    3.0000    2.3817    7.0000   14.8113   15.0000 
+  10    5.00    0.0243    2.0000    0.9871    6.0000    8.5100   12.0000 
+  11    5.50    0.0130    2.0000    0.4929    5.0000    5.1294    9.0000 
+  12    6.00    0.0075    1.0000    0.2750    4.0000    3.2518    7.0000 
+  13    6.50    0.0046    1.0000    0.1655    3.0000    2.1534    5.0000 
+  14    7.00    0.0030    1.0000    0.1053    2.0000    1.4790    3.0000 
+  15    7.50    0.0020    0.0000    0.0700    1.0000    1.0476    2.0000 
+  16    8.00    0.0014    0.0000    0.0482    1.0000    0.7621    1.0000 
+  17    8.50    0.0010    0.0000    0.0342    1.0000    0.5670    1.0000 
+  18    9.00    0.0007    0.0000    0.0248    1.0000    0.4301    1.0000 
+  19    9.50    0.0005    0.0000    0.0184    1.0000    0.3318    1.0000 
+  20   10.00    0.0004    0.0000    0.0139    1.0000    0.2598    1.0000 
+  21   10.50    0.0003    0.0000    0.0107    0.0000    0.2061    0.0000 
