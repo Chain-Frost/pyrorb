@@ -1,4 +1,4 @@
-"""Read-only GE profiling and bounded original annotated GE 6.45/6.52 admission controls."""
+"""Read-only profiling and annotated GE 6.45 and 6.52 source and execution regressions."""
 
 from __future__ import annotations
 

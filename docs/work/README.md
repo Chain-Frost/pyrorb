@@ -2,6 +2,7 @@
 
 **Combined integration:** [#400](https://github.com/Chain-Frost/pyrorb/pull/400) collects PYR4/PYR5. Component results below remain revision-specific; final combined qualification is pending.
 
+- [Combined original CATG qualification (#197/#412/#414)](2026-12-06-original-catg-combined.md) records all 47 original dispositions and the public regression suite.
 - [#414 original graphical gauging controls](2026-12-06-issue414-original-gauging-catg.md) — 33/47 original admissions and bounded CMD branch-gauging qualification.
 - [PYR6-B — original engineering project admission](2026-12-06-pyr6-original-project-admission.md) — bounded opaque-background candidate with 29/47 original admissions, source/wheel equivalence and two retained wet diagnostics; independent review pending.
 

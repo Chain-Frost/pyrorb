@@ -607,8 +607,9 @@ def test_translated_branch_gauging_matches_cmd(
         path, identifier=variant, rainfall_profile="legacy-rorb", parameters=fixture / "model.par"
     )
     write_project(path, project)
-    result = run_engine_project(path)
+    result = run_engine_project(path, cmd_implementation="reference")
     assert result.status == "computed_unvalidated", result.diagnostics
+    assert result.effective_selection.engine == "python-cmd"
     assert result.python_diagnostics is not None
     areas = cast("tuple[dict[str, object], ...]", result.python_diagnostics["interstation_areas"])
     assert tuple(area["downstream_site_id"] for area in areas) == tuple(f"print_{site}" for site in gauge_sites)
@@ -627,17 +628,20 @@ def _assert_translated_branch_hydrographs(
     fixture: Path, graphs: tuple[EngineHydrograph, ...], elapsed_hours: tuple[str, ...]
 ) -> None:
     source = RorbSource.read(fixture / "native.out")
-    table = inspect_output(source).hydrographs
-    assert table is not None
-    summaries = checked_canonical_report(source).section("reported_scalars").rows
+    document = checked_canonical_report(source)
+    table = document.section("hydrographs_1")
+    sites = bind_output_site_columns(document)
+    summaries = document.section("reported_scalars").rows
     assert tuple(Decimal(time) for time in elapsed_hours) == tuple(Decimal(i) / 2 for i in range(21))
-    assert tuple((row.increment, row.time_hours) for row in table.rows) == tuple(
+    assert tuple((row["Inc"], table.source_decimal(i, "Time")) for i, row in enumerate(table.rows)) == tuple(
         (i + 1, Decimal(i + 1) / 2) for i in range(21)
     )
-    for i, graph in enumerate(graphs):
+    for i, (graph, site) in enumerate(zip(graphs, sites, strict=True)):
+        assert site.physical_name in (graph.label, f"Gauging station at: {graph.label}")
         values = graph.discharge_m3_s
-        comparison = assess_printed_parity(values, [str(row.values[i]) for row in table.rows], dt_hours=0.5)
+        comparison = assess_printed_parity(values, [row[site.column] for row in table.source_tokens], dt_hours=0.5)
         assert comparison.within_print_budget
+        assert comparison.matching_samples == len(table.rows)
         assert comparison.predicted_peak_index == comparison.native_peak_index
         assert abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= (
             comparison.integral_rounding_bound_m3

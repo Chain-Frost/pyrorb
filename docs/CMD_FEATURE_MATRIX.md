@@ -1,5 +1,7 @@
 # CMD 6.44 capability and acceptance matrix — single maintained inventory
 
+**Combined original CATG candidate (6 December 2026, #197/#412/#414).** Source and isolated wheel agree on 46 runnable original locators with controlled wet inputs and one expected rejection by native CMD. The component work records below retain their earlier admission counts. [Combined qualification and regression suite](work/2026-12-06-original-catg-combined.md).
+
 **#414 candidate (6 December 2026):** 33/47 original CATG locators admitted in source and isolated wheel,
 preserving the previous 29. The reference `python-cmd/cmd-6.44` path matches 189 wet authored CMD
 ordinates for natural-reach DESIGN with an ordinary print and dummy gauge, and supplied TEST with three
