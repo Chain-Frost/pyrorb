@@ -8,7 +8,9 @@
 
 **GE 6.52 zero-print follow-up (6 December 2026, #197).** Two original positive natural-reach graphs run with an empty ordinary print list. Paired native diagnostic copies verify the computed outlets while the unchanged native originals emit no hydrographs. This stack admits 39/47 original CATGs. [Work record](work/2026-12-06-issue197-ge652-no-prints.md).
 
-**GE 6.45 translated reach follow-up (6 December 2026, #197).** One unchanged original mode-1 CATG binds code 8 to its translation-only graphical edge and runs with its sole intermediate print. The requested hydrograph matches a controlled wet native CMD run. The unprinted outlet also matches a separate native diagnostic copy. The stack admits 41/47 originals. [Work record](work/2026-12-06-issue197-ge645-translation.md).
+**GE 6.49 terminal dummy gauge follow-up (6 December 2026, #197).** One unchanged original mode-1 CATG preserves counted comments, directed drawing connectors, 48 ordinary prints and two dummy gauges. All 50 output sites match a controlled wet native CMD run. The stack admits 42/47 originals. [Work record](work/2026-12-06-issue197-ge649-gauges.md).
+
+**GE 6.45 translated reach follow-up (6 December 2026, #197).** One unchanged original mode-1 CATG binds code 8 to its translation-only graphical edge and runs with its sole intermediate print. The requested hydrograph matches a controlled wet native CMD run. The unprinted outlet also matches a separate native diagnostic copy. This stage admitted 41/47 originals. [Work record](work/2026-12-06-issue197-ge645-translation.md).
 
 **GE 6.45 zero-impervious-table follow-up (6 December 2026, #197).** One original mode-1 CATG supplies a complete zero-valued fraction table and zero graphical fractions. Both original sites match a controlled wet native CMD run. This stage admitted 40/47 original CATGs. [Work record](work/2026-12-06-issue197-ge645-zero-impervious.md).
 
