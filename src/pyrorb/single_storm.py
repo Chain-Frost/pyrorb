@@ -23,7 +23,7 @@ from pyrorb.reach_routing import (
     route_reach,
     storage_volume,
 )
-from pyrorb.rorb_model import PatternBasis
+from pyrorb.rorb_model import PatternBasis, matches_filtered_dry_burst
 
 ControlCode = Literal[1, 2, 3, 4, 5, 7]
 _Flow = TypeVar("_Flow")
@@ -348,14 +348,24 @@ def _validate_temporal_basis(storm: Storm, total_percent: float) -> None:
             message = "Combined pre-burst requires a positive prefix and a separate burst."
             raise RoutingDomainError(message)
         prefix = math.fsum(storm.percentages[:split])
-        burst = math.fsum(storm.percentages[split:])
+        burst_weights = storm.percentages[split:]
+        burst = math.fsum(burst_weights)
         # S1 checks the inclusive Decimal bounds exactly. Permit one adjacent
         # binary64 value at each bound for conversion and fsum roundoff only.
         # This is not an expansion of the source model's tolerance.
         lower = math.nextafter(99.95, -math.inf)
         upper = math.nextafter(100.05, math.inf)
-        if prefix <= 0 or not lower <= burst <= upper:
-            message = "Combined pre-burst requires positive weights and a full 100% burst segment."
+        valid_burst = (
+            matches_filtered_dry_burst(storm.timestep_hours, split, burst_weights)
+            if prefix == 0
+            else lower <= burst <= upper
+        )
+        if not valid_burst:
+            message = (
+                "Dry pre-burst requires the characterised filtered pattern."
+                if prefix == 0
+                else "Combined pre-burst requires positive weights and a full 100% burst segment."
+            )
             raise RoutingDomainError(message)
         return
     if storm.preburst_bins != 0:

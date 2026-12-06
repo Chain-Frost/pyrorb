@@ -6,6 +6,7 @@
 - [PYR6-C — mixed routing controls](2026-12-06-pyr6-mixed-routing-controls.md) — four matched wet witnesses, 670 printed Q and remaining refusals.
 - [PYR6-D — nonlinear storage continuity](2026-12-06-pyr6-nonlinear-storage-continuity.md) — audit and research-only conservative proposal.
 - [PYR6-G — bounded MVP acceptance](2026-12-06-pyr6-mvp-acceptance.md) — published v26.12.5.1 verification and final candidate preparation.
+- [Original combined pre-burst STM import (#410)](2026-12-06-issue410-combined-stm.md) — original import outcomes, byte recovery and a separate authored CMD wet comparison.
 
 - [Combined original CATG qualification (#197/#412/#414)](2026-12-06-original-catg-combined.md) records all 47 original dispositions and the public regression suite.
 - [#414 original graphical gauging controls](2026-12-06-issue414-original-gauging-catg.md) — 33/47 original admissions and bounded CMD branch-gauging qualification.
