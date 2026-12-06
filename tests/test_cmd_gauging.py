@@ -1,6 +1,7 @@
 """Bounded original CMD comparison from a synthetic, source-bound gauge."""
 
 import json
+from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -10,6 +11,7 @@ import pytest
 
 from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineHydrograph, EngineSelection
 from pyrorb.integration import RunInputError, parse_run_bytes
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request
 from pyrorb.parity_metrics import assess_printed_parity
@@ -90,6 +92,27 @@ def test_observed_design_rejects_truncated_ordinates() -> None:
 
 
 DUMMY = OBSERVED.with_name("dummy-design")
+
+
+def test_dummy_design_routes_saved_24_hour_combined_preburst(tmp_path: Path) -> None:
+    run = parse_run_bytes(*((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
+    storm = replace(
+        run.storm,
+        timestep_hours=Decimal(1),
+        calculation_increments=200,
+        percentages=(Decimal("0.20"),) * 21 + (Decimal(4),) * 20 + (Decimal(5),) * 4,
+        pattern_basis="combined_preburst_percent",
+        preburst_bins=21,
+    )
+    combined = replace(run, storm=storm)
+    project = tmp_path / "combined.json"
+    write_project(project, Project("dummy-with-preburst", "explicit", EmbeddedRun(combined)))
+    result = run_engine_project(project)
+    assert result.status == "computed_unvalidated"
+    assert tuple(graph.print_id for graph in result.hydrographs) == ("print_1", "print_2")
+    assert len(result.physical_time_hours) == 201
+    with pytest.raises(ValueError, match=r"Code 7\.2 requires"):
+        replace(run, storm=replace(storm, timestep_hours=Decimal("0.5")))
 
 
 def test_dummy_design_partitions_losses_and_routes_across_boundary(tmp_path: Path) -> None:
@@ -481,6 +504,88 @@ def _interstation_control_model(native: NativeInterstationControls) -> RunModel:
     return parse_run_bytes(par, native["catchment"].encode(), native["storm"].encode()).model
 
 
+def test_free_weir_interstation_intermediate_print_preserves_terminal_geometry(tmp_path: Path) -> None:
+    par, catg, stm = ((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
+    source = catg.replace(b"\r\n", b"\n").replace(
+        b"5,4,-99\n7\nOutlet\n",
+        b"16\nStorage test\n3,98.5,1\n100,6,1.7,-99\n1,3\n99,1000\n100,6000\n110,56000,-99\n"
+        b"7\nIntermediate\n5,4,-99\n7\nOutlet\n",
+    )
+    printed_run = parse_run_bytes(par, source, stm).model
+    catchment = printed_run.catchment
+    unprinted = replace(
+        catchment,
+        controls=catchment.controls[:-1],
+        print_locations=catchment.print_locations[:-1],
+        unprinted_outlet_node=12,
+    )
+    printed_path = tmp_path / "printed.json"
+    unprinted_path = tmp_path / "unprinted.json"
+    write_project(printed_path, Project("printed", "legacy-rorb", EmbeddedRun(printed_run)))
+    write_project(
+        unprinted_path, Project("unprinted", "legacy-rorb", EmbeddedRun(replace(printed_run, catchment=unprinted)))
+    )
+
+    printed = run_engine_project(printed_path)
+    result = run_engine_project(unprinted_path)
+    assert result.status == printed.status == "computed_unvalidated"
+    assert result.hydrographs == printed.hydrographs[:-1]
+    assert max(result.hydrographs[-1].discharge_m3_s) > 0
+    assert result.python_diagnostics is not None
+    assert printed.python_diagnostics is not None
+    assert result.python_diagnostics["unprinted_outlet_m3_s"] == printed.hydrographs[-1].discharge_m3_s
+    areas = cast("tuple[dict[str, object], ...]", result.python_diagnostics["interstation_areas"])
+    printed_areas = cast("tuple[dict[str, object], ...]", printed.python_diagnostics["interstation_areas"])
+    assert [area["local_mean_distance_km"] for area in areas] == [3.75, 10.0]
+    assert [area["downstream_site_id"] for area in areas] == ["print_1", None]
+    assert [area["downstream_site_id"] for area in printed_areas] == ["print_1", "print_3"]
+    assert areas[-1]["reach_ids"] == ("reach_3", "reach_4")
+
+
+def test_ordered_event_losses_retain_existing_interstation_identities(tmp_path: Path) -> None:
+    model = parse_run_bytes(*((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
+    path = tmp_path / "by-isa.json"
+    write_project(path, Project("isa-losses", "legacy-rorb", EmbeddedRun(model)))
+    losses = [{"isa": 1, "initial_loss_mm": "0"}, {"isa": 2, "initial_loss_mm": "100"}]
+    result = run_project_events(
+        path,
+        (
+            ProjectEvent("base"),
+            ProjectEvent("ordered", losses={"by_isa": losses}),
+            ProjectEvent("reordered", losses={"by_isa": losses[::-1]}),
+        ),
+    )
+    base, ordered, reordered = result.outcomes
+    assert ordered.status == base.status == "computed_unvalidated"
+    assert tuple(graph.print_id for graph in ordered.hydrographs) == tuple(graph.print_id for graph in base.hydrographs)
+    assert ordered.hydrographs != base.hydrographs
+    assert reordered.status == "invalid_input"
+    assert reordered.diagnostics[0].code == "loss_isa"
+    assert losses == [{"isa": 1, "initial_loss_mm": "0"}, {"isa": 2, "initial_loss_mm": "100"}]
+
+
+def test_distributed_design_routes_relative_weights_without_changing_the_pattern(tmp_path: Path) -> None:
+    model = parse_run_bytes(*((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
+    path = tmp_path / "relative-isa.json"
+    write_project(path, Project("relative-isa", "legacy-rorb", EmbeddedRun(model)))
+    doubled = [str(2 * weight) for weight in model.storm.percentages]
+    report = run_project_events(
+        path,
+        (
+            ProjectEvent("original"),
+            ProjectEvent("relative", storm={"percentages": doubled, "pattern_basis": "relative_weights"}),
+            ProjectEvent("invalid-percent", storm={"percentages": doubled}),
+        ),
+    )
+    original, relative, invalid_percent = report.outcomes
+    assert relative.status == original.status == "computed_unvalidated"
+    assert relative.hydrographs == original.hydrographs
+    assert relative.physical_time_hours == original.physical_time_hours
+    assert relative.control_order == original.control_order
+    assert invalid_percent.status == "invalid_input"
+    assert "percentages must total 100" in invalid_percent.diagnostics[0].message
+
+
 @pytest.mark.parametrize("case", tuple(_ISA_CONTROLS))
 def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
     native = _ISA_CONTROLS[case]
@@ -519,13 +624,13 @@ def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
         "isa-terminal-storage",
         "isa-branch",
         "isa-cross-boundary-inflow",
+        "translated-branch-dummy",
     ],
 )
 def test_compiled_interstation_control_combinations(tmp_path: Path, case: str) -> None:
     pytest.importorskip("numba")
-    case_dir = DUMMY.with_name("isa-three")
-    if case == "isa-branch":
-        fixture = case_dir.with_name(case)
+    if case in ("isa-branch", "translated-branch-dummy"):
+        fixture = DUMMY.with_name(case)
         par, catchment, storm = ((fixture / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
         run = parse_run_bytes(par, catchment, storm).model
     else:
@@ -539,6 +644,192 @@ def test_compiled_interstation_control_combinations(tmp_path: Path, case: str) -
     assert compiled.hydrographs == reference.hydrographs
     assert compiled.physical_time_hours == reference.physical_time_hours
     assert compiled.diagnostic_flows == reference.diagnostic_flows
+    if case == "translated-branch-dummy":
+        _assert_translated_branch_hydrographs(DUMMY.with_name(case), compiled.hydrographs, compiled.physical_time_hours)
+
+
+@pytest.mark.parametrize(
+    ("variant", "source_members", "reach_members", "local_means", "continuing_losses", "gauge_sites"),
+    [
+        (
+            "dummy",
+            ((2, 3), (1, 4)),
+            ((3, 4), (1, 2, 5)),
+            (43 / 12, 111 / 14),
+            (1, 4),
+            (2, 3),
+        ),
+        (
+            "observed",
+            ((1,), (2, 3), (4,)),
+            ((1,), (3, 4), (2, 5)),
+            (2, 43 / 12, 6),
+            (11.2, 24.876923, 50.909091),
+            (1, 2, 3),
+        ),
+    ],
+)
+def test_translated_branch_gauging_matches_cmd(
+    tmp_path: Path,
+    variant: str,
+    source_members: tuple[tuple[int, ...], ...],
+    reach_members: tuple[tuple[int, ...], ...],
+    local_means: tuple[float, ...],
+    continuing_losses: tuple[float, ...],
+    gauge_sites: tuple[int, ...],
+) -> None:
+    fixture = OBSERVED.with_name(f"translated-branch-{variant}")
+    path = tmp_path / "translated.json"
+    project = import_rorb_project(
+        path, identifier=variant, rainfall_profile="legacy-rorb", parameters=fixture / "model.par"
+    )
+    write_project(path, project)
+    result = run_engine_project(path, cmd_implementation="reference")
+    assert result.status == "computed_unvalidated", result.diagnostics
+    assert result.effective_selection.engine == "python-cmd"
+    assert result.python_diagnostics is not None
+    areas = cast("tuple[dict[str, object], ...]", result.python_diagnostics["interstation_areas"])
+    assert tuple(area["downstream_site_id"] for area in areas) == tuple(f"print_{site}" for site in gauge_sites)
+    assert tuple(area["source_ids"] for area in areas) == tuple(
+        tuple(f"area_{source}" for source in members) for members in source_members
+    )
+    assert tuple(area["reach_ids"] for area in areas) == tuple(
+        tuple(f"reach_{reach}" for reach in members) for members in reach_members
+    )
+    assert tuple(area["local_mean_distance_km"] for area in areas) == pytest.approx(local_means)
+    assert tuple(area["continuing_loss_mm_h_stored"] for area in areas) == pytest.approx(continuing_losses)
+    _assert_translated_branch_hydrographs(fixture, result.hydrographs, result.physical_time_hours)
+
+
+def _assert_translated_branch_hydrographs(
+    fixture: Path, graphs: tuple[EngineHydrograph, ...], elapsed_hours: tuple[str, ...]
+) -> None:
+    source = RorbSource.read(fixture / "native.out")
+    document = checked_canonical_report(source)
+    table = document.section("hydrographs_1")
+    sites = bind_output_site_columns(document)
+    summaries = document.section("reported_scalars").rows
+    assert tuple(Decimal(time) for time in elapsed_hours) == tuple(Decimal(i) / 2 for i in range(21))
+    assert tuple((row["Inc"], table.source_decimal(i, "Time")) for i, row in enumerate(table.rows)) == tuple(
+        (i + 1, Decimal(i + 1) / 2) for i in range(21)
+    )
+    for i, (graph, site) in enumerate(zip(graphs, sites, strict=True)):
+        assert site.physical_name in (graph.label, f"Gauging station at: {graph.label}")
+        values = graph.discharge_m3_s
+        comparison = assess_printed_parity(values, [row[site.column] for row in table.source_tokens], dt_hours=0.5)
+        assert comparison.within_print_budget
+        assert comparison.matching_samples == len(table.rows)
+        assert comparison.predicted_peak_index == comparison.native_peak_index
+        assert abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= (
+            comparison.integral_rounding_bound_m3
+        )
+        for family, value in (
+            ("Peak discharge", max(values)),
+            ("Time to peak", values.index(max(values)) / 2),
+            ("Volume", sum(values) * 1800),
+        ):
+            native = [row for row in summaries if row["family"] == family and row["ordinal"] in (1, 2)]
+            low, high = token_interval(str(native[i]["token"]))
+            assert low <= Fraction(value) <= high
+
+
+def test_lumped_direct_observed_design_matches_cmd(tmp_path: Path) -> None:
+    fixture = OBSERVED.with_name("translated-branch-direct-observed")
+    target = tmp_path / "direct-observed.json"
+    project = import_rorb_project(
+        target, identifier="direct-observed", rainfall_profile="legacy-rorb", parameters=fixture / "model.par"
+    )
+    write_project(target, project)
+    result = run_engine_project(target)
+    assert result.status == "computed_unvalidated", result.diagnostics
+    assert result.python_diagnostics is not None
+    areas = cast("tuple[dict[str, object], ...]", result.python_diagnostics["interstation_areas"])
+    assert tuple(area["source_ids"] for area in areas) == (("area_1",), ("area_2", "area_3"), ("area_4",))
+    assert tuple(area["initial_loss_mm"] for area in areas) == ("2", "0", "0")
+    assert tuple(area["continuing_loss_mm_h_stored"] for area in areas) == (1.0, 0.0, 0.0)
+    _assert_translated_branch_hydrographs(fixture, result.hydrographs, result.physical_time_hours)
+
+    native = run_engine_project(target, selection=EngineSelection.for_engine("rorb-cmd"))
+    assert native.status == "unavailable_engine"
+    assert native.diagnostics[0].code == "native_config_required"
+
+
+def test_distributed_direct_design_preserves_local_parameters_and_observed_sites(tmp_path: Path) -> None:
+    fixture = OBSERVED.with_name("translated-branch-direct-observed")
+    model = parse_run_bytes(
+        (fixture / "model.par").read_bytes(),
+        (OBSERVED.with_name("translated-branch-observed") / "model.catg").read_bytes(),
+        (fixture / "event.stm").read_bytes(),
+    ).model
+    template = model.parameters
+    parameters = replace(
+        template,
+        lumped_kc=False,
+        num_isa=3,
+        routing=tuple(replace(template.routing[0], isa=isa, kc=Decimal(isa + 1)) for isa in (1, 2, 3)),
+        losses=tuple(replace(template.losses[0], isa=isa, initial_loss_mm=Decimal(isa)) for isa in (1, 2, 3)),
+    )
+    model = replace(model, parameters=parameters)
+    assert tuple(model.catchment.controls[i].code for i in model.interstation_boundaries) == ("7.1", "7.1")
+    target = tmp_path / "distributed.json"
+    write_project(target, Project("distributed-direct", "legacy-rorb", EmbeddedRun(model)))
+    result = run_engine_project(target)
+    assert result.status == "computed_unvalidated", result.diagnostics
+    assert result.python_diagnostics is not None
+    areas = cast("tuple[dict[str, object], ...]", result.python_diagnostics["interstation_areas"])
+    assert tuple(area["kc"] for area in areas) == ("2", "3", "4")
+    assert tuple(area["initial_loss_mm"] for area in areas) == ("1", "2", "3")
+    assert tuple(graph.print_id for graph in result.hydrographs) == (
+        "print_1",
+        "print_1_actual",
+        "print_2",
+        "print_2_actual",
+        "print_3",
+        "print_3_actual",
+    )
+
+
+def test_direct_fit_retains_fixed_losses_and_observed_input_past_run_grid(tmp_path: Path) -> None:
+    supplied = (
+        b"Authored direct FIT\nFIT\n1,8,1,1,0,-99\n0,2\nRainfall station\n"
+        b"10\t35\n-99\n1,10,-99\nObserved Outlet\n0\t0\t0\t0\t0\t0\t0\t0\t2\t3\t-99\n"
+    )
+    run = parse_run_bytes((OBSERVED / "model.par").read_bytes(), (OBSERVED / "model.catg").read_bytes(), supplied).model
+    assert run.storm.mode == "FIT"
+    assert run.storm.interval_depths_mm == (Decimal(10), Decimal(35))
+    assert run.storm.observations[0].finish_increment == 10
+    target = tmp_path / "fixed-fit.json"
+    write_project(target, Project("fixed-direct-fit", "legacy-rorb", EmbeddedRun(run)))
+    result = run_engine_project(target)
+    assert result.status == "computed_unvalidated", result.diagnostics
+    calculated, actual = result.hydrographs
+    assert len(calculated.discharge_m3_s) == len(actual.discharge_m3_s) == 9
+    assert max(calculated.discharge_m3_s) > 0
+    assert actual.discharge_m3_s == (0.0,) * 9
+
+    dry = replace(
+        run.storm,
+        interval_depths_mm=(Decimal(0), Decimal(0)),
+        observed_hydrograph=replace(
+            run.storm.observations[0], discharge_m3_s=(Decimal(1), *run.storm.observations[0].discharge_m3_s[1:])
+        ),
+    )
+    dry_target = tmp_path / "dry-direct-fit.json"
+    write_project(dry_target, Project("dry-fixed-fit", "legacy-rorb", EmbeddedRun(replace(run, storm=dry))))
+    dry_result = run_engine_project(dry_target)
+    assert dry_result.status == "computed_unvalidated", dry_result.diagnostics
+    assert dry_result.python_diagnostics is not None
+    stats = cast("dict[str, dict[str, object]]", dry_result.python_diagnostics["observed_fit_statistics"])
+    assert stats["actual"]["centroid_lag_hours"] is None
+
+
+@pytest.mark.parametrize("variant", ["dummy", "observed"])
+def test_translated_branch_gauging_refuses_unqualified_shift(variant: str) -> None:
+    fixture = OBSERVED.with_name(f"translated-branch-{variant}")
+    par, catg, storm = ((fixture / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
+    assert b"8,2,-99" in catg
+    with pytest.raises(RunInputError, match=r"Code 7\.2 requires"):
+        parse_run_bytes(par, catg.replace(b"8,2,-99", b"8,3,-99"), storm)
 
 
 @pytest.mark.parametrize("control", ["19,0,1,1,0,-99", "19,0,3,1,0,-99", "19,0,2,0,0,-99", "9,0,2,1,0,-99"])
@@ -549,3 +840,24 @@ def test_interstation_refuses_other_distributed_transfers(control: str) -> None:
     assert parameters is not None
     with pytest.raises(RunInputError, match="concentrated channel flows"):
         parse_run_bytes(parameters.encode(), catchment.encode(), native["storm"].encode())
+
+
+@pytest.mark.parametrize("variant", ["dummy", "observed"])
+def test_engineering_translated_gauges_follow_the_cmd_grid(tmp_path: Path, variant: str) -> None:
+    fixture = OBSERVED.with_name(f"translated-branch-{variant}")
+    path = tmp_path / "engineering.json"
+    write_project(
+        path,
+        import_rorb_project(path, identifier=variant, rainfall_profile="legacy-rorb", parameters=fixture / "model.par"),
+    )
+    engineering = run_engine_project(path, selection=EngineSelection.for_engine("python"))
+    cmd = run_engine_project(path, selection=EngineSelection.for_engine("python-cmd"))
+    assert engineering.status == cmd.status == "computed_unvalidated"
+    assert engineering.effective_selection.engine == "python"
+    assert engineering.physical_time_hours == cmd.physical_time_hours
+    for candidate, reference in zip(engineering.hydrographs, cmd.hydrographs, strict=True):
+        assert (candidate.print_id, candidate.label) == (reference.print_id, reference.label)
+        metrics = assess_cmd_deviation(candidate.discharge_m3_s, reference.discharge_m3_s, timestep_hours=0.5)
+        assert metrics.peak_index_offset == 0
+        assert metrics.max_absolute_ordinate_difference_pct_cmd_peak is not None
+        assert metrics.max_absolute_ordinate_difference_pct_cmd_peak < 1.0

@@ -11,7 +11,8 @@ import os
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Literal
 
-from .rorb_codec import Dialect, FormatProblem, parse_catg, parse_cmd_par, parse_design_stm
+from .engine_types import EngineSelection
+from .rorb_codec import Dialect, FormatProblem, bind_stm, parse_catg, parse_cmd_par
 from .rorb_model import LossValue, ParameterSet, RoutingValue, RunModel
 from .rorb_par import inspect_par_bytes
 
@@ -24,7 +25,7 @@ InputOrigin = Literal["explicit", "embedded", "override"]
 SelectedSource = tuple[InputRole, str, str, InputOrigin, Path, bytes]
 
 
-def _reference_path(token: str, *, role: InputRole, base: Path, override_flag: str) -> Path:
+def resolve_par_reference_path(token: str, *, role: str, base: Path, override_flag: str) -> Path:
     """Resolve a token deliberately, without foreign drive mapping or CWD search."""
     from .project_json import ProjectError  # noqa: PLC0415 -- import boundary avoids cycle
 
@@ -63,7 +64,7 @@ def _selected_input(
     selected = str(explicit) if explicit is not None else declared
     origin: InputOrigin = "override" if explicit is not None else "embedded"
     flag = f"--{role}"
-    path = _reference_path(selected, role=role, base=base, override_flag=flag)
+    path = resolve_par_reference_path(selected, role=role, base=base, override_flag=flag)
     if not path.is_file():
         message = (
             f"Missing {role} input: declared {declared!r}, selected {selected!r}. "
@@ -104,6 +105,7 @@ def _stage_selected(
     *,
     identifier: str,
     rainfall_profile: RainfallProfile,
+    engine: EngineSelection,
 ) -> Project:
     from .project_json import (  # noqa: PLC0415 -- typed project model is the shared project boundary
         LegacyRunFiles,
@@ -127,7 +129,7 @@ def _stage_selected(
         SourceBinding(role, declared, selected_name, origin, str(path), pinned)
         for (role, declared, selected_name, origin, path, _), pinned in records
     )
-    project = Project(identifier, rainfall_profile, model_sources, source_bindings=bindings)
+    project = Project(identifier, rainfall_profile, model_sources, engine=engine, source_bindings=bindings)
     stage_dir = _create_staged_directory(root, destination)
     try:
         for source, pinned in records:
@@ -143,7 +145,7 @@ def _stage_selected(
 
 def read_project_parameters(
     data: bytes, *, source_path: Path | None = None
-) -> tuple[ParameterSet, ParameterSourceKind]:
+) -> tuple[ParameterSet, ParameterSourceKind, int | None]:
     """Resolve the supported PAR dialect to the common typed parameter model."""
     from .project_json import ProjectError  # noqa: PLC0415 -- filesystem adapter boundary
 
@@ -155,7 +157,7 @@ def read_project_parameters(
         raise ProjectError(message)
     try:
         if inspection.kind == "cmd_par":
-            return parse_cmd_par(data).model, "cmd_par"
+            return parse_cmd_par(data).model, "cmd_par", None
         if inspection.kind == "rorbwin_saved_par":
             return (
                 ParameterSet(
@@ -173,6 +175,7 @@ def read_project_parameters(
                     ),
                 ),
                 "rorbwin_saved_par",
+                original.saved_spatial_subareas,
             )
     except (FormatProblem, TypeError, ValueError) as exc:
         message = f"Cannot import supported {inspection.kind}: {exc}"
@@ -182,22 +185,44 @@ def read_project_parameters(
 
 
 def bind_project_inputs_with_dialect(
-    parameters: ParameterSet, source_kind: ParameterSourceKind, catchment_data: bytes, storm_data: bytes
+    parameters: ParameterSet,
+    source_kind: ParameterSourceKind,
+    catchment_data: bytes,
+    storm_data: bytes,
+    *,
+    saved_spatial_subareas: int | None = None,
 ) -> tuple[RunModel, Dialect]:
     """Bind immutable inputs and retain their catchment wire dialect for engine admission."""
     catchment = parse_catg(catchment_data)
-    storm = parse_design_stm(storm_data, observed=any(step.code == "7.1" for step in catchment.model.controls)).model
-    if source_kind == "rorbwin_saved_par" and len(catchment.model.subareas) != 5:
-        message = "Saved RORBwin supplied DESIGN profile requires the characterised five-subarea catchment"
-        raise ValueError(message)
+    storm = bind_stm(storm_data, catchment.model).model
+    if source_kind == "rorbwin_saved_par":
+        if not parameters.lumped_kc and (
+            len(catchment.model.subareas) != 11 or not storm.interval_depths_mm or len(storm.observations) != 3
+        ):
+            message = "Saved interstation DESIGN requires 11 CATG subareas and three observed series in the direct STM"
+            raise ValueError(message)
+        if parameters.lumped_kc and saved_spatial_subareas is None and len(catchment.model.subareas) != 5:
+            message = "Saved RORBwin supplied DESIGN profile requires the characterised five-subarea catchment"
+            raise ValueError(message)
+        if saved_spatial_subareas == 6 and (
+            len(catchment.model.subareas) != 6 or not storm.interval_depths_mm or storm.mode != "FIT"
+        ):
+            message = "Saved direct FIT requires six CATG subareas and its observed FIT STM"
+            raise ValueError(message)
+        if saved_spatial_subareas in (9, 10) and (
+            len(catchment.model.subareas) != saved_spatial_subareas
+            or catchment.model.unprinted_outlet_node is None
+            or len(catchment.model.print_locations) != 1
+            or not storm.interval_depths_mm
+            or bool(storm.observations)
+            or storm.mode != "DESIGN"
+        ):
+            message = (
+                f"Saved spatial DESIGN requires {saved_spatial_subareas} CATG subareas, one intermediate print, "
+                "an unprinted outlet and a supplied direct-depth DESIGN STM"
+            )
+            raise ValueError(message)
     return RunModel(parameters, catchment.model, storm), catchment.dialect
-
-
-def bind_project_inputs(
-    parameters: ParameterSet, source_kind: ParameterSourceKind, catchment_data: bytes, storm_data: bytes
-) -> RunModel:
-    """Validate the selected original input closure at import and reopen."""
-    return bind_project_inputs_with_dialect(parameters, source_kind, catchment_data, storm_data)[0]
 
 
 def import_from_par(
@@ -209,6 +234,7 @@ def import_from_par(
     catchment: Path | None,
     storm: Path | None,
     base_directory: Path | None,
+    engine: EngineSelection | None = None,
 ) -> Project:
     """Inspect PAR, choose its complete input closure, then stage exact bytes."""
     from .project_json import (  # noqa: PLC0415 -- entrypoint defines project model
@@ -225,7 +251,7 @@ def import_from_par(
         raise FileExistsError(destination)
     par_path = parameters.absolute()
     par_data = read_bounded_source_bytes(par_path)
-    params, source_kind = read_project_parameters(par_data, source_path=par_path)
+    params, source_kind, saved_spatial_subareas = read_project_parameters(par_data, source_path=par_path)
 
     base = par_path.parent if base_directory is None else base_directory.absolute()
     if not base.is_dir():
@@ -237,8 +263,17 @@ def import_from_par(
         _selected_input("storm", params.storm_reference, storm, base),
     ]
     try:
-        bind_project_inputs(params, source_kind, selected[1][-1], selected[2][-1])
+        bind_project_inputs_with_dialect(
+            params, source_kind, selected[1][-1], selected[2][-1], saved_spatial_subareas=saved_spatial_subareas
+        )
     except (FormatProblem, TypeError, ValueError) as exc:
         message = f"Selected PAR/CATG/STM inputs cannot form a supported run: {exc}"
         raise ProjectError(message) from exc
-    return _stage_selected(root, destination, selected, identifier=identifier, rainfall_profile=rainfall_profile)
+    return _stage_selected(
+        root,
+        destination,
+        selected,
+        identifier=identifier,
+        rainfall_profile=rainfall_profile,
+        engine=EngineSelection() if engine is None else engine,
+    )

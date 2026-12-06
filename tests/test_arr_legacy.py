@@ -119,6 +119,48 @@ def test_negative50_loss_sentinel_is_missing_not_zero() -> None:
     assert json.loads(inventory_json(doc))["legacy"]["storm_losses"]["initial_loss_mm"] is None
 
 
+def test_annotated_preburst_and_nested_ccf_retain_unmodified_source() -> None:
+    ccf = (
+        b"[SSP1-2.6]\n2030,1.01\n[END_SSP1-2.6]\n"
+        b"[SSP2-4.5]\n[END_SSP2-4.5]\n[SSP3-7.0]\n[END_SSP3-7.0]\n[SSP5-8.5]\n[END_SSP5-8.5]\n"
+        b"[Climate_Change_INITIAL_LOSS]\n[END_Climate_Change_INITIAL_LOSS]\n"
+        b"[Climate_Change_CONTINUING_LOSS]\n[END_Climate_Change_CONTINUING_LOSS]\n"
+        b"[TEMPERATURE_CHANGES]\n[END_TEMPERATURE_CHANGES]\n"
+    )
+    raw = _sample().replace(b"[CCF]\n", b"[CCF]\n" + ccf)
+    raw = raw.replace(b"[END_PREBURST]\n", b"[END_PREBURST]From preburst class\n")
+    raw = raw.replace(b"Storm Initial Losses (mm),21.0", b"Storm Initial Losses (mm),NaN")
+    raw = raw.replace(b"Storm Continuing Losses (mm/h),2.00", b"Storm Continuing Losses (mm/h),NaN")
+    doc = parse_arr_txt(raw, legacy_profile="arr2016")
+    assert doc.raw_bytes == raw
+    assert doc.source.sha256 == hashlib.sha256(raw).hexdigest()
+    assert len(doc.legacy_preburst) == 5
+    assert doc.legacy_losses is not None
+    assert doc.legacy_losses.initial_loss_mm is doc.legacy_losses.continuing_loss_mm_per_hour is None
+    assert ("Storm Initial Losses (mm)", "NaN") in doc.legacy_losses.raw_fields
+    section = next(layer for layer in doc.legacy_unprocessed if layer.tag == "CCF")
+    assert section.body_lines[:3] == ("[SSP1-2.6]", "2030,1.01", "[END_SSP1-2.6]")
+    with pytest.raises(ARRFormatError, match="Unexpected bracket marker inside legacy CCF"):
+        parse_arr_txt(raw.replace(b"[END_SSP1-2.6]\n", b""), legacy_profile="arr2016")
+
+
+def test_legacy_climate_annotation_remains_metadata() -> None:
+    annotation = (
+        b"*** DATA MODIFIED ON 2025-04-07 WITH CLIMATE CHANGE FACTORS FOR SSP5-8.5 AT 2030 (1.3C of warming). ***"
+    )
+    raw = _sample().replace(b"[LOSSES_META]\n", b"[LOSSES_META]\n" + annotation + b"\n")
+    raw = raw.replace(b"[PREBURST_META]\n", b"[PREBURST_META]\n" + annotation + b"\n")
+    doc = parse_arr_txt(raw, legacy_profile="arr2016")
+    assert doc.legacy_losses is not None
+    assert doc.legacy_losses.initial_loss_mm == Decimal("21.0")
+    assert doc.raw_bytes == raw
+    entry = ("Climate adjustment annotation", annotation.decode("ascii"))
+    assert entry in doc.legacy_losses.metadata
+    assert entry in doc.legacy_preburst[0].metadata
+    with pytest.raises(ARRFormatError, match="Malformed legacy LOSSES metadata"):
+        parse_arr_txt(raw.replace(b" of warming", b" different suffix", 1), legacy_profile="arr2016")
+
+
 @pytest.mark.parametrize("bad", ["-1", "-10.0", "NaN", "Infinity"])
 def test_invalid_legacy_il_rejected(bad: str) -> None:
     modified = _sample().replace(b"Storm Initial Losses (mm),21.0", f"Storm Initial Losses (mm),{bad}".encode())

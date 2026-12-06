@@ -88,11 +88,12 @@ class Control:
 
 @dataclass(frozen=True, slots=True)
 class InterstationArea:
-    """Local routing and loss parameters with cumulative ordered bounds."""
+    """Local routing and loss parameters with one-based source and reach membership."""
 
     end_control: int
-    end_source: int
-    end_reach: int
+    source_ids: tuple[int, ...]
+    reach_ids: tuple[int, ...]
+    upstream_areas: tuple[int, ...]
     kc: NumberInput
     m: NumberInput
     il: NumberInput
@@ -119,17 +120,35 @@ class Event:
     n: int
     loss_model: Literal[1, 2] = 1
     interstation: tuple[InterstationArea, ...] = ()
+    interval_depths: tuple[NumberInput, ...] = ()
+    lumped_interstation_routing: bool = False
 
     def reach_exponent(self, reach_id: int) -> float:
         """Return the stored exponent for an original one-based reach index."""
         if self.interstation:
-            return next(area.m.stored for area in self.interstation if reach_id <= area.end_reach)
+            return next(area.m.stored for area in self.interstation if reach_id in area.reach_ids)
         return self.m.stored
+
+    @property
+    def has_two_area_forward_translation(self) -> bool:
+        """Identify the validated two-area dummy gauge with its single forward shift."""
+        return (
+            len(self.interstation) == 2
+            and self.n >= 2
+            and tuple(
+                (control.code, control.translation_increments) for control in self.controls if control.code in (8, 18)
+            )
+            == ((8, 2),)
+        )
 
     @property
     def needs_ordered_compiled_routing(self) -> bool:
         """Use the shared control traversal when the ordinary fused planner lacks a control."""
-        return not self.source_count or any(control.code in (6, 9, 16, 19) for control in self.controls)
+        return (
+            not self.source_count
+            or self.has_two_area_forward_translation
+            or any(control.code in (6, 9, 16, 19) for control in self.controls)
+        )
 
     def validate_code11_layout(self) -> None:
         """Do not reinterpret arbitrary diagnostic placement in the internal kernel."""

@@ -1,4 +1,4 @@
-"""Read-only GE profiling and bounded original annotated GE 6.45/6.52 admission controls."""
+"""Read-only profiling and annotated GE 6.45 and 6.52 source and execution regressions."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from pyrorb.project_json import (
     Project,
     ProjectError,
     SourceFile,
+    import_rorb_project,
     load_project,
     write_project,
 )
@@ -36,12 +37,15 @@ from pyrorb.rorb_codec import (
     FormatProblem,
     original_bytes,
     parse_catg,
+    parse_direct_design_stm,
     render_catg_with_graphics,
     serialize_cmd_par,
     serialize_design_stm,
+    serialize_direct_design_stm,
 )
 from pyrorb.rorb_ge_profile import profile_graphical_catg
-from pyrorb.rorb_model import RunModel, from_json, to_json
+from pyrorb.rorb_inspect import inspect_file
+from pyrorb.rorb_model import ObservedHydrograph, RunModel, from_json, to_json
 from pyrorb.rorb_readers.readers import read_rorb_file
 from pyrorb.single_storm import ConservativeStormResult
 
@@ -234,6 +238,39 @@ def _intermediate_652() -> str:
     return _bounded_652().replace("70 7 0\nC Final observation", "0 7 0").replace("7,PRINT\nFinal observation\n", "")
 
 
+def _zero_print_652() -> str:
+    return (
+        _intermediate_652()
+        .replace("70 0 0\nC Intermediate observation", "0 0 0")
+        .replace("7,PRINT\nIntermediate observation\n", "")
+    )
+
+
+def test_645_implicit_multiprint_binds_code_two_and_terminal_copy() -> None:
+    source = (
+        _bounded_652()
+        .replace("Synthetic GE 6.52", "Synthetic GE 6.45")
+        .replace("C RORB_GE 6.52", "C RORB_GE 6.45")
+        .replace("70 7 0\nC Final observation", "70 0 0\nC Final observation")
+        .replace("4 5 0 1 0 3 0.1", "4 5 0 1 0 0 0.1")
+        .replace("5,3,-99,Reach 2", "5,0,-99,Reach 2")
+    )
+    doc = parse_catg(source.encode())
+    assert original_bytes(doc) == source.encode()
+    assert tuple(step.code for step in doc.model.controls) == (1, 2, 3, 1, 4, 7, 5, 7)
+    assert doc.model.reaches[-1].length_km == 0
+    assert tuple(point.label for point in doc.model.print_locations) == (
+        "Intermediate observation",
+        "Final observation",
+    )
+    source_map = {span.field: span.source_text for span in doc.source_map}
+    assert source_map["reach_1_graphical_reach_id"] == "3"
+    assert source_map["reach_3_graphical_reach_id"] == "1"
+    assert source_map["print_2_graphical_node_id"] == "5"
+    with pytest.raises(FormatProblem, match="exact graphical length"):
+        parse_catg(source.replace("5,0,-99,Reach 2", "5,0,-99,Reach 1").encode())
+
+
 def _reference_652(layout: str) -> str:
     """Authored analogue of an ordinary GE 6.52 opaque background-reference profile."""
     source = (
@@ -379,6 +416,65 @@ def test_652_intermediate_only_refuses_incomplete_graph_or_unbound_print(before:
         parse_catg(source.replace(before, after).encode())
 
 
+@pytest.mark.parametrize(
+    ("before", "after", "field", "value"),
+    [
+        (
+            "C #STORAGES\nC 0",
+            "C #STORAGES\nC 1\nC original storage payload",
+            "#STORAGES record",
+            "C original storage payload",
+        ),
+        ("C RORB_GE 6.52", "C RORB_GE 6.99", "graphical_version", "6.99"),
+        ("7,PRINT", "7.2,PRINT", "computational_source_record", "7.2,PRINT"),
+    ],
+)
+def test_inspect_catg_exposes_partial_records_without_admitting_a_model(
+    tmp_path: Path, before: str, after: str, field: str, value: str
+) -> None:
+    raw = _bounded_652().replace(before, after, 1).replace("\n", "\r\n").encode()
+    path = tmp_path / "model.catg"
+    path.write_bytes(raw)
+    with pytest.raises(FormatProblem) as exc:
+        parse_catg(raw)
+
+    inspection = inspect_file(path)
+    assert inspection.status == "partial"
+    assert inspection.catchment is None
+    assert inspection.source.sha256 == hashlib.sha256(raw).hexdigest()
+    assert [(d.code, d.line, d.message) for d in inspection.diagnostics] == [
+        (exc.value.code, exc.value.line, str(exc.value))
+    ]
+    assert any(entry.label == field and entry.value == value for entry in inspection.fields)
+    assert all(inspection.source.lines[entry.line - 1] == entry.raw for entry in inspection.fields)
+    assert [entry.line for entry in inspection.fields] == sorted({entry.line for entry in inspection.fields})
+    assert path.read_bytes() == raw
+
+
+def test_inspect_zero_print_catg_through_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    raw = _zero_print_652().encode()
+    path = tmp_path / "model.catg"
+    path.write_bytes(raw)
+    cli = _ROOT / "repo-scripts" / "rorb_inspect.py"
+    main = cast("Callable[[list[str]], int]", runpy.run_path(str(cli))["main"])
+
+    assert main([str(path)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "parsed"
+    assert result["catchment"]["print_locations"] == []
+    assert result["catchment"]["unprinted_outlet_node"] == 5
+    assert path.read_bytes() == raw
+
+
+def test_inspect_catg_with_unbounded_header_stays_unsupported(tmp_path: Path) -> None:
+    path = tmp_path / "model.catg"
+    path.write_bytes(_bounded_652().replace("C RORB_GE 6.52", "C RORB_GE 6.99").replace("C END RORB_GE", "").encode())
+
+    inspection = inspect_file(path)
+    assert inspection.status == "unsupported"
+    assert not inspection.fields
+
+
 def _wet_run(source: str) -> RunModel:
     catchment = parse_catg(source.encode()).model
     template = from_json((_ROOT / "examples" / "synthetic-run.json").read_text(encoding="utf-8"))
@@ -391,6 +487,27 @@ def _wet_run(source: str) -> RunModel:
         depths_mm=(Decimal(20),) * len(catchment.subareas),
     )
     return RunModel(template.parameters, catchment, storm)
+
+
+@pytest.mark.parametrize("detailed", [True, False])
+@pytest.mark.parametrize("engine", ["python-cmd", "python"])
+def test_zero_print_652_preserves_outlet_as_a_diagnostic(tmp_path: Path, detailed: bool, engine: str) -> None:
+    no_print = _wet_run(_zero_print_652())
+    printed = _wet_run(_bounded_652())
+    paths = (tmp_path / "no-print.json", tmp_path / "printed.json")
+    for path, model in zip(paths, (no_print, printed), strict=True):
+        write_project(path, Project(path.stem, "legacy-rorb", EmbeddedRun(model)))
+    result, reference = (
+        run_engine_project(path, selection=EngineSelection.for_engine(engine), detailed_cmd_diagnostics=detailed)
+        for path in paths
+    )
+    assert result.status == reference.status == "computed_unvalidated"
+    assert result.requested_print_ids == result.hydrographs == ()
+    assert result.physical_time_hours == reference.physical_time_hours
+    assert result.python_diagnostics is not None
+    assert result.python_diagnostics["unprinted_outlet_node"] == 5
+    assert result.python_diagnostics["unprinted_outlet_m3_s"] == reference.hydrographs[-1].discharge_m3_s
+    assert max(reference.hydrographs[-1].discharge_m3_s) > 0
 
 
 @pytest.mark.parametrize("engine", ["python-cmd", "python"])
@@ -629,6 +746,201 @@ Final observation
 """
 
 
+def _observed_reference_652() -> str:
+    return (
+        _reference_652("terminal")
+        .replace("70 0 0\nC Final observation", "71 0 0\nC Drawing gauge")
+        .replace("7,PRINT\nFinal observation\n", "7.1,PRINT\n")
+    )
+
+
+def _mixed_gauging_645(observed: bool) -> str:
+    """Authored analogue with a translation-only edge between two print sites."""
+    source = (
+        _bounded_645_background()
+        .replace("C #NODES\nC 5\n", "C #NODES\nC 6\n")
+        .replace("C 4 2 0 1 0 0 5 ", "C 4 2 0 1 0 0 6 ")
+        .replace("C #REACHES\nC 4\n", "C 6 2.5 0 1 0 0 5 0.000000 0 72 0 0\nC Dummy gauge\nC #REACHES\nC 5\n")
+        .replace("C 2 4 5 0 1 0 3 0 1 0\nC 2.5\nC 0\n", "C 2 4 6 2 1 0 3 0 1 0\nC 2.5\nC 0\n")
+        .replace("C #STORAGES\n", "C 5 6 5 0 1 0 1 0 6 0\nC 0 1 2 3 4 5\nC 0 0 1 1 0 0\nC #STORAGES\n")
+        .replace(
+            "5,3,-99,Reach 2 Reach  - Route running hydrograph\n",
+            "8,2,-99,Translate running hydrograph\n7.2,PRINT\nDummy gauge\n5,1,-99,Reach 5 Reach  - Route running hydrograph\n",
+        )
+    )
+    if observed:
+        source = (
+            source.replace("70 0 0\nC Mid observation", "71 0 0\nC Mid observation")
+            .replace("72 0 0\nC Dummy gauge\n", "71 0 0\n")
+            .replace("70 0 0\nC Final observation", "71 0 0\nC Final observation")
+            .replace("7,PRINT\nMid observation\n", "7.1,PRINT\n")
+            .replace("7.2,PRINT\nDummy gauge\n", "7.1,PRINT\n")
+            .replace("7,PRINT\nFinal observation\n", "7.1,PRINT\n")
+        )
+    return source
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_652_terminal_observed_gauge_source_binding(newline: str) -> None:
+    raw = _observed_reference_652().replace("\n", newline).encode()
+    parsed = parse_catg(raw)
+    model = parsed.model
+    assert parsed.dialect == "rorb_ge_652"
+    assert original_bytes(parsed) == raw
+    assert from_json(to_json(model)) == model
+    assert tuple(step.code for step in model.controls) == (1, 2, 3, 1, 4, 5, "7.1")
+    assert tuple(point.label for point in model.print_locations) == ("",)
+    assert model.unprinted_outlet_node is None
+    assert [span.source_text for span in parsed.source_map if span.field == "print_1_graphical_node_id"] == ["5"]
+    assert [span.source_text for span in parsed.source_map if span.field == "graphical_print_label"] == [
+        "Drawing gauge"
+    ]
+
+
+def test_652_terminal_observed_gauge_uses_stm_identity_and_existing_wet_engine(tmp_path: Path) -> None:
+    ordinary = _wet_run(_reference_652("terminal"))
+    catchment = parse_catg(_observed_reference_652().encode()).model
+    observation = ObservedHydrograph("Actual gauge", 1, 3, (Decimal(1), Decimal(3), Decimal(1)))
+    observed = RunModel(ordinary.parameters, catchment, replace(ordinary.storm, observed_hydrograph=observation))
+    results: list[EngineOutcome] = []
+    for name, run in (("ordinary", ordinary), ("observed", observed)):
+        project = tmp_path / f"{name}.json"
+        write_project(project, Project(name, "explicit", EmbeddedRun(run)))
+        result = run_engine_project(project, selection=EngineSelection.for_engine("python-cmd"))
+        assert result.status == "computed_unvalidated", result.diagnostics
+        results.append(result)
+    plain, gauged = results
+    assert gauged.physical_time_hours == plain.physical_time_hours
+    assert tuple(graph.print_id for graph in gauged.hydrographs) == ("print_1", "print_1_actual")
+    assert gauged.hydrographs[0].discharge_m3_s == plain.hydrographs[0].discharge_m3_s
+    assert max(gauged.hydrographs[0].discharge_m3_s) > 0
+    assert gauged.hydrographs[1].discharge_m3_s[:5] == (0, 1, 3, 1, 0)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("observed", [False, True])
+def test_645_mixed_gauging_translation_source_only(newline: str, observed: bool) -> None:
+    raw = _mixed_gauging_645(observed).replace("\n", newline).encode()
+    parsed = parse_catg(raw)
+    model = parsed.model
+    assert parsed.dialect == "rorb_ge_645_ff"
+    assert original_bytes(parsed) == raw
+    assert from_json(to_json(model)) == model
+    prints = ("7.1", "7.1", "7.1") if observed else (7, "7.2", 7)
+    assert tuple(step.code for step in model.controls) == (1, 2, 3, 1, 4, prints[0], 8, prints[1], 5, prints[2])
+    assert len(model.reaches) == 4  # The translated graphical edge is not a routed distance.
+    assert model.controls[6].translation_increments == 2
+    assert tuple(point.label for point in model.print_locations) == (
+        ("", "", "") if observed else ("Mid observation", "Dummy gauge", "Final observation")
+    )
+    bindings = {span.field: span.source_text for span in parsed.source_map if "_graphical_" in span.field}
+    assert bindings["control_7_graphical_translation_reach_id"] == "2"
+    assert tuple(bindings[f"print_{index}_graphical_node_id"] for index in (1, 2, 3)) == ("4", "6", "5")
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("8,2,-99", "8,-2,-99"),
+        ("C 2 4 6 2 1 0", "C 2 4 6 0 1 0"),
+        ("C 2 4 6 2 1 0", "C 2 4 5 2 1 0"),
+        ("C 5 6 5 0 1 0", "C 5 6 5 2 1 0"),
+        ("C 0 1 2 3 4 5\n", "C 0 1 2 3 4\n"),
+        ("72 0 0\nC Dummy gauge", "70 0 0\nC Dummy gauge"),
+        ("7.2,PRINT\nDummy gauge", "7.2,PRINT\nWrong gauge"),
+        ("7.2,PRINT\nDummy gauge\n", ""),
+    ],
+)
+def test_645_mixed_gauging_translation_refuses_unbound_source(before: str, after: str) -> None:
+    source = _mixed_gauging_645(False)
+    assert before in source
+    with pytest.raises(FormatProblem):
+        parse_catg(source.replace(before, after).encode())
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("71 0 0\nC Drawing gauge", "70 0 0\nC Drawing gauge"),
+        ("7.1,PRINT\n", "7.1,PRINT\nUnbound computational label\n"),
+        ("C T T Z:\\Authored Test\\missing.wmf\n", "C T F\n"),
+    ],
+)
+def test_652_terminal_observed_gauge_refuses_unbound_source(before: str, after: str) -> None:
+    source = _observed_reference_652()
+    assert before in source
+    with pytest.raises(FormatProblem):
+        parse_catg(source.replace(before, after).encode())
+
+
+def test_645_mixed_gauging_translation_retains_run_boundary() -> None:
+    ordinary = _wet_run(_bounded_645_background())
+    catchment = parse_catg(_mixed_gauging_645(False).encode()).model
+    with pytest.raises(ValueError, match=r"Code 7\.2 requires"):
+        RunModel(ordinary.parameters, catchment, ordinary.storm)
+    actual = parse_catg(_mixed_gauging_645(True).encode()).model
+    observations = tuple(ObservedHydrograph(f"Gauge {index}", 1, 2, (Decimal(1), Decimal(2))) for index in (1, 2, 3))
+    storm = replace(
+        ordinary.storm,
+        mode="FIT",
+        observed_hydrograph=observations[0],
+        additional_observed_hydrographs=observations[1:],
+    )
+    with pytest.raises(ValueError, match=r"Code 7\.2 requires"):
+        RunModel(ordinary.parameters, actual, storm)
+
+
+def test_645_direct_observed_design_import_reopens_all_three_gauges(tmp_path: Path) -> None:
+    ordinary = _wet_run(_bounded_645_background())
+    stm = tmp_path / ordinary.parameters.storm_reference
+    par = tmp_path / "model.par"
+    catg = tmp_path / ordinary.parameters.catchment_reference
+    par.write_bytes(serialize_cmd_par(ordinary.parameters))
+    catg.write_bytes(_mixed_gauging_645(True).encode())
+    rainfall = (
+        b"Authored direct observed DESIGN\nDESIGN\n0.25,10,1,1,0,-99\n0,3\nPluviograph 1\n"
+        b"8,0,4,-99\n0,2,0,2,0,2,-99\n"
+        b"Gauge A\n0\t\t1\t2\t-99\nGauge B\n0\t3\t4\t-99\nGauge C\n0\t5\t6\t-99\n"
+    )
+    stm.write_bytes(rainfall)
+    parsed = parse_direct_design_stm(rainfall)
+    assert original_bytes(parsed) == rainfall
+    assert inspect_file(stm).storm == parsed.model
+    assert parse_direct_design_stm(serialize_direct_design_stm(parsed.model)).model == parsed.model
+
+    target = tmp_path / "observed.json"
+    selection = EngineSelection.for_engine("python")
+    project = import_rorb_project(
+        target, identifier="observed", rainfall_profile="explicit", parameters=par, engine=selection
+    )
+    write_project(target, project)
+    reopened = load_project(target)
+    assert reopened.project.engine == selection
+    assert reopened.run.storm.observations == parsed.model.observations
+    assert reopened.run == from_json(to_json(reopened.run))
+    assert isinstance(project.model_source, LegacyRunFiles)
+    assert (tmp_path / project.model_source.storm.path).read_bytes() == rainfall
+    sites = (
+        (site.identifier, gauge.label)
+        for site, gauge in zip(reopened.run.catchment.print_locations, reopened.run.storm.observations, strict=True)
+    )
+    assert tuple(sites) == (("print_1", "Gauge A"), ("print_2", "Gauge B"), ("print_3", "Gauge C"))
+    outcome = run_engine_project(target)
+    assert outcome.status == "unsupported_feature"
+    assert "does not implement direct DESIGN with observed gauges" in outcome.diagnostics[0].message
+    assert not outcome.hydrographs
+
+    catg.write_bytes(_bounded_645_background().encode())
+    with pytest.raises(ProjectError, match=r"requires three ordered code-7\.1"):
+        import_rorb_project(
+            tmp_path / "unbound.json",
+            identifier="unbound",
+            rainfall_profile="explicit",
+            parameters=par,
+            engine=selection,
+        )
+
+
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
 @pytest.mark.parametrize("multiple", [True, False])
 def test_645_background_original_order_and_bindings(newline: str, multiple: bool) -> None:
@@ -666,6 +978,64 @@ def test_645_background_original_order_and_bindings(newline: str, multiple: bool
         expected["print_2_graphical_node_id"] = "5"
     bindings = {span.field: span.source_text for span in parsed.source_map if "_graphical_" in span.field}
     assert bindings == expected
+
+
+def _645_translation() -> str:
+    return (
+        _bounded_645_background()
+        .replace("C 5\nC 1", "C 6\nC 1", 1)
+        .replace(
+            "C 5 3 0 1 0 1 0 9.876543 0 70 0 0\nC Final observation",
+            "C 5 3 0 1 0 0 6 0 0 0 0 0\nC 6 4 0 1 0 1 0 0 0 0 0 0",
+        )
+        .replace("C #REACHES\nC 4", "C #REACHES\nC 5")
+        .replace("C #STORAGES", "C 5 5 6 2 1 0 0.1 0 1 0\nC 3.5\nC 0\nC #STORAGES")
+        .replace("7,PRINT\nFinal observation", "8,2,-99")
+    )
+
+
+def test_645_translation_edge_preserves_vector_and_unprinted_outlet(tmp_path: Path) -> None:
+    raw = _645_translation().encode()
+    parsed = parse_catg(raw)
+    assert original_bytes(parsed) == raw
+    assert from_json(to_json(parsed.model)) == parsed.model
+    assert tuple(step.code for step in parsed.model.controls) == (1, 2, 3, 1, 4, 7, 5, 8)
+    assert len(parsed.model.reaches) == 4
+    assert parsed.model.controls[-1].translation_increments == 2
+    assert tuple(point.label for point in parsed.model.print_locations) == ("Mid observation",)
+    assert parsed.model.unprinted_outlet_node == 6
+    bindings = {span.field: span.source_text for span in parsed.source_map}
+    assert bindings["control_8_graphical_translation_reach_id"] == "5"
+    assert bindings["physical_outlet_node_id"] == "6"
+    project = tmp_path / "translated.json"
+    write_project(project, Project("translated", "legacy-rorb", EmbeddedRun(_wet_run(_645_translation()))))
+    engineering = run_engine_project(project, selection=EngineSelection.for_engine("python"))
+    cmd = run_engine_project(project, selection=EngineSelection.for_engine("python-cmd"))
+    assert engineering.status == cmd.status == "computed_unvalidated"
+    assert engineering.requested_print_ids == cmd.requested_print_ids == ("print_1",)
+    assert engineering.physical_time_hours == cmd.physical_time_hours
+    assert engineering.python_diagnostics is not None
+    assert cmd.python_diagnostics is not None
+    assert engineering.python_diagnostics["unprinted_outlet_m3_s"] == pytest.approx(
+        cmd.python_diagnostics["unprinted_outlet_m3_s"], rel=0.01, abs=0.001
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reason"),
+    [
+        ("8,2,-99", "8,3,-99", "Code-8 translation"),
+        (
+            "5,3,-99,Reach 2 Reach  - Route running hydrograph\n8,2,-99",
+            "8,2,-99\n5,3,-99,Reach 2 Reach  - Route running hydrograph",
+            "Code-8 translation",
+        ),
+        ("C 5 5 6 2 1 0", "C 5 5 6 0 1 0", "unused graphical reach"),
+    ],
+)
+def test_645_translation_requires_the_matching_directed_edge(before: str, after: str, reason: str) -> None:
+    with pytest.raises(FormatProblem, match=reason):
+        parse_catg(_645_translation().replace(before, after).encode())
 
 
 @pytest.mark.parametrize(

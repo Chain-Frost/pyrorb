@@ -38,6 +38,7 @@ from ._cmd644.routing import (
     NetworkSites,
     TranslationResult,
     fill_storage_deficit,
+    route_fixed_storage,
     storage_interpolate,
 )
 from .engine_types import (
@@ -46,6 +47,7 @@ from .engine_types import (
     EngineHydrograph,
     EngineRawRainfallExcess,
     EngineStatus,
+    bind_observed_output,
 )
 from .project_json import LoadedProject
 from .rorb_model import (
@@ -64,6 +66,7 @@ from .rorb_model import (
     StorageElevationFormula,
     StorageElevationTable,
     VolumeDrawdown,
+    interstation_membership,
     storage_data,
     to_json,
 )
@@ -232,6 +235,33 @@ def _check_area_free_channel_scope(run: RunModel) -> None:
         )
 
 
+def check_direct_cmd_scope(run: RunModel) -> None:
+    """Bound the direct-depth profile to the observed lumped natural-reach IL/CL events."""
+    if not run.storm.interval_depths_mm:
+        return
+    catchment, params = run.catchment, run.parameters
+    observed = bool(run.storm.observations)
+    fixed_fit = run.storm.mode == "FIT"
+    allowed = (1, 2, 3, 4, 5, 8, "7.1") if observed else (1, 2, 3, 4, 5, 7)
+    shifts = tuple(step.translation_increments for step in catchment.controls if step.code == 8)
+    if (
+        (not params.lumped_kc and not run.uses_distributed_direct_design)
+        or params.loss_model != 1
+        or params.num_isa != (3 if run.uses_distributed_direct_design else 1)
+        or (catchment.unprinted_outlet_node is not None and (observed or len(catchment.print_locations) != 1))
+        or catchment.raw_excess_subarea_ids
+        or any(step.code not in allowed for step in catchment.controls)
+        or any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
+        or (
+            observed
+            and (shifts != (() if fixed_fit else (2,)) or any(area.impervious_fraction for area in catchment.subareas))
+        )
+    ):
+        _unsupported(
+            "cmd_direct_depth_stm", "Direct CMD DESIGN requires the characterised lumped natural IL/CL profile"
+        )
+
+
 def _check_scope(loaded: LoadedProject) -> None:
     """Reject every input dimension not present in the qualified event path."""
 
@@ -239,6 +269,7 @@ def _check_scope(loaded: LoadedProject) -> None:
     parameters = run.parameters
     storm = run.storm
     catchment = run.catchment
+    check_direct_cmd_scope(run)
     if loaded.project.rainfall_profile not in ("explicit", "legacy-rorb"):
         _unsupported("cmd_rainfall_profile", "CMD requires a supplied explicit DESIGN storm")
     if any(asset.role != "reference" for asset in loaded.project.assets):
@@ -258,11 +289,9 @@ def _check_scope(loaded: LoadedProject) -> None:
         _unsupported("cmd_storm", "Only the characterised supplied DESIGN grid is supported")
     _check_area_free_channel_scope(run)
     _check_storage_scope(loaded)
-    if not catchment.print_locations or sum(step.code in (7, "7.1", "7.2") for step in catchment.controls) != len(
-        catchment.print_locations
-    ):
+    if sum(step.code in (7, "7.1", "7.2") for step in catchment.controls) != len(catchment.print_locations):
         _unsupported("cmd_print_sites", "Every code-7 print needs a distinct explicit physical site")
-    if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code not in (7, "7.1")) or any(
+    if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code not in (7, "7.1", "7.2")) or any(
         step.code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19, "7.1", "7.2")
         for step in catchment.controls
     ):
@@ -581,6 +610,16 @@ def _supports_mixed_storage_shifts(run: RunModel, translations: tuple[ControlSte
     )
 
 
+def route_tabulated_free_weir(
+    source: Storage, incoming: tuple[float, ...], timestep_hours: Decimal, position: int
+) -> FixedStorageResult:
+    """Use the shared fixed-storage kernel on an independently routed inlet."""
+    hours = _number(timestep_hours)
+    rating, deficit, _ = _storage_rating_and_deficit(source, hours)
+    control = Control(6, _number(Decimal(0)), storage_rating=rating, storage_deficit=deficit)
+    return route_fixed_storage(incoming, control, hours.stored, store(hours.stored * 3600), position)
+
+
 def _check_channel_io_combination(run: RunModel) -> None:
     catchment = run.catchment
     channel_controls = tuple(step for step in catchment.controls if step.code in (9, 19))
@@ -677,7 +716,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_reach_order", "Reach/control count differs")
     pattern = (Decimal(0),) * run.storm.start_increment + run.storm.percentages
     weights = tuple(_number(value) for value in pattern)
-    if run.catchment.subareas and not any(weight.stored > 0 for weight in weights):
+    if run.catchment.subareas and not run.storm.interval_depths_mm and not any(weight.stored > 0 for weight in weights):
         _unsupported("cmd_zero_pattern", "All rainfall pattern weights vanished after CMD storage")
     parameters = run.parameters
     native_loss_mode: Literal[1, 2] = 1 if parameters.loss_model == 1 else 2
@@ -699,34 +738,68 @@ def adapt_event(loaded: LoadedProject) -> Event:
         run.storm.calculation_increments,
         native_loss_mode,
         _interstation_areas(loaded),
+        interval_depths=tuple(_number(value) for value in run.storm.interval_depths_mm),
+        lumped_interstation_routing=bool(
+            run.storm.mode == "DESIGN"
+            and run.storm.interval_depths_mm
+            and run.storm.observations
+            and parameters.lumped_kc
+        ),
     )
 
 
 def _interstation_areas(loaded: LoadedProject) -> tuple[InterstationArea, ...]:
     run = loaded.run
+    if (
+        run.storm.mode == "DESIGN"
+        and run.storm.interval_depths_mm
+        and run.storm.observations
+        and run.parameters.lumped_kc
+    ):
+        return _direct_observed_areas(run)
     boundaries = run.interstation_boundaries
     if not boundaries:
         return ()
     controls = run.catchment.controls
-    starts = (0, *(index + 1 for index in boundaries))
     stops = (*boundaries, len(controls) - 1)
-    areas: list[InterstationArea] = []
-    sources = reaches = 0
-    for start, stop, routing, losses in zip(starts, stops, run.parameters.routing, run.parameters.losses, strict=True):
-        sources += sum(step.subarea_id is not None for step in controls[start:stop])
-        reaches += sum(step.reach_id is not None for step in controls[start:stop])
-        areas.append(
-            InterstationArea(
-                stop,
-                sources,
-                reaches,
-                _number(routing.kc),
-                _number(routing.m),
-                _number(losses.initial_loss_mm),
-                _number(losses.continuing),
-            )
+    try:
+        members = interstation_membership(run.catchment, stops)
+    except ValueError as exc:
+        _unsupported("cmd_interstation_membership", str(exc))
+    return tuple(
+        InterstationArea(
+            stop,
+            sources,
+            reaches,
+            upstream,
+            _number(k.kc),
+            _number(k.m),
+            _number(loss.initial_loss_mm),
+            _number(loss.continuing),
         )
-    return tuple(areas)
+        for stop, (sources, reaches, upstream), k, loss in zip(
+            stops, members, run.parameters.routing, run.parameters.losses, strict=True
+        )
+    )
+
+
+def _direct_observed_areas(run: RunModel) -> tuple[InterstationArea, ...]:
+    stops = tuple(i for i, step in enumerate(run.catchment.controls) if step.code == "7.1")
+    (routing,) = run.parameters.routing
+    (losses,) = run.parameters.losses
+    kc, m = _number(routing.kc), _number(routing.m)
+    first_il, first_cl = _number(losses.initial_loss_mm), _number(losses.continuing)
+    zero = _number(Decimal(0))
+    try:
+        membership = interstation_membership(run.catchment, stops)
+    except ValueError as exc:
+        _unsupported("cmd_interstation_membership", str(exc))
+    return tuple(
+        InterstationArea(
+            stop, sources, reaches, upstream, kc, m, first_il if i == 0 else zero, first_cl if i == 0 else zero
+        )
+        for i, (stop, (sources, reaches, upstream)) in enumerate(zip(stops, membership, strict=True))
+    )
 
 
 def _network_sites(result: CandidateResult) -> NetworkSites:
@@ -827,11 +900,18 @@ def _validate_cmd_implementation(event: Event, implementation: CmdImplementation
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_implementation", "Unknown CMD implementation")
     if implementation == "numba":
         translations = tuple(control for control in event.controls if control.code in (8, 18))
-        if translations and (
-            not any(control.code in (6, 16) for control in event.controls)
-            or any(not control.translation_increments for control in translations)
+        if (
+            translations
+            and not event.has_two_area_forward_translation
+            and (
+                not any(control.code in (6, 16) for control in event.controls)
+                or any(not control.translation_increments for control in translations)
+            )
         ):
-            _unsupported("cmd_compiled_translation", "Compiled translation requires fixed storage and a nonzero shift")
+            _unsupported(
+                "cmd_compiled_translation",
+                "Compiled translation requires fixed storage with a nonzero shift or the supported two-area forward shift",
+            )
     if implementation == "numba" and detailed_diagnostics:
         raise CmdBoundaryError(
             _UNSUPPORTED_FEATURE, "cmd_compiled_diagnostics", "Compiled CMD requires compact diagnostics"
@@ -878,6 +958,8 @@ def run_cmd_model(
     """
 
     event = adapt_event(loaded)
+    if implementation == "numba" and event.interval_depths:
+        _unsupported("cmd_compiled_direct_depth", "Direct DESIGN requires the reference CMD implementation")
     if implementation == "numba" and loaded.run.storm.observed_hydrograph is not None:
         _unsupported("cmd_compiled_gauging", "Actual observed gauges require the reference CMD implementation")
     if prepared is not None and (
@@ -885,7 +967,9 @@ def run_cmd_model(
     ):
         raise CmdBoundaryError(_INVALID_INPUT, "prepared_mismatch", "Prepared CATG/routing parameters differ")
     _validate_cmd_implementation(event, implementation, detailed_diagnostics)
-    if loaded.run.storm.mode != "DESIGN":
+    # The direct-depth FIT profile uses the saved fixed losses, as witnessed
+    # by the native echo and the complete calculated series.
+    if loaded.run.storm.mode != "DESIGN" and not event.interval_depths:
         event = _fit_observed_event(loaded, event)
     if implementation == "numba" and loaded.run.catchment.raw_excess_subarea_ids:
         _unsupported(
@@ -932,6 +1016,28 @@ def _fit_observed_event(loaded: LoadedProject, event: Event) -> Event:
     return replace(event, cl=rates[0], interstation=areas)
 
 
+def _check_cmd_prints(catchment: CatchmentModel, sites: NetworkSites, horizon: int) -> None:
+    if len(sites.prints) != len(catchment.print_locations) or any(len(record.q) != horizon for record in sites.prints):
+        raise CmdBoundaryError(
+            _INCOMPLETE_OUTPUT, "cmd_print_sites", "One or more requested prints are absent or truncated"
+        )
+    if any(not math.isfinite(value) or value < 0 for record in sites.prints for value in record.q):
+        raise CmdBoundaryError(
+            _INCOMPLETE_OUTPUT, "cmd_print_values", "Computed physical print contains non-finite or negative discharge"
+        )
+    expected_print_positions = tuple(
+        index for index, step in enumerate(catchment.controls, start=1) if step.code in (7, "7.1", "7.2")
+    )
+    if tuple(record.control_index_one_based for record in sites.prints) != expected_print_positions:
+        raise CmdBoundaryError(
+            _INCOMPLETE_OUTPUT, "cmd_print_order", "Computed prints no longer follow original code-7 control order"
+        )
+    if any(not math.isfinite(value) or value < 0 for value in sites.outlet):
+        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_outlet_values", "Computed outlet has invalid discharge")
+    if catchment.unprinted_outlet_node is None and sites.prints[-1].q != sites.outlet:
+        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_final_print", "Final print does not match connected outlet")
+
+
 def _checked_cmd_output(
     loaded: LoadedProject,
     event: Event,
@@ -944,31 +1050,17 @@ def _checked_cmd_output(
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_horizon", "CMD backend returned a truncated horizon")
     if sites.reach_count != event.reach_count:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_reach_count", "CMD backend omitted a physical reach")
-    print_locations = loaded.run.catchment.print_locations
-    if len(sites.prints) != len(print_locations) or any(len(record.q) != event.n + 1 for record in sites.prints):
-        raise CmdBoundaryError(
-            _INCOMPLETE_OUTPUT, "cmd_print_sites", "One or more requested prints are absent or truncated"
-        )
-    if any(not math.isfinite(value) or value < 0 for record in sites.prints for value in record.q):
-        raise CmdBoundaryError(
-            _INCOMPLETE_OUTPUT, "cmd_print_values", "Computed physical print contains non-finite or negative discharge"
-        )
-    expected_print_positions = tuple(
-        index for index, step in enumerate(loaded.run.catchment.controls, start=1) if step.code in (7, "7.1", "7.2")
-    )
-    if tuple(record.control_index_one_based for record in sites.prints) != expected_print_positions:
-        raise CmdBoundaryError(
-            _INCOMPLETE_OUTPUT, "cmd_print_order", "Computed prints no longer follow original code-7 control order"
-        )
-    if any(not math.isfinite(value) or value < 0 for value in sites.outlet):
-        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_outlet_values", "Computed outlet has invalid discharge")
-    if loaded.run.catchment.unprinted_outlet_node is None and sites.prints[-1].q != sites.outlet:
-        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_final_print", "Final print does not match connected outlet")
+    catchment = loaded.run.catchment
+    print_locations = catchment.print_locations
+    _check_cmd_prints(catchment, sites, event.n + 1)
     diagnostics = (
         _detailed_cmd_diagnostics(loaded, event, full_result)
         if detailed_diagnostics and full_result is not None
         else {}
     )
+    if not print_locations:
+        diagnostics["unprinted_outlet_node"] = loaded.run.catchment.unprinted_outlet_node
+        diagnostics["unprinted_outlet_m3_s"] = sites.outlet
     storage_flows = _storage_diagnostics(loaded, event, sites, diagnostics)
     hydrographs = tuple(
         EngineHydrograph(location.identifier, location.label, record.q)
@@ -1147,26 +1239,23 @@ def _interstation_diagnostics(
     catchment, parameters = loaded.run.catchment, loaded.run.parameters
     source_ids = tuple(item.identifier for item in catchment.subareas)
     reach_ids = tuple(item.identifier for item in catchment.reaches)
-    source_bounds = (0, *(area.end_source for area in areas))
-    reach_bounds = (0, *(area.end_reach for area in areas))
+    direct = bool(loaded.run.storm.interval_depths_mm)
     return tuple(
         {
             "isa": index + 1,
-            "downstream_site_id": catchment.print_locations[index].identifier,
-            "source_ids": source_ids[source_slice],
-            "reach_ids": reach_ids[reach_slice],
-            "local_source_distances_km": geometry.interstation_distances[source_slice],
+            "downstream_site_id": catchment.controls[area.end_control].print_id,
+            "source_ids": tuple(source_ids[source_id - 1] for source_id in area.source_ids),
+            "reach_ids": tuple(reach_ids[reach_id - 1] for reach_id in area.reach_ids),
+            "local_source_distances_km": tuple(geometry.interstation_distances[i - 1] for i in area.source_ids),
             "local_mean_distance_km": geometry.interstation_means[index],
-            "routing_coefficients_hours": tuple(reach.coefficient for reach in geometry.reaches[reach_slice]),
-            "kc": str(parameters.routing[index].kc),
-            "m": str(parameters.routing[index].m),
-            "initial_loss_mm": str(parameters.losses[index].initial_loss_mm),
-            "continuing_loss_mm_h": str(parameters.losses[index].continuing),
+            "routing_coefficients_hours": tuple(geometry.reaches[i - 1].coefficient for i in area.reach_ids),
+            "kc": area.kc.lexeme if direct else str(parameters.routing[index].kc),
+            "m": area.m.lexeme if direct else str(parameters.routing[index].m),
+            "initial_loss_mm": area.il.lexeme if direct else str(parameters.losses[index].initial_loss_mm),
+            "continuing_loss_mm_h": area.cl.lexeme if direct else str(parameters.losses[index].continuing),
             "continuing_loss_mm_h_stored": areas[index].cl.stored,
         }
-        for index in range(len(areas))
-        for source_slice in (slice(source_bounds[index], source_bounds[index + 1]),)
-        for reach_slice in (slice(reach_bounds[index], reach_bounds[index + 1]),)
+        for index, area in enumerate(areas)
     )
 
 
@@ -1197,25 +1286,8 @@ def _observed_comparison(
     event: Event,
     mode: str,
 ) -> tuple[EngineHydrograph, EngineHydrograph]:
-    horizon = event.n
     raw = tuple(_number(value).stored for value in observed.discharge_m3_s)
-    actual_id = f"{calculated.print_id}_actual"
-    diagnostics["observed_comparison"] = {
-        "site_id": calculated.print_id,
-        "actual_series_id": actual_id,
-        "label": observed.label,
-        "units": "m3/s",
-        "start_increment": observed.start_increment,
-        "finish_increment": observed.finish_increment,
-        "comparison_finish_increment": min(observed.finish_increment, horizon),
-        "calculation_finish_increment": horizon,
-        "source_discharge_m3_s": tuple(str(value) for value in observed.discharge_m3_s),
-        "outside_observation_on_calculation_grid": "zero_padded_cmd",
-    }
-    aligned = tuple(
-        raw[index - observed.start_increment] if observed.start_increment <= index <= observed.finish_increment else 0.0
-        for index in range(horizon + 1)
-    )
+    graphs, diagnostics["observed_comparison"] = bind_observed_output(observed, calculated, raw)
     if mode != "DESIGN":
         loss_field = "continuing_loss_mm_h_stored" if event.loss_model == 1 else "runoff_coefficient_stored"
         diagnostics["observed_loss_fit"] = {
@@ -1226,17 +1298,21 @@ def _observed_comparison(
             "routing_m_stored": event.m.stored,
             "full_observed_volume_m3": math.fsum(raw) * event.h.stored * 3600,
         }
-        diagnostics["observed_fit_statistics"] = _fit_statistics(calculated.discharge_m3_s, aligned, event)
-    return (
-        EngineHydrograph(calculated.print_id, f"{observed.label} - Calculated", calculated.discharge_m3_s),
-        EngineHydrograph(actual_id, f"{observed.label} - Actual", aligned),
-    )
+        diagnostics["observed_fit_statistics"] = _fit_statistics(
+            calculated.discharge_m3_s, graphs[1].discharge_m3_s, event
+        )
+    return graphs
 
 
 def _fit_statistics(calculated: tuple[float, ...], actual: tuple[float, ...], event: Event) -> dict[str, object]:
     hours = event.h.stored
-    weights = tuple(weight.stored for weight in event.weights)
-    rainfall_centroid = hours * math.fsum((i + 0.5) * weight for i, weight in enumerate(weights)) / math.fsum(weights)
+    weights = tuple(weight.stored for weight in (event.interval_depths or event.weights))
+    total_rainfall = math.fsum(weights)
+    rainfall_centroid = (
+        hours * math.fsum((i + 0.5) * weight for i, weight in enumerate(weights)) / total_rainfall
+        if total_rainfall
+        else None
+    )
     pairs = tuple(_fit_series_statistics(series, hours, rainfall_centroid) for series in (calculated, actual))
     mae = math.fsum(abs(model - observed) for model, observed in zip(calculated, actual, strict=True)) / len(actual)
     mean_actual = math.fsum(actual) / len(actual)
@@ -1249,7 +1325,7 @@ def _fit_statistics(calculated: tuple[float, ...], actual: tuple[float, ...], ev
 
 
 def _fit_series_statistics(
-    series: tuple[float, ...], hours: float, rainfall_centroid: float
+    series: tuple[float, ...], hours: float, rainfall_centroid: float | None
 ) -> dict[str, float | None]:
     total = math.fsum(series)
     peak = max(series)
@@ -1260,8 +1336,12 @@ def _fit_series_statistics(
         "time_to_peak_hours": peak_time,
         "native_inclusive_volume_m3": total * hours * 3600,
         "time_to_centroid_hours": centroid,
-        "lag_to_peak_hours": peak_time - rainfall_centroid if peak_time is not None else None,
-        "centroid_lag_hours": centroid - rainfall_centroid if centroid is not None else None,
+        "lag_to_peak_hours": peak_time - rainfall_centroid
+        if peak_time is not None and rainfall_centroid is not None
+        else None,
+        "centroid_lag_hours": centroid - rainfall_centroid
+        if centroid is not None and rainfall_centroid is not None
+        else None,
     }
 
 

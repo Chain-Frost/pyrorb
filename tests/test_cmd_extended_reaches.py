@@ -9,6 +9,7 @@ import pytest
 from pyrorb._cmd644.geometry import compute_geometry
 from pyrorb._cmd644.preparation import prepare
 from pyrorb._cmd644.routing import route_network
+from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.cmd_engine import adapt_event
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineSelection
@@ -112,9 +113,13 @@ def test_mixed_network_preserves_source_type_slope_and_copy(tmp_path: Path) -> N
     assert max(routed.prints[1].q) > 0
     balance = audit_reach_balance(drowned.incoming, drowned.q, coefficient_k=0, exponent_m=0.8, time_step_hours=0.25)
     assert balance.closure_residual_m3 == balance.maximum_step_residual_m3 == 0
-    unsupported = run_engine_project(target, selection=EngineSelection.for_engine("python"))
-    assert unsupported.status == "unsupported_feature"
-    assert unsupported.hydrographs == ()
+    engineering = run_engine_project(target, selection=EngineSelection.for_engine("python"))
+    assert engineering.status == "computed_unvalidated", engineering.diagnostics
+    for candidate, native in zip(engineering.hydrographs, routed.prints, strict=True):
+        comparison = assess_cmd_deviation(candidate.discharge_m3_s, native.q, timestep_hours=0.25)
+        assert comparison.peak_index_offset == 0
+        assert comparison.max_absolute_ordinate_difference_pct_cmd_peak is not None
+        assert comparison.max_absolute_ordinate_difference_pct_cmd_peak < 1.0
 
 
 def test_fileback_project_retains_extended_catg_bytes(tmp_path: Path) -> None:

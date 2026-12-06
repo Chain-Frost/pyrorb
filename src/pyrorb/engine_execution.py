@@ -23,9 +23,23 @@ from .cmd_engine import (
     run_cmd_model,
 )
 from .engine_provenance import identify_implementation, verify_installed_wheel
-from .engine_types import EngineDiagnostic, EngineHydrograph, EngineOutcome, EngineSelection, EngineStatus
-from .integration import RunInputError, run_conservative_model, run_model, run_prepared_rainfall
-from .native_cmd import NativeBoundaryError, NativeConfiguration, run_native_cmd, run_native_event
+from .engine_types import (
+    EngineDiagnostic,
+    EngineDiagnosticFlow,
+    EngineHydrograph,
+    EngineOutcome,
+    EngineSelection,
+    EngineStatus,
+    bind_observed_output,
+)
+from .integration import RunInputError, RunResult, run_conservative_model, run_model, run_prepared_rainfall
+from .native_cmd import (
+    NativeBoundaryError,
+    NativeConfiguration,
+    guard_native_rainfall,
+    run_native_cmd,
+    run_native_event,
+)
 from .preparation_profile import direct_clock_hours
 from .project_json import LoadedProject, load_project
 from .rorb_model import to_json
@@ -48,6 +62,12 @@ def create_engine_outcome_base(
     }
     if (substeps := selection.conservative_substeps) is not None:
         settings.update(routing_method="conservative-theta/1", routing_substeps=substeps)
+    if model.storm.interval_depths_mm:
+        settings.update(
+            rainfall_representation="uniform_interval_depth_mm",
+            rainfall_start_increment=model.storm.start_increment,
+            rainfall_finish_increment=model.storm.start_increment + len(model.storm.interval_depths_mm),
+        )
     return EngineOutcome(
         project_id=loaded.project.identifier,
         project_sha256=hashlib.sha256(loaded.original_json_bytes).hexdigest(),
@@ -129,6 +149,13 @@ def _python(
             horizon = loaded.run.storm.calculation_increments + 1
             clock = tuple(str(index * loaded.run.storm.timestep_hours) for index in range(horizon))
         else:
+            if loaded.run.storm.observations or loaded.run.interstation_boundaries or loaded.run.catchment.storages:
+                return _failure(
+                    base,
+                    "unsupported_feature",
+                    "prepared_network",
+                    "Gauging and fixed storage require the supplied storm workflow",
+                )
             if prepared is None:
                 return _failure(
                     base, "invalid_input", "prepared_required", "Direct rainfall requires prepared geometry"
@@ -146,17 +173,58 @@ def _python(
             else "unsupported_feature"
         )
         return _failure(base, state, exc.code, str(exc))
+    return _python_outcome(loaded, base, result, clock, horizon)
+
+
+def _python_outcome(
+    loaded: LoadedProject, base: EngineOutcome, result: RunResult, clock: tuple[str, ...], horizon: int
+) -> EngineOutcome:
     if any(len(point.discharge_m3_s) != horizon for point in result.prints):
         return _failure(base, "incomplete_output", "python_horizon", "Computed hydrograph did not cover full horizon")
     diagnostics = result.numerical.to_diagnostics()
     if loaded.run.catchment.unprinted_outlet_node is not None:
         diagnostics["unprinted_outlet_node"] = loaded.run.catchment.unprinted_outlet_node
+    hydrographs = tuple(EngineHydrograph(point.print_id, point.label, point.discharge_m3_s) for point in result.prints)
+    if observations := loaded.run.storm.observations:
+        pairs = tuple(
+            bind_observed_output(observed, calculated, tuple(map(float, observed.discharge_m3_s)))
+            for observed, calculated in zip(observations, hydrographs, strict=True)
+        )
+        hydrographs = tuple(series for graphs, _ in pairs for series in graphs)
+        if len(pairs) == 1:
+            diagnostics["observed_comparison"] = pairs[0][1]
+        else:
+            diagnostics["observed_sites"] = tuple({"observed_comparison": comparison} for _, comparison in pairs)
+    storage_flows: list[EngineDiagnosticFlow] = []
+    if result.storages:
+        diagnostics["fixed_storages"] = tuple(
+            {
+                "storage_id": source.identifier,
+                "control_index_one_based": routed.control_index_one_based,
+                "inflow_m3_s": routed.inflow,
+                "outflow_m3_s": routed.outflow,
+                "storage_m3": routed.volume,
+            }
+            for source, routed in zip(loaded.run.catchment.storages, result.storages, strict=True)
+        )
+        for source, routed in zip(loaded.run.catchment.storages, result.storages, strict=True):
+            index = routed.control_index_one_based
+            if loaded.run.catchment.controls[index - 1].code == 16:
+                storage_flows.extend(
+                    (
+                        EngineDiagnosticFlow(
+                            f"{source.identifier}_outflow", "storage_outflow", index, None, None, routed.outflow
+                        ),
+                        EngineDiagnosticFlow(
+                            f"{source.identifier}_inflow", "storage_inflow", index, None, None, routed.inflow
+                        ),
+                    )
+                )
     return replace(
         base,
         status="computed_unvalidated",
-        hydrographs=tuple(
-            EngineHydrograph(point.print_id, point.label, point.discharge_m3_s) for point in result.prints
-        ),
+        hydrographs=hydrographs,
+        diagnostic_flows=tuple(storage_flows),
         physical_time_hours=clock,
         internal_quantities="python_available",
         python_diagnostics=diagnostics,
@@ -251,6 +319,21 @@ def execute_loaded_engine(
             detailed_diagnostics=detailed_cmd_diagnostics,
             implementation=cmd_implementation,
         )
+    return _native(loaded, base, project_path, native_config, materialize_native_event=materialize_native_event)
+
+
+def _native(
+    loaded: LoadedProject,
+    base: EngineOutcome,
+    project_path: Path,
+    native_config: NativeConfiguration | None,
+    *,
+    materialize_native_event: bool,
+) -> EngineOutcome:
+    try:
+        guard_native_rainfall(loaded)
+    except NativeBoundaryError as exc:
+        return _failure(base, exc.status, exc.code, str(exc))
     if native_config is None:
         return _failure(
             base,
@@ -258,7 +341,7 @@ def execute_loaded_engine(
             "native_config_required",
             "rorb-cmd requires explicit local --native-config with executable SHA-256 and HydNNN mapping",
         )
-    if native_config.numerical_profile != effective.numerical_profile:
+    if native_config.numerical_profile != base.effective_selection.numerical_profile:
         return _failure(
             base,
             "unavailable_engine",

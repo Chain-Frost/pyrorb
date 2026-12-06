@@ -3,14 +3,73 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation, localcontext
+from itertools import pairwise
 from math import erfc, sqrt
-from typing import cast
+from statistics import NormalDist
+from typing import TYPE_CHECKING, cast
 
 from pyrorb.arr_arf import ARFCoefficients, ARFResult, PreparedARR2019ARF, published_coefficients
 
+if TYPE_CHECKING:
+    from pyrorb.arr_data import LegacyPreburst
+
 NATIVE_SAMPLING_POLICY = "monte-carlo-rorbwin-areal-sampling/1"
 NO_PREBURST_POLICY = "storm-IL-before-one-time-preburst-adjustment-by-event-owner"
+SAVED_RORBWIN_SAMPLING_POLICY = "monte-carlo-rorbwin-saved-par-sampling/1"
+SAVED_RORBWIN_PERCENT_SAMPLING_POLICY = "monte-carlo-rorbwin-saved-par-sampling/2"
+SAVED_RORBWIN_REPEATED_RARE_SAMPLING_POLICY = "monte-carlo-rorbwin-saved-par-sampling/3"
+SAVED_RORBWIN_PREBURST_POLICY = "rorbwin-saved-par-sampled-preburst-subtraction/1"
+
+
+@dataclass(frozen=True, slots=True)
+class NativeMCPreburstRatios:
+    """One median preburst row indexed by the native rainfall normal coordinate."""
+
+    anchors: tuple[tuple[Decimal, Decimal], ...]
+
+    def __post_init__(self) -> None:
+        if not self.anchors or any(
+            not score.is_finite() or not ratio.is_finite() or ratio < 0 for score, ratio in self.anchors
+        ):
+            msg = "Native Monte Carlo preburst requires finite source coordinates and nonnegative ratios"
+            raise ValueError(msg)
+        if any(left[0] >= right[0] for left, right in pairwise(self.anchors)):
+            msg = "Native Monte Carlo preburst source scores must be strictly increasing"
+            raise ValueError(msg)
+
+    @classmethod
+    def from_table(cls, table: LegacyPreburst, duration_min: int) -> NativeMCPreburstRatios:
+        """Bind a source row, retaining the ratio values rather than exported depth estimates."""
+        if table.percentile != 50 or duration_min not in table.durations_min:
+            msg = "Native Monte Carlo preburst requires the selected duration in the median source table"
+            raise ValueError(msg)
+        ratios = table.ratios[table.durations_min.index(duration_min)]
+        probabilities = tuple(float(value) / 100 for value in table.aep_percent)
+        if any(not 0 < probability < 1 for probability in probabilities):
+            msg = "Native Monte Carlo preburst requires interior source AEP coordinates"
+            raise ValueError(msg)
+        normal = NormalDist()
+        anchors = tuple(
+            sorted(
+                (Decimal(str(-normal.inv_cdf(probability))), ratio)
+                for probability, ratio in zip(probabilities, ratios, strict=True)
+            )
+        )
+        return cls(anchors)
+
+    def ratio_at(self, normal_score: Decimal) -> Decimal:
+        """Interpolate a sampled ratio and hold the source end ratios outside the table."""
+        if not normal_score.is_finite():
+            msg = "Native Monte Carlo preburst requires a finite sampled normal coordinate"
+            raise ValueError(msg)
+        if normal_score <= self.anchors[0][0]:
+            return self.anchors[0][1]
+        for (left, low), (right, high) in pairwise(self.anchors):
+            if normal_score <= right:
+                with localcontext(Context(prec=28)):
+                    return low + (high - low) * (normal_score - left) / (right - left)
+        return self.anchors[-1][1]
 
 
 @dataclass(frozen=True, slots=True)

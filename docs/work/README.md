@@ -3,10 +3,31 @@
 **Combined integration:** [#400](https://github.com/Chain-Frost/pyrorb/pull/400) merged PYR4/PYR5. [PYR6-A exact-tree audit and branch dispositions](2026-12-06-pyr6-a-integration.md) records the verified combined software results and current coordination. Component results below remain revision-specific; scientific acceptance is separate.
 
 - [PYR6-B — original project admission](2026-12-06-pyr6-original-project-admission.md) — 29/47 bounded candidate admissions and retained adverse projected comparisons.
+- [RORBwin saved-PAR parser (#413)](2026-12-06-issue413-saved-par-parser.md) — initial fixed-width settings inspection for 172 original locators, before runnable import.
+- [First runnable original RORBwin saved PARs (#413)](2026-12-06-issue413-original-supplied-design.md) — four supplied DESIGN projects and 404 matched native discharge ordinates.
+- [Original interstation saved PARs (#413)](2026-12-06-issue413-original-interstation-design.md) — seven runnable original projects in the combined candidate.
+- [Original supplied direct FIT (#413)](2026-12-06-issue413-original-direct-fit.md) — all eight original supplied-storm projects completed by RORBwin now run through the saved-PAR importer.
+- [Original saved areal ARR2016 ensemble (#413)](2026-12-06-issue413-original-generated-ensemble.md) — two generated ensembles with matched native inputs and results.
+- [Original-project MVP integration review](2026-12-06-original-project-mvp-review.md) — combined component ancestry and the saved-PAR compatibility gate.
 - [PYR6-C — mixed routing controls](2026-12-06-pyr6-mixed-routing-controls.md) — four matched wet witnesses, 670 printed Q and remaining refusals.
 - [PYR6-D — nonlinear storage continuity](2026-12-06-pyr6-nonlinear-storage-continuity.md) — audit and research-only conservative proposal.
 - [PYR6-G — bounded MVP acceptance](2026-12-06-pyr6-mvp-acceptance.md) — published v26.12.5.1 verification and final candidate preparation.
+- [Original combined pre-burst STM import (#410)](2026-12-06-issue410-combined-stm.md) — original import outcomes, byte recovery and a separate authored CMD wet comparison.
 
+- [Combined original CATG qualification (#197/#412/#414)](2026-12-06-original-catg-combined.md) records all 47 original dispositions and the public regression suite.
+- [Engineering-v1 original CATG execution (#197)](2026-12-06-original-catg-engineering.md) compares the 46 runnable original locators with the qualified Python CMD reference.
+- [#414 original graphical gauging controls](2026-12-06-issue414-original-gauging-catg.md) — 33/47 original admissions and bounded CMD branch-gauging qualification.
+- [PYR6-B — original engineering project admission](2026-12-06-pyr6-original-project-admission.md) — bounded opaque-background candidate with 29/47 original admissions, source/wheel equivalence and two retained wet diagnostics; independent review pending.
+
+- [GE 6.52 graphical storage binding (#412)](2026-12-06-issue412-graphical-storage.md) records the rise from 29/47 to 35/47 typed originals, the authored wet CMD comparison and the pipe-only refusal.
+
+- [Implicit GE 6.45 code-2 and terminal copy (#197)](2026-12-06-issue197-implicit-ge645-prints.md) adds two original admissions, including an unnamed terminal print, and matches all three native output sites over controlled wet 120-hour events.
+
+- [GE 6.52 with no ordinary prints (#197)](2026-12-06-issue197-ge652-no-prints.md) adds two original admissions and verifies their physical outlets with paired native diagnostics.
+
+- [GE 6.49 drawing connectors and terminal dummy gauge (#197)](2026-12-06-issue197-ge649-gauges.md) adds one original admission and verifies all 50 original prints, including both gauges.
+- [GE 6.45 translated reach and unprinted outlet (#197)](2026-12-06-issue197-ge645-translation.md) adds one original admission and verifies both the sole original print and a separate terminal diagnostic.
+- [GE 6.45 explicit zero impervious table (#197)](2026-12-06-issue197-ge645-zero-impervious.md) adds one original admission and matches both named sites at all 42 ordinates of the wet native control.
 - [Fixed-storage profiles](2026-12-05-pyr5-fixed-storage.md), [nonlinear elevation reporting](2026-12-05-pyr5-storage-elevation-power.md), [formula ratings/drawdown](2026-12-05-pyr5-formula-outlet-ratings.md) and [nonlinear substep audit](2026-12-05-pyr5-nonlinear-storage-continuity.md) — retain printed agreement and measured physical residuals separately.
 - [Area-free river/reservoir networks](2026-12-05-pyr5-river-reservoir.md), [mixed storage controls](2026-12-05-pyr5-mixed-storage-controls.md), [lateral flow/backward shift](2026-12-05-pyr5-storage-lateral-shift.md) and [compiled distributed controls](2026-12-05-pyr5-compiled-distributed-controls.md) — bounded combinations and explicit exclusions.
 - [Local ISA routing](2026-12-05-pyr5-interstation-areas.md), [mixed ISA controls](2026-12-05-pyr5-interstation-controls.md), [compiled ISA](2026-12-05-pyr5-compiled-interstation.md) and [coefficient rounding correction](2026-12-05-pyr5-isa-coefficient-rounding.md) — preserve earlier adverse findings alongside the corrected cases.

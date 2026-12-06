@@ -530,11 +530,7 @@ def _derive_storm(original: StormModel, raw: object) -> StormModel:
     return restored
 
 
-def _derive_parameters(original: ParameterSet, raw: object) -> ParameterSet:
-    if len(original.losses) != 1:
-        raise EventConfigError(
-            _UNSUPPORTED_FEATURE, "loss_override_scope", "Only one-ISA explicit event losses can be overridden"
-        )
+def _loss_patch(original: ParameterSet, raw: object) -> dict[str, object]:
     patch = _overlay(raw, _LOSS_FIELDS, "losses")
     named = {"continuing_loss_mm_h", "runoff_coefficient"} & patch.keys()
     if len(named) > 1 or ("continuing" in patch and named):
@@ -549,10 +545,44 @@ def _derive_parameters(original: ParameterSet, raw: object) -> ParameterSet:
         if original.loss_model != LossMode.INITIAL_RUNOFF_COEFFICIENT:
             raise EventConfigError(_INVALID_INPUT, "loss_mode", "runoff_coefficient requires loss mode 2")
         patch["continuing"] = patch.pop("runoff_coefficient")
+    return patch
+
+
+def _ordered_loss_patches(original: ParameterSet, raw: object) -> tuple[dict[str, object], ...]:
+    body = cast("dict[str, object] | None", raw if isinstance(raw, dict) else None)
+    if body is not None and "by_isa" in body:
+        value = body["by_isa"]
+        rows = cast("list[object] | None", value if isinstance(value, list) else None)
+        if len(body) != 1 or original.num_bursts != 1 or rows is None or len(rows) != len(original.losses):
+            raise EventConfigError(
+                _INVALID_INPUT,
+                "loss_override_scope",
+                "by_isa requires one ordered loss record per existing single-burst ISA",
+            )
+        patches: list[dict[str, object]] = []
+        for row, loss in zip(rows, original.losses, strict=True):
+            patch = _overlay(row, {"isa", *_LOSS_FIELDS}, "losses.by_isa")
+            isa = patch.pop("isa", None)
+            if type(isa) is not int or isa != loss.isa:
+                raise EventConfigError(
+                    _INVALID_INPUT, "loss_isa", "by_isa must retain the existing ISA identities and order"
+                )
+            patches.append(_loss_patch(original, patch))
+        return tuple(patches)
+    if len(original.losses) != 1:
+        raise EventConfigError(
+            _UNSUPPORTED_FEATURE, "loss_override_scope", "Multiple ISAs require ordered by_isa loss overrides"
+        )
+    return (_loss_patch(original, cast("object", raw)),)
+
+
+def _derive_parameters(original: ParameterSet, raw: object) -> ParameterSet:
+    patches = _ordered_loss_patches(original, raw)
     document = to_dict(original)
     body = cast("dict[str, Any]", document["model"])
     losses = cast("list[dict[str, Any]]", body["losses"])
-    losses[0].update(patch)
+    for row, patch in zip(losses, patches, strict=True):
+        row.update(patch)
     restored = from_dict(document)
     if not isinstance(restored, ParameterSet):
         message = "Loss override did not produce S1 parameters"
