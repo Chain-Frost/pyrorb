@@ -132,23 +132,35 @@ observed discharge at the terminal gauge. The original observed data
 remain intact when the source observation extends past the calculation
 horizon. Native equivalence for this event uses the unchanged saved losses.
 
-## Generated 50% AEP ensembles
+## Generate or run saved ARR2016 ensembles
 
-The supported generated areal ensemble can run directly from its saved PAR:
+Use the saved PAR and its referenced CATG, BoM IFD table, Data Hub text
+file and point or areal temporal-pattern CSV. Relative references are
+resolved from the PAR location. The flags below relocate historical paths.
 
 ```sh
-python -m pyrorb.saved_ensemble model.par results/run \
+python -m pyrorb.saved_ensemble model.par results/storms --stm-only \
   --catchment model.catg --ifd ifd.csv --data-hub data.txt --patterns increments.csv
 ```
 
-The input flags override historical paths when locating the original files.
-The runner reads the saved 50% AEP and duration selectors, and uses the
-declared areal or point-pattern file, file ARF values and fixed saved IL/CL.
-Long-duration runs use the 100 km² areal patterns. The supported short-duration
-runs use their saved point-pattern input even above the published areal
-threshold. It writes the
-standard batch JSON, CSV and text results. Output files must have a new prefix
-in an existing directory. See the [bounded native comparison](work/2026-12-06-issue413-original-generated-ensemble.md).
+The output directory must be new and its parent must exist. Each saved
+probability, duration and temporal pattern produces one canonical DESIGN
+STM named for its event. The files preserve the generated timestep,
+calculation horizon, pattern weights and ordered subarea depths. The text
+format uses PyRORB's standard STM writer.
+
+To run the same generated storms in `python-cmd`, omit `--stm-only` and
+provide a new result prefix such as `results/run`. The command writes
+the standard batch JSON, CSV and text reports. Python callers can use
+`export_saved_ensemble_stms` and `run_saved_ensemble` in
+`pyrorb.saved_ensemble`.
+
+The supported fixed-loss profiles include saved 50% AEP, 0.2 EY and
+selected AEPs down to 1 in 500. Long durations use the witnessed 100 km²
+areal patterns. Short-duration runs use the saved point-pattern file,
+including cases above the published areal threshold. The exported storms
+and routed results have separate validation receipts.
+See the [bounded native comparison](work/2026-12-06-issue413-original-generated-ensemble.md).
 
 ## Read-only ARR2016 candidate inspection
 

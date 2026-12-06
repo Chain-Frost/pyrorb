@@ -32,6 +32,8 @@ from pyrorb.project_json import (
 )
 from pyrorb.rorb_codec import (
     FormatProblem,
+    bind_stm,
+    parse_catg,
     parse_cmd_par,
     serialize_catg,
     serialize_cmd_par,
@@ -56,6 +58,7 @@ from pyrorb.rorb_model import (
 )
 from pyrorb.rorb_par import inspect_par_bytes, read_par_file
 from pyrorb.rorb_readers.readers import read_rorb_bytes
+from pyrorb.saved_ensemble import main as saved_ensemble_main
 from pyrorb.saved_ensemble import run_saved_ensemble
 
 
@@ -1113,6 +1116,21 @@ def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(
             "aep1in500-10min-tp21",
         )
         return
+    output_directory = tmp_path / "stm"
+    assert saved_ensemble_main([str(par), str(output_directory), "--stm-only"]) == 0
+    storm_files = tuple(output_directory.glob("*.stm"))
+    assert len(storm_files) == (160 if point else 70)
+    first = output_directory / f"aep50pct-{durations[0]}min-tp1.stm"
+    storm = bind_stm(first.read_bytes(), parse_catg(catg).model).model
+    assert storm.timestep_hours == (Decimal("0.08333") if point else Decimal("1.00000"))
+    assert storm.calculation_increments == 200
+    assert storm.percentages[0] == 100
+    assert len(set(storm.depths_mm)) == 1
+    with pytest.raises(SystemExit) as exc:
+        saved_ensemble_main([str(par), str(output_directory), "--stm-only"])
+    assert exc.value.code == 1
+    assert len(tuple(output_directory.glob("*.stm"))) == len(storm_files)
+
     result = run_saved_ensemble(par)
     assert result.succeeded
     assert len(result.outcomes) == (160 if point else 70)

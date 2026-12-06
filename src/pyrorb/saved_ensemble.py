@@ -16,7 +16,7 @@ from .bom_ifd import BoMIFD, BoMProbability, parse_bom_ifd_csv
 from .par_project_import import resolve_par_reference_path
 from .project_batch import ProjectBatchReport, ProjectEvent, run_project_events, write_batch_results
 from .project_json import EmbeddedRun, LoadedProject, Project, project_to_json, read_bounded_source_bytes
-from .rorb_codec import SourceDocument, parse_catg
+from .rorb_codec import SourceDocument, parse_catg, serialize_design_stm
 from .rorb_model import LossValue, ParameterSet, RoutingValue, RunModel, StormModel
 from .rorb_readers.parameter_reader import SavedEnsembleSettings, parse_saved_ensemble_settings
 
@@ -182,15 +182,14 @@ def _prepare_probability(
     return tuple(storms)
 
 
-def run_saved_ensemble(
+def _load_saved_ensemble(
     parameters: Path,
     *,
-    catchment: Path | None = None,
-    ifd: Path | None = None,
-    data_hub: Path | None = None,
-    patterns: Path | None = None,
-) -> ProjectBatchReport:
-    """Run one supported saved PAR with original resources and explicit relocation overrides."""
+    catchment: Path | None,
+    ifd: Path | None,
+    data_hub: Path | None,
+    patterns: Path | None,
+) -> tuple[LoadedProject, tuple[tuple[str, StormModel], ...]]:
     par = parameters.absolute()
     raw = read_bounded_source_bytes(par)
     settings = parse_saved_ensemble_settings(SourceDocument.from_bytes(raw).lines)
@@ -237,6 +236,20 @@ def run_saved_ensemble(
     loaded = LoadedProject(
         project, run, project_to_json(project).encode(), hashes, catchment_source_dialect=catg.dialect
     )
+    return loaded, prepared
+
+
+def run_saved_ensemble(
+    parameters: Path,
+    *,
+    catchment: Path | None = None,
+    ifd: Path | None = None,
+    data_hub: Path | None = None,
+    patterns: Path | None = None,
+) -> ProjectBatchReport:
+    """Run one supported saved PAR with original resources and explicit relocation overrides."""
+    par = parameters.absolute()
+    loaded, prepared = _load_saved_ensemble(par, catchment=catchment, ifd=ifd, data_hub=data_hub, patterns=patterns)
     requests = (
         ProjectEvent(
             key,
@@ -252,15 +265,54 @@ def run_saved_ensemble(
     return run_project_events(par, requests, _loaded_project=loaded)
 
 
+def export_saved_ensemble_stms(
+    parameters: Path,
+    output_directory: Path,
+    *,
+    catchment: Path | None = None,
+    ifd: Path | None = None,
+    data_hub: Path | None = None,
+    patterns: Path | None = None,
+) -> tuple[Path, ...]:
+    """Write canonical DESIGN STMs in event order to a new directory without routing."""
+    _, prepared = _load_saved_ensemble(parameters, catchment=catchment, ifd=ifd, data_hub=data_hub, patterns=patterns)
+    payloads = tuple((output_directory / f"{key}.stm", serialize_design_stm(storm)) for key, storm in prepared)
+
+    output_directory.mkdir()
+    created: list[Path] = []
+    try:
+        for path, payload in payloads:
+            with path.open("xb") as stream:
+                created.append(path)
+                stream.write(payload)
+    except OSError:
+        for path in created:
+            path.unlink(missing_ok=True)
+        output_directory.rmdir()
+        raise
+    return tuple(created)
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Run an original RORBwin saved ensemble and write standard batch results."""
+    """Run or export the storms from an original saved RORBwin ensemble."""
     parser = argparse.ArgumentParser(prog="python -m pyrorb.saved_ensemble")
     parser.add_argument("parameters", type=Path)
-    parser.add_argument("output_prefix", type=Path)
+    parser.add_argument("output", type=Path, help="new result prefix, or new directory with --stm-only")
+    parser.add_argument("--stm-only", action="store_true", help="write DESIGN storm files without running an engine")
     for name in ("catchment", "ifd", "data-hub", "patterns"):
         parser.add_argument(f"--{name}", type=Path)
     args = parser.parse_args(argv)
     try:
+        if args.stm_only:
+            export_saved_ensemble_stms(
+                args.parameters,
+                args.output,
+                catchment=args.catchment,
+                ifd=args.ifd,
+                data_hub=args.data_hub,
+                patterns=args.patterns,
+            )
+            return 0
         result = run_saved_ensemble(
             args.parameters,
             catchment=args.catchment,
@@ -268,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
             data_hub=args.data_hub,
             patterns=args.patterns,
         )
-        write_batch_results(args.output_prefix, result)
+        write_batch_results(args.output, result)
     except (OSError, ValueError, NotImplementedError) as exc:
         parser.exit(1, f"Saved ensemble failed: {exc}\n")
     return 0 if result.succeeded else 1

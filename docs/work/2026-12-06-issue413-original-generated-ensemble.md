@@ -63,3 +63,15 @@ The package code fingerprint is
 Eight generated ensembles and eight supplied-storm projects qualify 16 of the
 128 original projects completed in RORBwin. The generated ensembles cover
 3,680 events and 1,479,360 printed discharge ordinates.
+
+The saved ensemble command also exports the prepared events as canonical
+DESIGN STMs using the existing file writer. Export requires a new output
+directory and leaves the original resources intact. In both source and
+the isolated wheel, all 3,680 exported files reread to the same timestep,
+calculation horizon, pattern weights, source order and depths as the
+captured RORBwin storms. The export does not execute a routing engine.
+The full public CMD source and isolated-wheel results remain equivalent.
+The export wheel SHA-256 is
+`b71f47f999287d7ce9a4c25dc4f4394b99b7a1172a1f169c045c5997de4586c3`.
+The package code fingerprint is
+`a9b9ecbd1a86995bb3d9c34e6f18a56630353d7f7ef3fffbb489af35fba399e2`.
