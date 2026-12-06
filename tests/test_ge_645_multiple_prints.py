@@ -76,6 +76,17 @@ def test_multiple_prints_bind_exact_nodes_and_preserve_order_and_bytes() -> None
     }
 
 
+def test_one_unnamed_terminal_print_retains_drawing_only_upstream_selection() -> None:
+    raw = _source().replace("7\nMidpoint\n", "").replace("7\nTerminal\n", "7\n\n").encode()
+    parsed = parse_catg(raw)
+    assert original_bytes(parsed) == raw
+    assert [(point.identifier, point.label) for point in parsed.model.print_locations] == [("print_1", "")]
+    assert [span.source_text for span in parsed.source_map if span.field == "print_1_graphical_node_id"] == ["5"]
+    premature = raw.replace(b"5,1,3,-99\n7\n\n", b"7\n\n5,1,3,-99\n")
+    with pytest.raises(FormatProblem):
+        parse_catg(premature)
+
+
 @pytest.mark.parametrize(
     ("before", "after"),
     [

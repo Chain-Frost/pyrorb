@@ -907,6 +907,14 @@ def _bind_645_multiple_prints(header: tuple[str, ...], model: CatchmentModel) ->
     }
     outlet = next(node for node, (line, tokens) in nodes.items() if _integer(tokens[6], line) == 1)
     points = _645_multiple_print_nodes(header, nodes)
+    if len(model.print_locations) == 1 and not model.print_locations[0].label and len(points) == 2 and outlet in points:
+        (upstream,) = points.keys() - {outlet}
+        line, tokens = nodes[upstream]
+        if _integer(tokens[7], line) == outlet:
+            # A saved drawing can select the last two nodes while its vector
+            # explicitly prints only the unnamed outlet. Verify that outlet
+            # in the same directed walk without adding the drawing-only print.
+            points = {outlet: (points[outlet][0], "")}
     if len(points) != len(model.print_locations):
         message = "Graphical print count differs from the ordinary code-7 vector"
         raise _problem(message, unsupported=True)
