@@ -497,6 +497,10 @@ class Storage:
             if self.weir is not None:
                 outlet = self.weir.crest_m if self.pipe is None else self.pipe.invert_m
                 cease_to_flow_m3 = relation.volume_at(outlet)
+                if self.pipe is None:
+                    # The fixed free-weir profile uses the first table volume for
+                    # initial levels below the table, as observed in CMD 6.44.
+                    initial = max(initial, relation.pairs[0][0])
             below_cease_to_flow = relation.volume_at(initial) < cease_to_flow_m3
         else:
             message = "Initial elevation requires an elevation-storage relation"
@@ -694,16 +698,30 @@ def _validate_code11_layout(model: CatchmentModel) -> None:
         raise ValueError(message)
 
 
+def _has_gauged_free_weir_layout(model: CatchmentModel) -> bool:
+    """Identify the single dummy gauge and tabulated free-weir control layout."""
+    return (
+        len(model.storages) == 1
+        and model.storages[0].weir is not None
+        and model.storages[0].pipe is None
+        and isinstance(model.storages[0].elevation_storage, StorageElevationTable)
+        and sum(step.code == "7.2" for step in model.controls) == 1
+        and all(step.code in (1, 2, 3, 4, 5, 6, 7, 16, "7.2") for step in model.controls)
+    )
+
+
 def _validate_unprinted_outlet(model: CatchmentModel) -> None:
-    """Admit only the explicit positive natural-reach intermediate-only contract."""
+    """Require the bounded intermediate print layout and an explicit physical terminal."""
     node = model.unprinted_outlet_node
     if node is None:
         return
+    gauged_storage = model.controls[-1].code == 5 and _has_gauged_free_weir_layout(model)
+    no_print = not model.print_locations and all(step.code in (1, 2, 3, 4, 5) for step in model.controls)
     if (
         type(node) is not int
         or node <= 0
         or model.reach_mode != "implicit_natural"
-        or len(model.print_locations) != 1
+        or (len(model.print_locations) != 1 and not (gauged_storage or no_print))
         or model.controls[-1].code == 7
         or any(reach.length_km <= 0 for reach in model.reaches)
         or any(area.impervious_fraction != 0 for area in model.subareas)
@@ -801,6 +819,9 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
     _validate_unprinted_outlet(model)
     _validate_distributed_channel_io(model)
     _validate_raw_excess_selection(model)
+    if model.controls and model.controls[-1].code == "7.2" and sum(step.code == "7.2" for step in model.controls) != 2:
+        message = "A terminal dummy gauge requires one intermediate dummy gauge"
+        raise ValueError(message)
     # The natural-reach stack semantics do not depend on the source wire encoding.
     # CATG dialect-specific admission (including implicit code 2) belongs to the reader.
     zero_reaches = {reach.identifier for reach in model.reaches if reach.length_km == 0}
@@ -922,8 +943,7 @@ def validate_catchment(model: CatchmentModel) -> None:  # noqa: C901 -- explicit
         or reach_cursor != len(reaches)
         or print_cursor != len(prints)
         or storage_cursor != len(model.storages)
-        or not prints
-        or (model.unprinted_outlet_node is None and model.controls[-1].code not in (7, "7.1"))
+        or (model.unprinted_outlet_node is None and model.controls[-1].code not in (7, "7.1", "7.2"))
     ):
         message = "Unbalanced catchment vector or missing final complete outlet print"
         raise ValueError(message)
@@ -1179,8 +1199,8 @@ class RunModel:
         return tuple(
             index
             for index, step in enumerate(self.catchment.controls)
-            if step.code == "7.2"
-            or (include_observed and step.code == "7.1" and index + 1 < len(self.catchment.controls))
+            if index + 1 < len(self.catchment.controls)
+            and (step.code == "7.2" or (include_observed and step.code == "7.1"))
         )
 
     def __post_init__(self) -> None:
@@ -1233,9 +1253,19 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
     observed = storm.mode != "DESIGN" and bool(storm.additional_observed_hydrographs)
     outlet_code = "7.1" if observed else 7
     allowed_codes = (1, 2, 3, 4, 5, "7.1") if observed else (1, 2, 3, 4, 5, 6, 9, 16, 19, "7.2")
+    unprinted = catchment.unprinted_outlet_node is not None
+    terminal_dummy = not observed and codes[-1] == "7.2"
+    if terminal_dummy:
+        outlet_code = "7.2"
+        allowed_codes = (1, 3, 4, 5, 7, "7.2")
+    if not observed and _has_gauged_free_weir_layout(catchment):
+        allowed_codes = (*allowed_codes, 7)
+        if unprinted:
+            outlet_code = 5
     if (
         (observed and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL)
-        or catchment.unprinted_outlet_node is not None
+        or (terminal_dummy and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL)
+        or (unprinted and outlet_code != 5)
         or codes[0] != 1
         or codes[-1] != outlet_code
         or any(code not in allowed_codes for code in codes[:-1])
@@ -1245,7 +1275,7 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
     ):
         message = "Code 7.2 requires positive pervious reaches and concentrated channel flows"
         raise ValueError(message)
-    for start, stop in pairwise((-1, *boundaries, len(codes) - 1)):
+    for start, stop in pairwise((-1, *boundaries, len(codes) - int(not unprinted))):
         segment = codes[start + 1 : stop]
         if not any(code in (1, 2) for code in segment) or segment.count(3) != segment.count(4):
             message = "Each interstation area needs a rainfall source and locally balanced branches"
@@ -1255,6 +1285,9 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         if observed
         else tuple(site.label for site in catchment.print_locations)
     )
+    if terminal_dummy:
+        dummy_ids = {step.print_id for step in catchment.controls if step.code == "7.2"}
+        names = tuple(site.label for site in catchment.print_locations if site.identifier in dummy_ids)
     folded = {name.casefold() for name in names}
     if (
         any(not name or len(name) > 28 or name != " ".join(name.split()) for name in names)
