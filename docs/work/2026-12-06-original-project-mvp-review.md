@@ -24,3 +24,22 @@ admission count remains 0/174 under #413. Replaying a separately captured
 ensemble STM with parameters bound through saved and report evidence is an
 event-level diagnostic. A complete saved-project validation also needs active
 mode, dependencies and generated forcing to be preserved on import.
+
+Fresh source and isolated-wheel comparisons against the public CMD 6.44
+register produced identical individual results for all 50 cases. All 50 pass
+the printed discharge check. Scalar reporting passed for 48 cases, with two
+existing incomplete zero-flow cases retained. Full-index preflight verified
+254 files. The wheel SHA-256 was
+`fa6e3357d7e9e5d55779c51522b6f8d6fab6213596950d6c89e91584e9ff3575`.
+
+The optional compiled `python-cmd` replay against RORBwin 6.52 matched 34,003
+deterministic event hydrographs at native printed precision. Of the reports
+with comparable discharge series, 96 differed. The largest absolute
+ordinate difference was 0.013091 m³/s and the largest peak-normalised
+ordinate difference was 0.002206%. Another 429 deterministic reports with
+hydrographs reached profile, input, implementation or output-site blockers.
+Separate native evidence includes 960 event reports without discharge
+series, 89 ensemble summaries and 25 Monte Carlo summaries. The 25 Monte
+Carlo template-event hydrographs also need effective draw inputs. Individual
+original dispositions remain in private evidence. The optional compiled
+receipt does not establish complete reference-backend or saved-project parity.

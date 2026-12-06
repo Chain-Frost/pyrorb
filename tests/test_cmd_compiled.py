@@ -112,27 +112,15 @@ def test_multireach_full_state_and_loss_equivalence() -> None:
     number = cast("Callable[[float], NumberInput]", namespace["number"])
     base = authored()
     geometry = compute_geometry(base)
-    successes = failures = 0
     for i in range(12):
         event = variant(base, i, include_linear=True)
         expected_preparation = prepare(event)
         actual_preparation = prepare_compiled(event)
         assert actual_preparation == expected_preparation
-        try:
-            expected = route_network(event, geometry, expected_preparation)
-        except UnsupportedNumericPath:
-            failures += 1
-            with pytest.raises(UnsupportedNumericPath) as full_failure:
-                route_network(event, geometry, actual_preparation, compiled=True)
-            with pytest.raises(UnsupportedNumericPath) as fused_failure:
-                compute_compiled_sites(event, geometry)
-            assert str(fused_failure.value) == str(full_failure.value)
-        else:
-            successes += 1
-            actual = route_network(event, geometry, actual_preparation, compiled=True)
-            _assert_network(expected, actual)
-            _assert_fused_buffers(event, geometry, actual_preparation, actual)
-    assert (successes, failures) == (11, 1)
+        expected = route_network(event, geometry, expected_preparation)
+        actual = route_network(event, geometry, actual_preparation, compiled=True)
+        _assert_network(expected, actual)
+        _assert_fused_buffers(event, geometry, actual_preparation, actual)
     _assert_prepared_network_controls(base, number)
 
 
@@ -187,12 +175,13 @@ def _assert_prepared_network_controls(base: Event, number: Callable[[float], Num
             assert actual_preparation.crossings[0].equality_bins_before_crossing == (2, 3, 4)
             assert actual_preparation.crossings[0].bin_one_based == 5
 
-    # The full linear tail is an existing numerical refusal; no stale event state may survive it.
+    # The linear recession must round to zero without refusing the event.
     long_linear = replace(base, m=number(1))
-    with pytest.raises(UnsupportedNumericPath):
-        route_network(long_linear, geometry, prepare(long_linear))
-    with pytest.raises(UnsupportedNumericPath):
-        compute_compiled(long_linear, geometry)
+    expected_linear = route_network(long_linear, geometry, prepare(long_linear))
+    actual_preparation, actual_linear = compute_compiled(long_linear, geometry)
+    assert expected_linear.outlet[-1] == 0.0
+    _assert_network(expected_linear, actual_linear)
+    _assert_fused_buffers(long_linear, geometry, actual_preparation, actual_linear)
 
     # A geometry with the same topology must bind actual coefficients, including signed-zero guards.
     bad_geometry = replace(
@@ -244,7 +233,7 @@ def _site_outcome(case: tuple[Event, Geometry]) -> NetworkSites | str:
 def _assert_threaded_sites(cases: tuple[tuple[Event, Geometry], ...]) -> None:
     """A refused event does not poison an unrelated event or earlier result."""
     expected = tuple(_site_outcome(case) for case in cases)
-    assert sum(isinstance(outcome, str) for outcome in expected) == 3
+    assert sum(isinstance(outcome, str) for outcome in expected) == 2
     for workers in (2, 4):
         with ThreadPoolExecutor(max_workers=workers) as pool:
             actual = tuple(pool.map(_site_outcome, cases))
