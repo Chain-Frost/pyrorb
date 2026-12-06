@@ -342,13 +342,13 @@ def _linear(incoming: array[float], q: array[float], s: array[float], k: float, 
     retention = _safe(_safe(twice - hours) / denominator)
     carried = incoming[0]
     q[0] = carried
-    s[0] = _store(_safe(_safe(3600.0 * k) * carried))
+    s[0] = _internal(_safe(_safe(3600.0 * k) * carried))
     for i in range(1, len(incoming)):
         carried = max(
             0.0, _safe(_safe(_safe(incoming[i - 1] + incoming[i]) * inflow_factor) + _safe(carried * retention))
         )
-        q[i] = _store(carried)
-        s[i] = _store(_safe(_safe(3600.0 * k) * carried))
+        q[i] = _internal(carried)
+        s[i] = _internal(_safe(_safe(3600.0 * k) * carried))
 
 
 @_compile

@@ -370,6 +370,15 @@ def test_stored_binary32_core_separates_linear_and_nonlinear() -> None:
     assert nonlinear.q[0] == 0
 
 
+def test_linear_recession_stores_gradual_underflow() -> None:
+    geometry = ReachGeometry(1, 1.0, 1.0, 0.25, 900.0)
+    incoming = (0.0, 1.0, *((0.0,) * 239))
+    result = route_reach(incoming, geometry, 900, (1,), exponent=1.0, hours=0.25)
+    assert any(0.0 < q < 2.0**-126 for q in result.q)
+    assert any(0.0 < s < 2.0**-126 for s in result.s)
+    assert result.q[-1] == result.s[-1] == 0.0
+
+
 @pytest.mark.parametrize(("numerator", "expected"), [(1, 0), (3, 2), (5, 2)])
 def test_exact_subnormal_rounding(numerator: int, expected: int) -> None:
     assert direct_binary32(Fraction(numerator, 2**150)) == Fraction(expected, 2**149)
