@@ -180,8 +180,9 @@ The command checks the captured timestep, dry prefix, calculation horizon and
 uniform rainfall depth layout against the saved profile before routing. It
 retains a digest binding ordered event IDs to captured STM bytes with the original
 input hashes. It uses the PAR's routing and loss settings and the CATG's print
-sites. A CATG with no print sites produces an internal outlet diagnostic. The
-long-duration regeneration discrepancy remains open for this profile.
+sites. Captured-ensemble reports retain the requested hydrographs and event
+clocks. A CATG with no print sites produces an internal outlet diagnostic.
+The long-duration regeneration discrepancy remains open for this profile.
 
 The canonical result reader can inspect RORBwin 6.52 Monte Carlo reports with
 multiple durations. `mc_duration_events` preserves the printed duration, division,

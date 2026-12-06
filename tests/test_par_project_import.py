@@ -7,7 +7,7 @@ import json
 import os
 import shutil
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -20,7 +20,7 @@ from pyrorb.engine_types import EngineOutcome, EngineSelection
 from pyrorb.integration import prepare_model_gross_rainfall
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
-from pyrorb.project_batch import ProjectBatchReport, ProjectEvent, run_project_events
+from pyrorb.project_batch import ProjectBatchReport, ProjectEvent, iter_project_events
 from pyrorb.project_json import (
     LegacyRunFiles,
     LoadedProject,
@@ -1487,19 +1487,27 @@ def test_saved_long_point_ensemble_routes_captured_storms(tmp_path: Path, monkey
     (tmp_path / "patterns.csv").write_text("\n".join(patterns), encoding="ascii")
 
     def run_sample(
-        source: Path, events: Iterable[ProjectEvent], *, _loaded_project: LoadedProject
-    ) -> ProjectBatchReport:
+        source: Path,
+        events: Iterable[ProjectEvent],
+        *,
+        _loaded_project: LoadedProject,
+        _detailed_cmd_diagnostics: bool,
+    ) -> Iterator[EngineOutcome]:
         selected = tuple(events)
         assert len(selected) == 960
         assert selected[0].event_id == "aep50pct-30min-tp1"
         assert selected[-1].event_id == "aep1pct-4320min-tp30"
-        return run_project_events(source, selected[:1], _loaded_project=_loaded_project)
+        assert not _detailed_cmd_diagnostics
+        return iter_project_events(
+            source, selected[:1], _loaded_project=_loaded_project, _detailed_cmd_diagnostics=False
+        )
 
-    monkeypatch.setattr("pyrorb.saved_ensemble.run_project_events", run_sample)
+    monkeypatch.setattr("pyrorb.saved_ensemble.iter_project_events", run_sample)
     with pytest.raises(NotImplementedError, match="requires --captured-storms"):
         run_saved_ensemble(par)
     report = run_saved_ensemble(par, captured_storms=storms)
     assert report.succeeded
+    assert not report.outcomes[0].raw_rainfall_excess
     assert len(dict(report.outcomes[0].source_file_hashes)["captured_storms"]) == 64
     assert par.read_bytes() == original
 

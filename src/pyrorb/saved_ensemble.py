@@ -25,7 +25,13 @@ from .arr_patterns import Pattern, PatternSet, parse_pattern_csv
 from .arr_selection import arr2019_area_bin, select_arr2019_ensemble
 from .bom_ifd import BoMIFD, BoMProbability, parse_bom_ifd_csv
 from .par_project_import import resolve_par_reference_path
-from .project_batch import ProjectBatchReport, ProjectEvent, run_project_events, write_batch_results
+from .project_batch import (
+    ProjectBatchReport,
+    ProjectEvent,
+    iter_project_events,
+    run_project_events,
+    write_batch_results,
+)
 from .project_json import EmbeddedRun, LoadedProject, Project, project_to_json, read_bounded_source_bytes
 from .rorb_codec import SourceDocument, bind_stm, parse_catg, serialize_design_stm
 from .rorb_model import (
@@ -845,6 +851,9 @@ def run_saved_ensemble(
         )
         for key, storm in prepared
     )
+    if captured_storms is not None:
+        outcomes = iter_project_events(par, requests, _loaded_project=loaded, _detailed_cmd_diagnostics=False)
+        return ProjectBatchReport(tuple(outcomes))
     return run_project_events(par, requests, _loaded_project=loaded)
 
 
