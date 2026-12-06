@@ -310,8 +310,112 @@ def _read_structure(doc: RorbDocument) -> None:
     doc.metadata["mc_duration_hours_token"] = duration
 
 
+def _duration_columns(header: str, line: int) -> tuple[str, ...]:
+    base = _EVENT_COLUMNS[:5]
+    fields = header.split()
+    if fields[5:7] == ["%Filt", "FType"]:
+        base += ("%Filt", "FType")
+    base += ("Pb", *_EVENT_COLUMNS[5:8])
+    suffix = fields[len(base) :]
+    peaks = tuple(f"Peak {i:02}" for i in range(1, len(suffix) // 2 + 1))
+    if tuple(fields[: len(base)]) != base or not peaks or " ".join(suffix) != " ".join(peaks):
+        _fail("Unsupported MC duration event column labels.", line)
+    return base + peaks
+
+
+def _duration_events(
+    rows: list[tuple[int, str]], events: Section, warnings: Section, duration: str, runs: int, divisions: int
+) -> None:
+    count = 0
+    duration_hours = number(duration)
+    columns = events.columns[1:]
+    for line, text in rows:
+        if text.startswith("Routing calcs. not converging, time inc."):
+            warnings.rows.append({"line": line, "duration_hours": duration_hours, "message": text})
+            warnings.source_tokens.append({"duration_hours": duration, "message": text})
+            continue
+        tokens = text.split()
+        if len(tokens) != len(columns):
+            _fail("MC duration event has the wrong number of columns.", line)
+        expected = (count // runs + 1, count % runs + 1)
+        if (integer(tokens[0], 1), integer(tokens[1], 1)) != expected or expected[0] > divisions:
+            _fail("Out-of-order or out-of-allocation MC duration event identity.", line)
+        row: Record = {"line": line, "duration_hours": duration_hours}
+        for column, token in zip(columns, tokens, strict=True):
+            if column == "FType":
+                if token not in ("N", "Y", "U"):
+                    _fail("Unsupported MC embedded-burst filter type.", line)
+                row[column] = token
+            else:
+                row[column] = _numeric(token, line, ordinal=column in ("Div", "Run", "TPat"))
+        events.rows.append(row)
+        events.source_tokens.append(dict(zip(events.columns, (duration, *tokens), strict=True)))
+        count += 1
+    if count != runs * divisions:
+        _fail("Missing/truncated MC duration event allocation.", rows[-1][0] if rows else None)
+
+
+def _duration_allocation(rows: list[tuple[int, str]]) -> tuple[int, int]:
+    patterns = (_MARKERS[2], r"where the rainfall distribution is discretised into\s+(\d+) intervals\.")
+    counts: list[int] = []
+    for pattern in patterns:
+        values = [match[1] for _, text in rows if (match := re.fullmatch(pattern, text))]
+        if len(values) != 1:
+            _fail("Missing or repeated MC duration allocation.")
+        counts.append(integer(values[0], 1))
+    return counts[0], counts[1]
+
+
+def _duration_outputs(rows: list[tuple[int, str]], outputs: Section, duration: str, peaks: tuple[str, ...]) -> None:
+    actual: list[str] = []
+    for line, text in rows:
+        if (match := re.fullmatch(r"Peak\s+(\d+)\s+(.+)", text)) is None:
+            continue
+        ordinal, description = match.groups()
+        actual.append(f"Peak {ordinal}")
+        outputs.rows.append(
+            {
+                "line": line,
+                "duration_hours": number(duration),
+                "ordinal": integer(ordinal, 1),
+                "description": description,
+            }
+        )
+        outputs.source_tokens.append({"duration_hours": duration, "ordinal": ordinal, "description": description})
+    if tuple(actual) != peaks:
+        _fail("Ambiguous MC duration output identity.")
+
+
+def _read_duration_tables(doc: RorbDocument, durations: list[tuple[int, str]]) -> None:
+    footer, _ = _one(doc, _MARKERS[-1])
+    if footer <= durations[-1][0] or any(line.strip() for line in doc.lines[footer + 1 :]):
+        _fail("Missing terminal MC footer or trailing records.", footer + 1)
+    hours = [exact_number(token) for _, token in durations]
+    if hours[0] <= 0 or any(left >= right for left, right in pairwise(hours)):
+        _fail("Repeated or out-of-order MC duration.")
+    outputs = _table(doc, "mc_duration_outputs", ("duration_hours", "ordinal", "description"))
+    warnings = _table(doc, "mc_routing_warnings", ("duration_hours", "message"))
+    events: Section | None = None
+    for (start, duration), (stop, _) in pairwise([*durations, (footer, "")]):
+        body = _body(doc, start, stop)
+        headers = [i for i, (_, text) in enumerate(body) if tuple(text.split()[:5]) == _EVENT_COLUMNS[:5]]
+        endings = [i for i, (_, text) in enumerate(body) if text == _MARKERS[8]]
+        if len(headers) != 1 or len(endings) != 1 or headers[0] >= endings[0]:
+            _fail("Missing or repeated MC duration event header/analysis boundary.", start + 1)
+        head, end = headers[0], endings[0]
+        columns = ("duration_hours", *_duration_columns(body[head][1], body[head][0]))
+        if events is None:
+            events = _table(doc, "mc_duration_events", columns)
+        elif columns != tuple(events.columns):
+            _fail("MC duration event columns change between durations.", body[head][0])
+        runs, divisions = _duration_allocation(body[:head])
+        _duration_outputs(body[:head], outputs, duration, tuple(c for c in columns if c.startswith("Peak ")))
+        _duration_events(body[head + 1 : end], events, warnings, duration, runs, divisions)
+    doc.metadata["mc_duration_event_tables_complete"] = True
+
+
 def read_mc_output(doc: RorbDocument) -> None:
-    """Parse the admitted one-duration/one-output printed subset, without scientific inference."""
+    """Read admitted printed MC tables without inferring effective events or frequency."""
     report_metadata(doc)
     doc.metadata.update(
         mc_structure_complete=False,
@@ -330,8 +434,14 @@ def read_mc_output(doc: RorbDocument) -> None:
         return
     if any(diagnostic.severity == "error" for diagnostic in doc.diagnostics):
         return
+    durations = [
+        (i, match[1]) for i, line in enumerate(doc.lines) if (match := re.fullmatch(_MARKERS[0], line.strip()))
+    ]
     try:
-        _read_structure(doc)
+        if len(durations) > 1:
+            _read_duration_tables(doc, durations)
+        else:
+            _read_structure(doc)
     except ValueError as exc:
         for section in doc.sections:
             if section.name.startswith("mc_"):
@@ -340,7 +450,7 @@ def read_mc_output(doc: RorbDocument) -> None:
         return
     if any(diagnostic.severity == "error" for diagnostic in doc.diagnostics):
         return
-    doc.metadata["mc_structure_complete"] = True
+    doc.metadata["mc_structure_complete"] = len(durations) == 1
     doc.issue(
         "mc_scientific_fields_unavailable",
         "Printed MC structure only: peak units/site, probability convention, weights and effective events remain unavailable.",

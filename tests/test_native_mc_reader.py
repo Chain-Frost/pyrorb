@@ -14,6 +14,59 @@ FIXTURES = Path(__file__).parent / "fixtures" / "rorb" / "mc-artificial"
 REPORT = FIXTURES / "candidate-artificial-mc-report.out"
 
 
+def _multi_duration_report() -> bytes:
+    blocks = [
+        f"Results for Storm Duration of {hours} hour\n"
+        "Monte-Carlo sampling undertaken using 2 runs over each rainfall interval,\n"
+        "where the rainfall distribution is discretised into 1 intervals.\n"
+        "Peak 01 Synthetic upstream outlet\n"
+        "Peak 02 Synthetic terminal outlet\n"
+        "Div Run AEP Depth TPat %Filt FType Pb I.L. IL_F LR_F Peak 01 Peak 02\n"
+        "1 1 2.000 10.9 1 0.50 Y 0.07 0.89 1.00 1.00 3.20 4.50\n"
+        "Routing calcs. not converging, time inc.113 storage = 0.253E+08 m3, discharge = 0.157E+00 m3/s.\n"
+        "1 2 3.000 13.4 2 0.00 N 0.70 1.67 1.00 1.00 8.00 8.50\n"
+        ">>> Analysis of flow results\n"
+        for hours in (12, 24)
+    ]
+    return (
+        "RORBWin Monte-Carlo Run Summary\nProgram version 6.52 (last updated 1 January 2000)\n"
+        + "".join(blocks)
+        + "Elapsed Run Time (hh:mm:ss) = 00:00:01\n"
+    ).encode("ascii")
+
+
+def test_mc_duration_tables_retain_native_tokens_outputs_and_warnings() -> None:
+    raw = _multi_duration_report()
+    doc = read_rorb_bytes(raw)
+    assert doc.original_bytes == raw
+    assert doc.status == "partial"
+    assert doc.metadata["mc_structure_complete"] is False
+    assert doc.metadata["mc_duration_event_tables_complete"] is True
+    assert doc.metadata["mc_exact_effective_inputs"] is False
+    events = doc.section("mc_duration_events")
+    assert events.completeness == "complete"
+    assert [row["duration_hours"] for row in events.rows] == [12, 12, 24, 24]
+    assert events.source_tokens[0]["Peak 02"] == "4.50"
+    assert events.source_tokens[0]["Pb"] == "0.07"
+    assert events.rows[0]["FType"] == "Y"
+    assert [row["ordinal"] for row in doc.section("mc_duration_outputs").rows] == [1, 2, 1, 2]
+    warnings = doc.section("mc_routing_warnings")
+    assert len(warnings.rows) == 2
+    assert warnings.rows[0]["line"] == 10
+    assert "Run" not in warnings.rows[0]
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [(b"1 2 3.000", b"1 1 3.000"), (b"0.50 Y", b"0.50 Q"), (b"Peak 02 Synthetic", b"Peak 03 Synthetic")],
+)
+def test_mc_duration_tables_reject_changed_event_and_output_identities(before: bytes, after: bytes) -> None:
+    doc = read_rorb_bytes(_multi_duration_report().replace(before, after, 1))
+    assert doc.status == "invalid"
+    assert not doc.metadata.get("mc_duration_event_tables_complete")
+    assert all(not section.valid for section in doc.sections if section.name.startswith("mc_"))
+
+
 def _changed(line: int, replacement: str) -> bytes:
     lines = REPORT.read_bytes().decode("cp1252").splitlines()
     lines[line - 1] = replacement

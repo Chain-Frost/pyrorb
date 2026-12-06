@@ -1,0 +1,11 @@
+# Original RORBwin Monte Carlo event tables
+
+[#413](https://github.com/Chain-Frost/pyrorb/issues/413) · [Combined candidate #430](https://github.com/Chain-Frost/pyrorb/pull/430)
+
+The canonical RORBwin 6.52 report reader now reads the printed event tables across durations, including preburst depth, optional embedded-burst filter fields and multiple peak columns. It validates each ordered division/run allocation and retains report-local output descriptions, exact source tokens and line numbers. Routing non-convergence messages retain their source lines and duration with no inferred run assignment. The existing fully checked single-duration grammar and native comparison adapter keep their previous requirements.
+
+One retained report per completed original Monte Carlo project yielded 25 readable reports, 133 duration blocks, 665,000 event rows, 277 duration-local output descriptions and 1,022 routing non-convergence messages. All 25 original report byte identities were preserved. Source and independently installed wheel produced identical per-report token and record hashes. The individual source identities and disposition records are private. The combined receipt SHA-256 is `895280f1dcb2a70834be87c4586d03ae5a7296c6d8d0952cc185784581773c7d`.
+
+The focused reader and adapter tests passed 66 checks. Ruff and strict Pyright passed. Windows Python 3.14.6 verified 254 indexed files and all 50 public CMD cases. The full source and wheel comparison reports were byte-identical with SHA-256 `4ac7ed744d366f20723492250c48b2465039a1eafd1333be60c6f14813f873c0`. All discharge comparisons and 48 complete scalar comparisons agreed with the retained native CMD results. Two dry-event scalar comparisons remain incomplete. The wheel SHA-256 is `d6d6aca5665f1e675d7b0bde625ad9373b5f31d8be287e2037d72687309713ed` and the sorted package-code fingerprint is `0ab2a40a9c894b429db674aa98b0a47f8f9a6a3a1932681b2a3f2ecd4b33969f`.
+
+Saved-PAR execution and native numerical qualification remain open for these 25 projects. The printed summaries contain rounded rainfall, loss and peak values. Qualifying the routing requires bound effective storm inputs, and qualifying Monte Carlo reproduction requires the native sampling and loss controls. No new native simulations were launched for this change.

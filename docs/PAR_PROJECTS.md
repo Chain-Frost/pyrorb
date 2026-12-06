@@ -149,6 +149,14 @@ STM named for its event. The files preserve the generated timestep,
 calculation horizon, pattern weights and ordered subarea depths. The text
 format uses PyRORB's standard STM writer.
 
+The canonical result reader can inspect RORBwin 6.52 Monte Carlo reports with
+multiple durations. `mc_duration_events` preserves the printed duration, division,
+run, rainfall, loss and peak tokens. `mc_duration_outputs` retains each peak
+ordinal and description, and `mc_routing_warnings` retains native convergence
+messages at their original line numbers. These reports remain partial. They lack
+the exact effective storm inputs and probability weights needed for numerical
+replay. Saved Monte Carlo PAR execution remains a separate step.
+
 To run the same generated storms in `python-cmd`, omit `--stm-only` and
 provide a new result prefix such as `results/run`. The command writes
 the standard batch JSON, CSV and text reports. Python callers can use
