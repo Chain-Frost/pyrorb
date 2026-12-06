@@ -177,9 +177,12 @@ python -m pyrorb.saved_ensemble model.par results/replay \
 ```
 
 The command checks the captured timestep, dry prefix, calculation horizon and
-uniform rainfall depth layout against the saved profile before routing. It
-retains a digest binding ordered event IDs to captured STM bytes with the original
-input hashes. It uses the PAR's routing and loss settings and the CATG's print
+uniform rainfall depth layout against the saved profile before routing. When
+the native identification comments are present, it verifies the AEP, duration,
+point-pattern number, saved area and IFD point depth. It also checks that the
+recorded areal burst depth agrees with the supplied uniform depths and that the
+reported pre-burst is dry. It retains a digest binding ordered event IDs to
+captured STM bytes with the original input hashes. It uses the PAR's routing and loss settings and the CATG's print
 sites. Captured-ensemble reports retain the requested hydrographs and event
 clocks. A CATG with no print sites produces an internal outlet diagnostic.
 The long-duration regeneration discrepancy remains open for this profile.

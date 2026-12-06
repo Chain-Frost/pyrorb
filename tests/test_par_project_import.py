@@ -1579,6 +1579,21 @@ def test_saved_long_point_ensemble_routes_captured_storms(tmp_path: Path, monkey
             source, selected[:1], _loaded_project=_loaded_project, _detailed_cmd_diagnostics=False
         )
 
+    archived = storms / "native_aep50_du1080mintp1.stm"
+    title, mode, body = archived.read_bytes().split(b"\n", 2)
+    native_comments = (
+        "C  Storm area (km\xb2)   : 60.00\n"
+        "C  Storm ARI (yr)     : 50%\n"
+        "C  Storm duration     : 18 hour\n"
+        "C  Temporal pattern   : ARR2016 pattern, 1 (point temporal patterns)\n"
+        "C  Spatial pattern    : Uniform\n"
+        "C  Burst depth (mm)   : 100.00\n"
+        "C  ARF*BurDepth(mm)   : 80.00\n"
+        "C  Pre-burst depth(mm): 0.00\n"
+    ).encode("cp1252")
+    native_storm = b"\n".join((title, mode, native_comments + body))
+    archived.write_bytes(native_storm)
+
     monkeypatch.setattr("pyrorb.saved_ensemble.iter_project_events", run_sample)
     with pytest.raises(NotImplementedError, match="requires --captured-storms"):
         run_saved_ensemble(par)
@@ -1587,6 +1602,23 @@ def test_saved_long_point_ensemble_routes_captured_storms(tmp_path: Path, monkey
     assert not report.outcomes[0].raw_rainfall_excess
     assert len(dict(report.outcomes[0].source_file_hashes)["captured_storms"]) == 64
     assert par.read_bytes() == original
+
+    for field, wrong_value, label in (
+        (b"50%", b"20%", "AEP"),
+        (b"18 hour", b"24 hour", "duration"),
+        (b"ARR2016 pattern, 1", b"ARR2016 pattern, 2", "pattern"),
+        (b"60.00", b"64.00", "storm area"),
+        (b": Uniform", b": Spatial", "spatial pattern"),
+        (b"100.00", b"101.00", "point rainfall depth"),
+        (b": 0.00", b": 0.01", "pre-burst depth"),
+        (b"80.00", b"81.00", "areal burst depth"),
+    ):
+        changed = b"\n".join((title, mode, native_comments.replace(field, wrong_value, 1) + body))
+        archived.write_bytes(changed)
+        with pytest.raises(ValueError, match=f"native {label} that differs from its saved event"):
+            run_saved_ensemble(par, captured_storms=storms)
+        assert archived.read_bytes() == changed
+    archived.write_bytes(native_storm)
 
     (storms / "native_aep50_du30mintp1.stm").unlink()
     regenerated = run_saved_ensemble(par, captured_storms=storms)

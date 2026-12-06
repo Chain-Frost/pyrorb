@@ -34,6 +34,7 @@ from .project_batch import (
 )
 from .project_json import EmbeddedRun, LoadedProject, Project, project_to_json, read_bounded_source_bytes
 from .rorb_codec import SourceDocument, bind_stm, parse_catg, serialize_design_stm
+from .rorb_documents import decimal_number
 from .rorb_model import (
     CatchmentModel,
     LossValue,
@@ -261,7 +262,17 @@ def _captured_point_storms(
                 path = paths.get(key)
                 if path is not None:
                     raw = read_bounded_source_bytes(path)
-                    storm = _bind_captured_point_storm(raw, path, uniform, catchment, pattern, area)
+                    storm = _bind_captured_point_storm(
+                        raw,
+                        path,
+                        uniform,
+                        catchment,
+                        pattern,
+                        area,
+                        aep=aep,
+                        ordinal=ordinal,
+                        point_depth=ifd.depth_mm_at(duration, probability),
+                    )
                     digest.update(key.encode("ascii") + b"\0" + hashlib.sha256(raw).digest())
                 elif duration > 720:
                     message = f"Missing captured DESIGN storm {key}"
@@ -283,9 +294,19 @@ def _dry_point_prefix_bins(pattern: Pattern, area: Decimal) -> int:
 
 
 def _bind_captured_point_storm(
-    raw: bytes, path: Path, settings: SavedEnsembleSettings, catchment: CatchmentModel, pattern: Pattern, area: Decimal
+    raw: bytes,
+    path: Path,
+    settings: SavedEnsembleSettings,
+    catchment: CatchmentModel,
+    pattern: Pattern,
+    area: Decimal,
+    *,
+    aep: Decimal,
+    ordinal: int,
+    point_depth: Decimal,
 ) -> StormModel:
-    storm = bind_stm(raw, catchment).model
+    parsed = bind_stm(raw, catchment)
+    storm = parsed.model
     step = (Decimal(pattern.timestep_min) / 60).quantize(Decimal("0.00001"))
     prefix_bins = _dry_point_prefix_bins(pattern, area)
     if (
@@ -301,7 +322,64 @@ def _bind_captured_point_storm(
     ):
         message = f"Captured DESIGN storm {path.name} differs from the saved uniform point profile"
         raise ValueError(message)
+
+    try:
+        _check_native_point_capture(parsed.source.lines, pattern.duration_min, aep, ordinal, area, point_depth, storm)
+    except ValueError as exc:
+        message = f"Captured DESIGN storm {path.name} {exc}"
+        raise ValueError(message) from exc
     return storm
+
+
+def _check_native_point_capture(
+    lines: tuple[str, ...],
+    duration_min: int,
+    aep: Decimal,
+    ordinal: int,
+    area: Decimal,
+    point_depth: Decimal,
+    storm: StormModel,
+) -> None:
+    fields: dict[str, list[str]] = {}
+    for line in lines:
+        match = re.fullmatch(r"C\s+([^:]+?)\s*:\s*(.+)", line.strip(), re.IGNORECASE)
+        if match is not None:
+            fields.setdefault(match[1].casefold(), []).append(" ".join(match[2].split()))
+    # Canonical STM exports may omit the native generator's identification comments.
+    stamped_pattern = any(
+        value.casefold().startswith("arr2016 pattern,") for value in fields.get("temporal pattern", ())
+    )
+    if not stamped_pattern and not {"storm ari (yr)", "storm area (km\xb2)"} & fields.keys():
+        return
+
+    def source(label: str) -> str:
+        values = fields.get(label, ())
+        if len(values) != 1:
+            message = f"requires one native {label} record"
+            raise ValueError(message)
+        return values[0]
+
+    duration = re.fullmatch(r"(\d+(?:\.\d+)?)\s+(min|hour)", source("storm duration"), re.IGNORECASE)
+    recurrence = source("storm ari (yr)")
+    if duration is None or not recurrence.endswith("%"):
+        message = "has invalid native duration or AEP records"
+        raise ValueError(message)
+    minutes = decimal_number(duration[1]) * (60 if duration[2].casefold() == "hour" else 1)
+    reported_point_depth = decimal_number(source("burst depth (mm)"))
+    declared = (
+        (decimal_number(recurrence[:-1]) == aep, "AEP"),
+        (minutes == duration_min, "duration"),
+        (source("temporal pattern").casefold() == f"arr2016 pattern, {ordinal} (point temporal patterns)", "pattern"),
+        (decimal_number(source("storm area (km\xb2)")) == area, "storm area"),
+        (source("spatial pattern").casefold() == "uniform", "spatial pattern"),
+        (abs(reported_point_depth - point_depth) <= Decimal("0.005"), "point rainfall depth"),
+        (decimal_number(source("pre-burst depth(mm)")) == 0, "pre-burst depth"),
+        (decimal_number(source("arf*burdepth(mm)")) == storm.depths_mm[0], "areal burst depth"),
+    )
+    for matches, label in declared:
+        if not matches:
+            message = f"has a native {label} that differs from its saved event"
+            raise ValueError(message)
 
 
 def _short_point_depths(
