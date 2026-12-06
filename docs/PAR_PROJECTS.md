@@ -50,6 +50,12 @@ pass `engine=EngineSelection.for_engine("python")` to `import_rorb_project`.
 The engine applies the existing routing and loss limits. The `python-cmd`
 and `rorb-cmd` engines give explicit direct-depth profile refusals.
 
+The observed variant preserves three tab-separated discharge series on their
+common inclusive clock. Project import binds them in order to three
+computational `7.1` print sites, including the terminal site. This profile
+supports inspection, import and reopen. Direct observed DESIGN currently
+returns an explicit unsupported profile at execution.
+
 ```sh
 python -m pyrorb.project_json import-rorb example explicit model.par project.json --engine python
 python -m pyrorb.project_json run project.json result.json
