@@ -27,6 +27,9 @@ _MARKERS = (
     ),
     r"Elapsed Run Time \(hh:mm:ss\) = (\d{2}:[0-5]\d:[0-5]\d)",
 )
+_CRITICAL_DURATION_HEADER = "Summary of Runs for Critical Duration Analysis"
+_CRITICAL_PEAK = re.compile(r"Peak\s+(\d+):\s+(.+)")
+_DURATION_PROBABILITY_COLUMNS = ("duration_hours", "ordinal", "coordinate", "peak_ordinal", "peak")
 _EVENT_COLUMNS = ("Div", "Run", "AEP", "Depth", "TPat", "I.L.", "IL_F", "LR_F", "Peak")
 _LEGEND = (
     "Div Number of discretised rainfall interval",
@@ -386,6 +389,122 @@ def _duration_outputs(rows: list[tuple[int, str]], outputs: Section, duration: s
         _fail("Ambiguous MC duration output identity.")
 
 
+def _duration_probability_table(body: list[tuple[int, str]], duration: str, peaks: tuple[str, ...]) -> Section | None:
+    markers = [index for index, (_, text) in enumerate(body) if re.fullmatch(_MARKERS[9], text)]
+    if not markers:
+        return None
+    if len(markers) != 1:
+        _fail("Repeated MC duration probability summary.", body[markers[1]][0])
+    marker = markers[0]
+    stop = next((i for i, (_, text) in enumerate(body) if text == _CRITICAL_DURATION_HEADER), len(body))
+    rows = _head(body[marker + 1 : stop], [f"No. AEP(1inY) {' '.join(peaks)}"])
+    if not rows:
+        _fail("Empty MC duration probability summary.", body[marker][0])
+    summary = Section("mc_duration_probability_summary", list(_DURATION_PROBABILITY_COLUMNS))
+    previous = None
+    for expected, (line, text) in enumerate(rows, start=1):
+        tokens = text.split()
+        if len(tokens) != len(peaks) + 2 or _numeric(tokens[0], line, ordinal=True) != expected:
+            _fail("Missing, repeated or out-of-order MC duration probability row.", line)
+        ordinal, coordinate, *values = tokens
+        probability = exact_number(coordinate)
+        if probability < 1 or (previous is not None and probability <= previous):
+            _fail("Invalid or non-increasing MC duration probability coordinate.", line)
+        previous = probability
+        for peak, token in zip(peaks, values, strict=True):
+            _append(
+                summary,
+                line,
+                [duration, ordinal, coordinate, peak.split()[1], token.removesuffix("*")],
+                ordinals=("ordinal", "peak_ordinal"),
+            )
+            summary.rows[-1]["unreliable"] = token.endswith("*")
+            summary.source_tokens[-1]["peak_with_marker"] = token
+    return summary
+
+
+def _collect_duration_probabilities(
+    doc: RorbDocument,
+    summaries: Section,
+    body: list[tuple[int, str]],
+    duration: str,
+    peaks: tuple[str, ...],
+) -> bool:
+    try:
+        table = _duration_probability_table(body, duration, peaks)
+    except ValueError as exc:
+        summaries.valid = False
+        doc.issue("mc_invalid_duration_probability_summary", str(exc), getattr(exc, "line", None))
+        return False
+    if table is None:
+        return False
+    summaries.rows.extend(table.rows)
+    summaries.source_tokens.extend(table.source_tokens)
+    return True
+
+
+def _critical_probability_rows(
+    rows: list[tuple[int, str]], summary: Section, site: str, description: str, duration_columns: tuple[str, ...]
+) -> None:
+    previous = None
+    for expected, (line, text) in enumerate(rows, start=1):
+        tokens = text.split()
+        if len(tokens) != len(duration_columns) + 5 or tokens[-1] != "hour":
+            _fail("Unexpected MC critical duration probability row layout.", line)
+        ordinal, coordinate, *values = tokens[:-1]
+        if _numeric(ordinal, line, ordinal=True) != expected:
+            _fail("Missing, repeated or out-of-order MC critical duration ordinal.", line)
+        probability = exact_number(coordinate)
+        # The critical duration table displays reciprocal AEP at integer precision.
+        # Distinct source targets can therefore have the same printed coordinate.
+        if probability < 1 or (previous is not None and probability < previous):
+            _fail("Invalid or decreasing MC critical duration probability coordinate.", line)
+        previous = probability
+        _append(summary, line, [site, ordinal, coordinate, *values], ordinals=("peak_ordinal", "ordinal"))
+        if exact_number(values[-1]) not in map(exact_number, duration_columns):
+            _fail("MC critical duration does not identify a reported duration.", line)
+        summary.rows[-1]["description"] = description
+        summary.source_tokens[-1]["description"] = description
+
+
+def _critical_duration_summary(
+    doc: RorbDocument, start: int, stop: int, durations: tuple[str, ...], peaks: tuple[str, ...]
+) -> Section:
+    body = _body(doc, start, stop)
+    if not body or re.fullmatch(r"~+", body[0][1]) is None:
+        _fail("Missing MC critical duration heading divider.", start + 1)
+    headers = [(i, match) for i, (_, text) in enumerate(body) if (match := _CRITICAL_PEAK.fullmatch(text))]
+    if not headers or headers[0][0] != 1 or tuple(f"Peak {match[1]}" for _, match in headers) != peaks:
+        _fail("MC critical duration headings do not match the reported peak ordinals.", start + 1)
+    columns = ("peak_ordinal", "ordinal", "coordinate", *(f"{d} hour" for d in durations), "maximum", "critical_hours")
+    summary = Section("mc_critical_duration_summary", list(columns))
+    ends = [index for index, _ in headers[1:]] + [len(body)]
+    header = " ".join(("Num AEP (1:Y)", *(f"{d} hour" for d in durations), "Maximum Tcrit"))
+    for (index, match), end in zip(headers, ends, strict=True):
+        rows = _head(body[index + 1 : end], [header])
+        if not rows:
+            _fail("Empty MC critical duration probability table.", body[index][0])
+        _critical_probability_rows(rows, summary, match[1], match[2], durations)
+    return summary
+
+
+def _collect_critical_duration(
+    doc: RorbDocument, last: int, footer: int, durations: tuple[str, ...], peaks: tuple[str, ...]
+) -> None:
+    markers = [i for i in range(last, footer) if doc.lines[i].strip() == _CRITICAL_DURATION_HEADER]
+    if not markers:
+        return
+    try:
+        if len(markers) != 1:
+            _fail("Repeated MC critical duration summary.", markers[1] + 1)
+        summary = _critical_duration_summary(doc, markers[0], footer, durations, peaks)
+    except ValueError as exc:
+        doc.issue("mc_invalid_critical_duration_summary", str(exc), getattr(exc, "line", None))
+    else:
+        doc.sections.append(summary)
+        doc.metadata["mc_critical_duration_table_complete"] = True
+
+
 def _read_duration_tables(doc: RorbDocument, durations: list[tuple[int, str]]) -> None:
     footer, _ = _one(doc, _MARKERS[-1])
     if footer <= durations[-1][0] or any(line.strip() for line in doc.lines[footer + 1 :]):
@@ -396,6 +515,8 @@ def _read_duration_tables(doc: RorbDocument, durations: list[tuple[int, str]]) -
     outputs = _table(doc, "mc_duration_outputs", ("duration_hours", "ordinal", "description"))
     warnings = _table(doc, "mc_routing_warnings", ("duration_hours", "message"))
     events: Section | None = None
+    summaries = Section("mc_duration_probability_summary", list(_DURATION_PROBABILITY_COLUMNS))
+    summary_blocks = 0
     for (start, duration), (stop, _) in pairwise([*durations, (footer, "")]):
         body = _body(doc, start, stop)
         headers = [i for i, (_, text) in enumerate(body) if tuple(text.split()[:5]) == _EVENT_COLUMNS[:5]]
@@ -409,9 +530,19 @@ def _read_duration_tables(doc: RorbDocument, durations: list[tuple[int, str]]) -
         elif columns != tuple(events.columns):
             _fail("MC duration event columns change between durations.", body[head][0])
         runs, divisions = _duration_allocation(body[:head])
-        _duration_outputs(body[:head], outputs, duration, tuple(c for c in columns if c.startswith("Peak ")))
+        peaks = tuple(c for c in columns if c.startswith("Peak "))
+        _duration_outputs(body[:head], outputs, duration, peaks)
         _duration_events(body[head + 1 : end], events, warnings, duration, runs, divisions)
+        summary_blocks += _collect_duration_probabilities(doc, summaries, body[end + 1 :], duration, peaks)
+    if summaries.rows or not summaries.valid:
+        if summary_blocks != len(durations):
+            summaries.completeness = "incomplete"
+        doc.sections.append(summaries)
+    if events is not None:
+        peak_columns = tuple(column for column in events.columns if column.startswith("Peak "))
+        _collect_critical_duration(doc, durations[-1][0], footer, tuple(token for _, token in durations), peak_columns)
     doc.metadata["mc_duration_event_tables_complete"] = True
+    doc.metadata["mc_duration_probability_tables_complete"] = summary_blocks == len(durations)
 
 
 def read_mc_output(doc: RorbDocument) -> None:
