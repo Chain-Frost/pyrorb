@@ -1,12 +1,15 @@
 """Synthetic format contracts and failure cases; no proprietary fixtures or engine execution."""
 
 import ast
+import json
 from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
 import pytest
 
+from pyrorb.project_json import main as project_main
+from pyrorb.rorb_par import inspect_par_bytes
 from pyrorb.rorb_readers.associations import associate_batch_csvs, batch_event_key, compare_output_csv
 from pyrorb.rorb_readers.output_reader import bind_output_site_columns
 from pyrorb.rorb_readers.readers import (
@@ -996,6 +999,7 @@ def test_standard_output_csv_comparison_rejects_extra_csv_hydrograph(tmp_path: P
 def _arr2016_saved_records(record_count: int, anchor: int, mode: str) -> list[str]:
     """Authored structural controls; no private source paths or numerical evidence."""
     records = ["0"] * record_count
+    records[20:515] = ["     0.000     0.000"] * 495
     for line, value in {
         1: "synthetic work",
         2: "2",
@@ -1088,3 +1092,50 @@ def test_arr2016_invalid_candidate_does_not_displace_following_tokens() -> None:
     assert not candidates.valid
     assert candidates.rows[0]["line"] == 22
     assert candidates.source_decimal(0, "first") == Decimal("20.123456789123456789")
+
+
+def test_saved_par_reads_adjacent_fixed_width_placeholders_and_preserves_source(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    records = _arr2016_saved_records(784, 531, "MCARR16")
+    records[22] = f"{21748:10.3f}{'NaN':10}"
+    records[514] = f"{'NaN':10}{-1.75:10.3f}"
+    raw = ("\r\n".join(records) + "\r\n").encode("ascii")
+    document = read_rorb_bytes(raw)
+    assert document.original_bytes == raw
+    table = document.section("saved_parameter_table")
+    assert table.valid
+    assert len(table.rows) == 495
+    assert table.rows[2] == {"line": 23, "slot": 1, "pair": 3, "first": 21748.0, "second": None, "active": None}
+    assert table.rows[-1] == {"line": 515, "slot": 99, "pair": 5, "first": None, "second": -1.75, "active": None}
+    assert table.source_tokens[2] == {"first": "21748.000", "second": "NaN"}
+    selectors = document.section("saved_selectors")
+    assert [row["token"] for row in selectors.rows] == records[13].split()
+    assert all(row["active"] is None for row in selectors.rows)
+
+    inspection = inspect_par_bytes(raw)
+    assert inspection.status == "unsupported"
+    assert inspection.parameters is None
+    field = next(field for field in inspection.fields if field.line == 23)
+    assert field.raw == records[22]
+    saved = tmp_path / "model.par"
+    saved.write_bytes(raw)
+    assert project_main(["inspect-par", str(saved)]) == 1
+    assert "source_fields" not in json.loads(capsys.readouterr().out)
+    assert project_main(["inspect-par", str(saved), "--source-fields"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["supported"] is False
+    assert report["parameters"] is None
+    assert next(field for field in report["source_fields"] if field["line"] == 23)["raw"] == records[22]
+
+
+@pytest.mark.parametrize(("replacement", "code"), [("1", "saved_parameter_width"), ("0 Inf", "saved_parameter_value")])
+def test_saved_par_reports_exact_bad_table_record(replacement: str, code: str) -> None:
+    records = _arr2016_saved_records(784, 531, "MCARR16")
+    records[22] = replacement
+    raw = ("\n".join(records) + "\n").encode("ascii")
+    inspection = inspect_par_bytes(raw)
+    assert inspection.status == "invalid"
+    assert inspection.diagnostics[0].code == code
+    assert inspection.diagnostics[0].line == 23
+    assert inspection.parameters is None

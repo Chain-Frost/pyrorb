@@ -182,6 +182,73 @@ def resembles_saved_settings(lines: tuple[str, ...]) -> bool:
     return _arr2016_anchor(lines) is not None
 
 
+def _read_saved_header(doc: RorbDocument) -> None:
+    """Retain selector and control tokens without guessing when a slot is active."""
+    controls = Section("saved_controls", ["line", "field", "value"])
+    for line, field in (
+        (2, "input_mode"),
+        (9, "output_detail"),
+        (10, "lumped_kc"),
+        (11, "control_record_11"),
+        (12, "control_record_12"),
+        (13, "control_record_13"),
+        (15, "stored_mode_marker"),
+        (16, "control_record_16"),
+        (20, "control_record_20"),
+    ):
+        value = doc.lines[line - 1].strip()
+        controls.rows.append({"line": line, "field": field, "value": value})
+        controls.source_tokens.append({"value": value})
+    selectors = Section("saved_selectors", ["line", "slot", "token", "active"])
+    for slot, value in enumerate(doc.lines[13].split(), 1):
+        selectors.rows.append({"line": 14, "slot": slot, "token": value, "active": None})
+        selectors.source_tokens.append({"token": value})
+    doc.sections.extend((controls, selectors))
+
+
+def _read_saved_parameter_table(doc: RorbDocument) -> Section:
+    """Parse the observed 99 five-pair slots with two ten-character fields per pair."""
+    table = Section("saved_parameter_table", ["line", "slot", "pair", "first", "second", "active"])
+    doc.sections.append(table)
+    for number_in_table, record in enumerate(doc.lines[20:515]):
+        line = number_in_table + 21
+        slot, pair = divmod(number_in_table, 5)
+        fields = (record[:10].strip(), record[10:].strip()) if len(record) == 20 else tuple(record.split())
+        if len(fields) != 2:
+            table.valid = False
+            doc.issue("saved_parameter_width", "Expected two ten-character saved parameter fields.", line, error=True)
+            continue
+        first, second = fields
+        try:
+            first_value = _saved_parameter_value(first)
+            second_value = _saved_parameter_value(second)
+        except (InvalidOperation, ValueError):
+            table.valid = False
+            doc.issue("saved_parameter_value", "Expected finite saved decimals or literal NaN.", line, error=True)
+            continue
+        table.rows.append(
+            {
+                "line": line,
+                "slot": slot + 1,
+                "pair": pair + 1,
+                "first": first_value,
+                "second": second_value,
+                "active": None,
+            }
+        )
+        table.source_tokens.append({"first": first, "second": second})
+    if table.valid:
+        table.completeness = "stored_fields_only"
+    return table
+
+
+def _saved_parameter_value(field: str) -> float | None:
+    if field == "NaN":
+        return None
+    exact_number(field)
+    return number(field)
+
+
 def read_saved_settings(doc: RorbDocument) -> None:
     """Expose effective settings only for a characterised supplied-storm profile."""
     if _read_effective_ensemble_settings(doc):
@@ -196,6 +263,8 @@ def read_saved_settings(doc: RorbDocument) -> None:
     doc.metadata["input_mode_token"] = doc.lines[1].strip()
     doc.metadata["stored_mode_marker"] = " ".join(doc.lines[14].split())
     doc.metadata["arr2016_reference_record"] = anchor
+    _read_saved_header(doc)
+    table = _read_saved_parameter_table(doc)
     references = Section("reference_candidates", ["line", "role", "reference", "active"])
     doc.sections.append(references)
     for line, role in [
@@ -211,25 +280,15 @@ def read_saved_settings(doc: RorbDocument) -> None:
         references.rows.append({"line": line, "role": role, "reference": doc.lines[line - 1].rstrip(), "active": None})
     records = Section("parameter_candidates", ["line", "record", "first", "second", "active"])
     doc.sections.append(records)
-    for line, label in [(21, "routing_pair"), (22, "loss_pair")]:
-        try:
-            # Validate exact source decimals before producing convenience floats.
-            # The token array, not the convenience view, is authoritative.
-            _saved_design_pair(doc.lines, line)
-            first, second = doc.lines[line - 1].split()
+    labels = {21: "routing_pair", 22: "loss_pair"}
+    for row, tokens in zip(table.rows[:2], table.source_tokens[:2], strict=True):
+        line = row["line"]
+        if isinstance(line, int) and line in labels:
             records.rows.append(
-                {
-                    "line": line,
-                    "record": label,
-                    "first": number(first),
-                    "second": number(second),
-                    "active": None,
-                }
+                {"line": line, "record": labels[line], "first": row["first"], "second": row["second"], "active": None}
             )
-            records.source_tokens.append({"first": first, "second": second})
-        except ValueError as exc:
-            records.valid = False
-            doc.issue("saved_record", str(exc), line, error=True)
+            records.source_tokens.append(tokens.copy())
+    records.valid = len(records.rows) == len(labels)
     doc.issue(
         "saved_settings_partial",
         "Conditional flags, activity, loss-model interpretation and other positional records are unverified; raw records retained. Do not use candidate pairs as active model parameters.",
