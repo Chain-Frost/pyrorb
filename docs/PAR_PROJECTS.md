@@ -149,6 +149,12 @@ STM named for its event. The files preserve the generated timestep,
 calculation horizon, pattern weights and ordered subarea depths. The text
 format uses PyRORB's standard STM writer.
 
+The saved ensemble importer also supports the characterised uniform point-pattern
+saves with an explicit storm area and unfiltered areal saves with spatial factors
+stored by duration. It applies the saved storm area to rainfall preparation and
+keeps CATG subarea areas and computational order for routing. These profiles use
+the active saved routing and loss pair.
+
 The canonical result reader can inspect RORBwin 6.52 Monte Carlo reports with
 multiple durations. `mc_duration_events` preserves the printed duration, division,
 run, rainfall, loss and peak tokens. `mc_duration_outputs` retains each peak

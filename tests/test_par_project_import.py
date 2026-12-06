@@ -1134,6 +1134,94 @@ def test_saved_distributed_spatial_ensemble_keeps_active_area_pairs() -> None:
         parse_saved_ensemble_settings(tuple(records))
 
 
+def test_saved_unfiltered_spatial_ensemble_uses_duration_rows_and_active_loss() -> None:
+    defaults = " ".join(("100.00",) * 6)
+    active = "110.00 90.00 100.00 100.00 100.00 100.00"
+    records = (
+        _saved_design_bytes(
+            changes={
+                2: "3",
+                10: "F",
+                14: "3 7 8 16 1 200 0 0.00",
+                15: "ARR2016 EnsARR16",
+                527: "F 6",
+                528: active,
+                531: "depth.csv",
+                532: "data.txt",
+                533: "1 0",
+                535: "patterns.csv",
+                540: "0 0 1 1 1 1 0 0 0-999",
+                **dict.fromkeys(range(543, 572), defaults),
+                550: active,
+            },
+        )
+        .decode()
+        .splitlines()
+    )
+    for line in range(23, 516):
+        if line not in (26, 27) and (line - 21) % 5:
+            records[line - 1] = f"{'20.000':>10}{'NaN':>10}"
+    records[25:27] = ["25.000 0.800", "30.000 4.000"]
+    del records[540]
+
+    settings = parse_saved_ensemble_settings(tuple(records))
+    assert settings.additional_areas == ()
+    assert settings.initial_loss_mm == Decimal("20.123")
+    assert settings.spatial_factors_by_duration[7][:2] == (Decimal(110), Decimal(90))
+    assert settings.spatial_factors_by_duration[15] == (Decimal(100),) * 6
+
+
+def test_saved_point_ensemble_applies_storm_area_override(tmp_path: Path) -> None:
+    par = tmp_path / "point.par"
+    uniform = " ".join(("100.00",) * 9)
+    original = _saved_spatial_design_bytes(
+        9,
+        changes={
+            2: "3",
+            11: "3",
+            14: "3 8 10 19 1 200 1 120.00",
+            527: "T 9",
+            528: uniform,
+            531: "ifd.csv",
+            532: "data.txt",
+            534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
+            535: "patterns.csv",
+            540: "0 0 0 0 1 1 0 0 0 -999",
+            **dict.fromkeys(range(543, 572), uniform),
+        },
+    )
+    par.write_bytes(original)
+    catg = _intermediate_direct_catg(9)
+    (tmp_path / "catchment.catg").write_bytes(catg)
+    source = Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt"
+    (tmp_path / "data.txt").write_bytes(source.read_bytes())
+    selections = (30, 45, 60, 90, 120, 180, 270, 360, 540, 720)
+    labels = "2EY,63.20%,50%,20%,10%,5%,2%,1%,1 in 200"
+    ifd = ["IFD Design Rainfall Depth (mm)", f"Duration,Duration in min,{labels}"]
+    ifd.extend(f"{minutes} min,{minutes}," + ",".join(("100",) * 9) for minutes in (*range(1, 10), *selections))
+    (tmp_path / "ifd.csv").write_text("\n".join(ifd), encoding="ascii")
+    rows = ["EventID,Duration,TimeStep,Region,AEP,Increments"]
+    for minutes in selections:
+        weights = ",".join(("100", *("0",) * (minutes // 5 - 1)))
+        for b, band in enumerate(("frequent", "intermediate", "rare")):
+            rows.extend(
+                f"{minutes * 100 + b * 10 + i},{minutes},5,Synthetic Point Region,{band},{weights}"
+                for i in range(1, 11)
+            )
+    (tmp_path / "patterns.csv").write_text("\n".join(rows), encoding="ascii")
+    directory = tmp_path / "stm"
+    assert saved_ensemble_main([str(par), str(directory), "--stm-only"]) == 0
+    assert len(tuple(directory.glob("*.stm"))) == 600
+    model = parse_catg(catg).model
+    storm = bind_stm((directory / "aep1pct-30min-tp21.stm").read_bytes(), model).model
+    assert storm.timestep_hours == Decimal("0.08333")
+    assert len(set(storm.depths_mm)) == 1
+    # An 18 kmÂ² CATG with the same point depth and no saved override would
+    # retain substantially more of the point rainfall at the shortest duration.
+    assert storm.depths_mm[0] == Decimal("70.62")
+    assert par.read_bytes() == original
+
+
 def test_export_wrapped_spatial_ensemble_preserves_trailing_subareas(tmp_path: Path) -> None:
     base = (
         _saved_spatial_design_bytes(

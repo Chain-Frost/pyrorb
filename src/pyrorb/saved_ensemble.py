@@ -62,7 +62,11 @@ def _prepare_storms(
     data_hub_data: bytes,
     pattern_data: bytes,
 ) -> tuple[tuple[str, StormModel], ...]:
-    ifd = parse_bom_ifd_csv(ifd_data)
+    ifd = parse_bom_ifd_csv(
+        ifd_data,
+        allow_exact_terminal_repeat=bool(settings.spatial_factors_by_duration)
+        and settings.last_probability_column == 9,
+    )
     data_hub = parse_arr_txt(data_hub_data, legacy_profile="arr2016")
     factors = legacy_datahub_coefficients(data_hub)
     table = data_hub.legacy_arf
@@ -102,7 +106,12 @@ def _prepare_storms(
 
     probabilities = ifd.probabilities[settings.first_probability_column - 1 : settings.last_probability_column]
     labels = ("50%", "0.5EY", "20%", "0.2EY", "10%", "5%", "2%", "1%", "1 in 200", "1 in 500")
-    expected = labels[settings.first_probability_column - 7 : settings.last_probability_column - 6]
+    point_override = settings.pattern_kind == "point" and settings.storm_area_km2 is not None
+    expected = (
+        ("50%", "20%", "10%", "5%", "2%", "1%")
+        if point_override
+        else labels[settings.first_probability_column - 7 : settings.last_probability_column - 6]
+    )
     if tuple(probability.label for probability in probabilities) != expected:
         message = "Saved probability columns do not resolve to the characterised BoM labels"
         raise NotImplementedError(message)
@@ -113,6 +122,9 @@ def _prepare_storms(
         if point
         else (720, 1080, 1440, 1800, 2160, 2880, 4320, 5760)
     )
+    if point_override:
+        expected_durations = (30, 45, 60, 90, 120, 180, 270, 360, 540, 720)
+        area = settings.storm_area_km2 or area
     if durations != expected_durations:
         message = "The saved duration selectors must resolve to the characterised IFD rows"
         raise NotImplementedError(message)
@@ -308,14 +320,26 @@ def _prepare_spatial_storms(
     probabilities = ifd.probabilities[settings.first_probability_column - 1 : settings.last_probability_column]
     labels = tuple(probability.label for probability in probabilities)
     frequent = ("50%", "20%", "10%", "5%", "2%", "1%")
-    admitted = (
-        {("50%",), ("20%",), ("10%", "5%", "2%", "1%"), ("2%", "1%")}
-        if settings.additional_areas
-        else {frequent, ("63.20%", *frequent)}
-    )
-    if labels not in admitted or ifd.durations_min[:4] != (360, 540, 720, 1440):
-        message = "Saved spatial ensemble requires the witnessed 12- and 24-hour IFD axis"
-        raise NotImplementedError(message)
+    if settings.spatial_factors_by_duration:
+        durations_min = (30, 45, 60, 120, 180, 360, 540, 720, 1440, 2160, 2880, 4320, 5760, 7200, 8640, 10080)
+        admitted = {
+            ("50%",),
+            ("20%", "10%", "5%", "2%", "1%"),
+            ("2EY", "63.20%"),
+            ("1 in 200", "1 in 500", "1 in 1000", "1 in 2000"),
+        }
+        if ifd.durations_min != durations_min or labels not in admitted:
+            message = "Saved unfiltered spatial ensemble requires the witnessed legacy IFD axes"
+            raise NotImplementedError(message)
+    else:
+        admitted = (
+            {("50%",), ("20%",), ("10%", "5%", "2%", "1%"), ("2%", "1%")}
+            if settings.additional_areas
+            else {frequent, ("63.20%", *frequent)}
+        )
+        if labels not in admitted or ifd.durations_min[:4] != (360, 540, 720, 1440):
+            message = "Saved spatial ensemble requires the witnessed 12- and 24-hour IFD axis"
+            raise NotImplementedError(message)
     durations = ifd.durations_min[settings.first_duration_row - 1 : settings.last_duration_row]
     if settings.last_duration_row == 7 and durations != (720, 1440, 2160, 2880, 4320):
         message = "Wrapped spatial ensemble requires the witnessed 12- to 72-hour IFD rows"
@@ -333,7 +357,11 @@ def _prepare_spatial_storms(
 def _saved_ensemble_filter_arf(area: Decimal, minutes: int, aep: Decimal, factors: ARFCoefficients) -> Decimal:
     if area > 1000 and minutes <= 720:
         return calculate_saved_rorbwin_short_filter_arf(area, minutes, aep)
-    return PreparedARR2019ARF(area, minutes, factors, getcontext()).calculate(aep, division_boundary=aep > 50).factor
+    return (
+        PreparedARR2019ARF(area, minutes, factors, getcontext())
+        .calculate(aep, allow_rare_aep_extension=aep < 1, division_boundary=aep > 50)
+        .factor
+    )
 
 
 def _prepare_spatial_probability(
@@ -348,10 +376,13 @@ def _prepare_spatial_probability(
     probability: BoMProbability,
     duration: int,
 ) -> tuple[tuple[str, StormModel], ...]:
-    if duration not in preburst.durations_min:
+    unfiltered = bool(settings.spatial_factors_by_duration)
+    ratios: dict[Decimal, Decimal] = {}
+    if duration in preburst.durations_min:
+        ratios = dict(zip(preburst.aep_percent, preburst.ratios[preburst.durations_min.index(duration)], strict=True))
+    elif duration <= 4320 or not unfiltered:
         message = f"Saved spatial ensemble requires a {duration}-minute Data Hub pre-burst row"
         raise ValueError(message)
-    ratios = dict(zip(preburst.aep_percent, preburst.ratios[preburst.durations_min.index(duration)], strict=True))
     aep = _probability_aep(probability)
     if settings.standard_area_bin is not None and arr2019_area_bin(area) != settings.standard_area_bin:
         message = "The saved explicit areal bin must match the witnessed storm-area interval"
@@ -367,19 +398,24 @@ def _prepare_spatial_probability(
     areal_depths = {
         minutes: ifd.depth_mm_at(minutes, probability) * _saved_ensemble_filter_arf(area, minutes, aep, factors)
         for minutes in ifd.durations_min
-        if minutes <= duration
+        if minutes == duration or (not unfiltered and minutes < duration)
     }
     nominal = areal_depths.pop(duration)
     if nominal <= 0:
         message = "Saved embedded-burst filtering requires positive areal design rainfall"
         raise ValueError(message)
-    timestep = {720: 30, 1440: 60, 2160: 120, 2880: 120, 4320: 180}[duration]
+    timestep = {720: 30, 1440: 60, 2160: 120, 2880: 120}.get(duration, 180)
     if any(pattern.timestep_min != timestep for pattern in ensemble.patterns):
         message = f"Saved {duration}-minute spatial ensemble requires a {timestep}-minute pattern grid"
         raise NotImplementedError(message)
-    ratio = ratios.get(aep, Decimal(0))
-    prefix_pattern = select_rorbwin_preburst_pattern(duration, area, "inland")
-    prefix = prefix_pattern.written_prefix(duration, duration // timestep, ratio)
+    ratio = ratios.get(max(aep, Decimal(1)) if unfiltered else aep, Decimal(0))
+    prefix: tuple[Decimal, ...] = ()
+    if duration <= 4320:
+        prefix_pattern = select_rorbwin_preburst_pattern(duration, area, "inland")
+        prefix = prefix_pattern.written_prefix(duration, duration // timestep, ratio)
+    if unfiltered:
+        active = settings.spatial_factors_by_duration[ifd.durations_min.index(duration)]
+        settings = replace(settings, spatial_factors_percent=active)
     limits = tuple(
         (minutes // timestep, 100 * depth / nominal)
         for minutes, depth in areal_depths.items()
@@ -388,10 +424,14 @@ def _prepare_spatial_probability(
     storms: list[tuple[str, StormModel]] = []
     key_prefix = f"aep{_probability_id(probability)}-{duration}min"
     depth = nominal
-    if settings.last_duration_row == 7 or settings.additional_areas:
-        point_depth = store(float(ifd.depth_mm_at(duration, probability)))
-        native_arf = _saved_long_arf(area, duration, aep, factors) if duration >= 1440 else float(nominal) / point_depth
-        depth = Decimal(store(point_depth * store(native_arf)))
+    if settings.last_duration_row == 7 or settings.additional_areas or unfiltered:
+        point = ifd.depth_mm_at(duration, probability)
+        native_arf = (
+            _saved_long_arf(area, duration, aep, factors)
+            if duration >= 1440 and not unfiltered
+            else float(nominal / point)
+        )
+        depth = Decimal(store(store(float(point)) * store(native_arf)))
     combined_depth = depth * (1 + ratio)
     for ordinal, pattern in enumerate(ensemble.patterns, 1):
         key = f"{key_prefix}-tp{ordinal}"
