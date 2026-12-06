@@ -88,11 +88,12 @@ class Control:
 
 @dataclass(frozen=True, slots=True)
 class InterstationArea:
-    """Local routing and loss parameters with cumulative ordered bounds."""
+    """Local routing and loss parameters with one-based source and reach membership."""
 
     end_control: int
-    end_source: int
-    end_reach: int
+    source_ids: tuple[int, ...]
+    reach_ids: tuple[int, ...]
+    upstream_areas: tuple[int, ...]
     kc: NumberInput
     m: NumberInput
     il: NumberInput
@@ -123,7 +124,7 @@ class Event:
     def reach_exponent(self, reach_id: int) -> float:
         """Return the stored exponent for an original one-based reach index."""
         if self.interstation:
-            return next(area.m.stored for area in self.interstation if reach_id <= area.end_reach)
+            return next(area.m.stored for area in self.interstation if reach_id in area.reach_ids)
         return self.m.stored
 
     @property

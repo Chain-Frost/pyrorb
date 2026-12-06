@@ -42,7 +42,7 @@ from pyrorb.rorb_codec import (
 )
 from pyrorb.rorb_ge_profile import profile_graphical_catg
 from pyrorb.rorb_inspect import inspect_file
-from pyrorb.rorb_model import RunModel, from_json, to_json
+from pyrorb.rorb_model import ObservedHydrograph, RunModel, from_json, to_json
 from pyrorb.rorb_readers.readers import read_rorb_file
 from pyrorb.single_storm import ConservativeStormResult
 
@@ -737,6 +737,150 @@ Final observation
 -99
 0,-99,No impervious areas in system
 """
+
+
+def _observed_reference_652() -> str:
+    return (
+        _reference_652("terminal")
+        .replace("70 0 0\nC Final observation", "71 0 0\nC Drawing gauge")
+        .replace("7,PRINT\nFinal observation\n", "7.1,PRINT\n")
+    )
+
+
+def _mixed_gauging_645(observed: bool) -> str:
+    """Authored analogue with a translation-only edge between two print sites."""
+    source = (
+        _bounded_645_background()
+        .replace("C #NODES\nC 5\n", "C #NODES\nC 6\n")
+        .replace("C 4 2 0 1 0 0 5 ", "C 4 2 0 1 0 0 6 ")
+        .replace("C #REACHES\nC 4\n", "C 6 2.5 0 1 0 0 5 0.000000 0 72 0 0\nC Dummy gauge\nC #REACHES\nC 5\n")
+        .replace("C 2 4 5 0 1 0 3 0 1 0\nC 2.5\nC 0\n", "C 2 4 6 2 1 0 3 0 1 0\nC 2.5\nC 0\n")
+        .replace("C #STORAGES\n", "C 5 6 5 0 1 0 1 0 6 0\nC 0 1 2 3 4 5\nC 0 0 1 1 0 0\nC #STORAGES\n")
+        .replace(
+            "5,3,-99,Reach 2 Reach  - Route running hydrograph\n",
+            "8,2,-99,Translate running hydrograph\n7.2,PRINT\nDummy gauge\n5,1,-99,Reach 5 Reach  - Route running hydrograph\n",
+        )
+    )
+    if observed:
+        source = (
+            source.replace("70 0 0\nC Mid observation", "71 0 0\nC Mid observation")
+            .replace("72 0 0\nC Dummy gauge\n", "71 0 0\n")
+            .replace("70 0 0\nC Final observation", "71 0 0\nC Final observation")
+            .replace("7,PRINT\nMid observation\n", "7.1,PRINT\n")
+            .replace("7.2,PRINT\nDummy gauge\n", "7.1,PRINT\n")
+            .replace("7,PRINT\nFinal observation\n", "7.1,PRINT\n")
+        )
+    return source
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_652_terminal_observed_gauge_source_binding(newline: str) -> None:
+    raw = _observed_reference_652().replace("\n", newline).encode()
+    parsed = parse_catg(raw)
+    model = parsed.model
+    assert parsed.dialect == "rorb_ge_652"
+    assert original_bytes(parsed) == raw
+    assert from_json(to_json(model)) == model
+    assert tuple(step.code for step in model.controls) == (1, 2, 3, 1, 4, 5, "7.1")
+    assert tuple(point.label for point in model.print_locations) == ("",)
+    assert model.unprinted_outlet_node is None
+    assert [span.source_text for span in parsed.source_map if span.field == "print_1_graphical_node_id"] == ["5"]
+    assert [span.source_text for span in parsed.source_map if span.field == "graphical_print_label"] == [
+        "Drawing gauge"
+    ]
+
+
+def test_652_terminal_observed_gauge_uses_stm_identity_and_existing_wet_engine(tmp_path: Path) -> None:
+    ordinary = _wet_run(_reference_652("terminal"))
+    catchment = parse_catg(_observed_reference_652().encode()).model
+    observation = ObservedHydrograph("Actual gauge", 1, 3, (Decimal(1), Decimal(3), Decimal(1)))
+    observed = RunModel(ordinary.parameters, catchment, replace(ordinary.storm, observed_hydrograph=observation))
+    results: list[EngineOutcome] = []
+    for name, run in (("ordinary", ordinary), ("observed", observed)):
+        project = tmp_path / f"{name}.json"
+        write_project(project, Project(name, "explicit", EmbeddedRun(run)))
+        result = run_engine_project(project, selection=EngineSelection.for_engine("python-cmd"))
+        assert result.status == "computed_unvalidated", result.diagnostics
+        results.append(result)
+    plain, gauged = results
+    assert gauged.physical_time_hours == plain.physical_time_hours
+    assert tuple(graph.print_id for graph in gauged.hydrographs) == ("print_1", "print_1_actual")
+    assert gauged.hydrographs[0].discharge_m3_s == plain.hydrographs[0].discharge_m3_s
+    assert max(gauged.hydrographs[0].discharge_m3_s) > 0
+    assert gauged.hydrographs[1].discharge_m3_s[:5] == (0, 1, 3, 1, 0)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("observed", [False, True])
+def test_645_mixed_gauging_translation_source_only(newline: str, observed: bool) -> None:
+    raw = _mixed_gauging_645(observed).replace("\n", newline).encode()
+    parsed = parse_catg(raw)
+    model = parsed.model
+    assert parsed.dialect == "rorb_ge_645_ff"
+    assert original_bytes(parsed) == raw
+    assert from_json(to_json(model)) == model
+    prints = ("7.1", "7.1", "7.1") if observed else (7, "7.2", 7)
+    assert tuple(step.code for step in model.controls) == (1, 2, 3, 1, 4, prints[0], 8, prints[1], 5, prints[2])
+    assert len(model.reaches) == 4  # The translated graphical edge is not a routed distance.
+    assert model.controls[6].translation_increments == 2
+    assert tuple(point.label for point in model.print_locations) == (
+        ("", "", "") if observed else ("Mid observation", "Dummy gauge", "Final observation")
+    )
+    bindings = {span.field: span.source_text for span in parsed.source_map if "_graphical_" in span.field}
+    assert bindings["control_7_graphical_translation_reach_id"] == "2"
+    assert tuple(bindings[f"print_{index}_graphical_node_id"] for index in (1, 2, 3)) == ("4", "6", "5")
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("8,2,-99", "8,-2,-99"),
+        ("C 2 4 6 2 1 0", "C 2 4 6 0 1 0"),
+        ("C 2 4 6 2 1 0", "C 2 4 5 2 1 0"),
+        ("C 5 6 5 0 1 0", "C 5 6 5 2 1 0"),
+        ("C 0 1 2 3 4 5\n", "C 0 1 2 3 4\n"),
+        ("72 0 0\nC Dummy gauge", "70 0 0\nC Dummy gauge"),
+        ("7.2,PRINT\nDummy gauge", "7.2,PRINT\nWrong gauge"),
+        ("7.2,PRINT\nDummy gauge\n", ""),
+    ],
+)
+def test_645_mixed_gauging_translation_refuses_unbound_source(before: str, after: str) -> None:
+    source = _mixed_gauging_645(False)
+    assert before in source
+    with pytest.raises(FormatProblem):
+        parse_catg(source.replace(before, after).encode())
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("71 0 0\nC Drawing gauge", "70 0 0\nC Drawing gauge"),
+        ("7.1,PRINT\n", "7.1,PRINT\nUnbound computational label\n"),
+        ("C T T Z:\\Authored Test\\missing.wmf\n", "C T F\n"),
+    ],
+)
+def test_652_terminal_observed_gauge_refuses_unbound_source(before: str, after: str) -> None:
+    source = _observed_reference_652()
+    assert before in source
+    with pytest.raises(FormatProblem):
+        parse_catg(source.replace(before, after).encode())
+
+
+def test_645_mixed_gauging_translation_retains_run_boundary() -> None:
+    ordinary = _wet_run(_bounded_645_background())
+    catchment = parse_catg(_mixed_gauging_645(False).encode()).model
+    with pytest.raises(ValueError, match=r"Code 7\.2 requires"):
+        RunModel(ordinary.parameters, catchment, ordinary.storm)
+    actual = parse_catg(_mixed_gauging_645(True).encode()).model
+    observations = tuple(ObservedHydrograph(f"Gauge {index}", 1, 2, (Decimal(1), Decimal(2))) for index in (1, 2, 3))
+    storm = replace(
+        ordinary.storm,
+        mode="FIT",
+        observed_hydrograph=observations[0],
+        additional_observed_hydrographs=observations[1:],
+    )
+    with pytest.raises(ValueError, match=r"Code 7\.2 requires"):
+        RunModel(ordinary.parameters, actual, storm)
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])

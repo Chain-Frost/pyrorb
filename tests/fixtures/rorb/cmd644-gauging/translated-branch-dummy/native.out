@@ -1,0 +1,285 @@
+ RORBWin Output File
+ *******************
+ 
+ Program version 6.44 (last updated 12th March 2019)
+ Copyright Monash University and Sinclair Knight Merz
+ 
+ Date run: 06 Dec 2026 10:31
+
+ Vector file       : model.catg
+ Storm file        : event.stm
+ Output information: Flows & all input data
+
+
+ Data checks:
+ ************
+ Next data to be read & checked:
+
+ Catchment name & reach type flag
+ Control vector & storage data
+ Code no.   2     7.0 Location read as Upper print                 
+ Code no.  10     7.2 Ungauged interstation area location read as Dummy Gauge
+ Code no.  13     7.0 Location read as Outlet                      
+ Sub-area areas
+ Impervious flag
+ Initial storm data
+ Rainfall burst times
+ Pluviograph 1
+ Sub-area rainfalls
+ Hydrograph times
+
+ Data check completed
+
+
+
+ Data:
+ ****
+
+ PYR4 H synthetic chain                                              
+
+
+ Time data, in increments from initial time
+ Gauging branch discrimination                                       
+ Time increment (hours)=  0.50
+
+                   Start   Finish
+ Rainfall times:     0        4
+
+
+ End of hyeto/hydrographs:    4
+ Duration of calculations:   20
+
+
+
+ Pluviograph data (time in incs, rainfall in mm, in 
+                   increment following time shown)
+
+         1:Temporal pattern (% of depth
+   Time     1
+     0    10.00
+     1    30.00
+     2    40.00
+     3    20.00
+
+   Total 100.0
+
+
+
+
+ DESIGN run control vector
+
+ Step  Code              Description
+   1    1     Add sub-area 'A' inflow & route thru normal storage    1
+   2    7.0   Print hydrograph, Upper print                 
+   3    5     Route hydrograph thru normal storage    2
+   4    3     Store hydrograph from step    3; reset hydrograph to zero
+   5    1     Add sub-area 'B' inflow & route thru normal storage    3
+   6    8     Translate hydrograph
+   7    3     Store hydrograph from step    6; reset hydrograph to zero
+   8    1     Add sub-area 'C' inflow & route thru normal storage    4
+   9    4     Add h-graph ex step    7 to h-graph ex step    8
+  10    7.2   Print results at ungauged interstation location, Dummy Gauge                 
+  11    4     Add h-graph ex step    4 to h-graph ex step   10
+  12    2     Add sub-area 'D' inflow & route thru normal storage    5
+  13    7.0   Print hydrograph, Outlet                      
+  14    0     **********End of control vector**********
+
+
+
+ Sub-area data
+
+ Sub-     Area     Dist.     Intersta-  Part of sub-
+ area      km²      km*      tion area  catchment(s)
+
+   A    3.00E+00  1.50E+01        2      2
+   B    5.00E+00  9.00E+00        1      1 2
+   C    7.00E+00  1.00E+01        1      1 2
+   D    1.10E+01  6.00E+00        2      2
+
+ Total 2.600E+01
+
+ For whole catchment     ; Av. Dist., km* =       8.69
+ For interstation area  1; Av. Dist., km* =       3.58; ISA Factor =   2.426
+ For interstation area  2; Av. Dist., km* =       7.93; ISA Factor =   1.096
+
+ * or other function of reach properties related to travel time
+
+
+
+ Normal storage data
+
+ Storage   Length   Rel. delay      Type         Slope
+   no.       km*       time                     percent 
+   1         2.0       0.230       Natural 
+   2         7.0       0.805       Natural 
+   3         3.0       0.345       Natural 
+   4         4.0       0.460       Natural 
+   5         6.0       0.690       Natural 
+
+ * or other function of reach properties related to travel time
+
+
+
+ Translation data
+
+ STEP  6 Hydrograph translated   2 incs.
+
+
+ Input of parameters:
+ ********************
+
+ PYR4 H synthetic chain                                              
+ DESIGN Run
+ Gauging branch discrimination                                       
+ Time increment = 0.50 hours
+
+ Constant loss model selected
+
+
+
+ Rainfall, mm, in time inc. following time shown
+ interstation area  1, above Dummy Gauge                 
+ Time Sub-  Inter   Sub-
+      catch stn.    area
+ Incs ment  area    B   C
+
+   0   5.9   5.9    5   7
+   1  17.6  17.6   15  20
+   2  23.5  23.5   20  26
+   3  11.8  11.8   10  13
+
+ Tot. 58.8  58.8   50  65
+ Pluvi. ref. no.    1   1
+
+
+
+
+ Rainfall-excess, mm, in time inc. following time shown
+ interstation area  1, above Dummy Gauge                 
+ Time Sub-  Inter   Sub-
+      catch stn.    area
+ Incs ment  area    B   C
+
+   0   3.4   3.4    3   4
+   1  17.1  17.1   15  19
+   2  23.0  23.0   20  26
+   3  11.2  11.2   10  13
+
+ Tot. 54.8  54.8   46  61
+
+
+
+
+ Rainfall, mm, in time inc. following time shown
+ interstation area  2, above Catchment outlet            
+ Time Sub-  Inter   Sub-
+      catch stn.    area
+ Incs ment  area    A   D
+
+   0   6.6   7.1    4   8
+   1  19.7  21.4   12  24
+   2  26.2  28.6   16  32
+   3  13.1  14.3    8  16
+
+ Tot. 65.6  71.4   40  80
+ Pluvi. ref. no.    1   1
+
+
+
+
+ Rainfall-excess, mm, in time inc. following time shown
+ interstation area  2, above Catchment outlet            
+ Time Sub-  Inter   Sub-
+      catch stn.    area
+ Incs ment  area    A   D
+
+   0   1.6   0.0    0   0
+   1  15.8  14.6    2  18
+   2  24.9  26.6   14  30
+   3  11.8  12.3    6  14
+
+ Tot. 54.0  53.4   22  62
+
+
+
+ Routing results:
+ ****************
+ PYR4 H synthetic chain                                              
+ Gauging branch discrimination                                       
+ DESIGN run no.  1
+
+ Model parameters             Kc       m      Initial loss (mm)   Cont. loss (mm/h)
+   Interstation area above:
+   Dummy Gauge              2.00    0.80             2.00              1.00
+   Catchment outlet         8.00    0.90            12.00              4.00
+
+
+
+ *** Calculated hydrograph,  Upper print                         
+
+                           Hydrograph
+                          Calc.          
+ Peak discharge,m³/s     7.271
+ Time to peak,h           2.00
+ Volume,m³            6.52E+04
+ Time to centroid,h       3.27
+ Lag (c.m. to c.m.),h     1.93
+ Lag to peak,h           0.659
+
+
+
+ *** Calc. hyd. for ungauged interstation site at: Dummy Gauge                             
+
+                           Hydrograph
+                          Calc.          
+ Peak discharge,m³/s     71.70
+ Time to peak,h           2.50
+ Volume,m³            6.54E+05
+ Time to centroid,h       2.79
+ Lag (c.m. to c.m.),h     1.66
+ Lag to peak,h            1.37
+
+
+
+ *** Calculated hydrograph,  Outlet                              
+
+                           Hydrograph
+                          Calc.          
+ Peak discharge,m³/s     56.46
+ Time to peak,h           3.00
+ Volume,m³            1.15E+06
+ Time to centroid,h       4.86
+ Lag (c.m. to c.m.),h     3.67
+ Lag to peak,h            1.82
+
+
+ Hydrograph summary
+ ******************
+
+ Site  Description
+   01  Calculated hydrograph,  Upper print
+   02  Calc. hyd. for ungauged interstation site at: Dummy Gauge
+   03  Calculated hydrograph,  Outlet
+
+ Inc    Time    Hyd001    Hyd002    Hyd003
+   1    0.50    0.0000    0.0000    0.0000 
+   2    1.00    0.0000    1.7145    0.0510 
+   3    1.50    0.3325   16.6710    6.1257 
+   4    2.00    3.6192   47.8306   25.6959 
+   5    2.50    7.2712   69.7250   46.3454 
+   6    3.00    6.6208   71.7033   54.9781 
+   7    3.50    4.7580   59.0893   56.4619 
+   8    4.00    3.4563   37.7077   55.6144 
+   9    4.50    2.5361   20.8051   52.4437 
+  10    5.00    1.8786   12.3990   48.0988 
+  11    5.50    1.4040    7.8267   43.5239 
+  12    6.00    1.0633    5.1951   39.1121 
+  13    6.50    0.8116    3.5900   35.0226 
+  14    7.00    0.6239    2.5541   31.3066 
+  15    7.50    0.4830    1.8621   27.9658 
+  16    8.00    0.3764    1.3863   24.9810 
+  17    8.50    0.2951    1.0508   22.3236 
+  18    9.00    0.2327    0.8093   19.9625 
+  19    9.50    0.1846    0.6320   17.8665 
+  20   10.00    0.1472    0.4998   16.0064 
+  21   10.50    0.1180    0.3997   14.3554 

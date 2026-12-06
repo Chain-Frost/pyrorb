@@ -1224,10 +1224,37 @@ class RunModel:
         _validate_observed_profile(self)
 
 
+def _branched_gauging_translation(model: RunModel) -> bool:
+    """Bound the translated gauge layout with a parked branch at the middle site."""
+    controls = model.catchment.controls
+    shifts = tuple((step.code, step.translation_increments) for step in controls if step.code in (8, 18))
+    if shifts != ((8, 2),) or any(reach.reach_type != ReachType.NATURAL for reach in model.catchment.reaches):
+        return False
+    sites: list[tuple[int | FractionalControlCode, int]] = []
+    depth = 0
+    for step in controls:
+        if step.code == 3:
+            depth += 1
+        elif step.code == 4:
+            depth -= 1
+        elif step.code == 8 and (len(sites) != 1 or depth < 1):
+            return False
+        elif step.print_id is not None:
+            sites.append((step.code, depth))
+    match model.storm.mode:
+        case "DESIGN":
+            return sites == [(7, 0), ("7.2", 1), (7, 0)]
+        case "TEST":
+            return sites == [("7.1", 0), ("7.1", 1), ("7.1", 0)]
+        case _:
+            return False
+
+
 def _validate_observed_profile(model: RunModel) -> None:
     catchment, storm = model.catchment, model.storm
     gauges = tuple(step for step in catchment.controls if step.code == "7.1")
     observed = storm.observations
+    allowed_codes = (1, 2, 3, 4, 5, "7.1", 8) if _branched_gauging_translation(model) else (1, 2, 3, 4, 5, "7.1")
     if (gauges or observed) and (
         len(gauges) != len(observed)
         or not gauges
@@ -1237,7 +1264,7 @@ def _validate_observed_profile(model: RunModel) -> None:
         or any(point.label for point in catchment.print_locations)
         or any(item.start_increment > storm.calculation_increments for item in observed)
         or len({item.label.casefold() for item in observed}) != len(observed)
-        or any(step.code not in (1, 2, 3, 4, 5, "7.1") for step in catchment.controls)
+        or any(step.code not in allowed_codes for step in catchment.controls)
         or any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
         or catchment.raw_excess_subarea_ids
         or storm.prescribed_hydrographs
@@ -1247,14 +1274,17 @@ def _validate_observed_profile(model: RunModel) -> None:
 
 
 def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...]) -> None:
-    """Check that each distributed area has local rainfall and closes its branches."""
+    """Check the supplied forcing and the supported interstation branch profile."""
     catchment, parameters, storm = model.catchment, model.parameters, model.storm
     codes = tuple(step.code for step in catchment.controls)
     observed = storm.mode != "DESIGN" and bool(storm.additional_observed_hydrographs)
     outlet_code = "7.1" if observed else 7
     allowed_codes = (1, 2, 3, 4, 5, "7.1") if observed else (1, 2, 3, 4, 5, 6, 9, 16, 19, "7.2")
     unprinted = catchment.unprinted_outlet_node is not None
+    branched = _branched_gauging_translation(model)
     terminal_dummy = not observed and codes[-1] == "7.2"
+    if branched:
+        allowed_codes = (1, 2, 3, 4, 5, 8, 7, "7.1", "7.2")
     if terminal_dummy:
         outlet_code = "7.2"
         allowed_codes = (1, 3, 4, 5, 7, "7.2")
@@ -1263,7 +1293,7 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         if unprinted:
             outlet_code = 5
     if (
-        (observed and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL)
+        (observed and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL and not branched)
         or (terminal_dummy and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL)
         or (unprinted and outlet_code != 5)
         or codes[0] != 1
@@ -1277,9 +1307,28 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         raise ValueError(message)
     for start, stop in pairwise((-1, *boundaries, len(codes) - int(not unprinted))):
         segment = codes[start + 1 : stop]
-        if not any(code in (1, 2) for code in segment) or segment.count(3) != segment.count(4):
+        if not any(code in (1, 2) for code in segment) or (not branched and segment.count(3) != segment.count(4)):
             message = "Each interstation area needs a rainfall source and locally balanced branches"
             raise ValueError(message)
+    _validate_interstation_site_names(catchment, storm, observed=observed, terminal_dummy=terminal_dummy)
+    if (
+        parameters.lumped_kc
+        or parameters.loss_model != 1
+        or any(item.m <= 0 for item in parameters.routing)
+        or (storm.observed_hydrograph is not None and not observed)
+        or catchment.raw_excess_subarea_ids
+        or storm.start_increment != 0
+        or storm.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
+    ):
+        message = (
+            "Code 7.2 requires distributed kc and IL/CL with positive m and one supplied DESIGN percentage pattern"
+        )
+        raise ValueError(message)
+
+
+def _validate_interstation_site_names(
+    catchment: CatchmentModel, storm: StormModel, *, observed: bool, terminal_dummy: bool
+) -> None:
     names = (
         tuple(item.label for item in storm.observations)
         if observed
@@ -1295,19 +1344,6 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         or any(name.casefold() == "catchment outlet" for name in names[:-1])
     ):
         message = "Code 7.2 and the outlet require distinct native site names"
-        raise ValueError(message)
-    if (
-        parameters.lumped_kc
-        or parameters.loss_model != 1
-        or any(item.m <= 0 for item in parameters.routing)
-        or (storm.observed_hydrograph is not None and not observed)
-        or catchment.raw_excess_subarea_ids
-        or storm.start_increment != 0
-        or storm.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
-    ):
-        message = (
-            "Code 7.2 requires distributed kc and IL/CL with positive m and one supplied DESIGN percentage pattern"
-        )
         raise ValueError(message)
 
 
