@@ -902,33 +902,28 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901 -- fixed command d
                 )
             )
             return 0
-        if len(args) == 2 and args[0] == "inspect-par":
+        if len(args) >= 2 and args[0] == "inspect-par" and args[2:] in ([], ["--source-fields"]):
             from .rorb_par import inspect_par_bytes  # noqa: PLC0415 -- CLI-only reader
 
             source_path = Path(args[1])
             inspection = inspect_par_bytes(_read_bounded(source_path), source_path=source_path.absolute())
-            print(
-                json.dumps(
-                    {
-                        "kind": inspection.kind,
-                        "status": inspection.status,
-                        "supported": inspection.status == "parsed",
-                        "sha256": inspection.source.sha256,
-                        "references": (
-                            {
-                                "catchment": inspection.parameters.catchment_reference,
-                                "storm": inspection.parameters.storm_reference,
-                            }
-                            if inspection.parameters is not None
-                            else None
-                        ),
-                        "parameters": asdict(inspection.parameters) if inspection.parameters is not None else None,
-                        "diagnostics": [asdict(item) for item in inspection.diagnostics],
-                    },
-                    sort_keys=True,
-                    default=str,
-                )
-            )
+            parameters = inspection.parameters
+            par_inspection: dict[str, object] = {
+                "kind": inspection.kind,
+                "status": inspection.status,
+                "supported": inspection.status == "parsed",
+                "sha256": inspection.source.sha256,
+                "references": (
+                    {"catchment": parameters.catchment_reference, "storm": parameters.storm_reference}
+                    if parameters is not None
+                    else None
+                ),
+                "parameters": asdict(parameters) if parameters is not None else None,
+                "diagnostics": [asdict(item) for item in inspection.diagnostics],
+            }
+            if args[2:]:
+                par_inspection["source_fields"] = [asdict(field) for field in inspection.fields]
+            print(json.dumps(par_inspection, sort_keys=True, default=str))
             return 0 if inspection.status == "parsed" else 1
         if len(args) == 4 and args[0] == "save-run":
             _cli_save_run(args[1], args[2], args[3])
@@ -971,7 +966,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901 -- fixed command d
         return 2
     print(
         "Usage: python -m pyrorb.project_json (validate|inspect) <project.json> "
-        "| inspect-par <source.par> "
+        "| inspect-par <source.par> [--source-fields] "
         "| import-rorb <id> <rainfall-profile> <par> <project.json> "
         "[--catchment FILE] [--storm FILE] [--base DIR] "
         "| save-run <project.json> <edited-run.json> <new-project.json> "

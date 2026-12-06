@@ -3,6 +3,7 @@
 **Combined integration:** [#400](https://github.com/Chain-Frost/pyrorb/pull/400) merged PYR4/PYR5. [PYR6-A exact-tree audit and branch dispositions](2026-12-06-pyr6-a-integration.md) records the verified combined software results and current coordination. Component results below remain revision-specific; scientific acceptance is separate.
 
 - [PYR6-B — original project admission](2026-12-06-pyr6-original-project-admission.md) — 29/47 bounded candidate admissions and retained adverse projected comparisons.
+- [RORBwin saved-PAR parser (#413)](2026-12-06-issue413-saved-par-parser.md) — fixed-width settings inspection for 172 original locators. Runnable admission remains 0/174.
 - [PYR6-C — mixed routing controls](2026-12-06-pyr6-mixed-routing-controls.md) — four matched wet witnesses, 670 printed Q and remaining refusals.
 - [PYR6-D — nonlinear storage continuity](2026-12-06-pyr6-nonlinear-storage-continuity.md) — audit and research-only conservative proposal.
 - [PYR6-G — bounded MVP acceptance](2026-12-06-pyr6-mvp-acceptance.md) — published v26.12.5.1 verification and final candidate preparation.
