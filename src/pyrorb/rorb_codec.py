@@ -751,7 +751,7 @@ def _645_print_span(
     remaining: dict[int, tuple[int, str]],
     nodes: dict[int, tuple[int, tuple[str, ...]]],
     *,
-    code: ControlCode,
+    code: int | FractionalControlCode,
 ) -> SourceSpan:
     if node is None or node not in remaining:
         message = "Code 7 does not bind a remaining graphical print node"
@@ -833,7 +833,7 @@ def _take_graphical_translation(
     return edge
 
 
-def _graphical_stack_step(code: ControlCode, running: int | None, stack: list[int]) -> int | None:
+def _graphical_stack_step(code: int, running: int | None, stack: list[int]) -> int | None:
     if code == 3:
         if running is None:
             message = "No graphical running node for stored hydrograph"
