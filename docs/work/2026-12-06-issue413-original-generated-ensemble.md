@@ -28,9 +28,23 @@ discharge cases still pass. The Windows CPython 3.14.6 wheel SHA-256 is
 Package code fingerprint
 `db7138111a6be5d6120e7cf182f98ba25631fc42be1e850d60cf42e17e84cced`.
 
-Together with eight supplied-storm projects, this qualifies 10 of the 128
-original projects that ran in RORBwin. The other generated profiles remain
-open. The next short-duration profile uses a point temporal-pattern file
-with an area above the published areal threshold. Other saved ensembles add
-EY and rare AEP selectors. Each profile needs a comparison against its
-original generated forcing and native output.
+Two further original ensembles use their saved point-pattern file above
+the published areal threshold. The saved duration range is 10 minutes to
+24 hours. Short durations use the witnessed ARF extrapolation and the
+native five-decimal timestep write precision. All 320 events and 128,640
+discharge ordinates match native printed precision. The native reported peaks,
+peak times and inclusive volumes agree. Four first maxima derived from
+the rounded native discharge tables differ from the full-precision peak
+indices while the reported native peak times agree. The physical-volume
+interval check passes for all 640 hydrographs.
+The source and isolated wheel match all individual outputs. All 50 public
+CMD discharge cases still pass. The Windows CPython 3.14.6 wheel SHA-256 is
+`763251ac684c25560a9436c0b39a9a66193a263f90a0a6e1a41b5f3a736b4e10`.
+The package code fingerprint is
+`028916ebb2becbb2b1939dc7656a6fa2bcd3fa60e1013d93ac039211f08fff1e`.
+
+These four generated ensembles and eight supplied-storm projects qualify
+12 of the 128 original projects that ran in RORBwin. Other saved ensembles
+include EY and rare AEP selectors. The first family containing those
+selectors has a complete forcing comparison for four more originals.
+Runnable wrapper and numerical qualification remain open for those cases.

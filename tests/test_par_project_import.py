@@ -1015,13 +1015,14 @@ def test_saved_fit_selects_first_pair_over_retained_alternate_settings() -> None
     assert document.metadata["arr2016_reference_record"] == 533
 
 
-def test_saved_areal_ensemble_rejoins_resources_and_runs_saved_axis(tmp_path: Path) -> None:
+@pytest.mark.parametrize("point", [False, True], ids=["areal", "point"])
+def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(tmp_path: Path, point: bool) -> None:
     records = (
         _saved_design_bytes(
             changes={
                 2: "3",
                 11: "1",
-                14: "7 7 19 26 1 200 0 0.00",
+                14: "7 7 6 21 1 200 0 0.00" if point else "7 7 19 26 1 200 0 0.00",
                 15: "ARR2016 EnsARR16",
                 527: "T 7",
                 528: " ".join(("100.00",) * 7),
@@ -1048,21 +1049,32 @@ def test_saved_areal_ensemble_rejoins_resources_and_runs_saved_axis(tmp_path: Pa
     (tmp_path / "catchment.catg").write_bytes(catg)
     arr_source = Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt"
     (tmp_path / "data.txt").write_bytes(arr_source.read_bytes())
-    durations = (720, 1080, 1440, 1800, 2160, 2880, 4320, 5760)
+    durations = (
+        (10, 15, 20, 25, 30, 45, 60, 90, 120, 180, 270, 360, 540, 720, 1080, 1440)
+        if point
+        else (720, 1080, 1440, 1800, 2160, 2880, 4320, 5760)
+    )
     ifd = ["IFD Design Rainfall Depth (mm)", "Duration,Duration in min,12EY,6EY,4EY,3EY,2EY,63.20%,50%"]
-    ifd.extend(f"{n} min,{n}," + ",".join(("80",) * 7) for n in (*range(1, 19), *durations))
+    ifd.extend(f"{n} min,{n}," + ",".join(("80",) * 7) for n in (*range(1, 6 if point else 19), *durations))
     (tmp_path / "ifd.csv").write_text("\n".join(ifd), encoding="utf-8")
-    increments = ["EventID,Duration,TimeStep,Region,Area,Increments"]
+    header = (
+        "EventID,Duration,TimeStep,Region,AEP,Increments"
+        if point
+        else "EventID,Duration,TimeStep,Region,Area,Increments"
+    )
+    pattern_fields = "Synthetic Point Region,frequent" if point else "Synthetic Areal Region,100"
+    increments = [header]
     for duration in durations:
         if duration != 1800:
-            weights = ",".join(("100", *("0",) * (duration // 60 - 1)))
-            increments.extend(f"{duration + i},{duration},60,Synthetic Areal Region,100,{weights}" for i in range(10))
+            step = (5 if duration <= 960 else 15) if point else 60
+            weights = ",".join(("100", *("0",) * (duration // step - 1)))
+            increments.extend(f"{duration * 10 + i},{duration},{step},{pattern_fields},{weights}" for i in range(10))
     (tmp_path / "increments.csv").write_text("\n".join(increments), encoding="utf-8")
     result = run_saved_ensemble(par)
     assert result.succeeded
-    assert len(result.outcomes) == 70
-    assert result.outcomes[0].event_id == "aep50pct-720min-tp1"
-    assert result.outcomes[-1].event_id == "aep50pct-5760min-tp10"
+    assert len(result.outcomes) == (160 if point else 70)
+    assert result.outcomes[0].event_id == f"aep50pct-{durations[0]}min-tp1"
+    assert result.outcomes[-1].event_id == f"aep50pct-{durations[-1]}min-tp10"
     assert all(len(event.physical_time_hours) == 201 for event in result.outcomes)
     assert max(result.outcomes[0].hydrographs[0].discharge_m3_s) > 0
     assert par.read_bytes() == original

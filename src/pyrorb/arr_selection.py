@@ -15,6 +15,7 @@ from pyrorb.arr_patterns import Pattern, PatternSet
 
 TP_SELECTION_POLICY = "ARR2019_BOOK2_5_9_REGIONAL_V1"
 UNBANDED_AREAL_SELECTION_POLICY = "UNBANDED_AREAL_EXACT_DURATION_AREA_REGION_V1"
+SAVED_RORBWIN_POINT_SELECTION_POLICY = "SAVED_RORBWIN_EXPLICIT_POINT_DURATION_REGION_V1"
 # The lower bound of each band is inclusive. The next lower bound is exclusive.
 _AREAL_BINS: tuple[tuple[int, str], ...] = (
     (75, "100"),
@@ -97,6 +98,7 @@ def select_arr2019_ensemble(
     region: str,
     expected_count: int = 10,
     allow_unbanded_areal: bool = False,
+    saved_rorbwin_point: bool = False,
 ) -> TemporalPatternSelection:
     """Filter one supplied regional archive using ARR2019 Table 2.5.9.
 
@@ -104,7 +106,8 @@ def select_arr2019_ensemble(
     An areal CSV without an AEP field is selected by area and duration only;
     its missing frequency metadata is retained as None.
     """
-    area_bin = arr2019_area_bin(catchment_area_km2)
+    published_area_bin = arr2019_area_bin(catchment_area_km2)
+    area_bin = None if saved_rorbwin_point else published_area_bin
     if not region or not region.strip():
         msg = "Temporal-pattern region must be explicitly supplied"
         raise ARRFormatError(msg)
@@ -145,7 +148,13 @@ def select_arr2019_ensemble(
         msg = "Mixed or missing areal AEP metadata within the selected ensemble"
         raise ARRFormatError(msg)
     return TemporalPatternSelection(
-        policy_version=UNBANDED_AREAL_SELECTION_POLICY if unbanded_areal else TP_SELECTION_POLICY,
+        policy_version=(
+            SAVED_RORBWIN_POINT_SELECTION_POLICY
+            if saved_rorbwin_point
+            else UNBANDED_AREAL_SELECTION_POLICY
+            if unbanded_areal
+            else TP_SELECTION_POLICY
+        ),
         catchment_area_km2=catchment_area_km2,
         duration_min=duration_min,
         aep_percent=aep_percent,

@@ -7,6 +7,7 @@ command-line layout. Recognition never certifies executable feature support.
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from typing import Literal
 
 from .reader_types import RorbDocument, Section, exact_number, integer, number
 
@@ -317,6 +318,7 @@ class SavedEnsembleSettings:
     ifd_reference: str
     data_hub_reference: str
     pattern_reference: str
+    pattern_kind: Literal["areal", "point"]
     probability_column: int
     first_duration_row: int
     last_duration_row: int
@@ -646,7 +648,7 @@ def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettin
         message = "Unsupported ARR2016 saved ensemble layout"
         raise NotImplementedError(message)
     records = tuple(" ".join(line.split()) for line in lines)
-    _saved_areal_ensemble_controls(records)
+    _saved_ensemble_controls(records)
     _saved_ensemble_generation_records(lines, records)
     for line in range(23, 516):
         if (line - 21) % 5 == 0:
@@ -673,6 +675,7 @@ def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettin
         lines[530].strip(),
         lines[531].strip(),
         lines[534].strip(),
+        "point" if first == "6" else "areal",
         int(probability),
         int(first),
         int(last),
@@ -685,7 +688,10 @@ def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettin
     )
 
 
-def _saved_areal_ensemble_controls(records: tuple[str, ...]) -> None:
+def _saved_ensemble_controls(records: tuple[str, ...]) -> None:
+    if records[13] not in ("7 7 19 26 1 200 0 0.00", "7 7 6 21 1 200 0 0.00"):
+        message = "Unsupported saved ensemble selectors at record 14"
+        raise NotImplementedError(message)
     for line, expected in {
         2: "3",
         3: "",
@@ -697,7 +703,6 @@ def _saved_areal_ensemble_controls(records: tuple[str, ...]) -> None:
         11: "1",
         12: "3",
         13: "1",
-        14: "7 7 19 26 1 200 0 0.00",
         15: "ARR2016 EnsARR16",
         16: "T F",
         18: "",

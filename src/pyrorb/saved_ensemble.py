@@ -49,11 +49,15 @@ def _prepare_storms(
     if table is None or tuple(value for _, value in table.coefficients) != settings.arf_coefficients:
         message = "Saved ARF coefficients differ from the supplied Data Hub coefficients"
         raise ValueError(message)
-    patterns = parse_pattern_csv(pattern_data, kind="areal")
+    patterns = parse_pattern_csv(pattern_data, kind=settings.pattern_kind)
     regions = {pattern.region for pattern in patterns.patterns}
-    declared = {_normalised_region(region.label) for region in data_hub.legacy_tp_regions if region.kind == "areal"}
+    declared = {
+        _normalised_region(region.label)
+        for region in data_hub.legacy_tp_regions
+        if region.kind == settings.pattern_kind
+    }
     if len(regions) != 1 or {_normalised_region(region) for region in regions} != declared:
-        message = "Data Hub and temporal-pattern areal regions must agree"
+        message = "Data Hub and temporal-pattern regions must agree"
         raise ValueError(message)
     if len(ifd.probabilities) < settings.probability_column or len(ifd.durations_min) < settings.last_duration_row:
         message = "Saved IFD selectors exceed the supplied table axes"
@@ -64,8 +68,14 @@ def _prepare_storms(
         message = "Only the saved 50% AEP ensemble profile is characterised"
         raise NotImplementedError(message)
     durations = ifd.durations_min[settings.first_duration_row - 1 : settings.last_duration_row]
-    if durations != (720, 1080, 1440, 1800, 2160, 2880, 4320, 5760):
-        message = "The saved duration selectors must resolve to the characterised long-duration IFD rows"
+    point = settings.pattern_kind == "point"
+    expected_durations = (
+        (10, 15, 20, 25, 30, 45, 60, 90, 120, 180, 270, 360, 540, 720, 1080, 1440)
+        if point
+        else (720, 1080, 1440, 1800, 2160, 2880, 4320, 5760)
+    )
+    if durations != expected_durations:
+        message = "The saved duration selectors must resolve to the characterised IFD rows"
         raise NotImplementedError(message)
     storms: list[tuple[str, StormModel]] = []
     available = {pattern.duration_min for pattern in patterns.patterns}
@@ -81,8 +91,9 @@ def _prepare_storms(
             aep_percent=probability.value,
             region=region,
             allow_unbanded_areal=True,
+            saved_rorbwin_point=point,
         )
-        if ensemble.area_bin != "100":
+        if not point and ensemble.area_bin != "100":
             message = "Saved standard-area selector 1 requires the witnessed 100 km² areal patterns"
             raise NotImplementedError(message)
         arf = calculate_arr2019_arf(
@@ -90,6 +101,7 @@ def _prepare_storms(
             duration_min=duration,
             aep_percent=probability.value,
             coefficients=factors,
+            allow_short_extrapolation=point and duration < 30,
         )
         depth = (ifd.depth_mm_at(duration, probability) * arf.factor).quantize(Decimal("0.01"))
         for ordinal, pattern in enumerate(ensemble.patterns, 1):
@@ -99,7 +111,7 @@ def _prepare_storms(
                     key,
                     StormModel(
                         key,
-                        Decimal(pattern.timestep_min) / 60,
+                        (Decimal(pattern.timestep_min) / 60).quantize(Decimal("0.00001")),
                         settings.calculation_increments,
                         0,
                         pattern.increments_percent,
