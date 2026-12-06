@@ -9,7 +9,10 @@ import json
 import re
 from dataclasses import asdict, dataclass
 from enum import StrEnum
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from .rorb_model import ObservedHydrograph
 
 
 class EngineKind(StrEnum):
@@ -139,6 +142,36 @@ class EngineHydrograph:
     native_column_id: str | None = None
     native_discharge_tokens: tuple[str, ...] | None = None
     units: Literal["m3/s"] = "m3/s"
+
+
+def bind_observed_output(
+    observed: ObservedHydrograph, calculated: EngineHydrograph, values: tuple[float, ...]
+) -> tuple[tuple[EngineHydrograph, EngineHydrograph], dict[str, object]]:
+    """Bind an observation to its physical print and the calculated elapsed grid."""
+    horizon = len(calculated.discharge_m3_s) - 1
+    actual_id = f"{calculated.print_id}_actual"
+    aligned = tuple(
+        values[index - observed.start_increment]
+        if observed.start_increment <= index <= observed.finish_increment
+        else 0.0
+        for index in range(horizon + 1)
+    )
+    graphs = (
+        EngineHydrograph(calculated.print_id, f"{observed.label} - Calculated", calculated.discharge_m3_s),
+        EngineHydrograph(actual_id, f"{observed.label} - Actual", aligned),
+    )
+    return graphs, {
+        "site_id": calculated.print_id,
+        "actual_series_id": actual_id,
+        "label": observed.label,
+        "units": "m3/s",
+        "start_increment": observed.start_increment,
+        "finish_increment": observed.finish_increment,
+        "comparison_finish_increment": min(observed.finish_increment, horizon),
+        "calculation_finish_increment": horizon,
+        "source_discharge_m3_s": tuple(str(value) for value in observed.discharge_m3_s),
+        "outside_observation_on_calculation_grid": "zero_padded_cmd",
+    }
 
 
 DiagnosticFlowKind = Literal[

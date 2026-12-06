@@ -11,7 +11,7 @@ import pytest
 
 from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import EngineHydrograph
+from pyrorb.engine_types import EngineHydrograph, EngineSelection
 from pyrorb.integration import RunInputError, parse_run_bytes
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request
 from pyrorb.parity_metrics import assess_printed_parity
@@ -663,3 +663,24 @@ def test_translated_branch_gauging_refuses_unqualified_shift(variant: str) -> No
     assert b"8,2,-99" in catg
     with pytest.raises(RunInputError, match=r"Code 7\.2 requires"):
         parse_run_bytes(par, catg.replace(b"8,2,-99", b"8,3,-99"), storm)
+
+
+@pytest.mark.parametrize("variant", ["dummy", "observed"])
+def test_engineering_translated_gauges_follow_the_cmd_grid(tmp_path: Path, variant: str) -> None:
+    fixture = OBSERVED.with_name(f"translated-branch-{variant}")
+    path = tmp_path / "engineering.json"
+    write_project(
+        path,
+        import_rorb_project(path, identifier=variant, rainfall_profile="legacy-rorb", parameters=fixture / "model.par"),
+    )
+    engineering = run_engine_project(path, selection=EngineSelection.for_engine("python"))
+    cmd = run_engine_project(path, selection=EngineSelection.for_engine("python-cmd"))
+    assert engineering.status == cmd.status == "computed_unvalidated"
+    assert engineering.effective_selection.engine == "python"
+    assert engineering.physical_time_hours == cmd.physical_time_hours
+    for candidate, reference in zip(engineering.hydrographs, cmd.hydrographs, strict=True):
+        assert (candidate.print_id, candidate.label) == (reference.print_id, reference.label)
+        metrics = assess_cmd_deviation(candidate.discharge_m3_s, reference.discharge_m3_s, timestep_hours=0.5)
+        assert metrics.peak_index_offset == 0
+        assert metrics.max_absolute_ordinate_difference_pct_cmd_peak is not None
+        assert metrics.max_absolute_ordinate_difference_pct_cmd_peak < 1.0

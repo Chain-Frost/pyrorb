@@ -38,6 +38,7 @@ from ._cmd644.routing import (
     NetworkSites,
     TranslationResult,
     fill_storage_deficit,
+    route_fixed_storage,
     storage_interpolate,
 )
 from .engine_types import (
@@ -46,6 +47,7 @@ from .engine_types import (
     EngineHydrograph,
     EngineRawRainfallExcess,
     EngineStatus,
+    bind_observed_output,
 )
 from .project_json import LoadedProject
 from .rorb_model import (
@@ -62,6 +64,7 @@ from .rorb_model import (
     StorageElevationFormula,
     StorageElevationTable,
     VolumeDrawdown,
+    interstation_membership,
     storage_data,
     to_json,
 )
@@ -543,6 +546,16 @@ def _storage_rating_and_deficit(
         raise CmdBoundaryError(_NUMERICAL_ERROR, "cmd_storage_relation", str(exc)) from exc
 
 
+def route_tabulated_free_weir(
+    source: Storage, incoming: tuple[float, ...], timestep_hours: Decimal, position: int
+) -> FixedStorageResult:
+    """Use the shared fixed-storage kernel on an independently routed inlet."""
+    hours = _number(timestep_hours)
+    rating, deficit, _ = _storage_rating_and_deficit(source, hours)
+    control = Control(6, _number(Decimal(0)), storage_rating=rating, storage_deficit=deficit)
+    return route_fixed_storage(incoming, control, hours.stored, store(hours.stored * 3600), position)
+
+
 def _check_channel_io_combination(run: RunModel) -> None:
     catchment = run.catchment
     channel_controls = tuple(step for step in catchment.controls if step.code in (9, 19))
@@ -670,7 +683,10 @@ def _interstation_areas(loaded: LoadedProject) -> tuple[InterstationArea, ...]:
         return ()
     controls = run.catchment.controls
     stops = (*boundaries, len(controls) - 1)
-    members = _interstation_membership(run.catchment, stops)
+    try:
+        members = interstation_membership(run.catchment, stops)
+    except ValueError as exc:
+        _unsupported("cmd_interstation_membership", str(exc))
     return tuple(
         InterstationArea(
             stop,
@@ -686,40 +702,6 @@ def _interstation_areas(loaded: LoadedProject) -> tuple[InterstationArea, ...]:
             stops, members, run.parameters.routing, run.parameters.losses, strict=True
         )
     )
-
-
-def _interstation_membership(
-    catchment: CatchmentModel, stops: tuple[int, ...]
-) -> tuple[tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]], ...]:
-    """Assign each source and reach to the next gauge on its running branch."""
-    source_ids = {area.identifier: index for index, area in enumerate(catchment.subareas, 1)}
-    reach_ids = {reach.identifier: index for index, reach in enumerate(catchment.reaches, 1)}
-    sources: list[int] = []
-    reaches: list[int] = []
-    upstream: list[int] = []
-    stack: list[tuple[list[int], list[int], list[int]]] = []
-    areas: list[tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]] = []
-    # The lists belong to the running branch. A gauge consumes its unassigned
-    # members and records its observation as the new upstream boundary.
-    for index, step in enumerate(catchment.controls):
-        if step.code == 3:
-            stack.append((sources, reaches, upstream))
-            sources, reaches, upstream = [], [], []
-        elif step.code == 4:
-            branch_sources, branch_reaches, branch_upstream = stack.pop()
-            sources.extend(branch_sources)
-            reaches.extend(branch_reaches)
-            upstream.extend(branch_upstream)
-        if step.subarea_id is not None:
-            sources.append(source_ids[step.subarea_id])
-        if step.reach_id is not None:
-            reaches.append(reach_ids[step.reach_id])
-        if index in stops:
-            if not sources or not reaches:
-                _unsupported("cmd_interstation_membership", "Each interstation area needs local rainfall and routing")
-            areas.append((tuple(sorted(sources)), tuple(sorted(reaches)), tuple(sorted(upstream))))
-            sources, reaches, upstream = [], [], [len(areas) - 1]
-    return tuple(areas)
 
 
 def _network_sites(result: CandidateResult) -> NetworkSites:
@@ -1194,25 +1176,8 @@ def _observed_comparison(
     event: Event,
     mode: str,
 ) -> tuple[EngineHydrograph, EngineHydrograph]:
-    horizon = event.n
     raw = tuple(_number(value).stored for value in observed.discharge_m3_s)
-    actual_id = f"{calculated.print_id}_actual"
-    diagnostics["observed_comparison"] = {
-        "site_id": calculated.print_id,
-        "actual_series_id": actual_id,
-        "label": observed.label,
-        "units": "m3/s",
-        "start_increment": observed.start_increment,
-        "finish_increment": observed.finish_increment,
-        "comparison_finish_increment": min(observed.finish_increment, horizon),
-        "calculation_finish_increment": horizon,
-        "source_discharge_m3_s": tuple(str(value) for value in observed.discharge_m3_s),
-        "outside_observation_on_calculation_grid": "zero_padded_cmd",
-    }
-    aligned = tuple(
-        raw[index - observed.start_increment] if observed.start_increment <= index <= observed.finish_increment else 0.0
-        for index in range(horizon + 1)
-    )
+    graphs, diagnostics["observed_comparison"] = bind_observed_output(observed, calculated, raw)
     if mode != "DESIGN":
         loss_field = "continuing_loss_mm_h_stored" if event.loss_model == 1 else "runoff_coefficient_stored"
         diagnostics["observed_loss_fit"] = {
@@ -1223,11 +1188,10 @@ def _observed_comparison(
             "routing_m_stored": event.m.stored,
             "full_observed_volume_m3": math.fsum(raw) * event.h.stored * 3600,
         }
-        diagnostics["observed_fit_statistics"] = _fit_statistics(calculated.discharge_m3_s, aligned, event)
-    return (
-        EngineHydrograph(calculated.print_id, f"{observed.label} - Calculated", calculated.discharge_m3_s),
-        EngineHydrograph(actual_id, f"{observed.label} - Actual", aligned),
-    )
+        diagnostics["observed_fit_statistics"] = _fit_statistics(
+            calculated.discharge_m3_s, graphs[1].discharge_m3_s, event
+        )
+    return graphs
 
 
 def _fit_statistics(calculated: tuple[float, ...], actual: tuple[float, ...], event: Event) -> dict[str, object]:

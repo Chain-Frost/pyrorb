@@ -12,6 +12,7 @@ from functools import partial
 from itertools import pairwise
 
 from ..engine_types import DiagnosticFlowKind
+from ..reach_routing import translate_hydrograph as _translate
 from .geometry import Geometry, ReachGeometry
 from .models import Control, DischargeFormula, DischargeTable, Event, PrescribedIO, StorageRating
 from .power import bounded_power
@@ -393,7 +394,7 @@ def _subdivide_storage(
     return previous
 
 
-def _route_fixed_storage(
+def route_fixed_storage(
     active: tuple[float, ...] | None, control: Control, hours: float, seconds: float, index: int
 ) -> FixedStorageResult:
     k = control.storage_ks.stored if control.storage_ks is not None else None
@@ -541,19 +542,6 @@ def _require_code_two_running_branch(code: int, active: tuple[float, ...] | None
         raise UnsupportedNumericPath(message)
 
 
-def _translate(incoming: tuple[float, ...], increments: int) -> tuple[float, ...]:
-    distance = abs(increments)
-    overlap = len(incoming) - distance
-    if not distance or overlap <= 0:
-        return incoming
-    # CMD clears at most one sample per copied ordinate. For a large shift
-    # the gap between the copied and cleared ranges retains its old values.
-    padding = (0.0,) * min(distance, overlap)
-    if increments > 0:
-        return padding + incoming[len(padding) : distance] + incoming[:overlap]
-    return incoming[distance:] + incoming[overlap : len(incoming) - len(padding)] + padding
-
-
 def prescribed_transfer(prescribed: PrescribedIO, count: int) -> tuple[float, ...]:
     finish = prescribed.start_increment + len(prescribed.discharge)
     if not 0 <= prescribed.start_increment < finish <= count:
@@ -690,7 +678,7 @@ def route_network(  # noqa: C901 -- preserve explicit ordered CMD source/branch/
         storage_solver = route_fixed_storage_compiled
         reach_solver = partial(route_reach_compiled, allow_wet_start=True)
     else:
-        storage_solver, reach_solver = _route_fixed_storage, partial(route_reach, allow_wet_start=True)
+        storage_solver, reach_solver = route_fixed_storage, partial(route_reach, allow_wet_start=True)
     event.validate_code11_layout()
     active: tuple[float, ...] | None = None
     members: tuple[int, ...] = ()

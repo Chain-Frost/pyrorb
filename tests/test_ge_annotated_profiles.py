@@ -487,13 +487,17 @@ def _wet_run(source: str) -> RunModel:
 
 
 @pytest.mark.parametrize("detailed", [True, False])
-def test_zero_print_652_preserves_outlet_as_a_diagnostic(tmp_path: Path, detailed: bool) -> None:
+@pytest.mark.parametrize("engine", ["python-cmd", "python"])
+def test_zero_print_652_preserves_outlet_as_a_diagnostic(tmp_path: Path, detailed: bool, engine: str) -> None:
     no_print = _wet_run(_zero_print_652())
     printed = _wet_run(_bounded_652())
     paths = (tmp_path / "no-print.json", tmp_path / "printed.json")
     for path, model in zip(paths, (no_print, printed), strict=True):
         write_project(path, Project(path.stem, "legacy-rorb", EmbeddedRun(model)))
-    result, reference = (run_engine_project(path, detailed_cmd_diagnostics=detailed) for path in paths)
+    result, reference = (
+        run_engine_project(path, selection=EngineSelection.for_engine(engine), detailed_cmd_diagnostics=detailed)
+        for path in paths
+    )
     assert result.status == reference.status == "computed_unvalidated"
     assert result.requested_print_ids == result.hydrographs == ()
     assert result.physical_time_hours == reference.physical_time_hours
@@ -936,7 +940,7 @@ def _645_translation() -> str:
     )
 
 
-def test_645_translation_edge_preserves_vector_and_unprinted_outlet() -> None:
+def test_645_translation_edge_preserves_vector_and_unprinted_outlet(tmp_path: Path) -> None:
     raw = _645_translation().encode()
     parsed = parse_catg(raw)
     assert original_bytes(parsed) == raw
@@ -949,6 +953,18 @@ def test_645_translation_edge_preserves_vector_and_unprinted_outlet() -> None:
     bindings = {span.field: span.source_text for span in parsed.source_map}
     assert bindings["control_8_graphical_translation_reach_id"] == "5"
     assert bindings["physical_outlet_node_id"] == "6"
+    project = tmp_path / "translated.json"
+    write_project(project, Project("translated", "legacy-rorb", EmbeddedRun(_wet_run(_645_translation()))))
+    engineering = run_engine_project(project, selection=EngineSelection.for_engine("python"))
+    cmd = run_engine_project(project, selection=EngineSelection.for_engine("python-cmd"))
+    assert engineering.status == cmd.status == "computed_unvalidated"
+    assert engineering.requested_print_ids == cmd.requested_print_ids == ("print_1",)
+    assert engineering.physical_time_hours == cmd.physical_time_hours
+    assert engineering.python_diagnostics is not None
+    assert cmd.python_diagnostics is not None
+    assert engineering.python_diagnostics["unprinted_outlet_m3_s"] == pytest.approx(
+        cmd.python_diagnostics["unprinted_outlet_m3_s"], rel=0.01, abs=0.001
+    )
 
 
 @pytest.mark.parametrize(

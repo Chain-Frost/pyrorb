@@ -18,6 +18,18 @@ class RoutingNumericalError(RoutingDomainError):
     """A finite input reached an unstable/nonconvergent numerical operation."""
 
 
+def translate_hydrograph(incoming: tuple[float, ...], increments: int) -> tuple[float, ...]:
+    """Apply the observed fixed-horizon CMD operation without recalculating discharge."""
+    distance = abs(increments)
+    overlap = len(incoming) - distance
+    if not distance or overlap <= 0:
+        return incoming
+    padding = (0.0,) * min(distance, overlap)
+    if increments > 0:
+        return padding + incoming[len(padding) : distance] + incoming[:overlap]
+    return incoming[distance:] + incoming[overlap : len(incoming) - len(padding)] + padding
+
+
 def storage_volume(discharge_m3_s: float, *, coefficient_k: float, exponent_m: float) -> float:
     """Return reach storage in m³ under S = 3600 k Q**m.
 
@@ -151,10 +163,14 @@ def _next_outflow(
     coefficient_k: float,
     exponent_m: float,
     half_step: float,
+    recession_floor: bool,
 ) -> float:
     target = _storage_term(previous_outflow, coefficient_k, exponent_m) + half_step * (
         previous_inflow + current_inflow - previous_outflow
     )
+    if recession_floor and math.isfinite(target) and target < 0.0:
+        # CMD bounds the ordinary-reach trapezoidal target at zero.
+        return 0.0
     if not math.isfinite(target) or target < 0.0:
         message = "The timestep produces an invalid negative/non-finite routing target; reduce the timestep."
         raise RoutingNumericalError(message)
@@ -179,6 +195,7 @@ def route_reach(
     coefficient_k: float,
     exponent_m: float,
     time_step_hours: float,
+    recession_floor: bool = False,
 ) -> tuple[float, ...]:
     """Route one prescribed hydrograph with trapezoidal storage continuity.
 
@@ -212,6 +229,7 @@ def route_reach(
                 coefficient_k=coefficient_k,
                 exponent_m=exponent_m,
                 half_step=half_step,
+                recession_floor=recession_floor,
             )
         )
     return tuple(output)

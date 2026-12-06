@@ -2593,6 +2593,8 @@ class S2Payload:
     impervious_fractions: tuple[float, ...] = ()
     pattern_basis: PatternBasis = PatternBasis.PERCENT_OF_DEPTH
     preburst_bins: int = 0
+    translations: tuple[tuple[int, int], ...] = ()
+    reach_profiles: tuple[tuple[ReachType, float | None], ...] = ()
 
 
 def _as_float(value: Decimal) -> float:
@@ -2606,16 +2608,21 @@ def _as_float(value: Decimal) -> float:
     return number
 
 
-def _check_s2_controls(catchment: CatchmentModel) -> None:
+def _check_s2_controls(catchment: CatchmentModel, *, observed: bool, dummy_interstation: bool) -> None:
     """Refuse controls outside the independent engine's supported source profile."""
-    if any(step.code in (8, 18) for step in catchment.controls):
-        message = "The independent Python engine does not implement hydrograph translation"
+    if any(step.code == 18 for step in catchment.controls):
+        message = "The independent Python engine does not implement translation diagnostic output"
         raise ValueError(message)
     if any(step.code in (9, 19) for step in catchment.controls):
         message = "The independent Python engine does not implement channel I/O"
         raise ValueError(message)
-    if catchment.storages:
-        message = "The independent Python engine does not implement special-storage routing"
+    if any(
+        storage.weir is None
+        or storage.pipe is not None
+        or not isinstance(storage.elevation_storage, StorageElevationTable)
+        for storage in catchment.storages
+    ):
+        message = "The independent Python engine supports only fixed, tabulated free-weir storage"
         raise ValueError(message)
     if any(step.code in (11, 12, 14, 15) for step in catchment.controls):
         message = "The independent Python engine does not implement code-11 or extended routing diagnostic output"
@@ -2623,7 +2630,8 @@ def _check_s2_controls(catchment: CatchmentModel) -> None:
     if catchment.raw_excess_subarea_ids:
         message = "The independent Python engine does not implement selected raw rainfall-excess exports"
         raise ValueError(message)
-    if any(step.code in _GAUGING_CONTROLS for step in catchment.controls):
+    gauge_codes = tuple(step.code for step in catchment.controls if step.code in _GAUGING_CONTROLS)
+    if gauge_codes and not (observed or (dummy_interstation and set(gauge_codes) == {"7.2"})):
         message = "The independent Python engine does not implement fractional gauging controls"
         raise ValueError(message)
 
@@ -2631,8 +2639,20 @@ def _check_s2_controls(catchment: CatchmentModel) -> None:
 def to_s2_payload(model: RunModel) -> S2Payload:
     """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
     parameters, catchment, storm = model.parameters, model.catchment, model.storm
-    _check_s2_controls(catchment)
-    if parameters.num_isa != 1 or parameters.loss_model not in (1, 2) or not parameters.lumped_kc:
+    terminal_observation = (
+        storm.mode == "DESIGN" and len(storm.observations) == 1 and catchment.controls[-1].code == "7.1"
+    )
+    dummy_interstation = storm.mode == "DESIGN" and bool(model.interstation_boundaries)
+    observed_interstation = storm.mode == "TEST" and bool(model.interstation_boundaries) and bool(storm.observations)
+    _check_s2_controls(
+        catchment, observed=terminal_observation or observed_interstation, dummy_interstation=dummy_interstation
+    )
+    for observation in storm.observations:
+        for value in observation.discharge_m3_s:
+            _as_float(value)
+    if parameters.loss_model not in (1, 2) or (
+        not (dummy_interstation or observed_interstation) and (parameters.num_isa != 1 or not parameters.lumped_kc)
+    ):
         message = "S2 adapter only accepts one-ISA, lumped, pervious IL/CL or IL/RoC inputs"
         raise ValueError(message)
     if parameters.loss_model == 2 and not 0 <= parameters.losses[0].continuing <= 1:
@@ -2644,12 +2664,12 @@ def to_s2_payload(model: RunModel) -> S2Payload:
     basis = PatternBasis(storm.pattern_basis)
     # The typed model validates the separate pre-burst and full burst segments.
     # Preserve their weights and split; S2 normalizes the complete event depth once.
-    if any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches):
-        message = "The independent Python engine supports only natural reaches"
-        raise ValueError(message)
     lengths = {item.identifier: item.length_km for item in catchment.reaches}
     steps = tuple(
-        (int(step.code), _as_float(lengths[step.reach_id]) if step.reach_id is not None else 0.0)
+        (
+            7 if step.code in _GAUGING_CONTROLS else int(step.code),
+            _as_float(lengths[step.reach_id]) if step.reach_id is not None else 0.0,
+        )
         for step in catchment.controls
     )
     return S2Payload(
@@ -2667,4 +2687,13 @@ def to_s2_payload(model: RunModel) -> S2Payload:
         tuple(_as_float(area.impervious_fraction) for area in catchment.subareas),
         basis,
         storm.preburst_bins,
+        tuple(
+            (index, step.translation_increments)
+            for index, step in enumerate(catchment.controls)
+            if step.code == 8 and step.translation_increments is not None
+        ),
+        tuple(
+            (ReachType(reach.reach_type), None if reach.slope_percent is None else _as_float(reach.slope_percent))
+            for reach in catchment.reaches
+        ),
     )
