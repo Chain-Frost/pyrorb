@@ -344,11 +344,10 @@ def _linear(incoming: array[float], q: array[float], s: array[float], k: float, 
     q[0] = carried
     s[0] = _internal(_safe(_safe(3600.0 * k) * carried))
     for i in range(1, len(incoming)):
-        carried = max(
-            0.0, _safe(_safe(_safe(incoming[i - 1] + incoming[i]) * inflow_factor) + _safe(carried * retention))
-        )
+        forcing = _safe(_safe(incoming[i - 1] + incoming[i]) * inflow_factor)
+        carried = max(0.0, forcing + carried * retention)
         q[i] = _internal(carried)
-        s[i] = _internal(_safe(_safe(3600.0 * k) * carried))
+        s[i] = _internal(_safe(3600.0 * k) * carried)
 
 
 @_compile

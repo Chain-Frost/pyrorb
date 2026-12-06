@@ -379,6 +379,16 @@ def test_linear_recession_stores_gradual_underflow() -> None:
     assert result.q[-1] == result.s[-1] == 0.0
 
 
+def test_linear_live_recession_underflows_between_wet_pulses() -> None:
+    coefficient = 0.1259765625
+    geometry = ReachGeometry(1, 1.0, 1.0, coefficient, 3600 * coefficient)
+    incoming = (0.0, 1.0, *((0.0,) * 239), 1.0, 0.0)
+    result = route_reach(incoming, geometry, 900, (1,), exponent=1.0, hours=0.25)
+    assert result.q[240] == result.s[240] == 0.0
+    assert result.q[241:] == result.q[1:3]
+    assert result.s[241:] == result.s[1:3]
+
+
 @pytest.mark.parametrize(("numerator", "expected"), [(1, 0), (3, 2), (5, 2)])
 def test_exact_subnormal_rounding(numerator: int, expected: int) -> None:
     assert direct_binary32(Fraction(numerator, 2**150)) == Fraction(expected, 2**149)
