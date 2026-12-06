@@ -87,6 +87,31 @@ def test_one_unnamed_terminal_print_retains_drawing_only_upstream_selection() ->
         parse_catg(premature)
 
 
+def test_implicit_reaches_with_an_explicit_zero_impervious_table() -> None:
+    source = (
+        _source()
+        .replace("C T F", "C F F")
+        .replace("C END RORB_GE\n0", "C END RORB_GE\n1")
+        .replace("1,1,2,-99", "1,2,-99")
+        .replace("2,1,4,-99", "2,4,-99")
+        .replace("1,1,1,-99", "1,1,-99")
+        .replace("5,1,3,-99", "5,3,-99")
+        .replace("Source_A 10 0", "Source_A 10.000000 0")
+        .replace("Source_B 20 0", "Source_B 20.000000 0")
+        .replace("Source_C 30 0", "Source_C 30.000000 0")
+        .replace("10,20,30,-99\n0,-99", "10.00000,20.00000,30.00000,-99\n1,\n0,0,0,\n-99")
+    )
+    parsed = parse_catg(source.encode())
+    assert original_bytes(parsed) == source.encode()
+    assert tuple(area.impervious_fraction for area in parsed.model.subareas) == (0, 0, 0)
+    assert tuple(site.label for site in parsed.model.print_locations) == ("Midpoint", "Terminal")
+    assert [span.source_text for span in parsed.source_map if span.field == "area_1_graphical_node_id"] == ["1"]
+    with pytest.raises(FormatProblem, match="requires zero for every source"):
+        parse_catg(source.replace("1,\n0,0,0,", "1,\n0.1,0,0,").encode())
+    with pytest.raises(FormatProblem, match="areas disagree"):
+        parse_catg(source.replace("Source_A 10.000000", "Source_A 11.000000").encode())
+
+
 @pytest.mark.parametrize(
     ("before", "after"),
     [

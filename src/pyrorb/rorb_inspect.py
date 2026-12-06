@@ -40,7 +40,9 @@ def inspect_file(path: Path) -> Inspection:
         )
         notes = (Diagnostic("execution_unverified", "Parsed syntax is not native or S2 numerical approval", "warning"),)
         if isinstance(parsed.model, CatchmentModel):
-            kind = parsed.dialect if parsed.dialect in ("rorb_ge_645_ff", "rorb_ge_652") else "rorb_ge_002"
+            kind = (
+                parsed.dialect if parsed.dialect in ("rorb_ge_645_ff", "rorb_ge_649", "rorb_ge_652") else "rorb_ge_002"
+            )
             return Inspection(kind, "parsed", source, notes, fields, catchment=parsed.model)
         return Inspection("design_explicit", "parsed", source, notes, fields, storm=parsed.model)
     if suffix in {".cat", ".dat"}:
