@@ -258,7 +258,7 @@ def _check_scope(loaded: LoadedProject) -> None:
     _check_storage_scope(loaded)
     if sum(step.code in (7, "7.1", "7.2") for step in catchment.controls) != len(catchment.print_locations):
         _unsupported("cmd_print_sites", "Every code-7 print needs a distinct explicit physical site")
-    if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code not in (7, "7.1")) or any(
+    if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code not in (7, "7.1", "7.2")) or any(
         step.code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19, "7.1", "7.2")
         for step in catchment.controls
     ):

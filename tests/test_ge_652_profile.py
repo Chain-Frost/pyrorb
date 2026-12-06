@@ -778,6 +778,52 @@ def test_645_background_original_order_and_bindings(newline: str, multiple: bool
     assert bindings == expected
 
 
+def _645_translation() -> str:
+    return (
+        _bounded_645_background()
+        .replace("C 5\nC 1", "C 6\nC 1", 1)
+        .replace(
+            "C 5 3 0 1 0 1 0 9.876543 0 70 0 0\nC Final observation",
+            "C 5 3 0 1 0 0 6 0 0 0 0 0\nC 6 4 0 1 0 1 0 0 0 0 0 0",
+        )
+        .replace("C #REACHES\nC 4", "C #REACHES\nC 5")
+        .replace("C #STORAGES", "C 5 5 6 2 1 0 0.1 0 1 0\nC 3.5\nC 0\nC #STORAGES")
+        .replace("7,PRINT\nFinal observation", "8,2,-99")
+    )
+
+
+def test_645_translation_edge_preserves_vector_and_unprinted_outlet() -> None:
+    raw = _645_translation().encode()
+    parsed = parse_catg(raw)
+    assert original_bytes(parsed) == raw
+    assert from_json(to_json(parsed.model)) == parsed.model
+    assert tuple(step.code for step in parsed.model.controls) == (1, 2, 3, 1, 4, 7, 5, 8)
+    assert len(parsed.model.reaches) == 4
+    assert parsed.model.controls[-1].translation_increments == 2
+    assert tuple(point.label for point in parsed.model.print_locations) == ("Mid observation",)
+    assert parsed.model.unprinted_outlet_node == 6
+    bindings = {span.field: span.source_text for span in parsed.source_map}
+    assert bindings["control_8_graphical_translation_reach_id"] == "5"
+    assert bindings["physical_outlet_node_id"] == "6"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reason"),
+    [
+        ("8,2,-99", "8,3,-99", "Code-8 translation"),
+        (
+            "5,3,-99,Reach 2 Reach  - Route running hydrograph\n8,2,-99",
+            "8,2,-99\n5,3,-99,Reach 2 Reach  - Route running hydrograph",
+            "Code-8 translation",
+        ),
+        ("C 5 5 6 2 1 0", "C 5 5 6 0 1 0", "unused graphical reach"),
+    ],
+)
+def test_645_translation_requires_the_matching_directed_edge(before: str, after: str, reason: str) -> None:
+    with pytest.raises(FormatProblem, match=reason):
+        parse_catg(_645_translation().replace(before, after).encode())
+
+
 @pytest.mark.parametrize(
     ("before", "after"),
     [
