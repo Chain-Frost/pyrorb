@@ -76,13 +76,13 @@ def _source_distances(event: Event) -> tuple[list[float], list[Control], list[fl
         ):
             # A recovered branch carries flow without claiming rainfall source distance.
             active = set()
-        if boundary_ends and index in boundary_ends:
-            local_distances.extend(distances[len(local_distances) : boundary_ends[index]])
         if code in (1, 2, 5, 11, 12, 15):
             active = _active_sources(active)
             length = control.length.stored
             reach_controls.append(control)
             _accumulate_reach_distance(distances, active, length)
+        if boundary_ends and index in boundary_ends:
+            local_distances.extend(distances[len(local_distances) : boundary_ends[index]])
     return distances, reach_controls, local_distances
 
 

@@ -698,22 +698,24 @@ def _validate_code11_layout(model: CatchmentModel) -> None:
         raise ValueError(message)
 
 
+def _has_gauged_free_weir_layout(model: CatchmentModel) -> bool:
+    """Identify the single dummy gauge and tabulated free-weir control layout."""
+    return (
+        len(model.storages) == 1
+        and model.storages[0].weir is not None
+        and model.storages[0].pipe is None
+        and isinstance(model.storages[0].elevation_storage, StorageElevationTable)
+        and sum(step.code == "7.2" for step in model.controls) == 1
+        and all(step.code in (1, 2, 3, 4, 5, 6, 7, 16, "7.2") for step in model.controls)
+    )
+
+
 def _validate_unprinted_outlet(model: CatchmentModel) -> None:
     """Require the bounded intermediate print layout and an explicit physical terminal."""
     node = model.unprinted_outlet_node
     if node is None:
         return
-    # A gauged free-weir catchment can retain additional intermediate prints.
-    # The run-level interstation gate still checks event applicability separately.
-    gauged_storage = (
-        len(model.storages) == 1
-        and model.storages[0].weir is not None
-        and model.storages[0].pipe is None
-        and isinstance(model.storages[0].elevation_storage, StorageElevationTable)
-        and model.controls[-1].code == 5
-        and sum(step.code == "7.2" for step in model.controls) == 1
-        and all(step.code in (1, 2, 3, 4, 5, 6, 7, 16, "7.2") for step in model.controls)
-    )
+    gauged_storage = model.controls[-1].code == 5 and _has_gauged_free_weir_layout(model)
     if (
         type(node) is not int
         or node <= 0
@@ -1248,9 +1250,14 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
     observed = storm.mode != "DESIGN" and bool(storm.additional_observed_hydrographs)
     outlet_code = "7.1" if observed else 7
     allowed_codes = (1, 2, 3, 4, 5, "7.1") if observed else (1, 2, 3, 4, 5, 6, 9, 16, 19, "7.2")
+    unprinted = catchment.unprinted_outlet_node is not None
+    if not observed and _has_gauged_free_weir_layout(catchment):
+        allowed_codes = (*allowed_codes, 7)
+        if unprinted:
+            outlet_code = 5
     if (
         (observed and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL)
-        or catchment.unprinted_outlet_node is not None
+        or (unprinted and outlet_code != 5)
         or codes[0] != 1
         or codes[-1] != outlet_code
         or any(code not in allowed_codes for code in codes[:-1])
@@ -1260,7 +1267,7 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
     ):
         message = "Code 7.2 requires positive pervious reaches and concentrated channel flows"
         raise ValueError(message)
-    for start, stop in pairwise((-1, *boundaries, len(codes) - 1)):
+    for start, stop in pairwise((-1, *boundaries, len(codes) - int(not unprinted))):
         segment = codes[start + 1 : stop]
         if not any(code in (1, 2) for code in segment) or segment.count(3) != segment.count(4):
             message = "Each interstation area needs a rainfall source and locally balanced branches"

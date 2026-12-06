@@ -672,12 +672,15 @@ def _interstation_areas(loaded: LoadedProject) -> tuple[InterstationArea, ...]:
         return ()
     controls = run.catchment.controls
     starts = (0, *(index + 1 for index in boundaries))
-    stops = (*boundaries, len(controls) - 1)
+    terminal = len(controls) - 1
+    stops = (*boundaries, terminal)
+    unprinted = run.catchment.unprinted_outlet_node is not None
     areas: list[InterstationArea] = []
     sources = reaches = 0
     for start, stop, routing, losses in zip(starts, stops, run.parameters.routing, run.parameters.losses, strict=True):
-        sources += sum(step.subarea_id is not None for step in controls[start:stop])
-        reaches += sum(step.reach_id is not None for step in controls[start:stop])
+        end = stop + int(unprinted and stop == terminal)
+        sources += sum(step.subarea_id is not None for step in controls[start:end])
+        reaches += sum(step.reach_id is not None for step in controls[start:end])
         areas.append(
             InterstationArea(
                 stop,
@@ -1115,7 +1118,7 @@ def _interstation_diagnostics(
     return tuple(
         {
             "isa": index + 1,
-            "downstream_site_id": catchment.print_locations[index].identifier,
+            "downstream_site_id": catchment.controls[areas[index].end_control].print_id,
             "source_ids": source_ids[source_slice],
             "reach_ids": reach_ids[reach_slice],
             "local_source_distances_km": geometry.interstation_distances[source_slice],
