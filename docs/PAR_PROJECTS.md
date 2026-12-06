@@ -34,6 +34,27 @@ python -m pyrorb.project_json import-rorb example legacy-rorb "/existing/inputs/
 
 Existing destination directories must exist. Imports never overwrite the project JSON or an occupied staged asset directory. `sources/<project-stem>/parameters.par`, `catchment.catg` (or supported graphical `.cat`) and `storm.stm` store **original exact bytes** and role-distinct SHA-256 identities. Preserve the entire project directory when relocating it.
 
+## Uniform direct interval-depth DESIGN rainfall
+
+The importer recognises the single-burst, single-pluviograph DESIGN layout with
+header flags `1,1,0,-99`, `Pluviograph 1` and a zero start increment. Each
+value gives mm of rainfall in one interval and applies uniformly to the
+catchment's ordered subareas. The routing horizon can extend past the final
+rainfall interval. The project reopens the same hash-pinned STM bytes and
+exports its typed `direct_interval_depth` basis and `interval_depths_mm`.
+Percentage DESIGN files continue to use temporal percentages and separate
+subarea depths.
+
+Persist the independent Python engine at import with `--engine python`, or
+pass `engine=EngineSelection.for_engine("python")` to `import_rorb_project`.
+The engine applies the existing routing and loss limits. The `python-cmd`
+and `rorb-cmd` engines give explicit direct-depth profile refusals.
+
+```sh
+python -m pyrorb.project_json import-rorb example explicit model.par project.json --engine python
+python -m pyrorb.project_json run project.json result.json
+```
+
 ## Bounded RORBwin saved-settings source
 
 The characterised RORBwin 6.52 captures use input mode 2 (separate existing

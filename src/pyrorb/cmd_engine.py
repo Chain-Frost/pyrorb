@@ -239,6 +239,8 @@ def _check_scope(loaded: LoadedProject) -> None:
     parameters = run.parameters
     storm = run.storm
     catchment = run.catchment
+    if storm.interval_depths_mm:
+        _unsupported("cmd_direct_depth_stm", "python-cmd has no qualified direct interval-depth DESIGN STM profile")
     if loaded.project.rainfall_profile not in ("explicit", "legacy-rorb"):
         _unsupported("cmd_rainfall_profile", "CMD requires a supplied explicit DESIGN storm")
     if any(asset.role != "reference" for asset in loaded.project.assets):

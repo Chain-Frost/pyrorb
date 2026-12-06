@@ -555,6 +555,7 @@ def import_rorb_project(
     catchment: Path | None = None,
     storm: Path | None = None,
     base_directory: Path | None = None,
+    engine: EngineSelection | None = None,
 ) -> Project:
     """Stage verified original PAR/CATG/STM bytes, resolving PAR references by role.
 
@@ -571,6 +572,7 @@ def import_rorb_project(
         catchment=catchment,
         storm=storm,
         base_directory=base_directory,
+        engine=engine,
     )
 
 
@@ -798,6 +800,7 @@ def _cli_import_rorb(args: list[str]) -> None:
     _, identifier, profile, par, *remaining = args
     selected_profile = _validated_profile(profile)
     overrides: dict[str, Path] = {}
+    engine: EngineSelection | None = None
     if len(remaining) == 3 and not any(item.startswith("--") for item in remaining):
         catg, stm, destination = remaining
         # The legacy positional interface used CWD-relative paths. Preserve
@@ -809,6 +812,9 @@ def _cli_import_rorb(args: list[str]) -> None:
             message = "Import flags require value pairs"
             raise ProjectError(message)
         for flag, path_value in zip(options[::2], options[1::2], strict=True):
+            if flag == "--engine" and engine is None:
+                engine = EngineSelection.for_engine(path_value)
+                continue
             key = {"--catchment": "catchment", "--storm": "storm", "--base": "base_directory"}.get(flag)
             if key is None or key in overrides:
                 message = f"Unknown or repeated PAR import flag: {flag}"
@@ -820,6 +826,7 @@ def _cli_import_rorb(args: list[str]) -> None:
         identifier=identifier,
         rainfall_profile=selected_profile,
         parameters=Path(par),
+        engine=engine,
         **overrides,
     )
     write_project(target, project)
@@ -968,7 +975,7 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901 -- fixed command d
         "Usage: python -m pyrorb.project_json (validate|inspect) <project.json> "
         "| inspect-par <source.par> [--source-fields] "
         "| import-rorb <id> <rainfall-profile> <par> <project.json> "
-        "[--catchment FILE] [--storm FILE] [--base DIR] "
+        "[--catchment FILE] [--storm FILE] [--base DIR] [--engine ID] "
         "| save-run <project.json> <edited-run.json> <new-project.json> "
         "| export-run <project.json> <run.json> "
         "| export-native <project.json> <new-package-dir> --target cmd-6.44 [--events request.json] "
