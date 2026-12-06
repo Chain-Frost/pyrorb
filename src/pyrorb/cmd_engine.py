@@ -256,11 +256,9 @@ def _check_scope(loaded: LoadedProject) -> None:
         _unsupported("cmd_storm", "Only the characterised supplied DESIGN grid is supported")
     _check_area_free_channel_scope(run)
     _check_storage_scope(loaded)
-    if not catchment.print_locations or sum(step.code in (7, "7.1", "7.2") for step in catchment.controls) != len(
-        catchment.print_locations
-    ):
+    if sum(step.code in (7, "7.1", "7.2") for step in catchment.controls) != len(catchment.print_locations):
         _unsupported("cmd_print_sites", "Every code-7 print needs a distinct explicit physical site")
-    if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code not in (7, "7.1")) or any(
+    if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code not in (7, "7.1", "7.2")) or any(
         step.code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19, "7.1", "7.2")
         for step in catchment.controls
     ):
@@ -927,6 +925,28 @@ def _fit_observed_event(loaded: LoadedProject, event: Event) -> Event:
     return replace(event, cl=rates[0], interstation=areas)
 
 
+def _check_cmd_prints(catchment: CatchmentModel, sites: NetworkSites, horizon: int) -> None:
+    if len(sites.prints) != len(catchment.print_locations) or any(len(record.q) != horizon for record in sites.prints):
+        raise CmdBoundaryError(
+            _INCOMPLETE_OUTPUT, "cmd_print_sites", "One or more requested prints are absent or truncated"
+        )
+    if any(not math.isfinite(value) or value < 0 for record in sites.prints for value in record.q):
+        raise CmdBoundaryError(
+            _INCOMPLETE_OUTPUT, "cmd_print_values", "Computed physical print contains non-finite or negative discharge"
+        )
+    expected_print_positions = tuple(
+        index for index, step in enumerate(catchment.controls, start=1) if step.code in (7, "7.1", "7.2")
+    )
+    if tuple(record.control_index_one_based for record in sites.prints) != expected_print_positions:
+        raise CmdBoundaryError(
+            _INCOMPLETE_OUTPUT, "cmd_print_order", "Computed prints no longer follow original code-7 control order"
+        )
+    if any(not math.isfinite(value) or value < 0 for value in sites.outlet):
+        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_outlet_values", "Computed outlet has invalid discharge")
+    if catchment.unprinted_outlet_node is None and sites.prints[-1].q != sites.outlet:
+        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_final_print", "Final print does not match connected outlet")
+
+
 def _checked_cmd_output(
     loaded: LoadedProject,
     event: Event,
@@ -939,31 +959,17 @@ def _checked_cmd_output(
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_horizon", "CMD backend returned a truncated horizon")
     if sites.reach_count != event.reach_count:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_reach_count", "CMD backend omitted a physical reach")
-    print_locations = loaded.run.catchment.print_locations
-    if len(sites.prints) != len(print_locations) or any(len(record.q) != event.n + 1 for record in sites.prints):
-        raise CmdBoundaryError(
-            _INCOMPLETE_OUTPUT, "cmd_print_sites", "One or more requested prints are absent or truncated"
-        )
-    if any(not math.isfinite(value) or value < 0 for record in sites.prints for value in record.q):
-        raise CmdBoundaryError(
-            _INCOMPLETE_OUTPUT, "cmd_print_values", "Computed physical print contains non-finite or negative discharge"
-        )
-    expected_print_positions = tuple(
-        index for index, step in enumerate(loaded.run.catchment.controls, start=1) if step.code in (7, "7.1", "7.2")
-    )
-    if tuple(record.control_index_one_based for record in sites.prints) != expected_print_positions:
-        raise CmdBoundaryError(
-            _INCOMPLETE_OUTPUT, "cmd_print_order", "Computed prints no longer follow original code-7 control order"
-        )
-    if any(not math.isfinite(value) or value < 0 for value in sites.outlet):
-        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_outlet_values", "Computed outlet has invalid discharge")
-    if loaded.run.catchment.unprinted_outlet_node is None and sites.prints[-1].q != sites.outlet:
-        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_final_print", "Final print does not match connected outlet")
+    catchment = loaded.run.catchment
+    print_locations = catchment.print_locations
+    _check_cmd_prints(catchment, sites, event.n + 1)
     diagnostics = (
         _detailed_cmd_diagnostics(loaded, event, full_result)
         if detailed_diagnostics and full_result is not None
         else {}
     )
+    if not print_locations:
+        diagnostics["unprinted_outlet_node"] = loaded.run.catchment.unprinted_outlet_node
+        diagnostics["unprinted_outlet_m3_s"] = sites.outlet
     storage_flows = _storage_diagnostics(loaded, event, sites, diagnostics)
     hydrographs = tuple(
         EngineHydrograph(location.identifier, location.label, record.q)
@@ -1142,11 +1148,10 @@ def _interstation_diagnostics(
     catchment, parameters = loaded.run.catchment, loaded.run.parameters
     source_ids = tuple(item.identifier for item in catchment.subareas)
     reach_ids = tuple(item.identifier for item in catchment.reaches)
-    gauge_points = {index: step.print_id for index, step in enumerate(catchment.controls) if step.print_id is not None}
     return tuple(
         {
             "isa": index + 1,
-            "downstream_site_id": gauge_points[area.end_control],
+            "downstream_site_id": catchment.controls[area.end_control].print_id,
             "source_ids": tuple(source_ids[source_id - 1] for source_id in area.source_ids),
             "reach_ids": tuple(reach_ids[reach_id - 1] for reach_id in area.reach_ids),
             "local_source_distances_km": tuple(geometry.interstation_distances[i - 1] for i in area.source_ids),

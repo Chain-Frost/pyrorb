@@ -1,6 +1,7 @@
 """Bounded original CMD comparison from a synthetic, source-bound gauge."""
 
 import json
+from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -479,6 +480,44 @@ def _interstation_control_model(native: NativeInterstationControls) -> RunModel:
     params = native.get("parameters")
     par = (DUMMY.with_name("isa-three") / "model.par").read_bytes() if params is None else params.encode()
     return parse_run_bytes(par, native["catchment"].encode(), native["storm"].encode()).model
+
+
+def test_free_weir_interstation_intermediate_print_preserves_terminal_geometry(tmp_path: Path) -> None:
+    par, catg, stm = ((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
+    source = catg.replace(b"\r\n", b"\n").replace(
+        b"5,4,-99\n7\nOutlet\n",
+        b"16\nStorage test\n3,98.5,1\n100,6,1.7,-99\n1,3\n99,1000\n100,6000\n110,56000,-99\n"
+        b"7\nIntermediate\n5,4,-99\n7\nOutlet\n",
+    )
+    printed_run = parse_run_bytes(par, source, stm).model
+    catchment = printed_run.catchment
+    unprinted = replace(
+        catchment,
+        controls=catchment.controls[:-1],
+        print_locations=catchment.print_locations[:-1],
+        unprinted_outlet_node=12,
+    )
+    printed_path = tmp_path / "printed.json"
+    unprinted_path = tmp_path / "unprinted.json"
+    write_project(printed_path, Project("printed", "legacy-rorb", EmbeddedRun(printed_run)))
+    write_project(
+        unprinted_path, Project("unprinted", "legacy-rorb", EmbeddedRun(replace(printed_run, catchment=unprinted)))
+    )
+
+    printed = run_engine_project(printed_path)
+    result = run_engine_project(unprinted_path)
+    assert result.status == printed.status == "computed_unvalidated"
+    assert result.hydrographs == printed.hydrographs[:-1]
+    assert max(result.hydrographs[-1].discharge_m3_s) > 0
+    assert result.python_diagnostics is not None
+    assert printed.python_diagnostics is not None
+    assert result.python_diagnostics["unprinted_outlet_m3_s"] == printed.hydrographs[-1].discharge_m3_s
+    areas = cast("tuple[dict[str, object], ...]", result.python_diagnostics["interstation_areas"])
+    printed_areas = cast("tuple[dict[str, object], ...]", printed.python_diagnostics["interstation_areas"])
+    assert [area["local_mean_distance_km"] for area in areas] == [3.75, 10.0]
+    assert [area["downstream_site_id"] for area in areas] == ["print_1", None]
+    assert [area["downstream_site_id"] for area in printed_areas] == ["print_1", "print_3"]
+    assert areas[-1]["reach_ids"] == ("reach_3", "reach_4")
 
 
 @pytest.mark.parametrize("case", tuple(_ISA_CONTROLS))
