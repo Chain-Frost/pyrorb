@@ -892,19 +892,24 @@ def _645_print_span(
     return SourceSpan(f"{point.identifier}_graphical_node_id", line, nodes[node][1][1])
 
 
-def _bind_645_multiple_prints(header: tuple[str, ...], model: CatchmentModel) -> tuple[SourceSpan, ...]:
+def _bind_645_multiple_prints(
+    header: tuple[str, ...], model: CatchmentModel, *, bind_source_areas: bool = False
+) -> tuple[SourceSpan, ...]:
     """Validate a bounded ordinary explicit-reach multi-print vector against its drawing.
 
     The already validated computational vector remains authoritative and unchanged.
     The drawing supplies independent endpoint and label checks; unsupported or
     non-unique mappings fail closed.
     """
-    if model.reach_mode != "explicit_reach_types":
+    if model.reach_mode != "explicit_reach_types" and not bind_source_areas:
         message = "Multiple graphical prints are characterised only for explicit natural reaches"
         raise _problem(message, unsupported=True)
     nodes = {
         _integer(tokens[1], line): (line, tokens) for line, tokens in _graphic_entity_rows(header, "#NODES", columns=13)
     }
+    if bind_source_areas and any(_number(tokens[-4], line) != 0 for line, tokens in nodes.values()):
+        message = "Graphical impervious fractions disagree with the explicit zero table"
+        raise _problem(message, unsupported=True)
     outlet = next(node for node, (line, tokens) in nodes.items() if _integer(tokens[6], line) == 1)
     points = _645_multiple_print_nodes(header, nodes)
     if len(model.print_locations) == 1 and not model.print_locations[0].label and len(points) == 2 and outlet in points:
@@ -929,7 +934,19 @@ def _bind_645_multiple_prints(header: tuple[str, ...], model: CatchmentModel) ->
     if by_length:
         message = "Multiple graphical prints do not exhaust the drawing at the terminal outlet"
         raise _problem(message, unsupported=True)
-    return _walk_graphical_prints(model, nodes, points, edges, outlet)
+    source_spans = _645_source_area_spans(model, nodes, edges) if bind_source_areas else ()
+    return (*source_spans, *_walk_graphical_prints(model, nodes, points, edges, outlet))
+
+
+def _645_source_area_spans(
+    model: CatchmentModel, nodes: dict[int, tuple[int, tuple[str, ...]]], edges: dict[str, _GraphicalReach]
+) -> tuple[SourceSpan, ...]:
+    areas = {area.identifier: area for area in model.subareas}
+    return tuple(
+        _annotated_source_area_span(areas[step.subarea_id], *nodes[edges[step.reach_id].start])
+        for step in model.controls
+        if step.reach_id is not None and step.subarea_id is not None
+    )
 
 
 def _take_graphical_reach(
@@ -1187,6 +1204,10 @@ def _annotated_source_span(
     if annotation[2] != tokens[1] or annotation[3] != tokens[8] or area.label != tokens[8]:
         message = "Source annotation does not identify the graphical reach start and area label"
         raise _problem(message, edge.line, unsupported=True)
+    return _annotated_source_area_span(area, line, tokens)
+
+
+def _annotated_source_area_span(area: SubArea, line: int, tokens: tuple[str, ...]) -> SourceSpan:
     graphical_area = _number(tokens[-5], line)
     # The native drawing writes six decimal places, the calculation table five.
     # Their independent half-unit intervals must intersect; the ordered
@@ -1640,16 +1661,24 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         raise _problem(message)
     impervious_line, impervious = records[next_index]
     flag = _csv(impervious, impervious_line)
-    if annotated_graphics and (
-        len(flag) not in (2, 3) or (len(flag) == 3 and flag[2] != "No impervious areas in system")
+    zero_impervious_table = background_645 and flag == ["1"]
+    if (
+        annotated_graphics
+        and not zero_impervious_table
+        and (len(flag) not in (2, 3) or (len(flag) == 3 and flag[2] != "No impervious areas in system"))
     ):
         message = "Annotated graphical impervious sentinel is uncharacterised"
         raise _problem(message, impervious_line, unsupported=True)
-    if reach_mode == ReachMode.EXPLICIT_REACH_TYPES and len(flag) == 1 and _number(flag[0], impervious_line) == 1:
+    if zero_impervious_table or (
+        reach_mode == ReachMode.EXPLICIT_REACH_TYPES and len(flag) == 1 and _number(flag[0], impervious_line) == 1
+    ):
         fractions, after_fractions, fraction_spans = _terminated(records, next_index + 1, "impervious_fraction")
         if len(fractions) != len(areas) or any(value > 1 for value in fractions):
             message = "Impervious fraction table must have one value in [0,1] for every original source"
             raise _problem(message, impervious_line)
+        if zero_impervious_table and any(fractions):
+            message = "The annotated GE 6.45 impervious table requires zero for every source"
+            raise _problem(message, impervious_line, unsupported=True)
         spans.extend(fraction_spans)
         final_index = after_fractions
     else:
@@ -1674,7 +1703,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             reference_652=reference_652,
             storage=graphical_storage is not None,
         )
-        if annotated_graphics
+        if annotated_graphics and not zero_impervious_table
         else None
     )
     unprinted_outlet = node_binding[2] if node_binding is not None and node_binding[2] not in node_binding[1] else None
@@ -1713,6 +1742,12 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         if unprinted_outlet is not None:
             line, tokens = node_binding[0][unprinted_outlet]
             graphical_spans = (*graphical_spans, SourceSpan("physical_outlet_node_id", line, tokens[1]))
+    elif zero_impervious_table:
+        graphical_spans, multiple_graphical_prints = _validate_645_print_flags(graphics)
+        if not multiple_graphical_prints or len(model.print_locations) != 2:
+            message = "The explicit zero impervious table profile requires two ordinary prints"
+            raise _problem(message, impervious_line, unsupported=True)
+        graphical_spans = (*graphical_spans, *_bind_645_multiple_prints(graphics, model, bind_source_areas=True))
     elif graphical_645 and (multiple_graphical_prints or len(model.print_locations) > 1):
         graphical_spans = (*graphical_spans, *_bind_645_multiple_prints(graphics, model))
     dialect: Dialect
