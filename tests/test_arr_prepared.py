@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import cast
 
@@ -18,6 +18,16 @@ from pyrorb.arr_patterns import PatternKind, PatternSet, read_pattern_file
 from pyrorb.arr_selection import select_arr2019_ensemble
 from pyrorb.arr_storm import storm_from_bom
 from pyrorb.bom_ifd import read_bom_ifd_csv
+from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
+from pyrorb.monte_carlo_effective import (
+    MC_SAMPLE_DECIMAL_CONTEXT,
+    MCInputError,
+    iter_effective_events,
+    materialise_arr_sample,
+    validate_effective_request,
+)
+from pyrorb.monte_carlo_execution import execute_mc_request
+from pyrorb.monte_carlo_plan import SamplePlan, ifd_from_bom, read_sample_records, write_sample_plan
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.rorb_model import RunModel, from_json
 
@@ -271,3 +281,128 @@ def test_prepared_resource_contract_is_explicit(tmp_path: Path, key: str, wrong:
     reference.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ARRFormatError, match="Unsupported prepared ARR resource identity"):
         read_pattern_file(reference, kind="point")
+
+
+def test_prepared_allstats_component_must_match(tmp_path: Path) -> None:
+    reference, source_csv, data = _fixture(tmp_path, "point")
+    data["components"] = [{"increments": source_csv.name, "allstats": "Second_AllStats.csv"}]
+    reference.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ARRFormatError, match="same component"):
+        read_pattern_file(reference, kind="point")
+
+
+def _mc_plan(ifd: Path, patterns: Path) -> SamplePlan:
+    return SamplePlan.create(
+        {
+            "schema_version": 1,
+            "policy": {"id": "monte-carlo-statistics", "version": "1", "status": "reviewed"},
+            "scenario_id": "synthetic",
+            "duration_min": 60,
+            "sources": {
+                "ifd": hashlib.sha256(ifd.read_bytes()).hexdigest(),
+                "temporal_patterns": hashlib.sha256(patterns.read_bytes()).hexdigest(),
+            },
+            "rng": {
+                "algorithm": "hmac-sha256-53-v1",
+                "derivation": "canonical-json-domain-separated-v1",
+                "root_seed": 42,
+            },
+            "within_stratum": "uniform_aep_mass_v1",
+            "strata": [
+                {"id": "h1", "aep_lower": "0.01", "aep_upper": "0.02", "probability_mass": "0.01", "count": 2},
+            ],
+            "ifd": ifd_from_bom(read_bom_ifd_csv(ifd), 60),
+            "tp_bins": [
+                {
+                    "id": "rare",
+                    "aep_lower": "0.01",
+                    "aep_upper": "0.02",
+                    "choices": [
+                        {"event_id": "1", "source_order": 1, "probability": "0.5"},
+                        {"event_id": "2", "source_order": 2, "probability": "0.5"},
+                    ],
+                },
+            ],
+            "loss": {"mode": "fixed_storm_il", "storm_il_mm": "1"},
+            "fixed_parameters": [
+                {"name": "kc", "value": "0.5", "unit": "RORB_coefficient"},
+                {"name": "m", "value": "1", "unit": "dimensionless"},
+                {"name": "continuing", "value": "0.1", "unit": "mm/h"},
+            ],
+            "arf_policy": "catchment-wide-once-after-sampling-by-event-owner",
+            "preburst_policy": "storm-IL-before-one-time-preburst-adjustment-by-event-owner",
+            "joint_policy": "conditional-tp-on-aep__independent-storm-il-v1",
+        }
+    )
+
+
+def test_prepared_saved_mc_replay_binds_both_payloads(tmp_path: Path) -> None:
+    reference, source_csv, _ = _fixture(tmp_path, "point")
+    original = read_pattern_file(source_csv, kind="point")
+    run = from_json((EXAMPLES / "synthetic-run.json").read_text(encoding="utf-8"))
+    assert isinstance(run, RunModel)
+    project = tmp_path / "project.json"
+    write_project(project, Project("mc_prepared", "explicit", EmbeddedRun(run)))
+    ifd = tmp_path / "ifd.csv"
+    ifd.write_bytes((EXAMPLES / "arr-design-synthetic-ifd.csv").read_bytes())
+    plan = _mc_plan(ifd, reference)
+    assert plan.plan_id != _mc_plan(ifd, source_csv).plan_id
+    plan_path, samples_path = write_sample_plan(tmp_path / "study", plan)
+    draws = read_sample_records(samples_path, plan)
+    # Use identical saved draws with the original CSV-derived patterns.
+    # The persisted plan is bound only to the prepared descriptor.
+    with localcontext(MC_SAMPLE_DECIMAL_CONTEXT):
+        expected = [
+            materialise_arr_sample(
+                model=run,
+                pattern_set=original,
+                pattern_source_order=draw.tp_source_order,
+                sample_id=draw.sample_id,
+                scenario_id=draw.scenario_id,
+                stratum_id=draw.stratum_id,
+                stratum_mass=Decimal("0.01"),
+                stratum_size=2,
+                rainfall_aep_percent=draw.aep_fraction * 100,
+                gross_depth_mm=draw.gross_ifd_depth_mm,
+                bom_source_sha256=hashlib.sha256(ifd.read_bytes()).hexdigest(),
+                arf_region="South-West Western Australia",
+                storm_initial_loss_mm=draw.storm_initial_loss_mm,
+                preburst_depth_mm=Decimal(0),
+                preburst_policy="none",
+                dry_tail_min=120,
+                expected_original_tp_id=draw.tp_event_id,
+                tp_bin_id=draw.tp_bin_id,
+            )
+            for draw in draws
+        ]
+    source_csv.unlink()
+    request = tmp_path / "saved-request.jsonl"
+    header = prepare_saved_sample_plan(
+        project,
+        plan_path,
+        samples_path,
+        request,
+        ifd_path=ifd,
+        patterns_path=reference,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+    )
+    actual = list(iter_effective_events(request))
+    assert actual == expected
+    assert {source.path for source in header.source_files} == {
+        ifd.name,
+        reference.name,
+        "patterns.parquet",
+        "allstats.parquet",
+    }
+    assert validate_effective_request(request)[0] == header
+    ledger = tmp_path / "results.jsonl"
+    assert execute_mc_request(project, request, ledger).complete
+    for name in ("patterns.parquet", "allstats.parquet"):
+        resource = tmp_path / name
+        raw = resource.read_bytes()
+        resource.write_bytes(raw + b"tampered")
+        with pytest.raises(MCInputError, match="source is missing, modified"):
+            validate_effective_request(request)
+        resource.write_bytes(raw)
+    assert validate_effective_request(request)[0] == header

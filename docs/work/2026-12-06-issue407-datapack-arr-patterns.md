@@ -66,3 +66,16 @@ the receipt through the coordinator's existing installed campaign.
 The coordinator's [v2 transport check](https://github.com/Chain-Frost/pyrorb/pull/409#issuecomment-7450321872)
 reports fresh v2 installation and Rwest point/areal production readback on a
 prior checked wheel. This is not the full 32-archive production acceptance.
+
+
+## Saved-plan regression and metadata pairing
+
+The exact earlier candidate `a59f0bae8e30456a1937ab87b5df9efe5a13fa37`
+passed [CI 47601107564](https://github.com/Chain-Frost/pyrorb/actions/runs/47601107564)
+and [independent review](https://github.com/Chain-Frost/pyrorb/pull/409#issuecomment-7450429583).
+The follow-up synthetic regression creates a real saved sample plan,
+compares the effective events against CSV-derived patterns using the same
+draws, deletes the CSV before preparation, routes the resulting request,
+and refuses modification of either pinned Parquet payload. The descriptor
+reader also refuses a mismatched increment/AllStats component pairing.
+These checks do not replace actual-profile parity.

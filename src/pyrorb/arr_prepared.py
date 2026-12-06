@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from decimal import Decimal
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Never, cast
 
 import pyarrow as pa
@@ -107,6 +107,15 @@ def _resource(value: object, kind: PatternKind, role: str) -> PreparedResourcePi
     )
 
 
+def _component_key(member: str, role: str) -> tuple[PurePosixPath, str]:
+    # Match the canonical preparation rule; retain the original member spelling.
+    path = PurePosixPath(member)
+    prefix, _, suffix = path.stem.rstrip().casefold().rpartition("_")
+    if not prefix or path.suffix.casefold() != ".csv" or suffix != role:
+        _fail(f"Invalid prepared ARR {role} member name")
+    return path.parent, prefix
+
+
 def _components(value: object) -> tuple[PreparedComponent, ...]:
     if not isinstance(value, list):
         _fail("Prepared ARR reference requires explicit component pairs")
@@ -116,7 +125,10 @@ def _components(value: object) -> tuple[PreparedComponent, ...]:
     result: list[PreparedComponent] = []
     for item in items:
         row = _object(item, {"increments", "allstats"})
-        result.append(PreparedComponent(_text(row["increments"]), _text(row["allstats"])))
+        pair = PreparedComponent(_text(row["increments"]), _text(row["allstats"]))
+        if _component_key(pair.increments, "increments") != _component_key(pair.allstats, "allstats"):
+            _fail("Prepared ARR increment and AllStats members do not describe the same component")
+        result.append(pair)
     if len({p.increments for p in result}) != len(result) or len({p.allstats for p in result}) != len(result):
         _fail("Duplicate prepared ARR component selection")
     return tuple(result)
