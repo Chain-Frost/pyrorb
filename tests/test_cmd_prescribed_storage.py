@@ -1,20 +1,31 @@
 """Exact prescribed-inlet native CMD 6.44 comparisons for advanced fixed storage."""
 
 import json
+import math
+from dataclasses import asdict, dataclass
 from decimal import Decimal
 from fractions import Fraction
+from itertools import groupby, pairwise
 from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
 import pytest
 
+from pyrorb._cmd644 import routing
+from pyrorb._cmd644.models import StorageRating
+from pyrorb._cmd644.routing import (
+    CandidateRecord,
+    State,
+    _midpoint_requires_halving,  # pyright: ignore[reportPrivateUsage] -- observe rejected subdivisions
+    _one_step,  # pyright: ignore[reportPrivateUsage] -- observe candidate and accepted-step operands
+)
 from pyrorb.cmd_engine import CmdImplementation
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome
 from pyrorb.integration import parse_run_bytes
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_batch import main as project_batch_main
-from pyrorb.project_json import import_rorb_project, write_project
+from pyrorb.project_json import EmbeddedRun, Project, import_rorb_project, write_project
 from pyrorb.regression_metrics import token_interval
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import Storage, from_json, to_json
@@ -314,3 +325,184 @@ def test_formula_initial_elevation_below_datum_is_rejected() -> None:
     source = case["catchment"].replace("0,0,4,0.8,-99", "0,64.5,4,0.8,-99")
     with pytest.raises(RorbFormatError, match="below the elevation-storage formula datum"):
         parse_catg(source.encode("ascii"))
+
+
+@dataclass(frozen=True, slots=True)
+class _FluxStep:
+    """An attempted substep retained only when the subdivision accepts it."""
+
+    sample: int
+    seconds: float
+    before: float
+    after: float
+    previous: State
+    candidate: State
+    target: float
+    limit_fallback: bool
+
+    @property
+    def inlet(self) -> float:
+        return self.seconds * (self.before + self.after) / 2
+
+    @property
+    def outlet(self) -> float:
+        return self.seconds * (self.previous.q + self.candidate.q) / 2
+
+    @property
+    def residual(self) -> float:
+        return self.outlet + (self.candidate.s - self.previous.s) - self.inlet
+
+    @property
+    def floor_volume(self) -> float:
+        raw = self.previous.s / self.seconds + (self.before + self.after - self.previous.q) / 2
+        return (self.target - raw) * self.seconds
+
+
+def _audit_flux_grid(
+    steps: list[_FluxStep], outflow: tuple[float, ...], volume: tuple[float, ...]
+) -> tuple[float, ...]:
+    effective_inlet = [0.0] * len(outflow)
+    for sample, group in groupby(steps, key=lambda row: row.sample):
+        rows = tuple(group)
+        assert math.fsum(row.seconds for row in rows) == 1800
+        assert rows[0].previous.q == outflow[sample - 1]
+        assert rows[-1].candidate.q == outflow[sample]
+        assert rows[-1].candidate.s == volume[sample]
+        effective_inlet[sample - 1] = rows[0].before
+        effective_inlet[sample] = rows[-1].after
+    for left, right in pairwise(steps):
+        assert left.candidate.q == right.previous.q
+        assert left.candidate.s == right.previous.s
+        assert left.after == pytest.approx(right.before, abs=1e-12)
+    for row in steps:
+        # Accounting uses endpoint flux and storage, not the solver residual.
+        # This comparison subsequently attributes the independently measured imbalance.
+        assert row.residual == pytest.approx(row.floor_volume + row.candidate.r * row.seconds, abs=2e-8, rel=0)
+    inlet_volume = 1800 * math.fsum((a + b) / 2 for a, b in pairwise(effective_inlet))
+    assert math.fsum(row.inlet for row in steps) == pytest.approx(inlet_volume, abs=1e-7, rel=0)
+    assert steps[-1].candidate.s == volume[-1]
+    return tuple(effective_inlet)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("wet-nonlinear", (102, 54, 56.25, 16.071, 49.896, 0, 0, 0, 74.361)),
+        ("wet-start-table", (103, 55, 56.25, 0.920, -2.030, 0, 0, 0, 0.000)),
+        ("formula-combined", (97, 49, 56.25, 77.904, 479.313, 0, 0, 0, 447.552)),
+        ("formula-volume-drawdown", (87, 40, 112.5, 16.391, 106.106, 0, 0, 0, 118.470)),
+        ("formula-elevation-drawdown", (118, 75, 28.125, 8.515, -47.128, 0, 0, 0, -18.638)),
+        ("formula-deep-grid", (40, 27, 56.25, 202.273, 208.686, 2, 347.616, 4.213, 348.523)),
+        ("deep-explicit-table-discriminator", (40, 27, 56.25, 202.273, 208.686, 2, 347.616, 4.213, 348.523)),
+        ("deep-zero-offset-table-discriminator", (40, 28, 56.25, 120.160, -29.636, 0, 0, 120.160, 110.177)),
+    ],
+)
+def test_fixed_storage_continuity_receipt(
+    name: str,
+    expected: tuple[int, int, float, float, float, int, float, float, float],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # This is an adverse-evidence reproduction, not a conservation acceptance tolerance.
+    # Instrument the existing reference path; do not implement a second CMD solver.
+    steps: list[_FluxStep] = []
+    operands: list[tuple[float, float, StorageRating | None]] = []
+    rejected = 0
+
+    def capture_step(
+        previous: State,
+        before: float,
+        current: float,
+        a: float,
+        dt: float,
+        budget: float,
+        m: float,
+        limit: int,
+        sample: int,
+        *,
+        rating: StorageRating | None = None,
+        discharge_first: bool = True,
+        storage_interval_seconds: float | None = None,
+    ) -> tuple[State, float, tuple[CandidateRecord, ...]]:
+        candidate, target, updates = _one_step(
+            previous,
+            before,
+            current,
+            a,
+            dt,
+            budget,
+            m,
+            limit,
+            sample,
+            rating=rating,
+            discharge_first=discharge_first,
+            storage_interval_seconds=storage_interval_seconds,
+        )
+        assert storage_interval_seconds == 1800
+        if not operands:
+            operands.append((a, m, rating))
+        steps.append(_FluxStep(sample, dt, before, current, previous, candidate, target, not updates[-1].accepted))
+        return candidate, target, updates
+
+    def capture_midpoint(
+        discharge: float,
+        previous: State,
+        before: float,
+        after: float,
+        step: float,
+        budget: float,
+        coefficient: float,
+        exponent: float,
+        rating: StorageRating | None,
+    ) -> bool:
+        nonlocal rejected
+        halve = _midpoint_requires_halving(
+            discharge, previous, before, after, step, budget, coefficient, exponent, rating
+        )
+        if halve:
+            steps.pop()
+            rejected += 1
+        return halve
+
+    monkeypatch.setattr(routing, "_one_step", capture_step)
+    monkeypatch.setattr(routing, "_midpoint_requires_halving", capture_midpoint)
+    case = CASES[name]
+    parsed = parse_run_bytes(PAR.encode("ascii"), case["catchment"].encode("ascii"), case["storm"].encode("ascii"))
+    project_file = tmp_path / "project.json"
+    write_project(project_file, Project(name, "legacy-rorb", EmbeddedRun(parsed.model)))
+    result = run_engine_project(project_file, cmd_implementation="reference", detailed_cmd_diagnostics=False)
+    assert result.status == "computed_unvalidated", result.diagnostics
+    assert result.python_diagnostics is not None
+    state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
+    _assert_native_outflow(case, state["outflow_m3_s"])
+    effective_inlet = _audit_flux_grid(steps, state["outflow_m3_s"], state["volume_m3"])
+    fallbacks = [row for row in steps if row.limit_fallback]
+    summary = (
+        len(steps),
+        rejected,
+        min(row.seconds for row in steps),
+        max(abs(row.residual) for row in steps),
+        math.fsum(row.residual for row in steps),
+        len(fallbacks),
+        math.fsum(row.residual for row in fallbacks),
+        math.fsum(row.floor_volume for row in steps),
+        math.fsum(row.residual for row in steps if row.before == row.after == 0),
+    )
+    # 0.0005 m3 is solely the rounding envelope of the retained receipt.
+    assert summary == pytest.approx(expected, abs=0.0005, rel=0)
+    coefficient, exponent, rating = operands[0]
+    receipt = {
+        "case": name,
+        "native_report_sha256": case["report_sha256"],
+        "native_outflow": case["outflow"].split(),
+        "coefficient": coefficient,
+        "exponent": exponent,
+        "rating": None if rating is None else asdict(rating),
+        "original_inlet": state["inflow_m3_s"],
+        "effective_inlet": effective_inlet,
+        "output_discharge": state["outflow_m3_s"],
+        "output_storage": state["volume_m3"],
+        "summary": summary,
+        "accepted_steps": [asdict(row) for row in steps],
+    }
+    (tmp_path / "continuity-audit.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
