@@ -210,13 +210,21 @@ def _csv(line: str, location: int) -> list[str]:
 
 
 def _terminated(
-    records: list[tuple[int, str]], start: int, category: str, *, storage_table: bool = False, signed: bool = False
+    records: list[tuple[int, str]],
+    start: int,
+    category: str,
+    *,
+    storage_table: bool = False,
+    signed: bool = False,
+    allow_tabs: bool = False,
 ) -> tuple[tuple[Decimal, ...], int, tuple[SourceSpan, ...]]:
     """Read a complete sentinel-delimited sequence without absorbing following records."""
     values: list[Decimal] = []
     spans: list[SourceSpan] = []
     for index in range(start, len(records)):
         line, raw = records[index]
+        if allow_tabs and "," not in raw:
+            raw = re.sub(r"\t+", ",", raw)
         tokens = _storage_fields(raw) if storage_table else _csv(raw, line)
         for token_index, token in enumerate(tokens):
             value = _number(token, line)
@@ -2087,7 +2095,7 @@ def _parse_prescribed_hydrographs(
 
 
 def _parse_observed_hydrographs(
-    records: list[tuple[int, str]], start: int
+    records: list[tuple[int, str]], start: int, *, allow_tabs: bool = False
 ) -> tuple[tuple[ObservedHydrograph, ...], tuple[SourceSpan, ...]]:
     timing, cursor, times = _terminated(records, start, "observed_time_increment")
     line = records[start][0]
@@ -2108,7 +2116,7 @@ def _parse_observed_hydrographs(
         if len(name) > 28:
             message = "Observed station name must fit its native 28-character field"
             raise _problem(message, name_line)
-        values, cursor, spans = _terminated(records, cursor + 1, "observed_discharge_m3_s")
+        values, cursor, spans = _terminated(records, cursor + 1, "observed_discharge_m3_s", allow_tabs=allow_tabs)
         try:
             observations.append(ObservedHydrograph(name, int(start_time), int(end_time), values))
         except ValueError as exc:
@@ -2120,9 +2128,12 @@ def _parse_observed_hydrographs(
     return tuple(observations), tuple(source_spans)
 
 
-def parse_design_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[StormModel]:  # noqa: C901 -- distinct DESIGN input contracts
+def parse_design_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[StormModel]:
     """Read supplied storms and terminal-gauge observations on their original grid."""
-    source = SourceDocument.from_bytes(data)
+    return _parse_design_stm(SourceDocument.from_bytes(data), observed=observed)
+
+
+def _parse_design_stm(source: SourceDocument, *, observed: bool) -> ParsedDocument[StormModel]:  # noqa: C901 -- distinct DESIGN input contracts
     lines = source.lines
     if len(lines) < 4:
         message = "Missing explicit storm records"
@@ -2287,8 +2298,11 @@ def _direct_design_header(records: list[tuple[int, str]]) -> tuple[Decimal, int,
 
 
 def parse_direct_design_stm(data: bytes) -> ParsedDocument[DirectDepthStorm]:
-    """Read the #118 direct-depth DESIGN layout without normalising rainfall."""
-    source = SourceDocument.from_bytes(data)
+    """Read direct-depth DESIGN without normalising rainfall."""
+    return _parse_direct_design_stm(SourceDocument.from_bytes(data))
+
+
+def _parse_direct_design_stm(source: SourceDocument) -> ParsedDocument[DirectDepthStorm]:
     lines = source.lines
     if len(lines) < 4 or lines[1].strip() != "DESIGN":
         message = "Only title followed by a DESIGN storm is supported"
@@ -2306,15 +2320,73 @@ def parse_direct_design_stm(data: bytes) -> ParsedDocument[DirectDepthStorm]:
     if len(depths) != finish - start:
         message = "Direct DESIGN rainfall length differs from the declared burst interval count"
         raise _problem(message, records[1][0])
-    if final_index != len(records):
-        message = "Trailing records after the direct DESIGN rainfall depths"
-        raise _problem(message, records[final_index][0])
+    observations, observation_spans = _direct_design_observations(records, final_index)
     try:
-        model = DirectDepthStorm(lines[0], dt, horizon, depths, start_increment=start)
+        model = DirectDepthStorm(lines[0], dt, horizon, depths, start_increment=start, observations=observations)
     except ValueError as exc:
         raise _problem(str(exc)) from exc
-    spans = (*header_spans, SourceSpan("pluviograph_name", marker_line, marker), *depth_spans)
+    spans = (*header_spans, SourceSpan("pluviograph_name", marker_line, marker), *depth_spans, *observation_spans)
     return ParsedDocument("design_direct_depth", source, model, spans)
+
+
+def _direct_design_observations(
+    records: list[tuple[int, str]], start: int
+) -> tuple[tuple[ObservedHydrograph, ...], tuple[SourceSpan, ...]]:
+    if start == len(records):
+        return (), ()
+    line, timing = records[start]
+    fields = _csv(timing, line)
+    if len(fields) != 7 or _number(fields[-1], line) != -99 or not any("\t" in raw for _, raw in records[start + 1 :]):
+        message = "Trailing records after the direct DESIGN rainfall depths"
+        raise _problem(message, line)
+    return _parse_observed_hydrographs(records, start, allow_tabs=True)
+
+
+def _has_direct_design_signature(lines: tuple[str, ...]) -> bool:
+    if len(lines) < 3 or lines[1].strip() != "DESIGN":
+        return False
+    for line_number, line in enumerate(lines[2:], start=3):
+        if not line.strip() or _is_comment(line):
+            continue
+        try:
+            fields = _csv(line, line_number)
+            return len(fields) == 6 and tuple(_number(token, line_number) for token in fields[2:]) == (1, 1, 0, -99)
+        except FormatProblem:
+            return False
+    return False
+
+
+def parse_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[StormModel] | ParsedDocument[DirectDepthStorm]:
+    """Dispatch a supplied STM by its DESIGN header; preserve the selected parser's diagnostics."""
+    source = SourceDocument.from_bytes(data)
+    if _has_direct_design_signature(source.lines):
+        return _parse_direct_design_stm(source)
+    return _parse_design_stm(source, observed=observed)
+
+
+def bind_stm(data: bytes, catchment: CatchmentModel) -> ParsedDocument[StormModel]:
+    """Bind uniform direct depths to every source subarea in catchment order."""
+    parsed = parse_stm(data, observed=any(step.code == "7.1" for step in catchment.controls))
+    direct = parsed.model
+    if not isinstance(direct, DirectDepthStorm):
+        return ParsedDocument(parsed.dialect, parsed.source, direct, parsed.source_map)
+    if not catchment.subareas:
+        message = "Uniform direct DESIGN requires a catchment with rainfall subareas"
+        raise _problem(message, unsupported=True)
+    storm = StormModel(
+        direct.title,
+        direct.timestep_hours,
+        direct.calculation_increments,
+        direct.start_increment,
+        (),
+        (),
+        tuple(item.identifier for item in catchment.subareas),
+        pattern_basis=PatternBasis.DIRECT_INTERVAL_DEPTH,
+        observed_hydrograph=direct.observations[0] if direct.observations else None,
+        additional_observed_hydrographs=direct.observations[1:],
+        interval_depths_mm=direct.interval_depths_mm,
+    )
+    return ParsedDocument(parsed.dialect, parsed.source, storm, parsed.source_map)
 
 
 def serialize_direct_design_stm(model: DirectDepthStorm) -> bytes:
@@ -2330,8 +2402,15 @@ def serialize_direct_design_stm(model: DirectDepthStorm) -> bytes:
         "Pluviograph 1",
         *(str(value) for value in model.interval_depths_mm),
         "-99",
-        "",
     ]
+    if model.observations:
+        clocks = [
+            str(increment) for item in model.observations for increment in (item.start_increment, item.finish_increment)
+        ]
+        lines.append(",".join([*clocks, "-99"]))
+        for item in model.observations:
+            lines.extend((_safe_label(item.label), "\t".join([*map(str, item.discharge_m3_s), "-99"])))
+    lines.append("")
     result = "\n".join(lines).encode("utf-8")
     if parse_direct_design_stm(result).model != model:
         message = "Direct DESIGN export would alter the typed storm model"
@@ -2341,7 +2420,12 @@ def serialize_direct_design_stm(model: DirectDepthStorm) -> bytes:
 
 def parse_bytes(
     data: bytes, suffix: str
-) -> ParsedDocument[ParameterSet] | ParsedDocument[CatchmentModel] | ParsedDocument[StormModel]:
+) -> (
+    ParsedDocument[ParameterSet]
+    | ParsedDocument[CatchmentModel]
+    | ParsedDocument[StormModel]
+    | ParsedDocument[DirectDepthStorm]
+):
     """Content parser; suffix is only a declared dialect selection."""
     extension = suffix.lower().lstrip(".")
     if extension == "par":
@@ -2349,12 +2433,19 @@ def parse_bytes(
     if extension == "catg" or (extension == "cat" and b"C RORB_GE " in data[:1024]):
         return parse_catg(data)
     if extension == "stm":
-        return parse_design_stm(data)
+        return parse_stm(data)
     message = f"Uncharacterised RORB input dialect: {extension}"
     raise _problem(message, unsupported=True)
 
 
-def read_file(path: Path) -> ParsedDocument[ParameterSet] | ParsedDocument[CatchmentModel] | ParsedDocument[StormModel]:
+def read_file(
+    path: Path,
+) -> (
+    ParsedDocument[ParameterSet]
+    | ParsedDocument[CatchmentModel]
+    | ParsedDocument[StormModel]
+    | ParsedDocument[DirectDepthStorm]
+):
     """Opt-in, read-only filesystem adapter. References in a .par are never followed."""
     return parse_bytes(path.read_bytes(), path.suffix)
 
@@ -2506,6 +2597,12 @@ def serialize_catg(model: CatchmentModel) -> bytes:
 
 def serialize_design_stm(model: StormModel) -> bytes:
     """Export supplied storm records, preserving the observed-event mode."""
+    if (direct := model.direct_depth_storm()) is not None:
+        return serialize_direct_design_stm(direct)
+    return _serialize_pattern_stm(model)
+
+
+def _serialize_pattern_stm(model: StormModel) -> bytes:
     model.__post_init__()
     _canonical_ids(model)
     annotations: list[str] = []
@@ -2593,6 +2690,7 @@ class S2Payload:
     impervious_fractions: tuple[float, ...] = ()
     pattern_basis: PatternBasis = PatternBasis.PERCENT_OF_DEPTH
     preburst_bins: int = 0
+    interval_depths_mm: tuple[float, ...] = ()
 
 
 def _as_float(value: Decimal) -> float:
@@ -2631,6 +2729,9 @@ def _check_s2_controls(catchment: CatchmentModel) -> None:
 def to_s2_payload(model: RunModel) -> S2Payload:
     """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
     parameters, catchment, storm = model.parameters, model.catchment, model.storm
+    if storm.interval_depths_mm and storm.observations:
+        message = "The independent Python engine does not implement direct DESIGN with observed gauges"
+        raise ValueError(message)
     _check_s2_controls(catchment)
     if parameters.num_isa != 1 or parameters.loss_model not in (1, 2) or not parameters.lumped_kc:
         message = "S2 adapter only accepts one-ISA, lumped, pervious IL/CL or IL/RoC inputs"
@@ -2667,4 +2768,5 @@ def to_s2_payload(model: RunModel) -> S2Payload:
         tuple(_as_float(area.impervious_fraction) for area in catchment.subareas),
         basis,
         storm.preburst_bins,
+        tuple(_as_float(value) for value in storm.interval_depths_mm),
     )

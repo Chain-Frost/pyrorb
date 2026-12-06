@@ -84,6 +84,7 @@ class PatternBasis(StrEnum):
     PERCENT_OF_DEPTH = "percent_of_depth"
     RELATIVE_WEIGHTS = "relative_weights"
     COMBINED_PREBURST_PERCENT = "combined_preburst_percent"
+    DIRECT_INTERVAL_DEPTH = "direct_interval_depth"
 
 
 def _native_code(value: object, enum_type: type[_NATIVE_CODE_T], label: str) -> _NATIVE_CODE_T:
@@ -954,8 +955,9 @@ class DirectDepthStorm:
     """Single uniform DESIGN hyetograph, in mm per interval (not weights).
 
     This format-only model fixes one burst, one pluviograph (Pluviograph 1),
-    uniform rainfall flag 0 and start increment zero. No subarea mapping or
-    numerical execution is implied.
+    uniform rainfall flag 0 and start increment zero. The observed variant
+    preserves three gauge tables on a shared clock. Catchment binding and
+    numerical support are checked separately.
     """
 
     title: str
@@ -963,6 +965,7 @@ class DirectDepthStorm:
     calculation_increments: int
     interval_depths_mm: tuple[Decimal, ...]
     start_increment: int = 0
+    observations: tuple[ObservedHydrograph, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -988,6 +991,14 @@ class DirectDepthStorm:
             raise ValueError(message)
         for value in self.interval_depths_mm:
             _finite(value, "interval depth in mm")
+        if self.observations and (
+            len(self.observations) != 3
+            or len({item.label.casefold() for item in self.observations}) != 3
+            or len({(item.start_increment, item.finish_increment) for item in self.observations}) != 1
+            or any(item.finish_increment > self.calculation_increments for item in self.observations)
+        ):
+            message = "Direct observed DESIGN requires three distinct gauges on one grid within the run horizon"
+            raise ValueError(message)
 
     @property
     def finish_increment(self) -> int:
@@ -1045,10 +1056,10 @@ class ObservedHydrograph:
 
 @dataclass(frozen=True, slots=True)
 class StormModel:
-    """DESIGN raw temporal tokens; basis distinguishes percentages from weights.
+    """Supplied storm bound to ordered catchment subareas.
 
-    Source-order depth mapping is not a spatial join. The legacy weights are
-    never overwritten by normalised percentages in the source/domain model.
+    Direct interval depths apply uniformly. Other rainfall retains its source
+    pattern basis and one total depth per ordered subarea.
     """
 
     title: str
@@ -1069,6 +1080,20 @@ class StormModel:
     observed_hydrograph: ObservedHydrograph | None = None
     mode: Literal["DESIGN", "FIT", "TEST"] = "DESIGN"
     additional_observed_hydrographs: tuple[ObservedHydrograph, ...] = ()
+    interval_depths_mm: tuple[Decimal, ...] = ()
+
+    def direct_depth_storm(self) -> DirectDepthStorm | None:
+        """Recover the uniform wire model when the rainfall is in mm per interval."""
+        if not self.interval_depths_mm:
+            return None
+        return DirectDepthStorm(
+            self.title,
+            self.timestep_hours,
+            self.calculation_increments,
+            self.interval_depths_mm,
+            self.start_increment,
+            self.observations,
+        )
 
     @property
     def observations(self) -> tuple[ObservedHydrograph, ...]:
@@ -1115,6 +1140,9 @@ def _validate_pattern_basis(model: StormModel) -> None:
 
 
 def validate_storm(model: StormModel) -> None:
+    if model.direct_depth_storm() is not None:
+        _validate_direct_rainfall_binding(model)
+        return
     if model.mode not in ("DESIGN", "FIT", "TEST") or (
         (model.mode != "DESIGN" or model.additional_observed_hydrographs) and model.observed_hydrograph is None
     ):
@@ -1152,6 +1180,31 @@ def validate_storm(model: StormModel) -> None:
     if any(item.finish_increment > model.calculation_increments for item in model.prescribed_hydrographs):
         message = "Prescribed hydrograph extends beyond the calculation horizon"
         raise ValueError(message)
+
+
+def _validate_direct_rainfall_binding(model: StormModel) -> None:
+    if (
+        not model.subarea_ids
+        or any(type(count) is not int for count in (model.pluviograph_count, model.isa_count, model.burst_count))
+        or (model.pluviograph_count, model.isa_count, model.burst_count) != (1, 1, 1)
+        or model.mode != "DESIGN"
+        or model.pattern_basis != PatternBasis.DIRECT_INTERVAL_DEPTH
+        or type(model.preburst_bins) is not int
+        or (model.observed_hydrograph is None and bool(model.additional_observed_hydrographs))
+        or any(
+            (
+                model.percentages,
+                model.depths_mm,
+                model.preburst_bins,
+                model.prescribed_hydrographs,
+            )
+        )
+    ):
+        message = "Uniform direct DESIGN requires one burst and ISA, rainfall subareas and interval depths alone"
+        raise ValueError(message)
+    _distinct(model.subarea_ids, "storm subarea")
+    for name in model.subarea_ids:
+        _identity(name, "Storm subarea")
 
 
 def _validate_prescribed_only_storm(model: StormModel) -> None:
@@ -1254,6 +1307,15 @@ def _validate_observed_profile(model: RunModel) -> None:
     catchment, storm = model.catchment, model.storm
     gauges = tuple(step for step in catchment.controls if step.code == "7.1")
     observed = storm.observations
+    if storm.interval_depths_mm and observed:
+        if (
+            len(gauges) != len(observed)
+            or gauges[-1] != catchment.controls[-1]
+            or tuple(gauge.print_id for gauge in gauges) != tuple(site.identifier for site in catchment.print_locations)
+        ):
+            message = "Direct observed DESIGN requires three ordered code-7.1 print bindings including the terminal"
+            raise ValueError(message)
+        return
     allowed_codes = (1, 2, 3, 4, 5, "7.1", 8) if _branched_gauging_translation(model) else (1, 2, 3, 4, 5, "7.1")
     if (gauges or observed) and (
         len(gauges) != len(observed)
@@ -1365,7 +1427,7 @@ def edit_run_model(
     )
 
 
-def _units(kind: str, loss_model: int = 1) -> dict[str, str]:
+def _units(kind: str, loss_model: int, model: RorbModel) -> dict[str, str]:
     common = {"area": "km2", "reach_length": "km", "time": "hour", "rainfall_depth": "mm"}
     if kind in ("parameters", "run"):
         common.update(
@@ -1376,7 +1438,10 @@ def _units(kind: str, loss_model: int = 1) -> dict[str, str]:
                 "continuing": "mm/hour" if loss_model == 1 else "runoff_coefficient",
             }
         )
-    if kind in ("storm", "run"):
+    storm = model.storm if isinstance(model, RunModel) else model
+    if isinstance(storm, StormModel) and storm.interval_depths_mm:
+        common["interval_depth"] = "mm"
+    elif kind in ("storm", "run"):
         common["temporal_pattern"] = "percent"
     return common
 
@@ -1536,6 +1601,8 @@ def _storm_data(model: StormModel) -> dict[str, Any]:
         data["pattern_basis"] = str(model.pattern_basis)
     if model.preburst_bins != 0:
         data["preburst_bins"] = model.preburst_bins
+    if model.interval_depths_mm:
+        data["interval_depths_mm"] = [str(value) for value in model.interval_depths_mm]
     if model.prescribed_hydrographs:
         data["prescribed_hydrographs"] = [
             {
@@ -1572,7 +1639,7 @@ def to_dict(model: RorbModel) -> dict[str, Any]:
         kind, body, loss_model = "catchment", _catchment_data(model), 1
     else:
         kind, body, loss_model = "storm", _storm_data(model), 1
-    return {"schema_version": SCHEMA_VERSION, "kind": kind, "units": _units(kind, loss_model), "model": body}
+    return {"schema_version": SCHEMA_VERSION, "kind": kind, "units": _units(kind, loss_model, model), "model": body}
 
 
 def to_json(model: RorbModel) -> str:
@@ -1936,27 +2003,27 @@ def _storm(raw: object) -> StormModel:
         "burst_count",
     }
     if isinstance(raw, dict):
-        if "pattern_basis" in raw:
-            fields.add("pattern_basis")
-        if "preburst_bins" in raw:
-            fields.add("preburst_bins")
-        if "prescribed_hydrographs" in raw:
-            fields.add("prescribed_hydrographs")
-        if "observed_hydrograph" in raw:
-            fields.add("observed_hydrograph")
-        if "mode" in raw:
-            fields.add("mode")
-        if "additional_observed_hydrographs" in raw:
-            fields.add("additional_observed_hydrographs")
+        fields.update(
+            {
+                "pattern_basis",
+                "preburst_bins",
+                "prescribed_hydrographs",
+                "observed_hydrograph",
+                "mode",
+                "additional_observed_hydrographs",
+                "interval_depths_mm",
+            }.intersection(cast("dict[object, object]", raw))
+        )
     record = _object(cast("object", raw), fields)
     mode = _string(record.get("mode", "DESIGN"))
     if mode not in ("DESIGN", "FIT", "TEST"):
         message = "Unknown storm mode"
         raise ValueError(message)
-    basis = _string(record.get("pattern_basis", "percent_of_depth"))
-    if basis not in ("percent_of_depth", "relative_weights", "combined_preburst_percent"):
+    try:
+        basis = PatternBasis(_string(record.get("pattern_basis", "percent_of_depth")))
+    except ValueError as exc:
         message = "Unknown temporal pattern basis"
-        raise ValueError(message)
+        raise ValueError(message) from exc
     return StormModel(
         _field_str(record, "title"),
         _decimal(record["timestep_hours"]),
@@ -1968,12 +2035,13 @@ def _storm(raw: object) -> StormModel:
         _integer_field(record, "pluviograph_count"),
         _integer_field(record, "isa_count"),
         _integer_field(record, "burst_count"),
-        PatternBasis(basis),
+        basis,
         _integer_field(record, "preburst_bins") if "preburst_bins" in record else 0,
         tuple(_prescribed_hydrograph(item) for item in _items(record.get("prescribed_hydrographs", []))),
         _observed_hydrograph(record["observed_hydrograph"]) if "observed_hydrograph" in record else None,
         mode,
         tuple(_observed_hydrograph(item) for item in _items(record.get("additional_observed_hydrographs", []))),
+        tuple(_decimal(item) for item in _items(record.get("interval_depths_mm", []))),
     )
 
 
@@ -2002,7 +2070,7 @@ def from_dict(raw: dict[str, Any]) -> RorbModel:
         if isinstance(model, RunModel)
         else (model.loss_model if isinstance(model, ParameterSet) else 1)
     )
-    if data["units"] != _units(kind, loss_model):
+    if data["units"] != _units(kind, loss_model, model):
         message = "RORB JSON units do not match the explicit model unit contract"
         raise ValueError(message)
     return model

@@ -8,7 +8,7 @@ from .reader_types import Record, RorbDocument, Section, integer, number, valida
 _DUMMY_GAUGE_DESCRIPTION = "Calc. hyd. for ungauged interstation site at:"
 
 
-def _ends_at_gauge_reports(doc: RorbDocument, boundary: int, section: Section) -> bool:
+def _ends_at_gauge_reports(doc: RorbDocument, boundary: int, section: Section, *, allow_dummy: bool) -> bool:
     if doc.lines[boundary].strip() or len(section.rows) < 2:
         return False
     expected = tuple(item["area"] for item in section.source_tokens)
@@ -21,6 +21,8 @@ def _ends_at_gauge_reports(doc: RorbDocument, boundary: int, section: Section) -
     )
     if gauges:
         return gauges == expected
+    if not allow_dummy:
+        return False
     dummy_prefix = f"*** {_DUMMY_GAUGE_DESCRIPTION}"
     dummy_gauges = tuple(
         line.strip().removeprefix(dummy_prefix).strip() for line in lines if line.lstrip().startswith(dummy_prefix)
@@ -49,7 +51,7 @@ def _interstation_losses(doc: RorbDocument, heading: int, start: int, *, routing
             # Single spaces belong to printed names; multiple spaces delimit the two numeric fields.
             match = re.fullmatch(pattern, doc.lines[i].strip())
             if match is None:
-                if routing and _ends_at_gauge_reports(doc, i, section):
+                if _ends_at_gauge_reports(doc, i, section, allow_dummy=routing):
                     section.completeness = "terminated"
                     return
                 msg = "Expected an area identity and its parameter values before the outlet terminator."

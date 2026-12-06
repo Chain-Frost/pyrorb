@@ -34,6 +34,38 @@ python -m pyrorb.project_json import-rorb example legacy-rorb "/existing/inputs/
 
 Existing destination directories must exist. Imports never overwrite the project JSON or an occupied staged asset directory. `sources/<project-stem>/parameters.par`, `catchment.catg` (or supported graphical `.cat`) and `storm.stm` store **original exact bytes** and role-distinct SHA-256 identities. Preserve the entire project directory when relocating it.
 
+## Uniform direct interval-depth DESIGN rainfall
+
+The importer recognises the single-burst, single-pluviograph DESIGN layout with
+header flags `1,1,0,-99`, `Pluviograph 1` and a zero start increment. Each
+value gives mm of rainfall in one interval and applies uniformly to the
+catchment's ordered subareas. The routing horizon can extend past the final
+rainfall interval. The project reopens the same hash-pinned STM bytes and
+exports its typed `direct_interval_depth` basis and `interval_depths_mm`.
+Percentage DESIGN files continue to use temporal percentages and separate
+subarea depths.
+
+The reference `python-cmd` implementation and the optional `rorb-cmd`
+adapter support the bounded natural-reach, lumped IL/CL profile. Both
+use the supplied interval depths directly. The compiled CMD implementation
+does not cover this profile. For supported rainfall-only inputs, persist
+the independent engine at import with `--engine python`, or pass
+`engine=EngineSelection.for_engine("python")` to `import_rorb_project`.
+
+The observed variant preserves three tab-separated discharge series on their
+common inclusive clock. Project import binds them in order to three
+computational `7.1` print sites, including the terminal site. The bounded
+observed CMD profile uses lumped routing with the supplied losses in the
+first interstation area and zero losses in the other two areas. It requires
+pervious natural reaches and the characterised +2 translation. Native
+configuration maps the calculated sites in order to `Hyd001`, `Hyd003`
+and `Hyd005`. The paired observations use the intervening columns.
+
+```sh
+python -m pyrorb.project_json import-rorb example explicit model.par project.json --engine python
+python -m pyrorb.project_json run project.json result.json
+```
+
 ## Bounded RORBwin saved-settings source
 
 The characterised RORBwin 6.52 captures use input mode 2 (separate existing

@@ -11,7 +11,8 @@ import os
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Literal
 
-from .rorb_codec import Dialect, FormatProblem, parse_catg, parse_cmd_par, parse_design_stm
+from .engine_types import EngineSelection
+from .rorb_codec import Dialect, FormatProblem, bind_stm, parse_catg, parse_cmd_par
 from .rorb_model import LossValue, ParameterSet, RoutingValue, RunModel
 from .rorb_par import inspect_par_bytes
 
@@ -104,6 +105,7 @@ def _stage_selected(
     *,
     identifier: str,
     rainfall_profile: RainfallProfile,
+    engine: EngineSelection,
 ) -> Project:
     from .project_json import (  # noqa: PLC0415 -- typed project model is the shared project boundary
         LegacyRunFiles,
@@ -127,7 +129,7 @@ def _stage_selected(
         SourceBinding(role, declared, selected_name, origin, str(path), pinned)
         for (role, declared, selected_name, origin, path, _), pinned in records
     )
-    project = Project(identifier, rainfall_profile, model_sources, source_bindings=bindings)
+    project = Project(identifier, rainfall_profile, model_sources, engine=engine, source_bindings=bindings)
     stage_dir = _create_staged_directory(root, destination)
     try:
         for source, pinned in records:
@@ -186,7 +188,7 @@ def bind_project_inputs_with_dialect(
 ) -> tuple[RunModel, Dialect]:
     """Bind immutable inputs and retain their catchment wire dialect for engine admission."""
     catchment = parse_catg(catchment_data)
-    storm = parse_design_stm(storm_data, observed=any(step.code == "7.1" for step in catchment.model.controls)).model
+    storm = bind_stm(storm_data, catchment.model).model
     if source_kind == "rorbwin_saved_par" and len(catchment.model.subareas) != 5:
         message = "Saved RORBwin supplied DESIGN profile requires the characterised five-subarea catchment"
         raise ValueError(message)
@@ -209,6 +211,7 @@ def import_from_par(
     catchment: Path | None,
     storm: Path | None,
     base_directory: Path | None,
+    engine: EngineSelection | None = None,
 ) -> Project:
     """Inspect PAR, choose its complete input closure, then stage exact bytes."""
     from .project_json import (  # noqa: PLC0415 -- entrypoint defines project model
@@ -241,4 +244,11 @@ def import_from_par(
     except (FormatProblem, TypeError, ValueError) as exc:
         message = f"Selected PAR/CATG/STM inputs cannot form a supported run: {exc}"
         raise ProjectError(message) from exc
-    return _stage_selected(root, destination, selected, identifier=identifier, rainfall_profile=rainfall_profile)
+    return _stage_selected(
+        root,
+        destination,
+        selected,
+        identifier=identifier,
+        rainfall_profile=rainfall_profile,
+        engine=EngineSelection() if engine is None else engine,
+    )

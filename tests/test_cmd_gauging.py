@@ -11,7 +11,7 @@ import pytest
 
 from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import EngineHydrograph
+from pyrorb.engine_types import EngineHydrograph, EngineSelection
 from pyrorb.integration import RunInputError, parse_run_bytes
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request
 from pyrorb.parity_metrics import assess_printed_parity
@@ -654,6 +654,27 @@ def _assert_translated_branch_hydrographs(
             native = [row for row in summaries if row["family"] == family and row["ordinal"] in (1, 2)]
             low, high = token_interval(str(native[i]["token"]))
             assert low <= Fraction(value) <= high
+
+
+def test_lumped_direct_observed_design_matches_cmd(tmp_path: Path) -> None:
+    fixture = OBSERVED.with_name("translated-branch-direct-observed")
+    target = tmp_path / "direct-observed.json"
+    project = import_rorb_project(
+        target, identifier="direct-observed", rainfall_profile="legacy-rorb", parameters=fixture / "model.par"
+    )
+    write_project(target, project)
+    result = run_engine_project(target)
+    assert result.status == "computed_unvalidated", result.diagnostics
+    assert result.python_diagnostics is not None
+    areas = cast("tuple[dict[str, object], ...]", result.python_diagnostics["interstation_areas"])
+    assert tuple(area["source_ids"] for area in areas) == (("area_1",), ("area_2", "area_3"), ("area_4",))
+    assert tuple(area["initial_loss_mm"] for area in areas) == ("2", "0", "0")
+    assert tuple(area["continuing_loss_mm_h_stored"] for area in areas) == (1.0, 0.0, 0.0)
+    _assert_translated_branch_hydrographs(fixture, result.hydrographs, result.physical_time_hours)
+
+    native = run_engine_project(target, selection=EngineSelection.for_engine("rorb-cmd"))
+    assert native.status == "unavailable_engine"
+    assert native.diagnostics[0].code == "native_config_required"
 
 
 @pytest.mark.parametrize("variant", ["dummy", "observed"])
