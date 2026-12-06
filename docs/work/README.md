@@ -5,6 +5,8 @@
 - [PYR6-B — original engineering project admission](2026-12-06-pyr6-original-project-admission.md) — bounded opaque-background candidate with 29/47 original admissions, source/wheel equivalence and two retained wet diagnostics; independent review pending.
 
 - [GE 6.52 graphical storage binding (#412)](2026-12-06-issue412-graphical-storage.md) records the rise from 29/47 to 35/47 typed originals, the authored wet CMD comparison and the pipe-only refusal.
+
+- [Implicit GE 6.45 code-2 and terminal copy (#197)](2026-12-06-issue197-implicit-ge645-prints.md) adds one original admission and matches both native output sites over the controlled wet 120-hour event.
 - [Fixed-storage profiles](2026-12-05-pyr5-fixed-storage.md), [nonlinear elevation reporting](2026-12-05-pyr5-storage-elevation-power.md), [formula ratings/drawdown](2026-12-05-pyr5-formula-outlet-ratings.md) and [nonlinear substep audit](2026-12-05-pyr5-nonlinear-storage-continuity.md) — retain printed agreement and measured physical residuals separately.
 - [Area-free river/reservoir networks](2026-12-05-pyr5-river-reservoir.md), [mixed storage controls](2026-12-05-pyr5-mixed-storage-controls.md), [lateral flow/backward shift](2026-12-05-pyr5-storage-lateral-shift.md) and [compiled distributed controls](2026-12-05-pyr5-compiled-distributed-controls.md) — bounded combinations and explicit exclusions.
 - [Local ISA routing](2026-12-05-pyr5-interstation-areas.md), [mixed ISA controls](2026-12-05-pyr5-interstation-controls.md), [compiled ISA](2026-12-05-pyr5-compiled-interstation.md) and [coefficient rounding correction](2026-12-05-pyr5-isa-coefficient-rounding.md) — preserve earlier adverse findings alongside the corrected cases.
