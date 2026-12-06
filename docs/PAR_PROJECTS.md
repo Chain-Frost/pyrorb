@@ -162,11 +162,13 @@ depth and redistributes it on the nine-hour storm grid.
 
 ### Route captured filtered point storms
 
-The long-duration uniform point profile can route the complete set of DESIGN
-STMs from a retained RORBwin run. Use a directory containing either the original
-RORBwin event filenames or PyRORB's canonical event filenames. Supply one file
-per saved probability, duration and pattern. Use the original IFD, Data Hub and
-pattern files to resolve those selections.
+The long-duration uniform point profile can route DESIGN STMs from a retained
+RORBwin run. Use a directory containing either the original RORBwin event
+filenames or PyRORB's canonical event filenames. Supply one file per saved
+probability, duration and pattern above 12 hours. PyRORB also accepts captured
+storms through 12 hours and regenerates any missing shorter storms from the
+original IFD and temporal patterns. Use the original IFD, Data Hub and pattern
+files to resolve the saved selections.
 
 ```sh
 python -m pyrorb.saved_ensemble model.par results/replay \

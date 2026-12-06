@@ -99,7 +99,7 @@ def _prepare_storms(
         message = "Saved regional loss pair differs from the supplied Data Hub storm losses"
         raise ValueError(message)
     if captured_storms is not None:
-        return _captured_point_storms(captured_storms, settings, catchment, ifd, patterns, region)
+        return _captured_point_storms(captured_storms, settings, catchment, ifd, patterns, factors, region)
 
     source_ids = tuple(item.identifier for item in catchment.subareas)
     area = sum((item.area_km2 for item in catchment.subareas), Decimal(0))
@@ -217,6 +217,7 @@ def _captured_point_storms(
     catchment: CatchmentModel,
     ifd: BoMIFD,
     patterns: PatternSet,
+    factors: ARFCoefficients,
     region: str,
 ) -> tuple[tuple[tuple[str, StormModel], ...], str]:
     probabilities = ifd.probabilities[settings.first_probability_column - 1 : settings.last_probability_column]
@@ -230,12 +231,15 @@ def _captured_point_storms(
         message = "Captured point ensemble requires a saved storm area"
         raise ValueError(message)
     paths = _captured_point_paths(directory.absolute())
+    source_ids = tuple(item.identifier for item in catchment.subareas)
+    uniform = replace(settings, spatial_factors_percent=(Decimal(100),) * len(source_ids))
     digest = hashlib.sha256()
     storms: list[tuple[str, StormModel]] = []
     for probability in probabilities:
         aep = _probability_aep(probability)
         band = _saved_design_band(aep)
         first = {"frequent": 1, "intermediate": 11, "rare": 21}[band]
+        short_depths: dict[int, tuple[Decimal, Decimal]] | None = None
         for duration in durations:
             selected = select_arr2019_ensemble(
                 patterns,
@@ -249,33 +253,99 @@ def _captured_point_storms(
             for ordinal, pattern in enumerate(selected.patterns, first):
                 key = f"aep{_probability_id(probability)}-{duration}min-tp{ordinal}"
                 path = paths.get(key)
-                if path is None:
+                if path is not None:
+                    raw = read_bounded_source_bytes(path)
+                    storm = _bind_captured_point_storm(raw, path, uniform, catchment, pattern, area)
+                    digest.update(key.encode("ascii") + b"\0" + hashlib.sha256(raw).digest())
+                elif duration > 720:
                     message = f"Missing captured DESIGN storm {key}"
                     raise ValueError(message)
-                raw = read_bounded_source_bytes(path)
-                storm = bind_stm(raw, catchment).model
-                step = (Decimal(pattern.timestep_min) / 60).quantize(Decimal("0.00001"))
-                burst_bins = len(pattern.increments_percent)
-                prefix_bins = 0
-                if duration in _DRY_PREFIX_DURATIONS:
-                    timing = select_rorbwin_preburst_pattern(duration, area, "inland")
-                    prefix_bins = timing.saved_dry_prefix_steps(duration, burst_bins)
-                if (
-                    storm.timestep_hours != step
-                    or storm.calculation_increments != settings.calculation_increments
-                    or storm.start_increment != 0
-                    or storm.mode != "DESIGN"
-                    or storm.observations
-                    or storm.prescribed_hydrographs
-                    or len(storm.percentages) != prefix_bins + burst_bins
-                    or any(storm.percentages[:prefix_bins])
-                    or len(set(storm.depths_mm)) != 1
-                ):
-                    message = f"Captured DESIGN storm {path.name} differs from the saved uniform point profile"
-                    raise ValueError(message)
-                digest.update(key.encode("ascii") + b"\0" + hashlib.sha256(raw).digest())
+                else:
+                    if short_depths is None:
+                        short_depths = _short_point_depths(ifd, probability, area, aep, factors)
+                    storm = _generate_short_point_storm(uniform, key, source_ids, pattern, area, short_depths)
                 storms.append((key, storm))
     return tuple(storms), digest.hexdigest()
+
+
+def _dry_point_prefix_bins(pattern: Pattern, area: Decimal) -> int:
+    duration = pattern.duration_min
+    if duration not in _DRY_PREFIX_DURATIONS:
+        return 0
+    timing = select_rorbwin_preburst_pattern(duration, area, "inland")
+    return timing.saved_dry_prefix_steps(duration, len(pattern.increments_percent))
+
+
+def _bind_captured_point_storm(
+    raw: bytes, path: Path, settings: SavedEnsembleSettings, catchment: CatchmentModel, pattern: Pattern, area: Decimal
+) -> StormModel:
+    storm = bind_stm(raw, catchment).model
+    step = (Decimal(pattern.timestep_min) / 60).quantize(Decimal("0.00001"))
+    prefix_bins = _dry_point_prefix_bins(pattern, area)
+    if (
+        storm.timestep_hours != step
+        or storm.calculation_increments != settings.calculation_increments
+        or storm.start_increment != 0
+        or storm.mode != "DESIGN"
+        or storm.observations
+        or storm.prescribed_hydrographs
+        or len(storm.percentages) != prefix_bins + len(pattern.increments_percent)
+        or any(storm.percentages[:prefix_bins])
+        or len(set(storm.depths_mm)) != 1
+    ):
+        message = f"Captured DESIGN storm {path.name} differs from the saved uniform point profile"
+        raise ValueError(message)
+    return storm
+
+
+def _short_point_depths(
+    ifd: BoMIFD, probability: BoMProbability, area: Decimal, aep: Decimal, factors: ARFCoefficients
+) -> dict[int, tuple[Decimal, Decimal]]:
+    depths: dict[int, tuple[Decimal, Decimal]] = {}
+    for duration in ifd.durations_min:
+        if not 5 <= duration <= 720:
+            continue
+        point = ifd.depth_mm_at(duration, probability)
+        factor = calculate_arr2019_arf(
+            catchment_area_km2=area,
+            duration_min=duration,
+            aep_percent=aep,
+            coefficients=factors,
+            allow_short_extrapolation=duration < 30,
+            negative_policy="floor_zero",
+        ).factor
+        depths[duration] = point * factor, Decimal(store(store(float(point)) * store(float(factor))))
+    return depths
+
+
+def _generate_short_point_storm(
+    settings: SavedEnsembleSettings,
+    key: str,
+    source_ids: tuple[str, ...],
+    pattern: Pattern,
+    area: Decimal,
+    depths: dict[int, tuple[Decimal, Decimal]],
+) -> StormModel:
+    duration = pattern.duration_min
+    nominal, written = depths[duration]
+    if nominal <= 0:
+        message = "Saved short point filtering requires positive areal rainfall"
+        raise ValueError(message)
+    step = pattern.timestep_min
+    limits = tuple(
+        (minutes // step, 100 * depth / nominal)
+        for minutes, (depth, _) in depths.items()
+        if minutes < duration and minutes % step == 0
+    )
+    return _spatial_storm(
+        settings,
+        key,
+        source_ids,
+        pattern,
+        prefix=(Decimal(0),) * _dry_point_prefix_bins(pattern, area),
+        burst=filter_saved_rorbwin_burst(pattern, limits),
+        depth=written,
+    )
 
 
 def _prepare_probability(

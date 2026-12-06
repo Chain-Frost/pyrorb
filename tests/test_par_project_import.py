@@ -1504,7 +1504,13 @@ def test_saved_long_point_ensemble_routes_captured_storms(tmp_path: Path, monkey
     assert par.read_bytes() == original
 
     (storms / "native_aep50_du30mintp1.stm").unlink()
-    with pytest.raises(ValueError, match="Missing captured DESIGN storm aep50pct-30min-tp1"):
+    regenerated = run_saved_ensemble(par, captured_storms=storms)
+    assert regenerated.succeeded
+    assert regenerated.outcomes[0].hydrographs != report.outcomes[0].hydrographs
+    assert regenerated.outcomes[0].source_file_hashes != report.outcomes[0].source_file_hashes
+
+    (storms / "native_aep50_du1080mintp1.stm").unlink()
+    with pytest.raises(ValueError, match="Missing captured DESIGN storm aep50pct-1080min-tp1"):
         run_saved_ensemble(par, captured_storms=storms)
 
 
