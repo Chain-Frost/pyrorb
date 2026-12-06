@@ -1,6 +1,7 @@
 """Bounded original CMD comparison from a synthetic, source-bound gauge."""
 
 import json
+from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -481,6 +482,44 @@ def _interstation_control_model(native: NativeInterstationControls) -> RunModel:
     return parse_run_bytes(par, native["catchment"].encode(), native["storm"].encode()).model
 
 
+def test_free_weir_interstation_intermediate_print_preserves_terminal_geometry(tmp_path: Path) -> None:
+    par, catg, stm = ((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
+    source = catg.replace(b"\r\n", b"\n").replace(
+        b"5,4,-99\n7\nOutlet\n",
+        b"16\nStorage test\n3,98.5,1\n100,6,1.7,-99\n1,3\n99,1000\n100,6000\n110,56000,-99\n"
+        b"7\nIntermediate\n5,4,-99\n7\nOutlet\n",
+    )
+    printed_run = parse_run_bytes(par, source, stm).model
+    catchment = printed_run.catchment
+    unprinted = replace(
+        catchment,
+        controls=catchment.controls[:-1],
+        print_locations=catchment.print_locations[:-1],
+        unprinted_outlet_node=12,
+    )
+    printed_path = tmp_path / "printed.json"
+    unprinted_path = tmp_path / "unprinted.json"
+    write_project(printed_path, Project("printed", "legacy-rorb", EmbeddedRun(printed_run)))
+    write_project(
+        unprinted_path, Project("unprinted", "legacy-rorb", EmbeddedRun(replace(printed_run, catchment=unprinted)))
+    )
+
+    printed = run_engine_project(printed_path)
+    result = run_engine_project(unprinted_path)
+    assert result.status == printed.status == "computed_unvalidated"
+    assert result.hydrographs == printed.hydrographs[:-1]
+    assert max(result.hydrographs[-1].discharge_m3_s) > 0
+    assert result.python_diagnostics is not None
+    assert printed.python_diagnostics is not None
+    assert result.python_diagnostics["unprinted_outlet_m3_s"] == printed.hydrographs[-1].discharge_m3_s
+    areas = cast("tuple[dict[str, object], ...]", result.python_diagnostics["interstation_areas"])
+    printed_areas = cast("tuple[dict[str, object], ...]", printed.python_diagnostics["interstation_areas"])
+    assert [area["local_mean_distance_km"] for area in areas] == [3.75, 10.0]
+    assert [area["downstream_site_id"] for area in areas] == ["print_1", None]
+    assert [area["downstream_site_id"] for area in printed_areas] == ["print_1", "print_3"]
+    assert areas[-1]["reach_ids"] == ("reach_3", "reach_4")
+
+
 @pytest.mark.parametrize("case", tuple(_ISA_CONTROLS))
 def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
     native = _ISA_CONTROLS[case]
@@ -568,8 +607,9 @@ def test_translated_branch_gauging_matches_cmd(
         path, identifier=variant, rainfall_profile="legacy-rorb", parameters=fixture / "model.par"
     )
     write_project(path, project)
-    result = run_engine_project(path)
+    result = run_engine_project(path, cmd_implementation="reference")
     assert result.status == "computed_unvalidated", result.diagnostics
+    assert result.effective_selection.engine == "python-cmd"
     assert result.python_diagnostics is not None
     areas = cast("tuple[dict[str, object], ...]", result.python_diagnostics["interstation_areas"])
     assert tuple(area["downstream_site_id"] for area in areas) == tuple(f"print_{site}" for site in gauge_sites)
@@ -588,17 +628,20 @@ def _assert_translated_branch_hydrographs(
     fixture: Path, graphs: tuple[EngineHydrograph, ...], elapsed_hours: tuple[str, ...]
 ) -> None:
     source = RorbSource.read(fixture / "native.out")
-    table = inspect_output(source).hydrographs
-    assert table is not None
-    summaries = checked_canonical_report(source).section("reported_scalars").rows
+    document = checked_canonical_report(source)
+    table = document.section("hydrographs_1")
+    sites = bind_output_site_columns(document)
+    summaries = document.section("reported_scalars").rows
     assert tuple(Decimal(time) for time in elapsed_hours) == tuple(Decimal(i) / 2 for i in range(21))
-    assert tuple((row.increment, row.time_hours) for row in table.rows) == tuple(
+    assert tuple((row["Inc"], table.source_decimal(i, "Time")) for i, row in enumerate(table.rows)) == tuple(
         (i + 1, Decimal(i + 1) / 2) for i in range(21)
     )
-    for i, graph in enumerate(graphs):
+    for i, (graph, site) in enumerate(zip(graphs, sites, strict=True)):
+        assert site.physical_name in (graph.label, f"Gauging station at: {graph.label}")
         values = graph.discharge_m3_s
-        comparison = assess_printed_parity(values, [str(row.values[i]) for row in table.rows], dt_hours=0.5)
+        comparison = assess_printed_parity(values, [row[site.column] for row in table.source_tokens], dt_hours=0.5)
         assert comparison.within_print_budget
+        assert comparison.matching_samples == len(table.rows)
         assert comparison.predicted_peak_index == comparison.native_peak_index
         assert abs(comparison.predicted_integral_m3 - comparison.native_integral_m3) <= (
             comparison.integral_rounding_bound_m3
