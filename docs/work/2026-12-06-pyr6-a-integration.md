@@ -68,3 +68,4 @@ The owner requires actual GitHub PR merges rather than closing component PRs as 
 | PR | Original qualified component head | Preserved scope and disposition |
 | --- | --- | --- |
 | [#402](https://github.com/Chain-Frost/pyrorb/pull/402) | `26bfb98b426529ad74fa166ca7b2480cc527117b` | Combined #399/#400 audit, roadmap allocation and branch custody; all substantive changes incorporated through #408. Consolidation and current acceptance receipt. |
+| [#401](https://github.com/Chain-Frost/pyrorb/pull/401) | `6f1aba96aca3b9160e9239fbf92be21cb4bfc968` | Native rainfall and selection evidence disposition; original rules, adverse findings and unsupported cases retained through #408. #323/#273/#152 remain open. |
