@@ -79,3 +79,9 @@ draws, deletes the CSV before preparation, routes the resulting request,
 and refuses modification of either pinned Parquet payload. The descriptor
 reader also refuses a mismatched increment/AllStats component pairing.
 These checks do not replace actual-profile parity.
+
+The donor runner also records separate warm Rwest point/areal Python allocation
+peaks via `tracemalloc`, outside the load/selection timing comparison. These
+measure Python allocations, not process RSS or all native Arrow buffers;
+retain separately measured process RSS if needed for target-host capacity.
+The installed index and manifest must agree on profile/version and manifest digest.

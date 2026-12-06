@@ -14,8 +14,10 @@ import json
 import platform
 import tempfile
 import time
+import tracemalloc
 import zipfile
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from decimal import Decimal
 from importlib.metadata import version
 from itertools import product
@@ -68,6 +70,12 @@ class ManifestResource(TypedDict):
     schema: str
     path: str
     format: str
+
+
+class Index(TypedDict):
+    pack_version: str
+    profile: str
+    manifest_sha256: str
 
 
 class Manifest(TypedDict):
@@ -126,8 +134,13 @@ class Profile:
 
 def profile(directory: Path, donor: Inventory, index_sha: str, manifest_sha: str) -> Profile:
     directory = directory.absolute()
-    verified(directory / "installed-index.json", index_sha)
+    index = cast("Index", json.loads(verified(directory / "installed-index.json", index_sha)))
     manifest = cast("Manifest", json.loads(verified(directory / "manifest.json", manifest_sha)))
+    check(
+        (index["pack_version"], index["profile"], index["manifest_sha256"])
+        == (manifest["pack_version"], manifest["profile"], manifest_sha),
+        "Detached index and installed manifest identities differ",
+    )
     items = {item["id"]: item for item in manifest["resources"]}
     payloads = {item["id"]: item for item in donor["payloads"]}
     for key, payload in payloads.items():
@@ -231,6 +244,18 @@ def compare_selections(original: PatternSet, prepared: PatternSet) -> tuple[int,
     return matches, refusals, csv_seconds, parquet_seconds
 
 
+def peak_python_bytes(load: Callable[[], PatternSet]) -> int:
+    # Separate memory observation from the timed comparisons; tracemalloc
+    # observes Python allocations, not all native Arrow/RSS memory.
+    tracemalloc.start()
+    try:
+        source = load()
+        check(bool(source.patterns), "Empty memory-control pattern set")
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
 @dataclass
 class Result:
     point: int = 0
@@ -246,6 +271,7 @@ class Result:
     prepared_load_seconds: float = 0.0
     csv_selection_seconds: float = 0.0
     prepared_selection_seconds: float = 0.0
+    python_peak_allocations: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 def compare_component(
@@ -258,6 +284,11 @@ def compare_component(
     start = time.perf_counter()
     prepared = read_prepared(pack, kind, code, [pair])
     result.prepared_load_seconds += time.perf_counter() - start
+    if code == "Rwest":
+        result.python_peak_allocations[kind] = {
+            "csv_load_bytes": peak_python_bytes(lambda: parse_pattern_csv(archive.read(member), kind=kind)),
+            "prepared_load_bytes": peak_python_bytes(lambda: read_prepared(pack, kind, code, [pair])),
+        }
     provenance = prepared.prepared
     if provenance is None:
         fail("Prepared provenance missing")
@@ -351,6 +382,7 @@ def main() -> None:
         "index_sha256": pack.index_sha256,
         "manifest_sha256": pack.manifest_sha256,
         "wall_seconds": time.perf_counter() - start,
+        "memory_scope": "Separate warm Rwest load controls: Python traced peak bytes, excluding native Arrow/RSS.",
         **vars(result),
     }
     with args.receipt.open("x", encoding="utf-8") as stream:
