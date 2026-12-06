@@ -23,7 +23,14 @@ from pathlib import Path
 from typing import Never, TypedDict, cast
 
 from pyrorb.arr_data import ARRFormatError
-from pyrorb.arr_patterns import Pattern, PatternKind, PatternSet, parse_pattern_csv, parse_pattern_zip, read_pattern_file
+from pyrorb.arr_patterns import (
+    Pattern,
+    PatternKind,
+    PatternSet,
+    parse_pattern_csv,
+    parse_pattern_zip,
+    read_pattern_file,
+)
 from pyrorb.arr_selection import select_arr2019_ensemble
 
 # Git blob of the independently read-back donor inventory at Datapack d9621d16.
@@ -297,7 +304,9 @@ def compare_archive(entry: Archive, cache: Path, pack: Profile, result: Result) 
     try:
         original_zip = parse_pattern_zip(raw, kind=kind)
     except ARRFormatError as exc:
-        check(name == "Point_FLTeast.zip" and "no *Increments.csv members" in str(exc), f"Unexpected ZIP refusal: {name}")
+        check(
+            name == "Point_FLTeast.zip" and "no *Increments.csv members" in str(exc), f"Unexpected ZIP refusal: {name}"
+        )
         result.zip_refusals += 1
     else:
         check(name != "Point_FLTeast.zip", "Historical FLTeast ZIP refusal unexpectedly changed")

@@ -1,6 +1,6 @@
 # PMP6-E — explicit prepared ARR consumer (#407)
 
-Starting PyRORB main: `4d8967736eb2d05e6121ed679ab0617f4796ab12`. Dependencies: [Toolkit #80](https://github.com/Chain-Frost/pmp-toolkit/pull/80), [Datapack #19](https://github.com/Chain-Frost/pmp-datapack/pull/19), [Datapack #17](https://github.com/Chain-Frost/pmp-datapack/issues/17).
+Starting PyRORB main: `4d8967736eb2d05e6121ed679ab0617f4796ab12`. Dependencies: [Toolkit #80](https://github.com/Chain-Frost/pmp-toolkit/pull/80), [Datapack #19](https://github.com/Chain-Frost/hydrology-datapack/pull/19), [Datapack #17](https://github.com/Chain-Frost/hydrology-datapack/issues/17).
 The [32-archive baseline](https://github.com/Chain-Frost/pmp-datapack/pull/19#issuecomment-7439428787) passed independent original-source preparation and an earlier verification adapter, not this production route.
 
 The optional PyArrow adapter uses a strict, explicit hash-pinned JSON descriptor
@@ -62,3 +62,7 @@ selection. The receipt is a new artifact; no prior data or evidence is
 overwritten. These are predeclared acceptance conditions, not claims of a
 completed actual-data replay. Preserve exact wheel hash and commit with
 the receipt through the coordinator's existing installed campaign.
+
+The coordinator's [v2 transport check](https://github.com/Chain-Frost/pyrorb/pull/409#issuecomment-7450321872)
+reports fresh v2 installation and Rwest point/areal production readback on a
+prior checked wheel. This is not the full 32-archive production acceptance.
