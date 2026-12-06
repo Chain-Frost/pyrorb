@@ -1,0 +1,13 @@
+# GE 6.52 catchments with no ordinary prints
+
+[Issue #197](https://github.com/Chain-Frost/pyrorb/issues/197), stacked on [#421](https://github.com/Chain-Frost/pyrorb/pull/421) at `73d3eb0446629a40d3382ddc7eb5db3bb0d2ddc3`.
+
+Two original GE 6.52 CATGs have a complete positive natural-reach graph, no ordinary print selections or controls, and an explicit physical terminal. The importer now accepts that bounded layout while retaining the original empty print list. The reference and compact CMD paths expose the computed physical outlet through the existing unprinted-outlet diagnostic fields. No ordinary hydrograph or output name is inferred.
+
+Native CMD 6.44 completed wet events with both unchanged original CATGs and emitted no hydrograph columns. Two separate diagnostic copies each add exactly one terminal print. They retain the original upstream vector and use the same supplied rainfall, parameters and horizon. The computed outlet from each unchanged original matches its diagnostic copy at every printed ordinate (**42/42**), both clock grids, both first-peak indices and native peak/time/inclusive-volume checks. Physical trapezoidal volumes lie inside the printed-resolution intervals. This is paired outlet evidence. The originals still emit no ordinary CMD hydrographs, so the 32 retained attempts without printed output remain uncomparable by native printed discharge.
+
+Source and isolated wheel agree individually on all 47 original locators, with the two no-print cases the only additions from #421. Typed admission is **39/47** on this stack. Exact source/wheel and opt-in Numba agree on empty print lists, elapsed clocks and outlet diagnostics for both wet controls. Full public CMD verification matched all 50 cases and 19,550 ordinates. Full-index preflight verified 254 files. Local quality passed 2,975 tests with 96 skips. [Private original and paired diagnostic evidence](https://github.com/Chain-Frost/runoff-routing-investigations/tree/a9e50636a1f18332b8194db789ed0b4652d945da/evidence/issue197-ge652-no-prints-20261206).
+
+Eight locators remain outside this stack. Four are in the separate #415 gauging candidate. The other four first stop at the pipe-only storage, a GE 6.45 impervious table, a GE 6.45 translation with an unprinted outlet, and an uncharacterised GE 6.49 layout. The combined admission count and historical matched-input qualification remain open.
+
+Verified code `9d527e64d37c61d7968ec397c735fac5a9798258`, tree `05337067e5faecb6a66b54c42d25c7bd0e65e24e`. Windows 10 and CPython 3.14.6. Wheel SHA-256 `93399a6211d8c77e081c3556f5dae6719eedc4366b3e2a496421ac55a14b51eb`. Package code SHA-256 `c723fb06fcc2c34dadf45a071e315c26138ef1660c6cdd179d63906f3d35e3ca`.

@@ -256,11 +256,9 @@ def _check_scope(loaded: LoadedProject) -> None:
         _unsupported("cmd_storm", "Only the characterised supplied DESIGN grid is supported")
     _check_area_free_channel_scope(run)
     _check_storage_scope(loaded)
-    if not catchment.print_locations or sum(step.code in (7, "7.1", "7.2") for step in catchment.controls) != len(
-        catchment.print_locations
-    ):
+    if sum(step.code in (7, "7.1", "7.2") for step in catchment.controls) != len(catchment.print_locations):
         _unsupported("cmd_print_sites", "Every code-7 print needs a distinct explicit physical site")
-    if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code not in (7, "7.1")) or any(
+    if (catchment.unprinted_outlet_node is None and catchment.controls[-1].code not in (7, "7.1", "7.2")) or any(
         step.code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 18, 19, "7.1", "7.2")
         for step in catchment.controls
     ):
@@ -671,24 +669,56 @@ def _interstation_areas(loaded: LoadedProject) -> tuple[InterstationArea, ...]:
     if not boundaries:
         return ()
     controls = run.catchment.controls
-    starts = (0, *(index + 1 for index in boundaries))
     stops = (*boundaries, len(controls) - 1)
-    areas: list[InterstationArea] = []
-    sources = reaches = 0
-    for start, stop, routing, losses in zip(starts, stops, run.parameters.routing, run.parameters.losses, strict=True):
-        sources += sum(step.subarea_id is not None for step in controls[start:stop])
-        reaches += sum(step.reach_id is not None for step in controls[start:stop])
-        areas.append(
-            InterstationArea(
-                stop,
-                sources,
-                reaches,
-                _number(routing.kc),
-                _number(routing.m),
-                _number(losses.initial_loss_mm),
-                _number(losses.continuing),
-            )
+    members = _interstation_membership(run.catchment, stops)
+    return tuple(
+        InterstationArea(
+            stop,
+            sources,
+            reaches,
+            upstream,
+            _number(k.kc),
+            _number(k.m),
+            _number(loss.initial_loss_mm),
+            _number(loss.continuing),
         )
+        for stop, (sources, reaches, upstream), k, loss in zip(
+            stops, members, run.parameters.routing, run.parameters.losses, strict=True
+        )
+    )
+
+
+def _interstation_membership(
+    catchment: CatchmentModel, stops: tuple[int, ...]
+) -> tuple[tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]], ...]:
+    """Assign each source and reach to the next gauge on its running branch."""
+    source_ids = {area.identifier: index for index, area in enumerate(catchment.subareas, 1)}
+    reach_ids = {reach.identifier: index for index, reach in enumerate(catchment.reaches, 1)}
+    sources: list[int] = []
+    reaches: list[int] = []
+    upstream: list[int] = []
+    stack: list[tuple[list[int], list[int], list[int]]] = []
+    areas: list[tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]] = []
+    # The lists belong to the running branch. A gauge consumes its unassigned
+    # members and records its observation as the new upstream boundary.
+    for index, step in enumerate(catchment.controls):
+        if step.code == 3:
+            stack.append((sources, reaches, upstream))
+            sources, reaches, upstream = [], [], []
+        elif step.code == 4:
+            branch_sources, branch_reaches, branch_upstream = stack.pop()
+            sources.extend(branch_sources)
+            reaches.extend(branch_reaches)
+            upstream.extend(branch_upstream)
+        if step.subarea_id is not None:
+            sources.append(source_ids[step.subarea_id])
+        if step.reach_id is not None:
+            reaches.append(reach_ids[step.reach_id])
+        if index in stops:
+            if not sources or not reaches:
+                _unsupported("cmd_interstation_membership", "Each interstation area needs local rainfall and routing")
+            areas.append((tuple(sorted(sources)), tuple(sorted(reaches)), tuple(sorted(upstream))))
+            sources, reaches, upstream = [], [], [len(areas) - 1]
     return tuple(areas)
 
 
@@ -895,6 +925,28 @@ def _fit_observed_event(loaded: LoadedProject, event: Event) -> Event:
     return replace(event, cl=rates[0], interstation=areas)
 
 
+def _check_cmd_prints(catchment: CatchmentModel, sites: NetworkSites, horizon: int) -> None:
+    if len(sites.prints) != len(catchment.print_locations) or any(len(record.q) != horizon for record in sites.prints):
+        raise CmdBoundaryError(
+            _INCOMPLETE_OUTPUT, "cmd_print_sites", "One or more requested prints are absent or truncated"
+        )
+    if any(not math.isfinite(value) or value < 0 for record in sites.prints for value in record.q):
+        raise CmdBoundaryError(
+            _INCOMPLETE_OUTPUT, "cmd_print_values", "Computed physical print contains non-finite or negative discharge"
+        )
+    expected_print_positions = tuple(
+        index for index, step in enumerate(catchment.controls, start=1) if step.code in (7, "7.1", "7.2")
+    )
+    if tuple(record.control_index_one_based for record in sites.prints) != expected_print_positions:
+        raise CmdBoundaryError(
+            _INCOMPLETE_OUTPUT, "cmd_print_order", "Computed prints no longer follow original code-7 control order"
+        )
+    if any(not math.isfinite(value) or value < 0 for value in sites.outlet):
+        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_outlet_values", "Computed outlet has invalid discharge")
+    if catchment.unprinted_outlet_node is None and sites.prints[-1].q != sites.outlet:
+        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_final_print", "Final print does not match connected outlet")
+
+
 def _checked_cmd_output(
     loaded: LoadedProject,
     event: Event,
@@ -907,31 +959,17 @@ def _checked_cmd_output(
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_horizon", "CMD backend returned a truncated horizon")
     if sites.reach_count != event.reach_count:
         raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_reach_count", "CMD backend omitted a physical reach")
-    print_locations = loaded.run.catchment.print_locations
-    if len(sites.prints) != len(print_locations) or any(len(record.q) != event.n + 1 for record in sites.prints):
-        raise CmdBoundaryError(
-            _INCOMPLETE_OUTPUT, "cmd_print_sites", "One or more requested prints are absent or truncated"
-        )
-    if any(not math.isfinite(value) or value < 0 for record in sites.prints for value in record.q):
-        raise CmdBoundaryError(
-            _INCOMPLETE_OUTPUT, "cmd_print_values", "Computed physical print contains non-finite or negative discharge"
-        )
-    expected_print_positions = tuple(
-        index for index, step in enumerate(loaded.run.catchment.controls, start=1) if step.code in (7, "7.1", "7.2")
-    )
-    if tuple(record.control_index_one_based for record in sites.prints) != expected_print_positions:
-        raise CmdBoundaryError(
-            _INCOMPLETE_OUTPUT, "cmd_print_order", "Computed prints no longer follow original code-7 control order"
-        )
-    if any(not math.isfinite(value) or value < 0 for value in sites.outlet):
-        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_outlet_values", "Computed outlet has invalid discharge")
-    if loaded.run.catchment.unprinted_outlet_node is None and sites.prints[-1].q != sites.outlet:
-        raise CmdBoundaryError(_INCOMPLETE_OUTPUT, "cmd_final_print", "Final print does not match connected outlet")
+    catchment = loaded.run.catchment
+    print_locations = catchment.print_locations
+    _check_cmd_prints(catchment, sites, event.n + 1)
     diagnostics = (
         _detailed_cmd_diagnostics(loaded, event, full_result)
         if detailed_diagnostics and full_result is not None
         else {}
     )
+    if not print_locations:
+        diagnostics["unprinted_outlet_node"] = loaded.run.catchment.unprinted_outlet_node
+        diagnostics["unprinted_outlet_m3_s"] = sites.outlet
     storage_flows = _storage_diagnostics(loaded, event, sites, diagnostics)
     hydrographs = tuple(
         EngineHydrograph(location.identifier, location.label, record.q)
@@ -1110,26 +1148,22 @@ def _interstation_diagnostics(
     catchment, parameters = loaded.run.catchment, loaded.run.parameters
     source_ids = tuple(item.identifier for item in catchment.subareas)
     reach_ids = tuple(item.identifier for item in catchment.reaches)
-    source_bounds = (0, *(area.end_source for area in areas))
-    reach_bounds = (0, *(area.end_reach for area in areas))
     return tuple(
         {
             "isa": index + 1,
-            "downstream_site_id": catchment.print_locations[index].identifier,
-            "source_ids": source_ids[source_slice],
-            "reach_ids": reach_ids[reach_slice],
-            "local_source_distances_km": geometry.interstation_distances[source_slice],
+            "downstream_site_id": catchment.controls[area.end_control].print_id,
+            "source_ids": tuple(source_ids[source_id - 1] for source_id in area.source_ids),
+            "reach_ids": tuple(reach_ids[reach_id - 1] for reach_id in area.reach_ids),
+            "local_source_distances_km": tuple(geometry.interstation_distances[i - 1] for i in area.source_ids),
             "local_mean_distance_km": geometry.interstation_means[index],
-            "routing_coefficients_hours": tuple(reach.coefficient for reach in geometry.reaches[reach_slice]),
+            "routing_coefficients_hours": tuple(geometry.reaches[i - 1].coefficient for i in area.reach_ids),
             "kc": str(parameters.routing[index].kc),
             "m": str(parameters.routing[index].m),
             "initial_loss_mm": str(parameters.losses[index].initial_loss_mm),
             "continuing_loss_mm_h": str(parameters.losses[index].continuing),
             "continuing_loss_mm_h_stored": areas[index].cl.stored,
         }
-        for index in range(len(areas))
-        for source_slice in (slice(source_bounds[index], source_bounds[index + 1]),)
-        for reach_slice in (slice(reach_bounds[index], reach_bounds[index + 1]),)
+        for index, area in enumerate(areas)
     )
 
 
