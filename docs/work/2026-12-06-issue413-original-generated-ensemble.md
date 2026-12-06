@@ -75,3 +75,26 @@ The export wheel SHA-256 is
 `b71f47f999287d7ce9a4c25dc4f4394b99b7a1172a1f169c045c5997de4586c3`.
 The package code fingerprint is
 `a9b9ecbd1a86995bb3d9c34e6f18a56630353d7f7ef3fffbb489af35fba399e2`.
+
+A further 38 fixed-loss projects use an eleven-subarea, 784-record PAR
+layout. Their saved selection includes 0.5 EY, several single-probability
+selections, and the 500 km² areal bin. The complete source export
+matches all 25,890 captured storms. Multiplication of the point IFD
+depth and ARF uses both values at single precision before the written
+depth is rounded to 0.01 mm. This reproduces the observed 272.33 mm
+boundary where decimal multiplication produces 272.34 mm.
+
+At this checkpoint, 15 of the 38 additional projects have completed
+the full native routing comparison in both source and the isolated
+wheel. All 675,360 ordinates across 1,680 events agree at printed
+precision, and the complete source and wheel results agree. The other
+23 projects in this batch have validated rainfall inputs and routing
+comparisons in progress. This brings the qualified total to 31 of 128.
+The 50 public CMD discharge checks and the prior 48 complete scalar checks
+pass from both source and the installed wheel. The existing two zero-flow
+scalar checks remain incomplete.
+
+The CPython 3.14.6 Windows wheel SHA-256 is
+`c0ee48c8eb2852eaa384f24bec4944477640dd0ddce8715cbc8aa492e6ef5a7b`.
+The package code fingerprint is
+`9f9712bb4a50cdf600ffa297a0917765166d570e53660b35f7c16814dd1fa98a`.

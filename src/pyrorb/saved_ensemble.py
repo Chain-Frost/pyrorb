@@ -8,6 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
+from ._cmd644.precision import store
 from .arr_arf import ARFCoefficients, calculate_arr2019_arf, legacy_datahub_coefficients
 from .arr_import import parse_arr_txt
 from .arr_patterns import PatternSet, parse_pattern_csv
@@ -65,19 +66,8 @@ def _prepare_storms(
         raise ValueError(message)
     region = next(iter(regions))
     probabilities = ifd.probabilities[settings.first_probability_column - 1 : settings.last_probability_column]
-    expected = (
-        ("50%",)
-        if settings.first_probability_column == 7
-        else (
-            "20%",
-            "0.2EY",
-            "10%",
-            "5%",
-            "2%",
-            "1%",
-            *(("1 in 200", "1 in 500") if settings.last_probability_column == 16 else ()),
-        )
-    )
+    labels = ("50%", "0.5EY", "20%", "0.2EY", "10%", "5%", "2%", "1%", "1 in 200", "1 in 500")
+    expected = labels[settings.first_probability_column - 7 : settings.last_probability_column - 6]
     if tuple(probability.label for probability in probabilities) != expected:
         message = "Saved probability columns do not resolve to the characterised BoM labels"
         raise NotImplementedError(message)
@@ -151,8 +141,8 @@ def _prepare_probability(
             saved_rorbwin_point=point,
             saved_rorbwin_aep_band=band,
         )
-        if not point and ensemble.area_bin != "100":
-            message = "Saved standard-area selector 1 requires the witnessed 100 km² areal patterns"
+        if not point and ensemble.area_bin != ("500" if settings.subarea_count == 11 else "100"):
+            message = "Saved standard-area selector 1 resolved outside the witnessed areal pattern bins"
             raise NotImplementedError(message)
         arf = calculate_arr2019_arf(
             catchment_area_km2=area,
@@ -162,7 +152,10 @@ def _prepare_probability(
             allow_short_extrapolation=point and duration < 30,
             allow_rare_aep_extension=aep < 1,
         )
-        depth = (ifd.depth_mm_at(duration, probability) * arf.factor).quantize(Decimal("0.01"))
+        point_depth = ifd.depth_mm_at(duration, probability)
+        # RORBwin stores both factors and the resulting burst depth as
+        # single precision before writing the two-decimal DESIGN value.
+        depth = Decimal(store(store(float(point_depth)) * store(float(arf.factor)))).quantize(Decimal("0.01"))
         for ordinal, pattern in enumerate(ensemble.patterns, offset + 1):
             key = f"aep{probability_id}-{duration}min-tp{ordinal}"
             storms.append(
@@ -199,8 +192,8 @@ def _load_saved_ensemble(
     pattern_data = _read_dependency(par, settings.pattern_reference, patterns, "patterns")
     catg = parse_catg(cat_data)
     source_ids = tuple(item.identifier for item in catg.model.subareas)
-    if len(source_ids) != 7:
-        message = "Saved uniform areal profile requires seven CATG subareas"
+    if len(source_ids) != settings.subarea_count:
+        message = f"Saved uniform ensemble requires {settings.subarea_count} CATG subareas"
         raise ValueError(message)
     prepared = _prepare_storms(
         settings,

@@ -1020,11 +1020,14 @@ def test_saved_fit_selects_first_pair_over_retained_alternate_settings() -> None
     assert document.metadata["arr2016_reference_record"] == 533
 
 
-@pytest.mark.parametrize(("point", "multiple"), [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize(
+    ("point", "multiple", "large_layout"),
+    [(False, False, False), (True, False, False), (True, True, False), (False, True, True)],
+)
 def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: bool, multiple: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: bool, multiple: bool, large_layout: bool
 ) -> None:
-    probability_selectors = "9 16" if multiple else "7 7"
+    probability_selectors = "7 16" if large_layout else "9 16" if multiple else "7 7"
     duration_selectors = "6 21" if point else "19 26"
     records = (
         _saved_design_bytes(
@@ -1048,13 +1051,21 @@ def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(
         .splitlines()
     )
     records.pop(540)
+    if large_layout:
+        records[526:529] = ["T 11", " ".join(("100.00",) * 10), "100.00", records[528]]
+        records[542:571] = [" ".join(("100.00",) * 10), "100.00"] * 29
     for line in range(23, 516):
         if (line - 21) % 5:
             records[line - 1] = f"{'100.000':>10}{'NaN':>10}"
     par = tmp_path / "ensemble.par"
     original = ("\r\n".join(records) + "\r\n").encode()
     par.write_bytes(original)
-    catg = _intermediate_direct_catg(7).replace(b"2.000000", b"18.000000").replace(b"2.00000,", b"18.00000,")
+    area = b"35.00000" if large_layout else b"18.00000"
+    catg = (
+        _intermediate_direct_catg(11 if large_layout else 7)
+        .replace(b"2.000000", area + b"0")
+        .replace(b"2.00000,", area + b",")
+    )
     (tmp_path / "catchment.catg").write_bytes(catg)
     arr_source = Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt"
     (tmp_path / "data.txt").write_bytes(arr_source.read_bytes())
@@ -1078,7 +1089,8 @@ def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(
         if point
         else "EventID,Duration,TimeStep,Region,Area,Increments"
     )
-    pattern_fields = "Synthetic Point Region,frequent" if point else "Synthetic Areal Region,100"
+    bin_id = "500" if large_layout else "100"
+    pattern_fields = "Synthetic Point Region,frequent" if point else f"Synthetic Areal Region,{bin_id}"
     increments = [header]
     for duration in durations:
         if duration != 1800:
@@ -1086,7 +1098,7 @@ def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(
             weights = ",".join(("100", *("0",) * (duration // step - 1)))
             fields = (
                 (pattern_fields, "Synthetic Point Region,intermediate", "Synthetic Point Region,rare")
-                if multiple
+                if multiple and point
                 else (pattern_fields,)
             )
             for group, fields_text in enumerate(fields):
@@ -1104,17 +1116,33 @@ def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(
 
         monkeypatch.setattr("pyrorb.saved_ensemble.run_project_events", capture_events)
         run_saved_ensemble(par)
-        assert len(events) == 1280
-        assert tuple(events[::160]) == (
-            "aep20pct-10min-tp1",
-            "aep0p2ey-10min-tp1",
-            "aep10pct-10min-tp11",
-            "aep5pct-10min-tp11",
-            "aep2pct-10min-tp21",
-            "aep1pct-10min-tp21",
-            "aep1in200-10min-tp21",
-            "aep1in500-10min-tp21",
-        )
+        first_by_probability = {
+            True: (
+                "aep50pct-720min-tp1",
+                "aep0p5ey-720min-tp1",
+                "aep20pct-720min-tp1",
+                "aep0p2ey-720min-tp1",
+                "aep10pct-720min-tp1",
+                "aep5pct-720min-tp1",
+                "aep2pct-720min-tp1",
+                "aep1pct-720min-tp1",
+                "aep1in200-720min-tp1",
+                "aep1in500-720min-tp1",
+            ),
+            False: (
+                "aep20pct-10min-tp1",
+                "aep0p2ey-10min-tp1",
+                "aep10pct-10min-tp11",
+                "aep5pct-10min-tp11",
+                "aep2pct-10min-tp21",
+                "aep1pct-10min-tp21",
+                "aep1in200-10min-tp21",
+                "aep1in500-10min-tp21",
+            ),
+        }[large_layout]
+        per_probability = 70 if large_layout else 160
+        assert len(events) == len(first_by_probability) * per_probability
+        assert tuple(events[::per_probability]) == first_by_probability
         return
     output_directory = tmp_path / "stm"
     assert saved_ensemble_main([str(par), str(output_directory), "--stm-only"]) == 0

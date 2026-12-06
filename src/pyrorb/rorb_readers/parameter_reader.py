@@ -319,6 +319,7 @@ class SavedEnsembleSettings:
     data_hub_reference: str
     pattern_reference: str
     pattern_kind: Literal["areal", "point"]
+    subarea_count: int
     first_probability_column: int
     last_probability_column: int
     first_duration_row: int
@@ -645,12 +646,15 @@ def _saved_inactive_depth_table(records: tuple[str, ...], start: int, stop: int)
 
 def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettings:
     """Bind the observed uniform, fixed-loss ARR2016 ensemble layouts."""
-    if len(lines) != 754 or _arr2016_anchor(lines) != 530:
+    anchor = _arr2016_anchor(lines)
+    if anchor not in (530, 531) or len(lines) not in (754, 784):
         message = "Unsupported ARR2016 saved ensemble layout"
         raise NotImplementedError(message)
     records = tuple(" ".join(line.split()) for line in lines)
-    _saved_ensemble_controls(records)
-    _saved_ensemble_generation_records(lines, records)
+    offset = anchor - 530
+    subarea_count = 11 if offset else 7
+    _saved_ensemble_controls(records, subarea_count)
+    _saved_ensemble_generation_records(lines, records, offset)
     for line in range(23, 516):
         if (line - 21) % 5 == 0:
             _saved_profile_record(records, line, "0.000 0.800")
@@ -660,7 +664,7 @@ def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettin
                 message = f"Expected an inactive fixed-width loss at record {line}"
                 raise NotImplementedError(message)
             exact_number(raw[:10].strip())
-    _saved_inactive_depth_table(records, 571, 754)
+    _saved_inactive_depth_table(records, 601 if offset else 571, len(lines))
     kc, m = _saved_design_pair(lines, 21)
     il, cl = _saved_design_pair(lines, 22)
     if kc <= 0 or m <= 0 or il < 0 or cl < 0:
@@ -673,10 +677,11 @@ def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettin
     first_probability, last_probability, first, last, _, increments, _, _ = records[13].split()
     return SavedEnsembleSettings(
         catchment,
-        lines[530].strip(),
-        lines[531].strip(),
-        lines[534].strip(),
+        lines[530 + offset].strip(),
+        lines[531 + offset].strip(),
+        lines[534 + offset].strip(),
         "point" if first == "6" else "areal",
+        subarea_count,
         int(first_probability),
         int(last_probability),
         int(first),
@@ -686,14 +691,20 @@ def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettin
         m,
         il,
         cl,
-        _saved_numeric_record(records, 534, 9),
+        _saved_numeric_record(records, 534 + offset, 9),
     )
 
 
-def _saved_ensemble_controls(records: tuple[str, ...]) -> None:
+def _saved_ensemble_controls(records: tuple[str, ...], subarea_count: int) -> None:
+    large_layout = subarea_count == 11
+    probabilities = {("7", "7"), ("9", "16")}
+    if large_layout:
+        probabilities.update((("7", "16"), *((str(column), str(column)) for column in (9, 11, 12, 13, 14, 15, 16))))
+    else:
+        probabilities.add(("9", "14"))
     axes = records[13].split()
     if (
-        axes[:2] not in (["7", "7"], ["9", "14"], ["9", "16"])
+        tuple(axes[:2]) not in probabilities
         or axes[2:4] not in (["19", "26"], ["6", "21"])
         or axes[4:] != ["1", "200", "0", "0.00"]
     ):
@@ -718,8 +729,16 @@ def _saved_ensemble_controls(records: tuple[str, ...]) -> None:
         517: " ".join(("1.00",) * 20),
         520: "0 0 0 0",
         521: "1",
-        527: "T 7",
-        528: " ".join(("100.00",) * 7),
+        527: f"T {subarea_count}",
+        len(records): " ".join(("0",) * 20),
+    }.items():
+        _saved_profile_record(records, line, expected)
+    _saved_uniform_generation_controls(records, large_layout)
+
+
+def _saved_uniform_generation_controls(records: tuple[str, ...], large_layout: bool) -> None:
+    offset = int(large_layout)
+    for line, expected in {
         529: " ".join(("1.00",) * 30),
         533: "1 0",
         536: "STANDARDAREA 1",
@@ -728,11 +747,19 @@ def _saved_ensemble_controls(records: tuple[str, ...]) -> None:
         539: "",
         540: "0 0 0 0 1 1 0 0 0-999",
         541: "0.00 0.00 0.00 0.00",
-        754: " ".join(("0",) * 20),
     }.items():
-        _saved_profile_record(records, line, expected)
-    for line in range(542, 571):
-        _saved_profile_record(records, line, " ".join(("100.00",) * 7))
+        _saved_profile_record(records, line + offset, expected)
+    width = 10 if large_layout else 7
+    row = " ".join(("100.00",) * width)
+    _saved_profile_record(records, 528, row)
+    if large_layout:
+        _saved_profile_record(records, 529, "100.00")
+        for line in range(543, 601, 2):
+            _saved_profile_record(records, line, row)
+            _saved_profile_record(records, line + 1, "100.00")
+    else:
+        for line in range(542, 571):
+            _saved_profile_record(records, line, row)
 
 
 def _parse_supplied_fit(lines: tuple[str, ...], records: tuple[str, ...]) -> SuppliedDesignSettings:

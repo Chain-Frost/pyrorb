@@ -155,9 +155,9 @@ the standard batch JSON, CSV and text reports. Python callers can use
 `export_saved_ensemble_stms` and `run_saved_ensemble` in
 `pyrorb.saved_ensemble`.
 
-The supported fixed-loss profiles include saved 50% AEP, 0.2 EY and
-selected AEPs down to 1 in 500. Long durations use the witnessed 100 km²
-areal patterns. Short-duration runs use the saved point-pattern file,
+The supported fixed-loss profiles include saved 50% AEP, 0.5 EY, 0.2 EY
+and selected AEPs down to 1 in 500. Long durations use the witnessed
+100 or 500 km² areal patterns. Short-duration runs use the saved point-pattern file,
 including cases above the published areal threshold. The exported storms
 and routed results have separate validation receipts.
 See the [bounded native comparison](work/2026-12-06-issue413-original-generated-ensemble.md).
