@@ -334,6 +334,7 @@ class SavedEnsembleSettings:
     storm_area_km2: Decimal | None = None
     regional_losses: bool = False
     standard_area_bin: str | None = None
+    additional_areas: tuple[tuple[Decimal, Decimal, Decimal, Decimal], ...] = ()
 
 
 def resembles_supplied_design(lines: tuple[str, ...]) -> bool:
@@ -653,7 +654,7 @@ def _saved_inactive_depth_table(records: tuple[str, ...], start: int, stop: int)
             raise NotImplementedError(message)
 
 
-def _saved_spatial_ensemble_header(records: tuple[str, ...]) -> None:
+def _saved_spatial_ensemble_header(records: tuple[str, ...], *, distributed: bool = False) -> None:
     for line, expected in {
         2: "3",
         3: "",
@@ -661,7 +662,7 @@ def _saved_spatial_ensemble_header(records: tuple[str, ...]) -> None:
         7: "",
         8: "",
         9: "3",
-        10: "T",
+        10: "F" if distributed else "T",
         11: "3",
         12: "3",
         13: "1",
@@ -803,6 +804,107 @@ def _saved_wrapped_spatial_factors(records: tuple[str, ...], count: int) -> tupl
     return spatial
 
 
+def _parse_saved_distributed_spatial_ensemble(
+    lines: tuple[str, ...], records: tuple[str, ...]
+) -> SavedEnsembleSettings:
+    """Bind the witnessed 26-subarea 24-hour spatial and interstation layout."""
+    axes = records[13].split()
+    if (
+        len(axes) != 8
+        or tuple(axes[:2]) not in {("3", "3"), ("4", "4"), ("5", "8"), ("7", "8")}
+        or axes[2:6] != ["4", "4", "1", "200"]
+        or axes[6] not in {"0", "1"}
+    ):
+        message = "Unsupported distributed spatial ensemble selectors at record 14"
+        raise NotImplementedError(message)
+    _saved_spatial_ensemble_header(records, distributed=True)
+    bins: dict[str, str | None] = {
+        "STANDARDAREA 1": None,
+        "STANDARDAREA 4": "500",
+        "STANDARDAREA 5": "1000",
+        "STANDARDAREA 7": "5000",
+    }
+    bin_code = records[540]
+    if bin_code not in bins:
+        message = "Unsupported distributed spatial ensemble bin at record 541"
+        raise NotImplementedError(message)
+    for line, expected in {
+        516: " ".join(("1.00",) * 20),
+        517: " ".join(("1.00",) * 20),
+        520: "3 1 3 0",
+        521: "1",
+        530: "F 26",
+        534: " ".join(("1.00",) * 30),
+        538: "1 0",
+        542: " ".join(("1",) * 30),
+        543: "1",
+        544: "",
+        545: "1 0 1 1 1 1 0 0 0 -999",
+        546: "0",
+        547: "0.00 0.00 0.00 0.00",
+        818: " ".join(("0",) * 20),
+    }.items():
+        _saved_profile_record(records, line, expected)
+    _saved_ensemble_generation_records(lines, records, 5)
+    spatial = _saved_distributed_factors(records)
+    _saved_inactive_depth_table(records, 635, 818)
+    for line in range(23, 516):
+        if line not in (26, 27):
+            expected = "0.000 0.800" if (line - 21) % 5 == 0 else "0.000 0.000"
+            _saved_profile_record(records, line, expected)
+    kc, m, il, cl = _saved_validated_run_values(lines)
+    next_kc, next_m = _saved_design_pair(lines, 26)
+    next_il, next_cl = _saved_design_pair(lines, 27)
+    if min(next_kc, next_m) <= 0 or min(next_il, next_cl) < 0:
+        message = "Saved second interstation routing and loss values are invalid"
+        raise ValueError(message)
+    area = exact_number(axes[7])
+    if (axes[6] == "1" and not 300 <= area <= 5200) or (axes[6] == "0" and (area or bins[bin_code])):
+        message = "Unsupported saved distributed spatial storm-area override"
+        raise NotImplementedError(message)
+    return SavedEnsembleSettings(
+        lines[3].strip(),
+        lines[535].strip(),
+        lines[536].strip(),
+        lines[539].strip(),
+        "areal",
+        26,
+        int(axes[0]),
+        int(axes[1]),
+        4,
+        4,
+        200,
+        kc,
+        m,
+        il,
+        cl,
+        _saved_numeric_record(records, 539, 9),
+        spatial_factors_percent=spatial,
+        storm_area_km2=area or None,
+        standard_area_bin=bins[bin_code],
+        additional_areas=((next_kc, next_m, next_il, next_cl),),
+    )
+
+
+def _saved_distributed_factors(records: tuple[str, ...]) -> tuple[Decimal, ...]:
+    widths = (10, 10, 6)
+    spatial = tuple(
+        value for line, width in enumerate(widths, 531) for value in _saved_numeric_record(records, line, width)
+    )
+    if any(value <= 0 for value in spatial):
+        message = "Distributed spatial ensemble requires positive rainfall factors"
+        raise NotImplementedError(message)
+    defaults = (Decimal(100),) * 26
+    for start in range(548, 635, 3):
+        saved = tuple(
+            value for line, width in enumerate(widths, start) for value in _saved_numeric_record(records, line, width)
+        )
+        if saved != (spatial if start < 578 else defaults):
+            message = f"Unsupported distributed spatial rainfall factors at record {start}"
+            raise NotImplementedError(message)
+    return spatial
+
+
 def _saved_validated_run_values(
     lines: tuple[str, ...], *, loss_line: int = 22
 ) -> tuple[Decimal, Decimal, Decimal, Decimal]:
@@ -820,6 +922,8 @@ def _saved_validated_run_values(
 def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettings:
     """Bind the observed fixed-loss ARR2016 ensemble layouts."""
     anchor = _arr2016_anchor(lines)
+    if anchor == 535 and len(lines) == 818:
+        return _parse_saved_distributed_spatial_ensemble(lines, tuple(" ".join(line.split()) for line in lines))
     if anchor == 531 and len(lines) == 785:
         return _parse_saved_wrapped_spatial_ensemble(lines, tuple(" ".join(line.split()) for line in lines))
     if anchor == 530 and len(lines) == 755:

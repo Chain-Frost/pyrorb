@@ -161,7 +161,9 @@ and selected AEPs down to 1 in 500. Long durations use the witnessed
 point-pattern file, including cases above the published areal threshold.
 The supported 12- to 72-hour spatial ensembles also bind the saved
 storm-area override, ordered subarea rainfall factors, embedded-burst
-filter and median pre-burst table. These profiles use the saved fixed
+filter and median pre-burst table. The supported distributed 24-hour
+profile also binds the two active routing and loss pairs to the original
+interstation boundary. These profiles use the saved fixed
 losses or the verified regional losses selected by the PAR. The exported
 storms and routed results have
 separate validation receipts.

@@ -94,6 +94,27 @@ def test_observed_design_rejects_truncated_ordinates() -> None:
 DUMMY = OBSERVED.with_name("dummy-design")
 
 
+def test_dummy_design_routes_saved_24_hour_combined_preburst(tmp_path: Path) -> None:
+    run = parse_run_bytes(*((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
+    storm = replace(
+        run.storm,
+        timestep_hours=Decimal(1),
+        calculation_increments=200,
+        percentages=(Decimal("0.20"),) * 21 + (Decimal(4),) * 20 + (Decimal(5),) * 4,
+        pattern_basis="combined_preburst_percent",
+        preburst_bins=21,
+    )
+    combined = replace(run, storm=storm)
+    project = tmp_path / "combined.json"
+    write_project(project, Project("dummy-with-preburst", "explicit", EmbeddedRun(combined)))
+    result = run_engine_project(project)
+    assert result.status == "computed_unvalidated"
+    assert tuple(graph.print_id for graph in result.hydrographs) == ("print_1", "print_2")
+    assert len(result.physical_time_hours) == 201
+    with pytest.raises(ValueError, match=r"Code 7\.2 requires"):
+        replace(run, storm=replace(storm, timestep_hours=Decimal("0.5")))
+
+
 def test_dummy_design_partitions_losses_and_routes_across_boundary(tmp_path: Path) -> None:
     run = parse_run_bytes(*((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
     assert run.interstation_boundary == 2

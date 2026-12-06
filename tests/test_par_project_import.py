@@ -57,6 +57,7 @@ from pyrorb.rorb_model import (
     to_json,
 )
 from pyrorb.rorb_par import inspect_par_bytes, read_par_file
+from pyrorb.rorb_readers.parameter_reader import parse_saved_ensemble_settings
 from pyrorb.rorb_readers.readers import read_rorb_bytes
 from pyrorb.saved_ensemble import main as saved_ensemble_main
 from pyrorb.saved_ensemble import run_saved_ensemble
@@ -1086,6 +1087,51 @@ def test_export_saved_spatial_preburst_ensemble(
         assert exc.value.code == 1
         assert "Saved regional loss pair differs" in capsys.readouterr().err
     assert par.read_bytes() == originals
+
+
+def test_saved_distributed_spatial_ensemble_keeps_active_area_pairs() -> None:
+    records = (
+        _saved_spatial_design_bytes(
+            10,
+            changes={
+                2: "3",
+                10: "F",
+                11: "3",
+                14: "3 3 4 4 1 200 1 350.85",
+                22: "16.000 1.500",
+                520: "3 1 3 0",
+                536: "STANDARDAREA 4",
+            },
+        )
+        .decode()
+        .splitlines()
+    )
+    for line in range(23, 516):
+        if (line - 21) % 5:
+            records[line - 1] = "0.000 0.000"
+    records[25:27] = ["24.500 0.800", "21.000 2.000"]
+    records[525:528] = [
+        records[525],
+        "F 26",
+        records[527],
+        " ".join(("95.00",) * 10),
+        " ".join(("105.00",) * 6),
+    ]
+    records[521:521] = ["0.0000E+00" * 2] * 3
+    spatial = records[530:533]
+    defaults = [" ".join(("100.00",) * width) for width in (10, 10, 6)]
+    records[547:576] = spatial * 10 + defaults * 19
+    assert len(records) == 818
+
+    settings = parse_saved_ensemble_settings(tuple(records))
+    assert settings.additional_areas == ((Decimal("24.500"), Decimal("0.800"), Decimal(21), Decimal(2)),)
+    assert settings.initial_loss_mm == Decimal(16)
+    assert settings.standard_area_bin == "500"
+    assert settings.subarea_count == 26
+    assert settings.spatial_factors_percent[10:] == (Decimal(95),) * 10 + (Decimal(105),) * 6
+    records[30] = "25.000 0.800"
+    with pytest.raises(NotImplementedError, match="record 31"):
+        parse_saved_ensemble_settings(tuple(records))
 
 
 def test_export_wrapped_spatial_ensemble_preserves_trailing_subareas(tmp_path: Path) -> None:

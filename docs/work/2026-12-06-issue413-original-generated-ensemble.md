@@ -186,3 +186,35 @@ At this checkpoint 33 of 38 earlier eleven-subarea cases complete
 the source and installed routing comparison. With the supplied-storm,
 earlier uniform and spatial cases, 54 of 128 native-completed original
 projects are numerically qualified.
+
+## Spatial ensembles with interstation routing
+
+Sixteen original 818-record projects now regenerate their 24-hour storms
+from the saved PAR and original rainfall resources. The parser preserves
+all 26 spatial factors and binds the two populated routing and loss
+pairs to the original dummy-gauge boundary. The trailing zero Kc is
+inactive. The selected forcing keeps 21 pre-burst bins, the saved
+standard-area choice, and the original order of subareas and prints.
+
+All 320 generated storm files match the retained native rainfall values
+from source and the isolated wheel. All 265,320 discharge ordinates at
+1,320 native series match at printed precision, with matching first peak
+indices and physical-volume rounding intervals. The ordinary print IDs
+come from the CATG. Native special-storage inflow and outflow columns
+are matched separately to the corresponding existing diagnostic flows.
+The full source and wheel numerical reports agree.
+
+The public 50-case CMD reports also agree from source and wheel.
+The two existing zero-flow scalar comparisons remain incomplete.
+The CPython 3.14.6 Windows wheel SHA-256 is
+`e6cbe2b7a02701d504223e66464a4d47ad83d2a1bc2e70a8b5ebf818937cbcc3`.
+The package code fingerprint is
+`aa44c08b4e531a6122a57aaea7e8244a2e052b41b3ce3a681fa3eca52d7d8cbf`.
+
+Earlier aggregate checkpoints counted one representative per original
+byte object. The native inventory contains 128 locators representing
+122 distinct saved objects. Six pairs share the original PAR hash,
+resource binding and native evidence. Two earlier cohorts account for
+three such pairs already verified. The current evidence covers
+75 of 122 distinct projects and 78 of 128 original locators. Individual
+locator and native-output dispositions remain in private evidence.

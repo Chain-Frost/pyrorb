@@ -11,7 +11,13 @@ from pathlib import Path
 from typing import Literal
 
 from ._cmd644.precision import store
-from .arr_arf import ARFCoefficients, PreparedARR2019ARF, calculate_arr2019_arf, legacy_datahub_coefficients
+from .arr_arf import (
+    ARFCoefficients,
+    PreparedARR2019ARF,
+    calculate_arr2019_arf,
+    calculate_saved_rorbwin_short_filter_arf,
+    legacy_datahub_coefficients,
+)
 from .arr_data import LegacyPreburst
 from .arr_import import parse_arr_txt
 from .arr_patterns import Pattern, PatternSet, parse_pattern_csv
@@ -85,12 +91,14 @@ def _prepare_storms(
     ):
         message = "Saved regional loss pair differs from the supplied Data Hub storm losses"
         raise ValueError(message)
-    if settings.storm_area_km2 is not None:
+    if settings.spatial_factors_percent:
         preburst = next((table for table in data_hub.legacy_preburst if table.percentile == 50), None)
         if preburst is None:
             message = "Saved spatial ensemble requires the Data Hub median pre-burst table"
             raise ValueError(message)
-        return _prepare_spatial_storms(settings, source_ids, ifd, patterns, factors, preburst, region)
+        return _prepare_spatial_storms(
+            settings, source_ids, ifd, patterns, factors, preburst, region, settings.storm_area_km2 or area
+        )
 
     probabilities = ifd.probabilities[settings.first_probability_column - 1 : settings.last_probability_column]
     labels = ("50%", "0.5EY", "20%", "0.2EY", "10%", "5%", "2%", "1%", "1 in 200", "1 in 500")
@@ -295,15 +303,17 @@ def _prepare_spatial_storms(
     factors: ARFCoefficients,
     preburst: LegacyPreburst,
     region: str,
+    area: Decimal,
 ) -> tuple[tuple[str, StormModel], ...]:
-    area = settings.storm_area_km2
-    if area is None:
-        message = "Saved spatial ensemble is missing its storm area"
-        raise ValueError(message)
     probabilities = ifd.probabilities[settings.first_probability_column - 1 : settings.last_probability_column]
     labels = tuple(probability.label for probability in probabilities)
     frequent = ("50%", "20%", "10%", "5%", "2%", "1%")
-    if labels not in {frequent, ("63.20%", *frequent)} or ifd.durations_min[:4] != (360, 540, 720, 1440):
+    admitted = (
+        {("50%",), ("20%",), ("10%", "5%", "2%", "1%"), ("2%", "1%")}
+        if settings.additional_areas
+        else {frequent, ("63.20%", *frequent)}
+    )
+    if labels not in admitted or ifd.durations_min[:4] != (360, 540, 720, 1440):
         message = "Saved spatial ensemble requires the witnessed 12- and 24-hour IFD axis"
         raise NotImplementedError(message)
     durations = ifd.durations_min[settings.first_duration_row - 1 : settings.last_duration_row]
@@ -318,6 +328,12 @@ def _prepare_spatial_storms(
             settings, source_ids, ifd, patterns, factors, preburst, region, area, probability, duration
         )
     )
+
+
+def _saved_ensemble_filter_arf(area: Decimal, minutes: int, aep: Decimal, factors: ARFCoefficients) -> Decimal:
+    if area > 1000 and minutes <= 720:
+        return calculate_saved_rorbwin_short_filter_arf(area, minutes, aep)
+    return PreparedARR2019ARF(area, minutes, factors, getcontext()).calculate(aep, division_boundary=aep > 50).factor
 
 
 def _prepare_spatial_probability(
@@ -349,8 +365,7 @@ def _prepare_spatial_probability(
         saved_rorbwin_aep_band="frequent" if aep >= 20 else "intermediate" if aep >= 5 else "rare",
     )
     areal_depths = {
-        minutes: ifd.depth_mm_at(minutes, probability)
-        * PreparedARR2019ARF(area, minutes, factors, getcontext()).calculate(aep, division_boundary=aep > 50).factor
+        minutes: ifd.depth_mm_at(minutes, probability) * _saved_ensemble_filter_arf(area, minutes, aep, factors)
         for minutes in ifd.durations_min
         if minutes <= duration
     }
@@ -373,7 +388,7 @@ def _prepare_spatial_probability(
     storms: list[tuple[str, StormModel]] = []
     key_prefix = f"aep{_probability_id(probability)}-{duration}min"
     depth = nominal
-    if settings.last_duration_row == 7:
+    if settings.last_duration_row == 7 or settings.additional_areas:
         point_depth = store(float(ifd.depth_mm_at(duration, probability)))
         native_arf = _saved_long_arf(area, duration, aep, factors) if duration >= 1440 else float(nominal) / point_depth
         depth = Decimal(store(point_depth * store(native_arf)))
@@ -420,16 +435,20 @@ def _load_saved_ensemble(
         data_hub_data=data,
         pattern_data=pattern_data,
     )
+    area_values = (
+        (settings.kc, settings.m, settings.initial_loss_mm, settings.continuing_loss_mm_h),
+        *settings.additional_areas,
+    )
     params = ParameterSet(
         settings.catchment_reference,
         "generated-design.stm",
-        True,
+        not settings.additional_areas,
         3,
         1,
+        len(area_values),
         1,
-        1,
-        (RoutingValue(1, settings.kc, settings.m),),
-        (LossValue(1, 1, settings.initial_loss_mm, settings.continuing_loss_mm_h),),
+        tuple(RoutingValue(index, kc, m) for index, (kc, m, _, _) in enumerate(area_values, 1)),
+        tuple(LossValue(index, 1, il, cl) for index, (_, _, il, cl) in enumerate(area_values, 1)),
     )
     run = RunModel(params, catg.model, prepared[0][1])
     project = Project("saved-rorbwin-ensemble", "legacy-rorb", EmbeddedRun(run))

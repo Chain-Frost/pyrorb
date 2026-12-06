@@ -340,6 +340,22 @@ def _evaluate_arf(
     return _clamp(result, negative_policy, steps)
 
 
+def calculate_saved_rorbwin_short_filter_arf(
+    catchment_area_km2: Decimal, duration_min: int, aep_percent: Decimal
+) -> Decimal:
+    """Evaluate the witnessed RORBwin short limits for large saved spatial filters."""
+    if (
+        not catchment_area_km2.is_finite()
+        or not 1000 < catchment_area_km2 <= 30000
+        or duration_min not in {360, 540, 720}
+        or not aep_percent.is_finite()
+        or not 1 <= aep_percent <= 50
+    ):
+        message = "Unsupported RORBwin large-area embedded-burst limit"
+        raise ARRFormatError(message)
+    return _evaluate_arf(catchment_area_km2, duration_min, aep_percent, None, "floor_zero", [])
+
+
 def calculate_arr2019_arf(
     *,
     catchment_area_km2: Decimal,
