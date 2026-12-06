@@ -241,8 +241,11 @@ python -m pyrorb.saved_monte_carlo model.par --seed 413 --samples-per-division 5
 ```
 
 The report uses all successful peaks, including zeros, and retains the
-frequency reliability flags. It includes the rare target when the original IFD
-contains a verified repeated terminal rare column. A duration with missing
+frequency reliability flags. Report sites follow the catchment's control order.
+Code 16 contributes the storage outflow and inflow series, in that order.
+Their `print_id` values use the existing storage series identifiers. The report
+includes the rare target when the original IFD contains a verified repeated
+terminal rare column. A duration with missing
 or failed draws reports its status and draw counts. A critical duration is only
 reported for a site and target that could be evaluated at every saved duration.
 The report retains the original targets. The saved-PAR native regression scores

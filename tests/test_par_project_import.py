@@ -1117,6 +1117,35 @@ def test_saved_mc_cli_compiled_frequency_matches_reference(tmp_path: Path, capsy
     assert compiled == reference
 
 
+@pytest.mark.parametrize("code", [6, 16])
+def test_saved_mc_frequency_respects_storage_print_order(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], code: int
+) -> None:
+    args, durations = _saved_mc_frequency_arguments(tmp_path)
+    (tmp_path / "catchment.catg").write_text(
+        "MC storage control\nC RORB_GE 002\nC #NODES\nC 0\nC #REACHES\nC 0\nC #STORAGES\nC 0\n"
+        "C #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n1\n1,2,-99\n"
+        + "2,2,-99\n" * 7
+        + f"7\nBefore storage\n{code}\nBasin\n0,0,4,1,-99\n0,-99\n7\nAfter storage\n0\n"
+        + "2," * 8
+        + "-99\n0,-99\n",
+        encoding="ascii",
+    )
+    assert saved_mc_main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    storage_sites = ("storage_1_outflow", "storage_1_inflow") if code == 16 else ()
+    expected = ("print_1", *storage_sites, "print_2")
+    assert [item["duration_min"] for item in report["durations"]] == list(durations)
+    assert tuple(critical["print_id"] for critical in report["critical_durations"]) == expected
+    for item in report["durations"]:
+        sites = {site["print_id"]: site["targets"] for site in item["sites"]}
+        assert tuple(sites) == expected
+        if code == 16:
+            assert sites["storage_1_outflow"] == sites["print_2"]
+            assert sites["storage_1_inflow"] == sites["print_1"]
+            assert sites["storage_1_outflow"] != sites["storage_1_inflow"]
+
+
 def test_saved_mc_frequency_keeps_failed_duration_out_of_critical_selection(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

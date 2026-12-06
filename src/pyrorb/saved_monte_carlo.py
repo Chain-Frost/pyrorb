@@ -229,7 +229,7 @@ def iter_saved_monte_carlo(
     patterns: Path | None = None,
 ) -> Iterator[SavedMonteCarloResult]:
     """Run fresh draws for a supported original PAR with the selected Python-CMD implementation."""
-    for _, _, result in _iter_saved_monte_carlo(
+    for _, _, _, result in _iter_saved_monte_carlo(
         parameters,
         seed=seed,
         samples_per_division=samples_per_division,
@@ -254,7 +254,7 @@ def _iter_saved_monte_carlo(
     ifd: Path | None = None,
     data_hub: Path | None = None,
     patterns: Path | None = None,
-) -> Iterator[tuple[SamplePlan, str | None, SavedMonteCarloResult]]:
+) -> Iterator[tuple[SamplePlan, str | None, tuple[str, ...], SavedMonteCarloResult]]:
     path = parameters.absolute()
     raw = read_bounded_source_bytes(path)
     lines = SourceDocument.from_bytes(raw).lines
@@ -378,6 +378,7 @@ def _iter_saved_monte_carlo(
         )
         prepared.append((plan, division, ratios))
 
+    site_ids = _frequency_site_ids(cat.model)
     for plan, division, preburst in prepared:
         records, events = tee(
             (sample, *_event_for_draw(sample, pattern_data, settings, division[sample.stratum_id], preburst, controls))
@@ -388,8 +389,20 @@ def _iter_saved_monte_carlo(
             yield (
                 plan,
                 ifd_data.probabilities[-1].label if ifd_data.terminal_probability_repeated else None,
+                site_ids,
                 SavedMonteCarloResult(seed, sample, depth, prefix, loss, outcome),
             )
+
+
+def _frequency_site_ids(catchment: CatchmentModel) -> tuple[str, ...]:
+    """Order ordinary prints and requested storage discharges by source control."""
+    sites: list[str] = []
+    for control in catchment.controls:
+        if control.print_id is not None:
+            sites.append(control.print_id)
+        if control.code == 16 and control.storage_id is not None:
+            sites.extend((f"{control.storage_id}_outflow", f"{control.storage_id}_inflow"))
+    return tuple(sites)
 
 
 @dataclass(frozen=True, slots=True)
@@ -429,10 +442,10 @@ def _site_frequency(
 
 
 def _duration_frequency(
-    plan: SamplePlan, group: Iterator[tuple[SamplePlan, str | None, SavedMonteCarloResult]]
+    plan: SamplePlan, group: Iterator[tuple[SamplePlan, str | None, tuple[str, ...], SavedMonteCarloResult]]
 ) -> tuple[SavedMonteCarloResult, str | None, Counter[str], tuple[_FrequencySite, ...]]:
-    _, repeated_label, first = next(group)
-    draws = (draw for _, _, draw in group)
+    _, repeated_label, site_ids, first = next(group)
+    draws = (draw for _, _, _, draw in group)
     spec = plan.spec()
     strata = cast("list[dict[str, object]]", spec["strata"])
     divisions = tuple(
@@ -445,7 +458,7 @@ def _duration_frequency(
         for point in cast("list[dict[str, object]]", ifd["points"])
     )
     peaks: dict[str, dict[str, list[float]]] = {
-        site: {division.stratum_id: [] for division in divisions} for site in first.outcome.requested_print_ids
+        site: {division.stratum_id: [] for division in divisions} for site in site_ids
     }
     statuses: Counter[str] = Counter()
     for draw in chain((first,), draws):
@@ -454,6 +467,13 @@ def _duration_frequency(
             for graph in draw.outcome.hydrographs:
                 if graph.print_id in peaks and graph.discharge_m3_s:
                     peaks[graph.print_id][draw.sample.stratum_id].append(max(graph.discharge_m3_s))
+            for flow in draw.outcome.diagnostic_flows:
+                if (
+                    flow.quantity_kind in ("storage_outflow", "storage_inflow")
+                    and flow.series_id in peaks
+                    and flow.flow_m3_s
+                ):
+                    peaks[flow.series_id][draw.sample.stratum_id].append(max(flow.flow_m3_s))
     sites = tuple(
         _site_frequency(
             NativeFrequencyMetadata(
