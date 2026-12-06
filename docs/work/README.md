@@ -4,6 +4,7 @@
 
 - [PYR6-B — original project admission](2026-12-06-pyr6-original-project-admission.md) — 29/47 bounded candidate admissions and retained adverse projected comparisons.
 - [RORBwin saved-PAR parser (#413)](2026-12-06-issue413-saved-par-parser.md) — fixed-width settings inspection for 172 original locators. Runnable admission remains 0/174.
+- [Original-project MVP integration review](2026-12-06-original-project-mvp-review.md) — combined component ancestry and the saved-PAR compatibility gate.
 - [PYR6-C — mixed routing controls](2026-12-06-pyr6-mixed-routing-controls.md) — four matched wet witnesses, 670 printed Q and remaining refusals.
 - [PYR6-D — nonlinear storage continuity](2026-12-06-pyr6-nonlinear-storage-continuity.md) — audit and research-only conservative proposal.
 - [PYR6-G — bounded MVP acceptance](2026-12-06-pyr6-mvp-acceptance.md) — published v26.12.5.1 verification and final candidate preparation.
