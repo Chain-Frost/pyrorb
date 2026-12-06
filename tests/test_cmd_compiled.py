@@ -22,9 +22,11 @@ from pyrorb._cmd644.power import bounded_power
 from pyrorb._cmd644.precision import UnsupportedNumericPath, store
 from pyrorb._cmd644.preparation import Preparation, prepare
 from pyrorb._cmd644.routing import NetworkResult, NetworkSites, route_network, route_reach
+from pyrorb.cmd_engine import adapt_event
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome, EngineSelection
-from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, project_to_json
+from pyrorb.integration import parse_run_bytes
+from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, SourceFile, load_project, project_to_json
 from pyrorb.rorb_model import RunModel
 
 pytest.importorskip("numba")
@@ -110,27 +112,15 @@ def test_multireach_full_state_and_loss_equivalence() -> None:
     number = cast("Callable[[float], NumberInput]", namespace["number"])
     base = authored()
     geometry = compute_geometry(base)
-    successes = failures = 0
     for i in range(12):
         event = variant(base, i, include_linear=True)
         expected_preparation = prepare(event)
         actual_preparation = prepare_compiled(event)
         assert actual_preparation == expected_preparation
-        try:
-            expected = route_network(event, geometry, expected_preparation)
-        except UnsupportedNumericPath:
-            failures += 1
-            with pytest.raises(UnsupportedNumericPath) as full_failure:
-                route_network(event, geometry, actual_preparation, compiled=True)
-            with pytest.raises(UnsupportedNumericPath) as fused_failure:
-                compute_compiled_sites(event, geometry)
-            assert str(fused_failure.value) == str(full_failure.value)
-        else:
-            successes += 1
-            actual = route_network(event, geometry, actual_preparation, compiled=True)
-            _assert_network(expected, actual)
-            _assert_fused_buffers(event, geometry, actual_preparation, actual)
-    assert (successes, failures) == (11, 1)
+        expected = route_network(event, geometry, expected_preparation)
+        actual = route_network(event, geometry, actual_preparation, compiled=True)
+        _assert_network(expected, actual)
+        _assert_fused_buffers(event, geometry, actual_preparation, actual)
     _assert_prepared_network_controls(base, number)
 
 
@@ -185,12 +175,13 @@ def _assert_prepared_network_controls(base: Event, number: Callable[[float], Num
             assert actual_preparation.crossings[0].equality_bins_before_crossing == (2, 3, 4)
             assert actual_preparation.crossings[0].bin_one_based == 5
 
-    # The full linear tail is an existing numerical refusal; no stale event state may survive it.
+    # The linear recession must round to zero without refusing the event.
     long_linear = replace(base, m=number(1))
-    with pytest.raises(UnsupportedNumericPath):
-        route_network(long_linear, geometry, prepare(long_linear))
-    with pytest.raises(UnsupportedNumericPath):
-        compute_compiled(long_linear, geometry)
+    expected_linear = route_network(long_linear, geometry, prepare(long_linear))
+    actual_preparation, actual_linear = compute_compiled(long_linear, geometry)
+    assert expected_linear.outlet[-1] == 0.0
+    _assert_network(expected_linear, actual_linear)
+    _assert_fused_buffers(long_linear, geometry, actual_preparation, actual_linear)
 
     # A geometry with the same topology must bind actual coefficients, including signed-zero guards.
     bad_geometry = replace(
@@ -242,7 +233,7 @@ def _site_outcome(case: tuple[Event, Geometry]) -> NetworkSites | str:
 def _assert_threaded_sites(cases: tuple[tuple[Event, Geometry], ...]) -> None:
     """A refused event does not poison an unrelated event or earlier result."""
     expected = tuple(_site_outcome(case) for case in cases)
-    assert sum(isinstance(outcome, str) for outcome in expected) == 3
+    assert sum(isinstance(outcome, str) for outcome in expected) == 2
     for workers in (2, 4):
         with ThreadPoolExecutor(max_workers=workers) as pool:
             actual = tuple(pool.map(_site_outcome, cases))
@@ -342,3 +333,126 @@ def test_existing_public_cmd_corpus(tmp_path: Path) -> None:
     assert expected.status == "computed_unvalidated"
     assert len(expected.diagnostic_flows) == 4
     _assert_outcomes(expected, actual)
+
+
+def _mixed_control_event(tmp_path: Path, par: bytes, catg: bytes, stm: bytes) -> Event:
+    model = parse_run_bytes(par, catg, stm).model
+    path = tmp_path / "mixed-control.json"
+    path.write_bytes(project_to_json(Project("mixed-control", "explicit", EmbeddedRun(model))).encode("utf-8"))
+    return adapt_event(load_project(path))
+
+
+@pytest.mark.parametrize("shifts", [(2,), (2, -4), (10,)])
+def test_pyr6_shift_kernel_prediction(tmp_path: Path, shifts: tuple[int, ...]) -> None:
+    """Compare full routing states after loading the translated storage profile."""
+    fixture = ROOT / "tests/fixtures/cmd-storage-mixed-controls.json"
+    cases = cast("dict[str, dict[str, str]]", json.loads(fixture.read_text(encoding="utf-8")))
+    native = cases["explicit-storage-formula-backward"]
+    par = b"""# BEGIN
+Cat file :model.catg
+Stm file :event.stm
+Lumped kc:T
+Verbosity:3
+Lossmodel:1
+Num ISA  :1
+ISA 1    :1,0.8
+Num burst:1
+ISA 1    :0,0
+# END
+"""
+    base = _mixed_control_event(tmp_path, par, native["catchment"].encode(), native["storm"].encode())
+    (position,) = (i for i, control in enumerate(base.controls) if control.code == 18)
+    records = "\n".join(f"18,{shift},-99" for shift in shifts)
+    catg = native["catchment"].replace("18,-2,-99", records)
+    event = _mixed_control_event(tmp_path, par, catg.encode(), native["storm"].encode())
+    geometry = compute_geometry(event)
+    preparation = prepare(event)
+    reference = route_network(event, geometry, preparation)
+    compiled_preparation, compiled = compute_compiled(event, geometry)
+
+    assert geometry == compute_geometry(base)
+    assert compiled_preparation == preparation
+    _assert_network(reference, compiled)
+    assert compiled.storages == reference.storages
+    assert compiled.channel_io == reference.channel_io
+    assert compiled.translations == reference.translations
+    assert tuple(record.control_index_one_based for record in reference.translations) == tuple(
+        range(position + 1, position + 1 + len(shifts))
+    )
+    before = reference.prints[0].q
+    assert len(before) == 17
+    assert before[2] > 0
+    assert before[-1] > 0
+    first = reference.translations[0]
+    assert first.before == before
+    if shifts == (10,):
+        assert first.after == (0.0,) * 7 + before[7:10] + before[:7]
+    else:
+        assert first.after == (0.0, 0.0, *before[:-2])
+    if len(shifts) == 2:
+        second = reference.translations[1]
+        assert second.before == first.after
+        assert second.after == first.after[4:] + (0.0,) * 4
+        assert second.after[0] > 0
+
+    downstream = reference.reaches[-1]
+    assert downstream.membership == (1,)
+    assert downstream.incoming == reference.translations[-1].after
+    assert downstream.q[0] == downstream.incoming[0]
+    if len(shifts) == 2:
+        assert downstream.s[0] > 0
+    else:
+        assert downstream.s[0] == 0
+
+
+def test_pyr6_interstation_transfer_kernel_prediction(tmp_path: Path) -> None:
+    """Exercise one shared lateral allocation across a real two-area partition."""
+    fixture = ROOT / "tests/fixtures/rorb/cmd644-gauging/dummy-design"
+    par = (
+        (fixture / "model.par")
+        .read_text(encoding="utf-8")
+        .replace("ISA 1    :2,1\nISA 2    :8,1", "ISA 1    :2,0.8\nISA 2    :8,0.9")
+    )
+    catg = (
+        (fixture / "model.catg")
+        .read_text(encoding="utf-8")
+        .replace("\n1\n1,2,-99", "\n0\n1,1,2,-99")
+        .replace("2,3,-99", "2,2,3,0.15,-99")
+        .replace("2,6,-99", "2,1,6,-99")
+        .replace("5,4,-99", "5,3,4,0.2,-99")
+    )
+    stm = (fixture / "event.stm").read_text(encoding="utf-8")
+    base = _mixed_control_event(tmp_path, par.encode(), catg.encode(), stm.encode())
+    assert len(base.interstation) == 2
+    assert tuple(area.reach_ids for area in base.interstation) == ((1, 2), (3, 4))
+    assert tuple(area.m.stored for area in base.interstation) == (store(0.8), store(0.9))
+
+    mixed_catg = catg.replace("2,2,3,0.15,-99", "19,0,2,1,0,-99\n2,2,3,0.15,-99")
+    mixed_stm = stm + "2,5,-99\nExternal\n0,2,1,0,-99\n"
+    event = _mixed_control_event(tmp_path, par.encode(), mixed_catg.encode(), mixed_stm.encode())
+    geometry = compute_geometry(event)
+    preparation = prepare(event)
+    reference = route_network(event, geometry, preparation)
+    compiled_preparation, compiled = compute_compiled(event, geometry)
+
+    assert geometry == compute_geometry(base)
+    assert preparation == prepare(base) == compiled_preparation
+    assert preparation.excess == ((1.5, 11.5, 15.5, 7.5), (2.5, 14.5, 19.5, 9.5), (0, 12, 24, 11))
+    _assert_network(reference, compiled)
+    assert reference.channel_io == compiled.channel_io
+    assert tuple(reach.exponent for reach in reference.reaches) == (store(0.8),) * 2 + (store(0.9),) * 2
+    assert tuple(reach.membership for reach in reference.reaches) == ((1,), (1, 2), (1, 2, 3), (1, 2, 3))
+    assert tuple(record.membership for record in reference.prints) == ((1, 2), (1, 2, 3))
+    assert tuple(record.control_index_one_based for record in reference.prints) == (4, 7)
+    assert tuple(record.control_index_one_based for record in reference.channel_io) == (2, 2)
+    assert tuple(record.reach_index_one_based for record in reference.channel_io) == (2, 3)
+    prescribed = (0.0, 0.0, 0.0, 2.0, 1.0) + (0.0,) * 16
+    for record, length in zip(reference.channel_io, (3, 6), strict=True):
+        share = store(length / 9 / 2)
+        assert record.transfer == tuple(store(2 * store(value * share)) for value in prescribed)
+    upstream = reference.channel_io[0].downstream
+    assert reference.prints[0].q == upstream
+    assert reference.reaches[2].incoming == tuple(
+        store(store(q + rain) + store(flow * store(6 / 9 / 2)))
+        for q, rain, flow in zip(upstream, preparation.hydrographs[2], prescribed, strict=True)
+    )

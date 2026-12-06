@@ -77,5 +77,74 @@
         "2.42E+07"
       ]
     }
+  },
+  "isa-cross-boundary-inflow": {
+    "catchment": "PYR4 H synthetic chain\nC RORB_GE 002\nC #FILE COMMENTS\nC 0\nC #SUB-AREA AREA COMMENTS\nC 0\nC #IMPERVIOUS FRACTION COMMENTS\nC 0\nC #BACKGROUND IMAGE\nC T F\nC #NODES\nC 0\nC #REACHES\nC 0\nC #STORAGES\nC 0\nC #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n0\n1,1,2,-99\n19,0,2,1,0,-99\n2,2,3,0.15,-99\n7.2\nDummy Gauge\n2,1,6,-99\n5,3,4,0.2,-99\n7\nOutlet\n0\n3,5,7,-99\n0,-99\n",
+    "storm": "PYR4-H event\nDESIGN\n0.5,20,1,1,1,-99\n0,4\nTemporal pattern (% of depth)\n10,30,40,20,-99\n40,50,65,-99\n2,5,-99\nExternal\n0,2,1,0,-99\n",
+    "report_sha256": "9bd32fc454989ba8af59d096fb0520a2415cc6b1122a18ab753d86f5a7e78ca7",
+    "native_clock": [
+      "0.50",
+      "1.00",
+      "1.50",
+      "2.00",
+      "2.50",
+      "3.00",
+      "3.50",
+      "4.00",
+      "4.50",
+      "5.00",
+      "5.50",
+      "6.00",
+      "6.50",
+      "7.00",
+      "7.50",
+      "8.00",
+      "8.50",
+      "9.00",
+      "9.50",
+      "10.00",
+      "10.50"
+    ],
+    "series": {
+      "code19:2:reach_2:channel_io_downstream_flow": "0.0000 1.8072 19.7800 53.1269 57.5288 31.3482 11.9846 5.5351 2.8516 1.6086 0.9696 0.6151 0.4066 0.2780 0.1956 0.1410 0.1039 0.0779 0.0594 0.0459 0.0360",
+      "code19:2:reach_2:channel_io_transfer_flow": "0.0000 0.0000 0.0000 0.6667 0.3333 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000",
+      "print_1": "0.0000 1.8072 19.7800 53.1269 57.5288 31.3482 11.9846 5.5351 2.8516 1.6086 0.9696 0.6151 0.4066 0.2780 0.1956 0.1410 0.1039 0.0779 0.0594 0.0459 0.0360",
+      "code19:2:reach_3:channel_io_downstream_flow": "0.0000 0.0692 3.9372 18.5673 33.9231 38.5466 35.9566 31.8200 27.6685 23.8961 20.5891 17.7329 15.2824 13.1856 11.3930 9.8600 8.5477 7.4231 6.4578 5.6462 4.9449",
+      "code19:2:reach_3:channel_io_transfer_flow": "0.0000 0.0000 0.0000 1.3333 0.6667 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000",
+      "print_2": "0.0000 0.0127 0.9667 6.7885 18.8448 30.1129 34.8301 34.2046 31.2511 27.6545 24.1258 20.9189 18.0973 15.6505 13.5429 11.7322 10.1780 8.8433 7.6963 6.7147 5.8755"
+    },
+    "scalars": {
+      "code19:2:reach_2:channel_io_downstream_flow": [
+        "57.53",
+        "2.00",
+        "3.39E+05"
+      ],
+      "code19:2:reach_2:channel_io_transfer_flow": [
+        "0.67",
+        "1.50",
+        "1.80E+03"
+      ],
+      "print_1": [
+        "57.53",
+        "2.00",
+        "3.39E+05"
+      ],
+      "code19:2:reach_3:channel_io_downstream_flow": [
+        "38.55",
+        "2.50",
+        "6.04E+05"
+      ],
+      "code19:2:reach_3:channel_io_transfer_flow": [
+        "1.33",
+        "1.50",
+        "3.60E+03"
+      ],
+      "print_2": [
+        "34.83",
+        "3.00",
+        "5.90E+05"
+      ]
+    },
+    "parameters": "# BEGIN\nCat file :model.catg\nStm file :event.stm\nLumped kc:F\nVerbosity:3\nLossmodel:1\nNum ISA  :2\nISA 1    :2,0.8\nISA 2    :8,0.9\nNum burst:1\nISA 1    :2,1\nISA 2    :12,4\n# END\n"
   }
 }

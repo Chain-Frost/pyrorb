@@ -16,6 +16,7 @@ import pytest
 
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome, EngineSelection
+from pyrorb.integration import prepare_model_gross_rainfall
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
 from pyrorb.project_json import (
@@ -27,18 +28,28 @@ from pyrorb.project_json import (
     save_project_as,
     write_project,
 )
-from pyrorb.rorb_codec import FormatProblem, parse_cmd_par, serialize_catg, serialize_cmd_par, serialize_design_stm
+from pyrorb.rorb_codec import (
+    FormatProblem,
+    parse_cmd_par,
+    serialize_catg,
+    serialize_cmd_par,
+    serialize_design_stm,
+    serialize_direct_design_stm,
+)
 from pyrorb.rorb_model import (
     CatchmentModel,
     ControlStep,
+    DirectDepthStorm,
     LossValue,
     ParameterSet,
+    PatternBasis,
     PrintLocation,
     Reach,
     RoutingValue,
     RunModel,
     StormModel,
     SubArea,
+    from_json,
     to_json,
 )
 from pyrorb.rorb_par import inspect_par_bytes, read_par_file
@@ -96,10 +107,25 @@ def _inputs(
     return par_path, cat_path, storm_path, run
 
 
-def _import(target: Path, par: Path, **kwargs: Path) -> None:
+def _import(
+    target: Path,
+    par: Path,
+    *,
+    catchment: Path | None = None,
+    storm: Path | None = None,
+    base_directory: Path | None = None,
+) -> None:
     write_project(
         target,
-        import_rorb_project(target, identifier="example", rainfall_profile="legacy-rorb", parameters=par, **kwargs),
+        import_rorb_project(
+            target,
+            identifier="example",
+            rainfall_profile="legacy-rorb",
+            parameters=par,
+            catchment=catchment,
+            storm=storm,
+            base_directory=base_directory,
+        ),
     )
 
 
@@ -112,6 +138,68 @@ def test_par_bytes_recognise_cmd_and_inspect_without_following_references(tmp_pa
     assert parsed.parameters.catchment_reference == run.parameters.catchment_reference
     assert parsed.source.sha256 == hashlib.sha256(par.read_bytes()).hexdigest()
     assert read_par_file(par).source.path == par.absolute()
+
+
+def test_direct_design_import_reopens_and_routes_with_selected_engine(tmp_path: Path) -> None:
+    par, _, stm, model = _inputs(tmp_path / "inputs")
+    direct = b"Uniform storm\r\nDESIGN\r\n0.5,10,1,1,0,-99\r\n0,4\r\nPluviograph 1\r\n32.0,0,16,16,-99\r\n"
+    stm.write_bytes(direct)
+    project = tmp_path / "direct.json"
+    assert main(["import-rorb", "direct", "explicit", str(par), str(project), "--engine", "python"]) == 0
+    loaded = load_project(project)
+    storm = loaded.run.storm
+    selection = EngineSelection.for_engine("python")
+    assert loaded.project.engine == selection
+    exported = to_json(loaded.run)
+    assert loaded.run == loaded.original_run == from_json(exported)
+    assert json.loads(exported)["units"]["interval_depth"] == "mm"
+    assert "temporal_pattern" not in json.loads(exported)["units"]
+    assert storm.pattern_basis == PatternBasis.DIRECT_INTERVAL_DEPTH
+    assert storm.interval_depths_mm == (Decimal("32.0"), Decimal(0), Decimal(16), Decimal(16))
+    assert storm.percentages == storm.depths_mm == ()
+    assert (storm.start_increment, storm.calculation_increments, storm.timestep_hours) == (0, 10, Decimal("0.5"))
+    assert prepare_model_gross_rainfall(loaded.run)[0] == ((32.0, 0.0, 16.0, 16.0),)
+    assert isinstance(loaded.project.model_source, LegacyRunFiles)
+    assert (project.parent / loaded.project.model_source.storm.path).read_bytes() == stm.read_bytes() == direct
+
+    actual = run_engine_project(project)
+    assert actual.stored_selection == actual.effective_selection == selection
+    assert actual.selection_source == "project"
+    assert actual.status == "computed_unvalidated"
+    assert len(actual.physical_time_hours) == 11
+    assert actual.physical_time_hours[-1] == "5.0"
+    assert max(actual.hydrographs[0].discharge_m3_s) > 0
+
+    weighted = replace(
+        model.storm, percentages=(Decimal(50), Decimal(0), Decimal(25), Decimal(25)), depths_mm=(Decimal(64),)
+    )
+    stm.write_bytes(serialize_design_stm(weighted))
+    weighted_path = tmp_path / "weighted.json"
+    _import(weighted_path, par)
+    assert load_project(weighted_path).run.storm == weighted
+    expected = run_engine_project(weighted_path, selection=selection)
+    assert actual.hydrographs == expected.hydrographs
+    assert actual.physical_time_hours == expected.physical_time_hours
+
+    compatible = EngineSelection.for_engine("python-cmd")
+    cmd_direct = run_engine_project(project, selection=compatible)
+    cmd_weighted = run_engine_project(weighted_path, selection=compatible)
+    assert cmd_direct.status == "computed_unvalidated"
+    assert cmd_direct.hydrographs == cmd_weighted.hydrographs
+    assert cmd_direct.physical_time_hours == cmd_weighted.physical_time_hours
+    native = run_engine_project(project, selection=EngineSelection.for_engine("rorb-cmd"))
+    assert native.status == "unavailable_engine"
+    assert native.diagnostics[0].code == "native_config_required"
+
+
+def test_direct_design_import_refuses_trailing_records_before_staging(tmp_path: Path) -> None:
+    par, _, stm, _ = _inputs(tmp_path / "inputs")
+    stm.write_bytes(b"Uniform storm\nDESIGN\n0.5,4,1,1,0,-99\n0,1\nPluviograph 1\n4,-99\n9,-99\n")
+    project = tmp_path / "refused.json"
+    with pytest.raises(ProjectError, match="Trailing records after the direct DESIGN rainfall depths"):
+        _import(project, par)
+    assert not project.exists()
+    assert not (tmp_path / "sources").exists()
 
 
 def test_genuine_capture_layout_recognised_only_as_deferred_rorbwin() -> None:
@@ -728,6 +816,202 @@ def test_saved_design_refuses_unqualified_dependency_closure(tmp_path: Path) -> 
         _import(target, par)
     assert not target.exists()
     assert not (tmp_path / "sources").exists()
+
+
+def _saved_spatial_design_bytes(count: int, *, changes: dict[int, str] | None = None) -> bytes:
+    defaults = " ".join(("100.00",) * count)
+    factors = " ".join(("110.00", "90.00", *("100.00",) * (count - 2)))
+    selectors = "2 7" if count == 9 else "3 8"
+    records = {
+        14: f"{selectors} 4 4 1 200 1 120.00",
+        15: "ARR2016 EnsARR16",
+        526: "100 50 10 3.1900 2.2600 1.7100 1.4000 1.2000 1.0000 0.8500 0.6800 0.5300 0.3900 0.1400",
+        527: f"F {count}",
+        528: factors,
+        531: "inactive-depths.csv",
+        532: "inactive-data.txt",
+        533: "1 0",
+        535: "inactive-patterns.csv",
+        536: "STANDARDAREA 2",
+        540: "1 0 1 1 1 1 0 0 0 -999",
+    }
+    for line in range(23, 516):
+        if (line - 21) % 5:
+            records[line] = "35.000 4.000"
+    for line in range(543, 572):
+        records[line] = factors if line <= (552 if count == 9 else 554) else defaults
+    for line in (572, *range(575, 641 if count == 9 else 653, 6)):
+        records[line] = " ".join(("1.25",) * 10)
+        width = 1 if line == 572 and count == 9 else 3
+        records[line + 1] = " ".join(("2.00",) * width + ("-999.00",) * (10 - width))
+    records.update(changes or {})
+    return _saved_design_bytes(changes=records)
+
+
+def _intermediate_direct_catg(count: int) -> bytes:
+    nodes = [f"C {i} {i} 0 1.000 1 0 {i + 1} S{i} 2.000000 0 0 0 0" for i in range(1, count + 1)]
+    nodes.extend(
+        (
+            f"C {count + 1} {count + 1} 0 1.000 0 0 {count + 2} Junction 0.000000 0 70 0 0",
+            "C Intermediate site",
+            f"C {count + 2} {count + 2} 0 1.000 0 1 0 Outlet 0.000000 0 0 7 0",
+        )
+    )
+    reaches = [f"C {i} R{i} {i} {i + 1} 0 1 0 2 0.1 1 0\nC {i + 0.5}\nC 0" for i in range(1, count + 2)]
+    controls = [f"{1 if i == 1 else 2},2,-99,Reach {i} node {i} Sub-area S{i}, Reach R{i}" for i in range(1, count + 1)]
+    return (
+        "Synthetic spatial saved project\nC RORB_GE 6.52\nC #FILE COMMENTS\nC 0\n"
+        "C #SUB-AREA AREA COMMENTS\nC 0\nC #IMPERVIOUS FRACTION COMMENTS\nC 0\nC #BACKGROUND IMAGE\nC T F\n"
+        f"C #NODES\nC {count + 2}\n"
+        + "\n".join(nodes)
+        + f"\nC #REACHES\nC {count + 1}\n"
+        + "\n".join(reaches)
+        + "\nC #STORAGES\nC 0\nC #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n1\n"
+        + "\n".join(controls)
+        + f"\n7,PRINT\nIntermediate site\n5,2,-99,Reach {count + 1} Reach Final\n0\n"
+        + "2.00000," * count
+        + "\n-99\n0,-99,No impervious areas in system\n"
+    ).encode()
+
+
+@pytest.mark.parametrize("count", [9, 10])
+def test_saved_spatial_design_uses_supplied_storm_and_original_print(tmp_path: Path, count: int) -> None:
+    par = tmp_path / "model.par"
+    par.write_bytes(_saved_spatial_design_bytes(count))
+    cat = tmp_path / "catchment.catg"
+    cat.write_bytes(_intermediate_direct_catg(count))
+    stm = tmp_path / "storm.stm"
+    stm.write_bytes(serialize_direct_design_stm(DirectDepthStorm("Test depths", Decimal(1), 40, (Decimal(45),))))
+    target = tmp_path / "saved.json"
+    _import(target, par)
+    loaded = load_project(target)
+    assert len(loaded.run.catchment.subareas) == count
+    assert loaded.run.parameters.losses[0].initial_loss_mm == Decimal("20.123")
+    assert loaded.run.storm.interval_depths_mm == (Decimal(45),)
+    assert len(loaded.project.source_bindings) == 3
+    result = run_engine_project(target, selection=EngineSelection.for_engine("python-cmd"))
+    assert result.status == "computed_unvalidated"
+    (hydrograph,) = result.hydrographs
+    assert hydrograph.label == "Intermediate site"
+    assert len(hydrograph.discharge_m3_s) == 41
+    assert max(hydrograph.discharge_m3_s) > 0
+
+    par.write_bytes(_saved_spatial_design_bytes(10 if count == 9 else 9))
+    with pytest.raises(ProjectError, match="CATG subareas"):
+        _import(tmp_path / "mismatched.json", par)
+
+
+@pytest.mark.parametrize(("line", "value"), [(2, "3"), (14, "2 7 4 4 1 200 0 0.00"), (24, "1 2"), (573, "1")])
+def test_saved_spatial_design_rejects_unqualified_controls(line: int, value: str) -> None:
+    report = inspect_par_bytes(_saved_spatial_design_bytes(9, changes={line: value}))
+    assert report.status == "unsupported"
+
+
+def _saved_interstation_design_bytes(*, input_mode: str = "2") -> bytes:
+    defaults = _saved_design_bytes().decode().splitlines()
+    records = defaults[:526]
+    spatial = " ".join(("100.00",) * 10)
+    records.extend(
+        [
+            "T 11",
+            spatial,
+            "100.00",
+            defaults[528],
+            "ARR2016",
+            "depths.csv",
+            "data.txt",
+            "1 0",
+            "0.1 0.2 0.3 0.4 0.0 0.5 0.6 0.001 -0.002",
+            "patterns.csv",
+            "STANDARDAREA 1",
+            defaults[536],
+            "0",
+            "",
+            "1 0 0 1 1 1 0 0 0-999",
+            "0.00 0.00 0.00 0.00",
+        ]
+    )
+    records.extend([spatial, "100.00"] * 29)
+    records.extend([" ".join(("-999.00",) * 10)] * 183)
+    records.append(" ".join(("0",) * 20))
+    for line in range(23, 516):
+        if (line - 21) % 5:
+            records[line - 1] = f"{'100.000':>10}{'NaN':>10}"
+    for line, value in {
+        2: input_mode,
+        10: "F",
+        14: "0 0 8 12 1 200 0 0.00",
+        15: "ARR2016 MCARR16",
+        26: "7.300 0.800",
+        27: "18.000 3.400",
+        31: "4.200 0.800",
+        32: "26.000 2.100",
+    }.items():
+        records[line - 1] = value
+    assert len(records) == 784
+    return ("\r\n".join(records) + "\r\n").encode()
+
+
+def test_saved_interstation_design_decodes_three_ordered_active_pairs() -> None:
+    raw = _saved_interstation_design_bytes()
+    result = inspect_par_bytes(raw)
+    assert result.status == "parsed"
+    settings = result.parameters
+    assert settings is not None
+    assert (settings.lumped_kc, settings.num_isa, settings.num_bursts) == (False, 3, 1)
+    assert [(value.line, value.kc) for value in settings.routing] == [
+        (21, Decimal("12.345")),
+        (26, Decimal("7.300")),
+        (31, Decimal("4.200")),
+    ]
+    assert [(value.line, value.initial_loss_mm) for value in settings.losses] == [
+        (22, Decimal("20.123")),
+        (27, Decimal("18.000")),
+        (32, Decimal("26.000")),
+    ]
+    assert [value.line for value in result.fields if value.label.endswith("_pair")] == [21, 22, 26, 27, 31, 32]
+    document = read_rorb_bytes(raw)
+    assert document.original_bytes == raw
+    assert len(document.section("effective_parameters").rows) == 6
+    assert inspect_par_bytes(_saved_interstation_design_bytes(input_mode="3")).status == "unsupported"
+
+
+def test_saved_fit_selects_first_pair_over_retained_alternate_settings() -> None:
+    spatial = " ".join(("100.00",) * 6)
+    records = (
+        _saved_design_bytes(
+            changes={
+                14: "0 0 3 7 1 200 0 0.00",
+                15: "ARR2016 MCARR16",
+                26: "41.000 0.800",
+                27: "55.000 4.300",
+                520: "3 1 3 0",
+                527: "F 6",
+                528: spatial,
+                531: "depths.csv",
+                532: "data.txt",
+                533: "1 0",
+                535: "patterns.csv",
+                538: "0",
+                540: "1 0 1 1 1 1 0 0 0 -999",
+                **dict.fromkeys(range(543, 572), spatial),
+            }
+        )
+        .decode()
+        .splitlines()
+    )
+    records[525:525] = ["0.0000E+00" * 2] * 3
+    raw = ("\r\n".join(records) + "\r\n").encode()
+    result = inspect_par_bytes(raw)
+    assert result.status == "parsed"
+    model = result.parameters
+    assert model is not None
+    assert (model.lumped_kc, model.saved_spatial_subareas) == (True, 6)
+    assert [item.kc for item in model.routing] == [Decimal("12.345")]
+    assert [item.continuing for item in model.losses] == [Decimal("2.456")]
+    document = read_rorb_bytes(raw)
+    assert document.original_bytes == raw
+    assert document.metadata["arr2016_reference_record"] == 533
 
 
 @pytest.mark.parametrize(

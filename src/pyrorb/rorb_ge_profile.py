@@ -1,6 +1,6 @@
 """Privacy-minimising read-only structural profile of unqualified RORB_GE CATG.
 
-The output intentionally excludes model names, node/reach labels, coordinates,
+The aggregate profile intentionally excludes model names, node/reach labels, coordinates,
 paths, rainfall, numeric operands and original file contents. It does not
 admit an input for execution, and must not be mistaken for a CATG parser.
 """
@@ -10,10 +10,12 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from typing import Literal
 
 from .rorb_codec import SourceDocument
+from .rorb_documents import SourceField
 
 _KNOWN_SECTIONS = frozenset(
     {
@@ -82,7 +84,8 @@ def _shape(lines: tuple[str, ...], marker: str, start: int, stop: int) -> GeSect
             and width == 1
             and _POSITIVE_OR_ZERO_INTEGER.fullmatch(tokens[1]) is not None
         ):
-            declared_count = int(tokens[1])
+            with suppress(ValueError):
+                declared_count = int(tokens[1])
     return GeSectionShape(marker, start + 1, declared_count, tuple(sorted(widths.items())))
 
 
@@ -94,7 +97,10 @@ def profile_graphical_catg(data: bytes, *, include_sha256: bool = False) -> GeCa
     The optional source hash should be included only in locally retained
     provenance; the CLI omits it by default.
     """
-    source = SourceDocument.from_bytes(data)
+    return _profile_graphical_source(SourceDocument.from_bytes(data), include_sha256=include_sha256)
+
+
+def _profile_graphical_source(source: SourceDocument, *, include_sha256: bool) -> GeCatgProfile:
     lines = source.lines
     versions = [
         (index, found.group(1))
@@ -150,8 +156,43 @@ def profile_graphical_catg(data: bytes, *, include_sha256: bool = False) -> GeCa
         sections,
         tail_kind,
         len(tail),
-        len(data),
+        len(source.data),
         source.newline,
         source.sha256 if include_sha256 else None,
         tuple(diagnostics),
     )
+
+
+def graphical_catg_source_fields(data: bytes) -> tuple[SourceField, ...]:
+    """Index local records in original order using the observed graphical boundaries."""
+    source = SourceDocument.from_bytes(data)
+    profile = _profile_graphical_source(source, include_sha256=False)
+    lines = source.lines
+    if profile.envelope != "bounded" or profile.declared_ge_version is None:
+        return ()
+    version = next(index for index, line in enumerate(lines, start=1) if _VERSION.fullmatch(line.strip()))
+    end = next(index for index, line in enumerate(lines, start=1) if line.strip() == "C END RORB_GE")
+    fields = [SourceField(version, "graphical_version", profile.declared_ge_version, lines[version - 1])]
+    sections = tuple(section for section in profile.sections if section.marker_line > version)
+    markers = [section.marker_line for section in sections] + [end]
+    fields.extend(_source_records(lines, version, markers[0] - 1, "graphical_header_record"))
+    for position, section in enumerate(sections):
+        start = section.marker_line
+        raw = lines[start - 1]
+        fields.append(SourceField(start, "graphical_section", section.section, raw))
+        if section.declared_count is not None:
+            raw_count = lines[start]
+            fields.append(SourceField(start + 1, f"{section.section} count", raw_count.split()[1], raw_count))
+            start += 1
+        fields.extend(_source_records(lines, start, markers[position + 1] - 1, f"{section.section} record"))
+    fields.append(SourceField(end, "graphical_end", lines[end - 1].strip(), lines[end - 1]))
+    fields.extend(_source_records(lines, end, len(lines), "computational_source_record"))
+    return tuple(fields)
+
+
+def _source_records(lines: tuple[str, ...], start: int, stop: int, label: str) -> list[SourceField]:
+    return [
+        SourceField(number, label, line.strip(), line)
+        for number, line in enumerate(lines[start:stop], start=start + 1)
+        if line.strip()
+    ]

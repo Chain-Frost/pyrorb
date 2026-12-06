@@ -1,6 +1,6 @@
 # PAR-led RORB project import — CLI and Python API
 
-The [bounded import scope #140](https://github.com/Chain-Frost/pyrorb/issues/140) supports **RORB CMD** saved parameter files with the characterised `# BEGIN`/`# END` field layout. The separate [#144](https://github.com/Chain-Frost/pyrorb/issues/144) bounded candidate admits two characterised 755-record RORBwin saved-settings profiles: existing supplied DESIGN STM, lumped routing, one ISA and burst, IL/CL, five subareas, and the legacy-marker or bounded populated ARR2016 ensemble-marker control layout. Other recognised RORBwin saved PARs remain explicitly unsupported; old computational CAT and combined DAT inputs are excluded. Parsing or importing does **not** establish numerical equivalence.
+The [bounded import scope #140](https://github.com/Chain-Frost/pyrorb/issues/140) supports **RORB CMD** saved parameter files with the characterised `# BEGIN`/`# END` field layout. The bounded RORBwin profiles support supplied DESIGN and direct-depth FIT STMs with one burst and IL/CL. The five-subarea legacy and populated ARR2016 DESIGN profiles come from [#144](https://github.com/Chain-Frost/pyrorb/issues/144). [#413](https://github.com/Chain-Frost/pyrorb/issues/413) covers nine- and ten-subarea lumped DESIGN, three-interstation observed DESIGN and six-subarea direct FIT. Other recognised RORBwin saved PARs, old computational CAT and combined DAT inputs are outside this import scope.
 
 ## Inspect an existing PAR without loading its dependencies
 
@@ -34,10 +34,42 @@ python -m pyrorb.project_json import-rorb example legacy-rorb "/existing/inputs/
 
 Existing destination directories must exist. Imports never overwrite the project JSON or an occupied staged asset directory. `sources/<project-stem>/parameters.par`, `catchment.catg` (or supported graphical `.cat`) and `storm.stm` store **original exact bytes** and role-distinct SHA-256 identities. Preserve the entire project directory when relocating it.
 
+## Uniform direct interval-depth DESIGN rainfall
+
+The importer recognises the single-burst, single-pluviograph DESIGN layout with
+header flags `1,1,0,-99`, `Pluviograph 1` and a zero start increment. Each
+value gives mm of rainfall in one interval and applies uniformly to the
+catchment's ordered subareas. The routing horizon can extend past the final
+rainfall interval. The project reopens the same hash-pinned STM bytes and
+exports its typed `direct_interval_depth` basis and `interval_depths_mm`.
+Percentage DESIGN files continue to use temporal percentages and separate
+subarea depths.
+
+The reference `python-cmd` implementation and the optional `rorb-cmd`
+adapter support the bounded natural-reach, lumped IL/CL profile. Both
+use the supplied interval depths directly. The compiled CMD implementation
+does not cover this profile. For supported rainfall-only inputs, persist
+the independent engine at import with `--engine python`, or pass
+`engine=EngineSelection.for_engine("python")` to `import_rorb_project`.
+
+The observed variant preserves three tab-separated discharge series on their
+common inclusive clock. Project import binds them in order to three
+computational `7.1` print sites, including the terminal site. The bounded
+observed CMD profile uses lumped routing with the supplied losses in the
+first interstation area and zero losses in the other two areas. It requires
+pervious natural reaches and the characterised +2 translation. Native
+configuration maps the calculated sites in order to `Hyd001`, `Hyd003`
+and `Hyd005`. The paired observations use the intervening columns.
+
+```sh
+python -m pyrorb.project_json import-rorb example explicit model.par project.json --engine python
+python -m pyrorb.project_json run project.json result.json
+```
+
 ## Bounded RORBwin saved-settings source
 
 The characterised RORBwin 6.52 captures use input mode 2 (separate existing
-catchment/storm) and one of two observed complete DESIGN control profiles.
+catchment/storm) and a supported complete DESIGN control profile.
 The decoder is separate from the CMD parser. It validates the legacy
 default tables or the bounded populated ensemble-marker tables, extracts
 exact Decimal routing/loss tokens, and binds the two active references
@@ -76,14 +108,46 @@ requirements. A mode-2 token or ensemble marker by itself is insufficient.
 The native match covers the tested tuple and event, not every data
 variation accepted by these structural software guards.
 
+The nine- and ten-subarea spatial layouts use the first saved routing and
+IL/CL pairs. Their retained generation controls, spatial factors and repeated
+inactive loss records are validated structurally and kept with the staged
+PAR. Supply the original CATG with one intermediate print and an unprinted
+terminal outlet, and its direct-depth DESIGN STM. The reference implementation
+of `python-cmd` runs that event and keeps the terminal discharge as a
+diagnostic. The [original-project receipt](work/2026-12-06-issue413-original-supplied-design.md)
+records four matched original events.
+
+The [three-interstation profile](work/2026-12-06-issue413-original-interstation-design.md)
+uses the supplied direct-depth DESIGN STM with three observed hydrographs
+and the original 11-subarea CATG with three ordered code-7.1 gauges. The first
+three routing and loss pairs apply to their respective interstation areas.
+The run keeps the observed and calculated hydrographs at each site. This
+mode-2 profile can retain a saved Monte Carlo marker. The supplied STM
+controls the event, and the inactive Monte Carlo records stay in the PAR.
+
+The [fixed-loss direct FIT profile](work/2026-12-06-issue413-original-direct-fit.md)
+keeps the 758-record PAR, six-subarea CATG and named-pluviograph FIT STM.
+It uses the first Kc, exponent and IL/CL pairs and returns calculated and
+observed discharge at the terminal gauge. The original observed data
+remain intact when the source observation extends past the calculation
+horizon. Native equivalence for this event uses the unchanged saved losses.
+
 ## Read-only ARR2016 candidate inspection
 
 For other observed 754/755/758/784/785/818-record saved ARR2016 ensemble
-and MC layouts outside the effective profiles, the canonical reader exposes the reference block at its
-observed record position, the raw input-mode token and stored mode marker.
-It retains the routing/loss candidate pairs at records 21 and 22 with exact
-decimal source tokens. These are **partial inspection only**: neither
-the mode marker nor the first pair establishes active settings.
+and MC layouts outside the effective profiles, the canonical reader exposes
+the saved controls, selector record, candidate references and all 495 pairs
+in the fixed-width parameter table. The source token `NaN` is preserved and
+its numeric view is `None`. The original routing/loss candidates at records
+21 and 22 remain available under `parameter_candidates`. Activity is unverified.
+
+```sh
+python -m pyrorb.project_json inspect-par "/existing/inputs/model.par" --source-fields
+```
+
+The optional `source_fields` JSON array contains record numbers and raw text.
+Inspection of a scenario whose active settings are unverified exits with status 1
+and still emits its available source fields.
 
 ```python
 from pathlib import Path
@@ -91,11 +155,9 @@ from pyrorb.rorb_readers.readers import read_rorb_file
 
 document = read_rorb_file(Path("model.par"))
 if document.kind == "saved_settings" and document.status == "partial":
-    for section in document.sections:
-        if section.name == "parameter_candidates" and section.valid:
-            candidate = section.source_decimal(0, "first")
-            # A saved token, not a verified effective routing coefficient.
-            print(candidate)
+    table = document.section("saved_parameter_table")
+    for row, tokens in zip(table.rows, table.source_tokens, strict=True):
+        print(row["line"], row["slot"], row["pair"], tokens)
 ```
 
 The rows retain `active=None` for unproved references and parameters.

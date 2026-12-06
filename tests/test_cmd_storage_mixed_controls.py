@@ -85,14 +85,21 @@ def test_native_storage_mixed_controls(tmp_path: Path, case: str, implementation
         )
 
 
-def test_explicit_distributed_storage_still_refuses_forward_shift(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "shifts",
+    ["18,0,-99", "18,17,-99", "18,-4,-99\n18,2,-99", "18,2,-99\n18,4,-99", "8,2,-99"],
+)
+@pytest.mark.parametrize("implementation", ["reference", "numba"])
+def test_explicit_distributed_storage_still_refuses_unqualified_shifts(
+    tmp_path: Path, shifts: str, implementation: CmdImplementation
+) -> None:
     native = _CASES["explicit-storage-formula-backward"]
-    catchment = native["catchment"].replace("18,-2,-99", "18,2,-99").encode()
+    catchment = native["catchment"].replace("18,-2,-99", shifts).encode()
     model = parse_run_bytes(_PAR, catchment, native["storm"].encode()).model
     project = tmp_path / "forward-shift.json"
     write_project(project, Project("forward-shift", "explicit", EmbeddedRun(model)))
 
-    output = run_engine_project(project)
+    output = run_engine_project(project, cmd_implementation=implementation, detailed_cmd_diagnostics=False)
 
     assert output.status == "unsupported_feature"
     assert output.diagnostics[0].code == "cmd_channel_io_combination"
