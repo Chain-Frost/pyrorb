@@ -935,8 +935,9 @@ class DirectDepthStorm:
     """Single uniform DESIGN hyetograph, in mm per interval (not weights).
 
     This format-only model fixes one burst, one pluviograph (Pluviograph 1),
-    uniform rainfall flag 0 and start increment zero. No subarea mapping or
-    numerical execution is implied.
+    uniform rainfall flag 0 and start increment zero. The observed variant
+    preserves three gauge tables on a shared clock. Catchment binding and
+    numerical support are checked separately.
     """
 
     title: str
@@ -944,6 +945,7 @@ class DirectDepthStorm:
     calculation_increments: int
     interval_depths_mm: tuple[Decimal, ...]
     start_increment: int = 0
+    observations: tuple[ObservedHydrograph, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -969,6 +971,14 @@ class DirectDepthStorm:
             raise ValueError(message)
         for value in self.interval_depths_mm:
             _finite(value, "interval depth in mm")
+        if self.observations and (
+            len(self.observations) != 3
+            or len({item.label.casefold() for item in self.observations}) != 3
+            or len({(item.start_increment, item.finish_increment) for item in self.observations}) != 1
+            or any(item.finish_increment > self.calculation_increments for item in self.observations)
+        ):
+            message = "Direct observed DESIGN requires three distinct gauges on one grid within the run horizon"
+            raise ValueError(message)
 
     @property
     def finish_increment(self) -> int:
@@ -1057,7 +1067,12 @@ class StormModel:
         if not self.interval_depths_mm:
             return None
         return DirectDepthStorm(
-            self.title, self.timestep_hours, self.calculation_increments, self.interval_depths_mm, self.start_increment
+            self.title,
+            self.timestep_hours,
+            self.calculation_increments,
+            self.interval_depths_mm,
+            self.start_increment,
+            self.observations,
         )
 
     @property
@@ -1155,14 +1170,13 @@ def _validate_direct_rainfall_binding(model: StormModel) -> None:
         or model.mode != "DESIGN"
         or model.pattern_basis != PatternBasis.DIRECT_INTERVAL_DEPTH
         or type(model.preburst_bins) is not int
+        or (model.observed_hydrograph is None and bool(model.additional_observed_hydrographs))
         or any(
             (
                 model.percentages,
                 model.depths_mm,
                 model.preburst_bins,
                 model.prescribed_hydrographs,
-                model.observed_hydrograph,
-                model.additional_observed_hydrographs,
             )
         )
     ):
@@ -1247,6 +1261,15 @@ def _validate_observed_profile(model: RunModel) -> None:
     catchment, storm = model.catchment, model.storm
     gauges = tuple(step for step in catchment.controls if step.code == "7.1")
     observed = storm.observations
+    if storm.interval_depths_mm and observed:
+        if (
+            len(gauges) != len(observed)
+            or gauges[-1] != catchment.controls[-1]
+            or tuple(gauge.print_id for gauge in gauges) != tuple(site.identifier for site in catchment.print_locations)
+        ):
+            message = "Direct observed DESIGN requires three ordered code-7.1 print bindings including the terminal"
+            raise ValueError(message)
+        return
     if (gauges or observed) and (
         len(gauges) != len(observed)
         or not gauges

@@ -27,6 +27,7 @@ from pyrorb.project_json import (
     Project,
     ProjectError,
     SourceFile,
+    import_rorb_project,
     load_project,
     write_project,
 )
@@ -36,9 +37,11 @@ from pyrorb.rorb_codec import (
     FormatProblem,
     original_bytes,
     parse_catg,
+    parse_direct_design_stm,
     render_catg_with_graphics,
     serialize_cmd_par,
     serialize_design_stm,
+    serialize_direct_design_stm,
 )
 from pyrorb.rorb_ge_profile import profile_graphical_catg
 from pyrorb.rorb_inspect import inspect_file
@@ -838,6 +841,57 @@ def test_645_mixed_gauging_translation_retains_run_boundary() -> None:
     )
     with pytest.raises(ValueError, match=r"Code 7\.2 requires"):
         RunModel(ordinary.parameters, actual, storm)
+
+
+def test_645_direct_observed_design_import_reopens_all_three_gauges(tmp_path: Path) -> None:
+    ordinary = _wet_run(_bounded_645_background())
+    stm = tmp_path / ordinary.parameters.storm_reference
+    par = tmp_path / "model.par"
+    catg = tmp_path / ordinary.parameters.catchment_reference
+    par.write_bytes(serialize_cmd_par(ordinary.parameters))
+    catg.write_bytes(_mixed_gauging_645(True).encode())
+    rainfall = (
+        b"Authored direct observed DESIGN\nDESIGN\n0.25,10,1,1,0,-99\n0,3\nPluviograph 1\n"
+        b"8,0,4,-99\n0,2,0,2,0,2,-99\n"
+        b"Gauge A\n0\t\t1\t2\t-99\nGauge B\n0\t3\t4\t-99\nGauge C\n0\t5\t6\t-99\n"
+    )
+    stm.write_bytes(rainfall)
+    parsed = parse_direct_design_stm(rainfall)
+    assert original_bytes(parsed) == rainfall
+    assert inspect_file(stm).storm == parsed.model
+    assert parse_direct_design_stm(serialize_direct_design_stm(parsed.model)).model == parsed.model
+
+    target = tmp_path / "observed.json"
+    selection = EngineSelection.for_engine("python")
+    project = import_rorb_project(
+        target, identifier="observed", rainfall_profile="explicit", parameters=par, engine=selection
+    )
+    write_project(target, project)
+    reopened = load_project(target)
+    assert reopened.project.engine == selection
+    assert reopened.run.storm.observations == parsed.model.observations
+    assert reopened.run == from_json(to_json(reopened.run))
+    assert isinstance(project.model_source, LegacyRunFiles)
+    assert (tmp_path / project.model_source.storm.path).read_bytes() == rainfall
+    sites = (
+        (site.identifier, gauge.label)
+        for site, gauge in zip(reopened.run.catchment.print_locations, reopened.run.storm.observations, strict=True)
+    )
+    assert tuple(sites) == (("print_1", "Gauge A"), ("print_2", "Gauge B"), ("print_3", "Gauge C"))
+    outcome = run_engine_project(target)
+    assert outcome.status == "unsupported_feature"
+    assert "does not implement direct DESIGN with observed gauges" in outcome.diagnostics[0].message
+    assert not outcome.hydrographs
+
+    catg.write_bytes(_bounded_645_background().encode())
+    with pytest.raises(ProjectError, match=r"requires three ordered code-7\.1"):
+        import_rorb_project(
+            tmp_path / "unbound.json",
+            identifier="unbound",
+            rainfall_profile="explicit",
+            parameters=par,
+            engine=selection,
+        )
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
