@@ -564,6 +564,28 @@ def test_ordered_event_losses_retain_existing_interstation_identities(tmp_path: 
     assert losses == [{"isa": 1, "initial_loss_mm": "0"}, {"isa": 2, "initial_loss_mm": "100"}]
 
 
+def test_distributed_design_routes_relative_weights_without_changing_the_pattern(tmp_path: Path) -> None:
+    model = parse_run_bytes(*((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
+    path = tmp_path / "relative-isa.json"
+    write_project(path, Project("relative-isa", "legacy-rorb", EmbeddedRun(model)))
+    doubled = [str(2 * weight) for weight in model.storm.percentages]
+    report = run_project_events(
+        path,
+        (
+            ProjectEvent("original"),
+            ProjectEvent("relative", storm={"percentages": doubled, "pattern_basis": "relative_weights"}),
+            ProjectEvent("invalid-percent", storm={"percentages": doubled}),
+        ),
+    )
+    original, relative, invalid_percent = report.outcomes
+    assert relative.status == original.status == "computed_unvalidated"
+    assert relative.hydrographs == original.hydrographs
+    assert relative.physical_time_hours == original.physical_time_hours
+    assert relative.control_order == original.control_order
+    assert invalid_percent.status == "invalid_input"
+    assert "percentages must total 100" in invalid_percent.diagnostics[0].message
+
+
 @pytest.mark.parametrize("case", tuple(_ISA_CONTROLS))
 def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
     native = _ISA_CONTROLS[case]

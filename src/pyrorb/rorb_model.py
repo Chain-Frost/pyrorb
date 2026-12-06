@@ -1481,6 +1481,7 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         or (
             not distributed_direct
             and storm.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
+            and not (storm.mode == "DESIGN" and storm.pattern_basis == PatternBasis.RELATIVE_WEIGHTS)
             and not (
                 storm.pattern_basis == PatternBasis.COMBINED_PREBURST_PERCENT
                 and storm.timestep_hours == 1
@@ -1490,9 +1491,7 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
             )
         )
     ):
-        message = (
-            "Code 7.2 requires distributed kc and IL/CL with positive m and one supplied DESIGN percentage pattern"
-        )
+        message = "Code 7.2 requires distributed kc and IL/CL with positive m and one supported storm pattern"
         raise ValueError(message)
 
 
