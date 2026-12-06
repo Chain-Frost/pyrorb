@@ -37,3 +37,34 @@ Retain historical records at exact identities in suitable public history or appr
 PYR6-A coordinates combined integration, documentation and branch custody; B (#197/#144) owns original-project admission, C (#396/#397) mixed routing controls, D (#395/#103) storage continuity, E (#329/#150) bounded MC numerical evidence, F (#323/#273/#152) rainfall preparation, and G (#10/#213) final MVP acceptance. Allocations are not proof of worker commencement; see [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1).
 
 Use isolated branches from verified main. B owns original source/codec changes; C owns ordered mixed-control traversal and shared reference/compiled routing changes; D initially audits retained storage flux/state data without production kernel changes, coordinating any proposed change with C; E independently reviews retained K4 method/replay and only specifically authorised native evidence; F owns preparation policy, not MC sampling/frequency or routing kernels; G owns the final acceptance inventory and package/release readiness, not publication. A coordinates overlaps and the final candidate CI. No new issue needed for existing trackers. Do not infer worker activity until a receipt or PR exists. Original engineering project inputs/observations remain private unless authorised for public admission. 
+
+## Subsequent branch custody and PYR6 candidate — 6 December 2026
+
+The [local retirement receipt](https://github.com/Chain-Frost/pyrorb/issues/1#issuecomment-7446614976) supersedes the initial branch inventory above. Three authorised refs retired atomically after preservation and recovery verification. Both bundles were fetched back, rehashed and restored with `git fsck --full` exit 0. Four historical refs remain archived at exact identities; historical wheel binaries are outside the archive. Owner authorised their retirement; connector does not expose deletion and local network resolution fails. No further deletion claimed.
+
+The initial [K4 bounded comparison](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7397314654) retained the adverse +49.2% 0.5 EY contrast and unavailable 50% target. [Subsequent independent acceptance and closure of #329](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7447244187) admits bounded recovered-state replay and the 24-hour areal seed-design comparison: all six joint mean-Q intervals within ±10%, CDF upper bound 0.03855, 0.5 EY mean difference +1.40% (joint interval −2.18% to +4.99%). Individual-cohort variability, original scope breach, excluded cohort, approximate observed-support bootstrap and runtime provenance limitations remain. No annual/site/calibration or general RNG acceptance. #150 parked; #9/#148/#228 remain distinct.
+
+**PYR6 combined candidate — 6 December 2026.** PRs #401–#406 are composed for final exact-tree quality and independent review, not yet merged or released. B's bounded candidate admits 29/47 original CATGs with the earlier 26 preserved, 531/594 STMs and 0/174 original saved PARs. Two retained projected wet events match 288/402 printed Q; the third has a clock incompatibility. C's four bounded matched CMD mixed-control witnesses match 670/670 printed Q. D retains continuity research and a test, not a new production method; F records rainfall evidence limitations; G verifies the prior published distribution and executable documentation. Preserve original component runtime identities and adverse evidence. Broader scientific gates remain open.
+
+Real Git merge ancestry retains the original main and exact component heads. Production, test, fixture and component work records are retained byte-for-byte; reconcile only the overlapping feature matrix/work index and current-status documentation. Component review and final combined qualification remain gates.
+
+| Component | Included head |
+| --- | --- |
+| [#401](https://github.com/Chain-Frost/pyrorb/pull/401) | `6f1aba96aca3b9160e9239fbf92be21cb4bfc968` |
+| [#402](https://github.com/Chain-Frost/pyrorb/pull/402) | `26bfb98b426529ad74fa166ca7b2480cc527117b` |
+| [#403](https://github.com/Chain-Frost/pyrorb/pull/403) | `4897b734df0deb53587b5e17b3ed707af3b23586` |
+| [#404](https://github.com/Chain-Frost/pyrorb/pull/404) | `930a58149412c1a5a7161ea61634c17d5481e239` |
+| [#405](https://github.com/Chain-Frost/pyrorb/pull/405) | `de4c1193cec5ae77dd9830e4c1b6a5148142f5ae` |
+| [#406](https://github.com/Chain-Frost/pyrorb/pull/406) | `5b8e7b513e9188f808d2d87926be708575fbb135` |
+
+No merge of this candidate, native reruns, new release version or closure of B/C/D/G issues asserted. #407 remains separate.
+
+## Final integrated disposition and component merge records
+
+[PR #408](https://github.com/Chain-Frost/pyrorb/pull/408) was squash-merged at `b82cab1968159ce2f400a423f26c8f07a57152ff`; its exact qualified tree is `929e6945c923cb850c3fcb0394b0f2bddedb698c`. [Combined quality](https://github.com/Chain-Frost/pyrorb/actions/runs/47580754002) and [post-merge main quality](https://github.com/Chain-Frost/pyrorb/actions/runs/47615061177) passed. [Bounded integration and issue disposition](https://github.com/Chain-Frost/pyrorb/issues/1#issuecomment-7452613759) records #395/#396/#397 closure, distinct broader scientific gates and the newer #406 follow-up. [Historical branch retirement](https://github.com/Chain-Frost/pyrorb/issues/1#issuecomment-7450102527) is complete. The independently verified archive remains in private custody. Publication opted out; no new version selected.
+
+The owner requires actual GitHub PR merges rather than closing component PRs as incorporated by reference. The five unchanged components #401–#405 are reconciled on the already-qualified main tree. The original component heads remain in the history of the reconciled topic commits. #402 is the consolidation PR; other component PRs merge into its branch, carrying only their respective acceptance record below. No implementation, test, fixture, engine or tolerance change is reapplied. Final documentation-only integration retains normal main protection and CI. Intermediate component merge records do not constitute a new numerical qualification. #406 contains newer work and is not included in this reconciliation.
+
+| PR | Original qualified component head | Preserved scope and disposition |
+| --- | --- | --- |
+| [#402](https://github.com/Chain-Frost/pyrorb/pull/402) | `26bfb98b426529ad74fa166ca7b2480cc527117b` | Combined #399/#400 audit, roadmap allocation and branch custody; all substantive changes incorporated through #408. Consolidation and current acceptance receipt. |
