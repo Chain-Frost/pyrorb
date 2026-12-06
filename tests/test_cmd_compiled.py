@@ -435,7 +435,7 @@ def test_pyr6_interstation_transfer_kernel_prediction(tmp_path: Path) -> None:
     stm = (fixture / "event.stm").read_text(encoding="utf-8")
     base = _mixed_control_event(tmp_path, par.encode(), catg.encode(), stm.encode())
     assert len(base.interstation) == 2
-    assert tuple(area.end_reach for area in base.interstation) == (2, 4)
+    assert tuple(area.reach_ids for area in base.interstation) == ((1, 2), (3, 4))
     assert tuple(area.m.stored for area in base.interstation) == (store(0.8), store(0.9))
 
     mixed_catg = catg.replace("2,2,3,0.15,-99", "19,0,2,1,0,-99\n2,2,3,0.15,-99")
