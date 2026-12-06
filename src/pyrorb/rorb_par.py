@@ -27,6 +27,7 @@ from .rorb_readers.parameter_reader import (
     resembles_saved_settings,
     resembles_supplied_design,
     resembles_supplied_ensemble_design,
+    resembles_supplied_interstation_design,
 )
 from .rorb_readers.reader_types import RorbDocument
 
@@ -135,7 +136,11 @@ def inspect_par_bytes(data: bytes, *, source_path: Path | None = None) -> Inspec
         encoding,
         tuple(text.splitlines()),
     )
-    if resembles_supplied_design(source.lines) or resembles_supplied_ensemble_design(source.lines):
+    if (
+        resembles_supplied_design(source.lines)
+        or resembles_supplied_ensemble_design(source.lines)
+        or resembles_supplied_interstation_design(source.lines)
+    ):
         return _inspect_saved_design(source)
     return inspect_cmd_parameters(source)
 
@@ -153,6 +158,9 @@ def _inspect_saved_design(source: RorbSource) -> Inspection:
             source,
             (Diagnostic("saved_design_invalid", str(exc), "error"),),
         )
+    area_values = ((saved.kc, saved.m, saved.initial_loss_mm, saved.continuing_loss_mm_h), *saved.additional_areas)
+    routing = tuple(RoutingParameter(i, kc, m, 16 + 5 * i) for i, (kc, m, _, _) in enumerate(area_values, 1))
+    losses = tuple(LossParameter(i, 1, il, cl, 17 + 5 * i) for i, (_, _, il, cl) in enumerate(area_values, 1))
     fields = tuple(
         SourceField(line, label, source.lines[line - 1].strip(), source.lines[line - 1])
         for line, label in (
@@ -162,20 +170,23 @@ def _inspect_saved_design(source: RorbSource) -> Inspection:
             (9, "output_detail"),
             (10, "lumped_kc"),
             (15, "stored_mode_marker"),
-            (21, "routing_pair"),
-            (22, "loss_pair"),
+            *(
+                record
+                for route, loss in zip(routing, losses, strict=True)
+                for record in ((route.line, "routing_pair"), (loss.line, "loss_pair"))
+            ),
         )
     )
     parameters = ParameterModel(
         saved.catchment_reference,
         saved.storm_reference,
-        True,
+        not saved.additional_areas,
         3,
         1,
+        len(area_values),
         1,
-        1,
-        (RoutingParameter(1, saved.kc, saved.m, 21),),
-        (LossParameter(1, 1, saved.initial_loss_mm, saved.continuing_loss_mm_h, 22),),
+        routing,
+        losses,
         saved_spatial_subareas=saved.spatial_subarea_count,
     )
     return Inspection(

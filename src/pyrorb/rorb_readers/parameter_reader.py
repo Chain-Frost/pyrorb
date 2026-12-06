@@ -306,6 +306,7 @@ class SuppliedDesignSettings:
     initial_loss_mm: Decimal
     continuing_loss_mm_h: Decimal
     spatial_subarea_count: int | None = None
+    additional_areas: tuple[tuple[Decimal, Decimal, Decimal, Decimal], ...] = ()
 
 
 def resembles_supplied_design(lines: tuple[str, ...]) -> bool:
@@ -323,6 +324,16 @@ def resembles_supplied_ensemble_design(lines: tuple[str, ...]) -> bool:
     )
 
 
+def resembles_supplied_interstation_design(lines: tuple[str, ...]) -> bool:
+    """Identify the observed mode-2 layout with a dormant Monte Carlo marker."""
+    return (
+        len(lines) == 784
+        and lines[1].strip() == "2"
+        and lines[14].split() == ["ARR2016", "MCARR16"]
+        and _arr2016_anchor(lines) == 531
+    )
+
+
 def _saved_profile_record(records: tuple[str, ...], line: int, expected: str) -> None:
     if records[line - 1] != expected:
         message = f"Unsupported RORBwin supplied DESIGN settings at record {line}"
@@ -330,7 +341,12 @@ def _saved_profile_record(records: tuple[str, ...], line: int, expected: str) ->
 
 
 def _saved_profile_header(
-    lines: tuple[str, ...], records: tuple[str, ...], *, ensemble: bool, spatial_subareas: int | None
+    lines: tuple[str, ...],
+    records: tuple[str, ...],
+    *,
+    ensemble: bool,
+    spatial_subareas: int | None,
+    interstation: bool = False,
 ) -> None:
     # Bind the whole control tuple to the observed existing-storm DESIGN
     # configuration, rather than assigning guessed meanings to each switch.
@@ -341,24 +357,15 @@ def _saved_profile_header(
         7: "",
         8: "",
         9: "3",
-        10: "T",
-        11: "3",
+        10: "F" if interstation else "T",
         12: "3",
         13: "1",
-        15: "ARR2016 EnsARR16" if ensemble else "ARR SinglARR87",
         16: "T F",
         18: "",
         20: "1 11 1 1 11 12 12 5 1 4 2 2 1 1 100",
     }.items():
         _saved_profile_record(records, line, expected)
-    if spatial_subareas is None:
-        _saved_profile_record(records, 14, "12 12 21 21 1 200 0 0.00" if ensemble else "1 0 2 0 1 200 0 0.00")
-    else:
-        fields = _saved_numeric_record(records, 14, 8)
-        selectors = (2, 7) if spatial_subareas == 9 else (3, 8)
-        if fields[:7] != (*selectors, 4, 4, 1, 200, 1) or fields[7] <= 0:
-            message = "Unsupported RORBwin supplied DESIGN settings at record 14"
-            raise NotImplementedError(message)
+    _saved_mode_selectors(records, ensemble=ensemble, spatial_subareas=spatial_subareas, interstation=interstation)
     for line in (1, 4, 5, 17, 19):
         value = lines[line - 1].strip()
         if not value or any(ord(char) < 32 for char in value):
@@ -370,6 +377,28 @@ def _saved_profile_header(
     if not lines[16].strip().lower().endswith(".map"):
         message = "Uncharacterised saved IFD map token"
         raise NotImplementedError(message)
+
+
+def _saved_mode_selectors(
+    records: tuple[str, ...], *, ensemble: bool, spatial_subareas: int | None, interstation: bool
+) -> None:
+    if interstation:
+        _saved_profile_record(records, 14, "0 0 8 12 1 200 0 0.00")
+        _saved_profile_record(records, 15, "ARR2016 MCARR16")
+        if records[10] not in ("1", "3"):
+            message = "Unsupported RORBwin supplied DESIGN settings at record 11"
+            raise NotImplementedError(message)
+    elif spatial_subareas is None:
+        _saved_profile_record(records, 14, "12 12 21 21 1 200 0 0.00" if ensemble else "1 0 2 0 1 200 0 0.00")
+    else:
+        fields = _saved_numeric_record(records, 14, 8)
+        selectors = (2, 7) if spatial_subareas == 9 else (3, 8)
+        if fields[:7] != (*selectors, 4, 4, 1, 200, 1) or fields[7] <= 0:
+            message = "Unsupported RORBwin supplied DESIGN settings at record 14"
+            raise NotImplementedError(message)
+    if not interstation:
+        _saved_profile_record(records, 11, "3")
+        _saved_profile_record(records, 15, "ARR2016 EnsARR16" if ensemble else "ARR SinglARR87")
 
 
 def _saved_default_parameter_table(records: tuple[str, ...]) -> None:
@@ -438,15 +467,16 @@ def _saved_ensemble_data_tail(records: tuple[str, ...], *, spatial_subareas: int
             _saved_profile_record(records, line, " ".join(("-999.00",) * 10))
 
 
-def _saved_ensemble_generation_records(lines: tuple[str, ...], records: tuple[str, ...]) -> None:
+def _saved_ensemble_generation_records(lines: tuple[str, ...], records: tuple[str, ...], offset: int = 0) -> None:
     # Retain the three references without following them during supplied-storm
     # projection. Native file-existence requirements are not qualified.
-    for line, suffix in ((531, ".csv"), (532, ".txt"), (535, ".csv")):
+    for base_line, suffix in ((531, ".csv"), (532, ".txt"), (535, ".csv")):
+        line = base_line + offset
         value = lines[line - 1].strip()
         if not value.lower().endswith(suffix) or any(ord(char) < 32 for char in value):
             message = f"Unsupported retained ARR2016 reference at record {line}"
             raise NotImplementedError(message)
-    _saved_numeric_record(records, 534, 9)
+    _saved_numeric_record(records, 534 + offset, 9)
 
 
 def _saved_design_tables(
@@ -524,6 +554,54 @@ def _saved_design_pair(lines: tuple[str, ...], line: int) -> tuple[Decimal, Deci
         raise ValueError(message) from exc
 
 
+def _parse_interstation_design(lines: tuple[str, ...], records: tuple[str, ...]) -> SuppliedDesignSettings:
+    _saved_profile_header(lines, records, ensemble=False, spatial_subareas=None, interstation=True)
+    first, second, third = (
+        (*_saved_design_pair(lines, line), *_saved_design_pair(lines, line + 1)) for line in (21, 26, 31)
+    )
+    for kc, m, initial, continuing in (first, second, third):
+        if kc <= 0 or m <= 0 or initial < 0 or continuing < 0:
+            message = "Saved routing must be positive and IL/CL nonnegative"
+            raise ValueError(message)
+    for line in range(23, 516):
+        if line in (26, 27, 31, 32):
+            continue
+        if (line - 21) % 5 == 0:
+            _saved_profile_record(records, line, "0.000 0.800")
+        else:
+            raw = lines[line - 1]
+            if len(raw) != 20 or raw[10:].strip() != "NaN":
+                message = f"Expected an inactive fixed-width Monte Carlo loss record at record {line}"
+                raise NotImplementedError(message)
+            exact_number(raw[:10].strip())
+    _saved_interstation_generation(records, lines)
+    return SuppliedDesignSettings(lines[3].strip(), lines[4].strip(), *first, additional_areas=(second, third))
+
+
+def _saved_interstation_generation(records: tuple[str, ...], lines: tuple[str, ...]) -> None:
+    for line, expected in {
+        527: "T 11",
+        531: "ARR2016",
+        534: "1 0",
+        537: "STANDARDAREA 1",
+        539: "0",
+        540: "",
+        541: "1 0 0 1 1 1 0 0 0-999",
+        542: "0.00 0.00 0.00 0.00",
+        784: " ".join(("0",) * 20),
+    }.items():
+        _saved_profile_record(records, line, expected)
+    for line in (528, *range(543, 601, 2)):
+        _saved_profile_record(records, line, " ".join(("100.00",) * 10))
+    for line in (529, *range(544, 601, 2)):
+        _saved_profile_record(records, line, "100.00")
+    _saved_ensemble_generation_records(lines, records, 1)
+    for line in range(601, 784):
+        if any(value < 0 and value != -999 for value in _saved_numeric_record(records, line, 10)):
+            message = f"Unsupported saved data/sentinel layout at record {line}"
+            raise NotImplementedError(message)
+
+
 def parse_supplied_design_settings(lines: tuple[str, ...]) -> SuppliedDesignSettings:
     """Decode the two witnessed 755-record supplied DESIGN control profiles.
 
@@ -532,6 +610,8 @@ def parse_supplied_design_settings(lines: tuple[str, ...]) -> SuppliedDesignSett
     populated generation-table layout; data slots remain unconsumed.
     This is not a generator or a general native-equivalence claim.
     """
+    if resembles_supplied_interstation_design(lines):
+        return _parse_interstation_design(lines, tuple(" ".join(line.split()) for line in lines))
     if len(lines) != 755:
         message = "Only the characterised 755-record supplied DESIGN layout is supported"
         raise NotImplementedError(message)
@@ -559,7 +639,7 @@ def parse_supplied_design_settings(lines: tuple[str, ...]) -> SuppliedDesignSett
 
 
 def _read_effective_ensemble_settings(doc: RorbDocument) -> bool:
-    if not resembles_supplied_ensemble_design(doc.lines):
+    if not (resembles_supplied_ensemble_design(doc.lines) or resembles_supplied_interstation_design(doc.lines)):
         return False
     try:
         settings = parse_supplied_design_settings(doc.lines)
@@ -604,14 +684,17 @@ def _record_supplied_design_settings(doc: RorbDocument, settings: SuppliedDesign
             {"line": 17, "role": "ifd_map", "reference": doc.lines[16].rstrip(), "active": False},
         ]
     )
-    if marker == "ARR2016 EnsARR16":
-        doc.metadata["arr2016_reference_record"] = 530
-        for line, role in ((531, "design_depths"), (532, "data_hub"), (535, "temporal_patterns")):
+    if marker in ("ARR2016 EnsARR16", "ARR2016 MCARR16"):
+        anchor = 531 if settings.additional_areas else 530
+        doc.metadata["arr2016_reference_record"] = anchor
+        for line, role in ((anchor + 1, "design_depths"), (anchor + 2, "data_hub"), (anchor + 5, "temporal_patterns")):
             references.rows.append(
                 {"line": line, "role": role, "reference": doc.lines[line - 1].rstrip(), "active": False}
             )
     parameters = Section("effective_parameters", ["line", "record", "first", "second", "active"])
-    for line, label in ((21, "routing_pair"), (22, "loss_pair")):
+    first_records = ((21, "routing_pair"), (22, "loss_pair"))
+    additional_records = ((26, "routing_pair"), (27, "loss_pair"), (31, "routing_pair"), (32, "loss_pair"))
+    for line, label in (*first_records, *(additional_records if settings.additional_areas else ())):
         first, second = doc.lines[line - 1].split()
         parameters.rows.append({"line": line, "record": label, "first": first, "second": second, "active": True})
         parameters.source_tokens.append({"first": first, "second": second})

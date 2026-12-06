@@ -196,7 +196,12 @@ def bind_project_inputs_with_dialect(
     catchment = parse_catg(catchment_data)
     storm = bind_stm(storm_data, catchment.model).model
     if source_kind == "rorbwin_saved_par":
-        if saved_spatial_subareas is None and len(catchment.model.subareas) != 5:
+        if not parameters.lumped_kc and (
+            len(catchment.model.subareas) != 11 or not storm.interval_depths_mm or len(storm.observations) != 3
+        ):
+            message = "Saved interstation DESIGN requires 11 CATG subareas and three observed series in the direct STM"
+            raise ValueError(message)
+        if parameters.lumped_kc and saved_spatial_subareas is None and len(catchment.model.subareas) != 5:
             message = "Saved RORBwin supplied DESIGN profile requires the characterised five-subarea catchment"
             raise ValueError(message)
         if saved_spatial_subareas is not None and (

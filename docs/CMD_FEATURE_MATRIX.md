@@ -111,6 +111,10 @@ admits four original RORBwin saved PAR locators with the retained CATG and
 direct-depth DESIGN STM. The `python-cmd` reference backend matched all 404
 native RORBwin CSV discharge ordinates at their printed precision. This is
 separate from CMD 6.44 numerical acceptance and generated rainfall modes.
+The [interstation follow-up](work/2026-12-06-issue413-original-interstation-design.md)
+adds three original saved projects with three observed gauges, ordered local
+parameters and direct-depth DESIGN. Their 18 calculated and observed native
+hydrographs contribute another 828 printed ordinate matches.
 The [sole live workpack register](https://github.com/Chain-Frost/pyrorb/issues/1) controls sequencing.
 Preserve source recognition, admission, effective parameters, execution, physical output binding, and
 numerical/scientific acceptance separately; no new reference, tolerance or engine-default change.

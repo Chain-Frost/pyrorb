@@ -687,6 +687,41 @@ def test_lumped_direct_observed_design_matches_cmd(tmp_path: Path) -> None:
     assert native.diagnostics[0].code == "native_config_required"
 
 
+def test_distributed_direct_design_preserves_local_parameters_and_observed_sites(tmp_path: Path) -> None:
+    fixture = OBSERVED.with_name("translated-branch-direct-observed")
+    model = parse_run_bytes(
+        (fixture / "model.par").read_bytes(),
+        (OBSERVED.with_name("translated-branch-observed") / "model.catg").read_bytes(),
+        (fixture / "event.stm").read_bytes(),
+    ).model
+    template = model.parameters
+    parameters = replace(
+        template,
+        lumped_kc=False,
+        num_isa=3,
+        routing=tuple(replace(template.routing[0], isa=isa, kc=Decimal(isa + 1)) for isa in (1, 2, 3)),
+        losses=tuple(replace(template.losses[0], isa=isa, initial_loss_mm=Decimal(isa)) for isa in (1, 2, 3)),
+    )
+    model = replace(model, parameters=parameters)
+    assert tuple(model.catchment.controls[i].code for i in model.interstation_boundaries) == ("7.1", "7.1")
+    target = tmp_path / "distributed.json"
+    write_project(target, Project("distributed-direct", "legacy-rorb", EmbeddedRun(model)))
+    result = run_engine_project(target)
+    assert result.status == "computed_unvalidated", result.diagnostics
+    assert result.python_diagnostics is not None
+    areas = cast("tuple[dict[str, object], ...]", result.python_diagnostics["interstation_areas"])
+    assert tuple(area["kc"] for area in areas) == ("2", "3", "4")
+    assert tuple(area["initial_loss_mm"] for area in areas) == ("1", "2", "3")
+    assert tuple(graph.print_id for graph in result.hydrographs) == (
+        "print_1",
+        "print_1_actual",
+        "print_2",
+        "print_2_actual",
+        "print_3",
+        "print_3_actual",
+    )
+
+
 @pytest.mark.parametrize("variant", ["dummy", "observed"])
 def test_translated_branch_gauging_refuses_unqualified_shift(variant: str) -> None:
     fixture = OBSERVED.with_name(f"translated-branch-{variant}")

@@ -907,6 +907,75 @@ def test_saved_spatial_design_rejects_unqualified_controls(line: int, value: str
     assert report.status == "unsupported"
 
 
+def _saved_interstation_design_bytes(*, input_mode: str = "2") -> bytes:
+    defaults = _saved_design_bytes().decode().splitlines()
+    records = defaults[:526]
+    spatial = " ".join(("100.00",) * 10)
+    records.extend(
+        [
+            "T 11",
+            spatial,
+            "100.00",
+            defaults[528],
+            "ARR2016",
+            "depths.csv",
+            "data.txt",
+            "1 0",
+            "0.1 0.2 0.3 0.4 0.0 0.5 0.6 0.001 -0.002",
+            "patterns.csv",
+            "STANDARDAREA 1",
+            defaults[536],
+            "0",
+            "",
+            "1 0 0 1 1 1 0 0 0-999",
+            "0.00 0.00 0.00 0.00",
+        ]
+    )
+    records.extend([spatial, "100.00"] * 29)
+    records.extend([" ".join(("-999.00",) * 10)] * 183)
+    records.append(" ".join(("0",) * 20))
+    for line in range(23, 516):
+        if (line - 21) % 5:
+            records[line - 1] = f"{'100.000':>10}{'NaN':>10}"
+    for line, value in {
+        2: input_mode,
+        10: "F",
+        14: "0 0 8 12 1 200 0 0.00",
+        15: "ARR2016 MCARR16",
+        26: "7.300 0.800",
+        27: "18.000 3.400",
+        31: "4.200 0.800",
+        32: "26.000 2.100",
+    }.items():
+        records[line - 1] = value
+    assert len(records) == 784
+    return ("\r\n".join(records) + "\r\n").encode()
+
+
+def test_saved_interstation_design_decodes_three_ordered_active_pairs() -> None:
+    raw = _saved_interstation_design_bytes()
+    result = inspect_par_bytes(raw)
+    assert result.status == "parsed"
+    settings = result.parameters
+    assert settings is not None
+    assert (settings.lumped_kc, settings.num_isa, settings.num_bursts) == (False, 3, 1)
+    assert [(value.line, value.kc) for value in settings.routing] == [
+        (21, Decimal("12.345")),
+        (26, Decimal("7.300")),
+        (31, Decimal("4.200")),
+    ]
+    assert [(value.line, value.initial_loss_mm) for value in settings.losses] == [
+        (22, Decimal("20.123")),
+        (27, Decimal("18.000")),
+        (32, Decimal("26.000")),
+    ]
+    assert [value.line for value in result.fields if value.label.endswith("_pair")] == [21, 22, 26, 27, 31, 32]
+    document = read_rorb_bytes(raw)
+    assert document.original_bytes == raw
+    assert len(document.section("effective_parameters").rows) == 6
+    assert inspect_par_bytes(_saved_interstation_design_bytes(input_mode="3")).status == "unsupported"
+
+
 @pytest.mark.parametrize(
     ("kc", "initial", "continuing"),
     [("10.000", "20.000", "2.000"), ("12.000", "24.000", "5.000")],

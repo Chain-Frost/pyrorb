@@ -244,9 +244,9 @@ def check_direct_cmd_scope(run: RunModel) -> None:
     allowed = (1, 2, 3, 4, 5, 8, "7.1") if observed else (1, 2, 3, 4, 5, 7)
     shifts = tuple(step.translation_increments for step in catchment.controls if step.code == 8)
     if (
-        not params.lumped_kc
+        (not params.lumped_kc and not run.uses_distributed_direct_design)
         or params.loss_model != 1
-        or params.num_isa != 1
+        or params.num_isa != (3 if run.uses_distributed_direct_design else 1)
         or (catchment.unprinted_outlet_node is not None and (observed or len(catchment.print_locations) != 1))
         or catchment.raw_excess_subarea_ids
         or any(step.code not in allowed for step in catchment.controls)
@@ -735,13 +735,15 @@ def adapt_event(loaded: LoadedProject) -> Event:
         native_loss_mode,
         _interstation_areas(loaded),
         interval_depths=tuple(_number(value) for value in run.storm.interval_depths_mm),
-        lumped_interstation_routing=bool(run.storm.interval_depths_mm and run.storm.observations),
+        lumped_interstation_routing=bool(
+            run.storm.interval_depths_mm and run.storm.observations and parameters.lumped_kc
+        ),
     )
 
 
 def _interstation_areas(loaded: LoadedProject) -> tuple[InterstationArea, ...]:
     run = loaded.run
-    if run.storm.interval_depths_mm and run.storm.observations:
+    if run.storm.interval_depths_mm and run.storm.observations and run.parameters.lumped_kc:
         return _direct_observed_areas(run)
     boundaries = run.interstation_boundaries
     if not boundaries:

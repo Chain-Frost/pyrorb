@@ -1,6 +1,6 @@
 # PAR-led RORB project import — CLI and Python API
 
-The [bounded import scope #140](https://github.com/Chain-Frost/pyrorb/issues/140) supports **RORB CMD** saved parameter files with the characterised `# BEGIN`/`# END` field layout. The bounded RORBwin profiles support a supplied DESIGN STM, lumped routing, one ISA and burst, and IL/CL. The five-subarea legacy and populated ARR2016 profiles come from [#144](https://github.com/Chain-Frost/pyrorb/issues/144). The nine- and ten-subarea spatial layouts come from [#413](https://github.com/Chain-Frost/pyrorb/issues/413). Other recognised RORBwin saved PARs, old computational CAT and combined DAT inputs are outside this import scope.
+The [bounded import scope #140](https://github.com/Chain-Frost/pyrorb/issues/140) supports **RORB CMD** saved parameter files with the characterised `# BEGIN`/`# END` field layout. The bounded RORBwin profiles support a supplied DESIGN STM, one burst and IL/CL. The five-subarea legacy and populated ARR2016 profiles come from [#144](https://github.com/Chain-Frost/pyrorb/issues/144). [#413](https://github.com/Chain-Frost/pyrorb/issues/413) covers nine- and ten-subarea lumped profiles and a three-interstation observed profile. Other recognised RORBwin saved PARs, old computational CAT and combined DAT inputs are outside this import scope.
 
 ## Inspect an existing PAR without loading its dependencies
 
@@ -116,6 +116,14 @@ terminal outlet, and its direct-depth DESIGN STM. The reference implementation
 of `python-cmd` runs that event and keeps the terminal discharge as a
 diagnostic. The [original-project receipt](work/2026-12-06-issue413-original-supplied-design.md)
 records four matched original events.
+
+The [three-interstation profile](work/2026-12-06-issue413-original-interstation-design.md)
+uses the supplied direct-depth DESIGN STM with three observed hydrographs
+and the original 11-subarea CATG with three ordered code-7.1 gauges. The first
+three routing and loss pairs apply to their respective interstation areas.
+The run keeps the observed and calculated hydrographs at each site. This
+mode-2 profile can retain a saved Monte Carlo marker. The supplied STM
+controls the event, and the inactive Monte Carlo records stay in the PAR.
 
 ## Read-only ARR2016 candidate inspection
 

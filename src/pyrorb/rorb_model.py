@@ -1259,6 +1259,16 @@ class RunModel:
     storm: StormModel
 
     @property
+    def uses_distributed_direct_design(self) -> bool:
+        """A supplied direct DESIGN event with separate observed-gauge parameters."""
+        return bool(
+            self.storm.mode == "DESIGN"
+            and self.storm.interval_depths_mm
+            and len(self.storm.observations) == 3
+            and not self.parameters.lumped_kc
+        )
+
+    @property
     def interstation_boundary(self) -> int | None:
         """Zero-based index of the dummy gauging control in the bounded serial vector."""
         return next(iter(self.interstation_boundaries), None)
@@ -1266,7 +1276,9 @@ class RunModel:
     @property
     def interstation_boundaries(self) -> tuple[int, ...]:
         """Zero-based indices of the dummy gauges in computational order."""
-        include_observed = self.storm.mode != "DESIGN" and bool(self.storm.additional_observed_hydrographs)
+        include_observed = self.uses_distributed_direct_design or (
+            self.storm.mode != "DESIGN" and bool(self.storm.additional_observed_hydrographs)
+        )
         return tuple(
             index
             for index, step in enumerate(self.catchment.controls)
@@ -1314,6 +1326,8 @@ def _branched_gauging_translation(model: RunModel) -> bool:
             sites.append((step.code, depth))
     match model.storm.mode:
         case "DESIGN":
+            if model.uses_distributed_direct_design:
+                return sites == [("7.1", 0), ("7.1", 1), ("7.1", 0)]
             return sites == [(7, 0), ("7.2", 1), (7, 0)]
         case "TEST":
             return sites == [("7.1", 0), ("7.1", 1), ("7.1", 0)]
@@ -1412,7 +1426,8 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
     """Check the supplied forcing and the supported interstation branch profile."""
     catchment, parameters, storm = model.catchment, model.parameters, model.storm
     codes = tuple(step.code for step in catchment.controls)
-    observed = storm.mode != "DESIGN" and bool(storm.additional_observed_hydrographs)
+    distributed_direct = model.uses_distributed_direct_design
+    observed = distributed_direct or (storm.mode != "DESIGN" and bool(storm.additional_observed_hydrographs))
     outlet_code = "7.1" if observed else 7
     allowed_codes = (1, 2, 3, 4, 5, "7.1") if observed else (1, 2, 3, 4, 5, 6, 9, 16, 19, "7.2")
     unprinted = catchment.unprinted_outlet_node is not None
@@ -1429,6 +1444,7 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
             outlet_code = 5
     if (
         (observed and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL and not branched)
+        or (distributed_direct and (not branched or len(boundaries) != 2))
         or (terminal_dummy and catchment.reach_mode != ReachMode.IMPLICIT_NATURAL)
         or (unprinted and outlet_code != 5)
         or codes[0] != 1
@@ -1456,7 +1472,7 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         or (storm.observed_hydrograph is not None and not observed)
         or catchment.raw_excess_subarea_ids
         or storm.start_increment != 0
-        or storm.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
+        or (not distributed_direct and storm.pattern_basis != PatternBasis.PERCENT_OF_DEPTH)
     ):
         message = (
             "Code 7.2 requires distributed kc and IL/CL with positive m and one supplied DESIGN percentage pattern"
