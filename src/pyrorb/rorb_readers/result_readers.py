@@ -6,20 +6,28 @@ import re
 from .reader_types import Record, RorbDocument, Section, integer, number, validate_series
 
 
-def _ends_at_observed_gauges(doc: RorbDocument, boundary: int, section: Section) -> bool:
+def _ends_at_gauge_reports(doc: RorbDocument, boundary: int, section: Section) -> bool:
     if doc.lines[boundary].strip() or len(section.rows) < 2:
         return False
-    prefix = "*** Gauging station at:"
+    expected = tuple(item["area"] for item in section.source_tokens)
+    lines = doc.lines[boundary + 1 :]
+    observed_prefix = "*** Gauging station at:"
     gauges = tuple(
-        line.strip().removeprefix(prefix).strip()
-        for line in doc.lines[boundary + 1 :]
-        if line.lstrip().startswith(prefix)
+        line.strip().removeprefix(observed_prefix).strip()
+        for line in lines
+        if line.lstrip().startswith(observed_prefix)
     )
-    return gauges == tuple(item["area"] for item in section.source_tokens)
+    if gauges:
+        return gauges == expected
+    dummy_prefix = "*** Calc. hyd. for ungauged interstation site at:"
+    dummy_gauges = tuple(
+        line.strip().removeprefix(dummy_prefix).strip() for line in lines if line.lstrip().startswith(dummy_prefix)
+    )
+    return dummy_gauges == expected
 
 
 def _interstation_losses(doc: RorbDocument, heading: int, start: int, *, routing: bool = False) -> None:
-    """Read the observed IL/CL area table, including its explicit outlet and blank boundary."""
+    """Read the IL/CL area table up to the outlet row or a verified gauge-report boundary."""
     fields = ("kc", "m", "IL", "CL") if routing else ("IL", "CL")
     section = Section(
         "interstation_losses",
@@ -39,7 +47,7 @@ def _interstation_losses(doc: RorbDocument, heading: int, start: int, *, routing
             # Single spaces belong to printed names; multiple spaces delimit the two numeric fields.
             match = re.fullmatch(pattern, doc.lines[i].strip())
             if match is None:
-                if routing and _ends_at_observed_gauges(doc, i, section):
+                if routing and _ends_at_gauge_reports(doc, i, section):
                     section.completeness = "terminated"
                     return
                 msg = "Expected an area identity and its parameter values before the outlet terminator."
