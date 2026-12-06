@@ -1413,7 +1413,10 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             allowed_codes = (*allowed_codes, *(code for code in (9, 19) if code not in allowed_codes))
     if not graphical_645 and not graphical_652:
         allowed_codes = (*allowed_codes, "7.2")
-        if reach_mode == ReachMode.IMPLICIT_NATURAL:
+        if reach_mode == ReachMode.IMPLICIT_NATURAL or (
+            reach_mode == ReachMode.EXPLICIT_REACH_TYPES
+            and sum(raw.partition(",")[0].strip() == "7.1" for _, raw in records) == 3
+        ):
             allowed_codes = (*allowed_codes, "7.1")
     elif background_645:
         allowed_codes = (*allowed_codes, "7.1", "7.2")
