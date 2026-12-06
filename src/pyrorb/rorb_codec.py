@@ -469,10 +469,12 @@ def _validate_graphical_sections(header: tuple[str, ...], version: str) -> None:
             message = f"Graphical {section} content is not characterised"
             raise _problem(message, location + 1, unsupported=True)
     index = next(i for i, line in enumerate(header) if line.strip() == "C #BACKGROUND IMAGE")
-    # F F is admitted only through the bounded GE 6.45 annotated mode-1
-    # profile. Neither signature permits asset records or opens an image.
+    # GE 6.45 F F and GE 6.52 T T have separate bounded annotated profiles.
+    # A characterised image reference is retained as text, never opened.
     pattern = r"C\s+[TF]\s+F" if version == "6.45" else r"C\s+T\s+F"
-    if index + 1 >= len(header) or re.fullmatch(pattern, header[index + 1].strip()) is None:
+    record = header[index + 1].strip() if index + 1 < len(header) else ""
+    reference_652 = version == "6.52" and bool(record) and _background_652_reference(header)
+    if not reference_652 and re.fullmatch(pattern, record) is None:
         message = f"Uncharacterised RORB_GE {version} background-image flags"
         raise _problem(message, index + 2, unsupported=True)
     next_section = next((i for i in range(index + 2, len(header)) if header[i].strip().startswith("C #")), len(header))
@@ -521,6 +523,13 @@ def _graphical(lines: tuple[str, ...]) -> tuple[int, tuple[str, ...]]:
 def _background_645(header: tuple[str, ...]) -> bool:
     index = next(i for i, line in enumerate(header) if line.strip() == "C #BACKGROUND IMAGE")
     return header[index + 1].split() == ["C", "F", "F"]
+
+
+def _background_652_reference(header: tuple[str, ...]) -> bool:
+    """Recognise the observed single-record Windows WMF reference without resolving it."""
+    index = next(i for i, line in enumerate(header) if line.strip() == "C #BACKGROUND IMAGE")
+    pattern = r'C\s+T\s+T\s+[A-Za-z]:\\[^<>\x00-\x1f:"|?*]+\.wmf'
+    return re.fullmatch(pattern, header[index + 1].strip()) is not None
 
 
 def _validate_empty_graphical_sections(header: tuple[str, ...], version: str) -> None:
@@ -578,9 +587,9 @@ def _coordinate_component_count(tokens: tuple[str, ...], line: int) -> int:
 
 
 def _graphic_entity_rows(
-    header: tuple[str, ...], section: str, *, columns: int, paired_coordinates: bool = False
+    header: tuple[str, ...], section: str, *, columns: int, coordinate_points_max: int = 1
 ) -> tuple[tuple[int, tuple[str, ...]], ...]:
-    """Read only the original 6.45 node/reach *header* records, not a topology."""
+    """Read characterised graphical header records, not computational topology."""
     marker = next((i for i, line in enumerate(header) if line.strip() == f"C {section}"), None)
     if marker is None:
         message = f"Missing graphical {section} section"
@@ -601,10 +610,8 @@ def _graphic_entity_rows(
         if not line or line == "C":
             continue
         tokens = tuple(line.split())
-        # Reach geometry has separate single-coordinate continuation lines;
-        # these are retained raw but do not represent another reach.
-        coordinate_widths = (2, 3) if paired_coordinates else (2,)
-        if section == "#REACHES" and len(tokens) in coordinate_widths and tokens[0] == "C":
+        # Coordinate vectors are retained raw and do not represent another reach.
+        if section == "#REACHES" and 2 <= len(tokens) <= coordinate_points_max + 1 and tokens[0] == "C":
             if not rows:
                 message = "Graphical reach coordinate precedes its reach record"
                 raise _problem(message, i + 1)
@@ -685,6 +692,7 @@ class _GraphicalReach:
     line: int
     start: int
     finish: int
+    translation_marker: int = 0
 
 
 def _645_print_label(header: tuple[str, ...], line: int, tokens: tuple[str, ...]) -> str:
@@ -742,12 +750,20 @@ def _645_print_span(
     point: PrintLocation,
     remaining: dict[int, tuple[int, str]],
     nodes: dict[int, tuple[int, tuple[str, ...]]],
+    *,
+    code: int | FractionalControlCode,
 ) -> SourceSpan:
     if node is None or node not in remaining:
         message = "Code 7 does not bind a remaining graphical print node"
         raise _problem(message, unsupported=True)
     line, label = remaining.pop(node)
-    if point.label != label:
+    expected_flag = 71 if code == "7.1" else 72 if code == "7.2" else 70
+    # A real gauge's computational name is supplied by the observed STM record,
+    # not by the optional graphical display text.
+    if _integer(nodes[node][1][-3], line) != expected_flag:
+        message = "Gauging control does not match the graphical print flag"
+        raise _problem(message, line, unsupported=True)
+    if point.label != ("" if code == "7.1" else label):
         message = "Code-7 location does not match the graphical print node label"
         raise _problem(message, line, unsupported=True)
     return SourceSpan(f"{point.identifier}_graphical_node_id", line, nodes[node][1][1])
@@ -803,6 +819,33 @@ def _take_graphical_reach(
     return edge
 
 
+def _take_graphical_translation(
+    running: int | None, translations: dict[int, _GraphicalReach], source_nodes: set[int], step: ControlStep
+) -> _GraphicalReach:
+    """Bind the characterised translation-only graphical edge, not a routed reach."""
+    if running is None or running in source_nodes:
+        message = "Graphical translation requires a running non-source node"
+        raise _problem(message, unsupported=True)
+    edge = translations.pop(running, None)
+    if edge is None or edge.translation_marker != step.translation_increments:
+        message = "Code-8 translation does not bind the characterised graphical edge and increment count"
+        raise _problem(message, unsupported=True)
+    return edge
+
+
+def _graphical_stack_step(code: int, running: int | None, stack: list[int]) -> int | None:
+    if code == 3:
+        if running is None:
+            message = "No graphical running node for stored hydrograph"
+            raise _problem(message, unsupported=True)
+        stack.append(running)
+        return None
+    if running != stack.pop():
+        message = "Computational confluence does not meet at one graphical node"
+        raise _problem(message, unsupported=True)
+    return running
+
+
 def _walk_graphical_prints(
     model: CatchmentModel,
     nodes: dict[int, tuple[int, tuple[str, ...]]],
@@ -811,13 +854,14 @@ def _walk_graphical_prints(
     outlet: int,
     *,
     code_one_starts_branch: bool = False,
+    translations: dict[int, _GraphicalReach] | None = None,
 ) -> tuple[SourceSpan, ...]:
     source_nodes = {node for node, (line, tokens) in nodes.items() if _integer(tokens[5], line) == 1}
     prints = {point.identifier: point for point in model.print_locations}
     spans: list[SourceSpan] = []
     running: int | None = None
     stack: list[int] = []
-    for step in model.controls:
+    for index, step in enumerate(model.controls, 1):
         if step.reach_id is not None:
             if code_one_starts_branch and step.code == 1 and running is not None:
                 message = "Annotated graphical code 1 must begin a new running branch"
@@ -827,19 +871,15 @@ def _walk_graphical_prints(
             )
             running = edge.finish
             spans.append(SourceSpan(f"{step.reach_id}_graphical_reach_id", edge.line, edge.identifier))
-        elif step.code == 3:
-            if running is None:
-                message = "No graphical running node for stored hydrograph"
-                raise _problem(message, unsupported=True)
-            stack.append(running)
-            running = None
-        elif step.code == 4:
-            if running != stack.pop():
-                message = "Computational confluence does not meet at one graphical node"
-                raise _problem(message, unsupported=True)
+        elif step.code in (3, 4):
+            running = _graphical_stack_step(step.code, running, stack)
+        elif step.code == 8 and translations is not None:
+            edge = _take_graphical_translation(running, translations, source_nodes, step)
+            running = edge.finish
+            spans.append(SourceSpan(f"control_{index}_graphical_translation_reach_id", edge.line, edge.identifier))
         elif step.print_id is not None:
-            spans.append(_645_print_span(running, prints[step.print_id], points, nodes))
-    if edges or points or running != outlet:
+            spans.append(_645_print_span(running, prints[step.print_id], points, nodes, code=step.code))
+    if edges or points or translations or running != outlet:
         message = "Multiple graphical prints do not exhaust the drawing at the terminal outlet"
         raise _problem(message, unsupported=True)
     return tuple(spans)
@@ -848,8 +888,10 @@ def _walk_graphical_prints(
 _ANNOTATED_REACH_LABEL = re.compile(r"Reach\s+([0-9]+)(?:\s+node\s+([0-9]+)\s+Sub-area\s+([^,\s]+),)?\s+Reach\s+")
 
 
-def _validate_annotated_node(line: int, tokens: tuple[str, ...], count: int, *, background_645: bool) -> None:
-    """Validate the bounded asset-free node record and preserve raw excess metadata."""
+def _validate_annotated_node(
+    line: int, tokens: tuple[str, ...], count: int, *, background_645: bool, reference_652: bool, gauging: bool
+) -> None:
+    """Validate the bounded annotated node record and preserve raw excess metadata."""
     widths = (13, 14)
     if len(tokens) not in widths:
         message = "Uncharacterised annotated graphical node record"
@@ -870,14 +912,19 @@ def _validate_annotated_node(line: int, tokens: tuple[str, ...], count: int, *, 
     if not area_valid or fi != 0 or _integer(tokens[-1], line) != 0:
         message = "Annotated graphical source area, impervious fraction or comment field is uncharacterised"
         raise _problem(message, line, unsupported=True)
-    if (end == 1) != (downstream == 0) or (end == 1 and (source != 0 or (background_645 and native_print != 70))):
+    terminal_flags = (70, 71) if gauging else (70,)
+    if (end == 1) != (downstream == 0) or (
+        end == 1 and (source != 0 or (background_645 and native_print not in terminal_flags))
+    ):
         message = "Annotated graphical profile requires a terminal non-source node and characterised print selection"
         raise _problem(message, line, unsupported=True)
-    allowed_excess = (0,) if background_645 else (0, 1) if source else (0, 7) if end else (0,)
-    if len(tokens) == 13 and not background_645 and (not end or excess != 0):
-        message = "Unnamed annotated node requires the characterised raw-excess terminal layout"
+    allowed_excess = (0,) if background_645 or reference_652 else (0, 1) if source else (0, 7) if end else (0,)
+    unnamed_valid = source == 0 and excess == 0 if reference_652 else end == 1 and excess == 0
+    if len(tokens) == 13 and not background_645 and not unnamed_valid:
+        message = "Unnamed annotated node is outside the characterised layout"
         raise _problem(message, line, unsupported=True)
-    if native_print not in (0, 70) or excess not in allowed_excess:
+    print_flags = (0, 70, 71, 72) if gauging else (0, 70)
+    if native_print not in print_flags or excess not in allowed_excess:
         message = "Uncharacterised annotated graphical ordinary print or excess flag"
         raise _problem(message, line, unsupported=True)
 
@@ -885,15 +932,93 @@ def _validate_annotated_node(line: int, tokens: tuple[str, ...], count: int, *, 
 _AnnotatedNodes = tuple[dict[int, tuple[int, tuple[str, ...]]], dict[int, tuple[int, str]], int, tuple[SourceSpan, ...]]
 
 
-def _annotated_graphical_nodes(header: tuple[str, ...], *, background_645: bool) -> _AnnotatedNodes:
+def _annotated_gauging_layout(controls: list[ControlStep], *, background_645: bool, reference_652: bool) -> bool:
+    """Recognise only the retained graphical gauging control populations.
+
+    This is source admission. RunModel still checks the selected event's
+    observed inputs, local ISA closure and supported numerical combinations.
+    """
+    codes = tuple(step.code for step in controls)
+    prints = tuple(code for code in codes if code in (7, "7.1", "7.2"))
+    if not any(code in _GAUGING_CONTROLS for code in prints):
+        return False
+    shifts = tuple(step.translation_increments for step in controls if step.code == 8)
+    if reference_652:
+        valid = prints == ("7.1",) and codes[-1] == "7.1" and not shifts
+    else:
+        valid = (
+            background_645
+            and prints in ((7, "7.2", 7), ("7.1", "7.1", "7.1"))
+            and codes[-1] == prints[-1]
+            and shifts == (2,)
+            and 18 not in codes
+        )
+    if not valid:
+        message = "Uncharacterised annotated graphical gauging control layout"
+        raise _problem(message, unsupported=True)
+    return True
+
+
+def _annotated_point_label(header: tuple[str, ...], line: int, tokens: tuple[str, ...], *, raw_excess: bool) -> str:
+    """A 71 marker binds a real gauge; its optional drawing label is metadata."""
+    following = header[line].strip() if line < len(header) else ""
+    attached = _is_node_text(following.split())
+    observed = _integer(tokens[-3], line) == 71
+    unnamed_terminal = raw_excess and _integer(tokens[6], line) == 1 and following == "C"
+    if _integer(tokens[5], line) != 0 or not (attached or observed or unnamed_terminal):
+        message = "Annotated ordinary prints require an attached physical location on a non-source node"
+        raise _problem(message, line, unsupported=True)
+    return following[1:].strip() if attached else ""
+
+
+def _validate_annotated_print_population(
+    nodes: dict[int, tuple[int, tuple[str, ...]]],
+    points: dict[int, tuple[int, str]],
+    outlet: int,
+    *,
+    background_645: bool,
+    reference_652: bool,
+    raw_excess: bool,
+    gauging: bool,
+) -> None:
+    terminal_printed = outlet in points
+    if gauging:
+        if not terminal_printed:
+            message = "Annotated gauging layout requires a printed physical terminal"
+            raise _problem(message, unsupported=True)
+        # Real gauge labels belong to the STM. Ordinary and dummy locations
+        # retain the same unambiguous physical-name requirement as before.
+        names = tuple(label for node, (_, label) in points.items() if nodes[node][1][-3] != "71")
+        if len(set(names)) != len(names):
+            message = "Annotated ordinary and dummy print names must be distinct"
+            raise _problem(message, unsupported=True)
+        return
+    allows_one_or_two = background_645 or raw_excess or (reference_652 and terminal_printed)
+    counts = (1, 2) if allows_one_or_two else (2,) if terminal_printed else (1,)
+    line, terminal = nodes[outlet]
+    if not (background_645 or raw_excess or reference_652) and terminal[-2] != "7":
+        message = "Uncharacterised annotated graphical ordinary print or excess flag"
+        raise _problem(message, line, unsupported=True)
+    if len(points) not in counts or len({label for _, label in points.values()}) != len(points):
+        message = "Annotated graphical profile requires one outlet and distinct named ordinary prints"
+        raise _problem(message, unsupported=True)
+
+
+def _annotated_graphical_nodes(
+    header: tuple[str, ...], *, background_645: bool, reference_652: bool, gauging: bool
+) -> _AnnotatedNodes:
     rows = _graphic_entity_rows(header, "#NODES", columns=13)
     nodes: dict[int, tuple[int, tuple[str, ...]]] = {}
     points: dict[int, tuple[int, str]] = {}
     outlets: list[int] = []
     spans: list[SourceSpan] = []
-    raw_excess = not background_645 and any(tokens[5] == "1" and tokens[-2] == "1" for _, tokens in rows)
+    raw_excess = not (background_645 or reference_652) and any(
+        tokens[5] == "1" and tokens[-2] == "1" for _, tokens in rows
+    )
     for line, tokens in rows:
-        _validate_annotated_node(line, tokens, len(rows), background_645=background_645)
+        _validate_annotated_node(
+            line, tokens, len(rows), background_645=background_645, reference_652=reference_652, gauging=gauging
+        )
         node = _integer(tokens[1], line, minimum=1)
         nodes[node] = (line, tokens)
         spans.append(SourceSpan("graphical_node_id", line, tokens[1]))
@@ -903,40 +1028,44 @@ def _annotated_graphical_nodes(header: tuple[str, ...], *, background_645: bool)
             outlets.append(node)
             # No extra ordinary print is inferred from this graphical flag.
             spans.append(SourceSpan("graphical_excess_flag", line, tokens[-2]))
-        if _integer(tokens[-3], line) == 70:
-            following = header[line].strip() if line < len(header) else ""
-            unnamed_terminal = raw_excess and _integer(tokens[6], line) == 1 and following == "C"
-            if _integer(tokens[5], line) != 0 or not (_is_node_text(following.split()) or unnamed_terminal):
-                message = "Annotated ordinary prints require an attached physical location on a non-source node"
-                raise _problem(message, line, unsupported=True)
-            points[node] = (line, following[1:].strip())
-            spans.append(SourceSpan("graphical_print_label", line + 1, following[1:].strip()))
+        flag = _integer(tokens[-3], line)
+        if flag in (70, 71, 72):
+            label = _annotated_point_label(header, line, tokens, raw_excess=raw_excess)
+            points[node] = (line, label)
+            if label or flag != 71:
+                spans.append(SourceSpan("graphical_print_label", line + 1, label))
     if len(outlets) != 1:
         message = "Annotated graphical profile requires exactly one physical terminal"
         raise _problem(message, unsupported=True)
-    counts = (1, 2) if background_645 or raw_excess else (2,) if outlets[0] in points else (1,)
-    line, terminal = nodes[outlets[0]]
-    if not (background_645 or raw_excess) and terminal[-2] != "7":
-        message = "Uncharacterised annotated graphical ordinary print or excess flag"
-        raise _problem(message, line, unsupported=True)
-    if len(points) not in counts or len({label for _, label in points.values()}) != len(points):
-        message = "Annotated graphical profile requires one outlet and distinct named ordinary prints"
-        raise _problem(message, unsupported=True)
+    _validate_annotated_print_population(
+        nodes,
+        points,
+        outlets[0],
+        background_645=background_645,
+        reference_652=reference_652,
+        raw_excess=raw_excess,
+        gauging=gauging,
+    )
     return nodes, points, outlets[0], tuple(spans)
 
 
 def _annotated_graphical_reaches(
-    header: tuple[str, ...], nodes: dict[int, tuple[int, tuple[str, ...]]], outlet: int, *, background_645: bool
+    header: tuple[str, ...],
+    nodes: dict[int, tuple[int, tuple[str, ...]]],
+    outlet: int,
+    *,
+    background_645: bool,
+    reference_652: bool,
+    gauging: bool,
 ) -> dict[int, tuple[_GraphicalReach, Decimal]]:
-    rows = _graphic_entity_rows(
-        header, "#REACHES", columns=11 if background_645 else 12, paired_coordinates=background_645
-    )
+    columns = 11 if background_645 or reference_652 else 12
+    coordinate_points_max = 6 if gauging and background_645 else 5 if reference_652 else 2 if background_645 else 1
+    rows = _graphic_entity_rows(header, "#REACHES", columns=columns, coordinate_points_max=coordinate_points_max)
     end = next(index for index, line in enumerate(header) if line.strip() == "C #STORAGES")
     reaches: dict[int, tuple[_GraphicalReach, Decimal]] = {}
     starts: set[int] = set()
     for index, (line, tokens) in enumerate(rows):
-        widths = (11,) if background_645 else (12,)
-        if len(tokens) not in widths:
+        if len(tokens) != columns:
             message = "Uncharacterised annotated graphical reach record"
             raise _problem(message, line, unsupported=True)
         for token in tokens[-9:]:
@@ -947,8 +1076,8 @@ def _annotated_graphical_reaches(
         length = _number(tokens[-4], line)
         flags = tuple(_integer(tokens[offset], line) for offset in (-7, -6, -5, -1))
         point_count = _integer(tokens[-2], line)
-        counts = (1, 2) if background_645 else (1,)
-        if flags != (0, 1, 0, 0) or point_count not in counts or length <= 0:
+        translation = gauging and background_645 and flags == (2, 1, 0, 0)
+        if (flags != (0, 1, 0, 0) and not translation) or not 1 <= point_count <= coordinate_points_max or length <= 0:
             message = "Annotated graphical profile requires positive natural reaches and characterised coordinates"
             raise _problem(message, line, unsupported=True)
         if start == finish or start in starts or _integer(node_tokens[7], node_line) != finish:
@@ -957,12 +1086,12 @@ def _annotated_graphical_reaches(
         stop = rows[index + 1][0] - 1 if index + 1 < len(rows) else end
         coordinates = [raw.split()[1:] for raw in header[line:stop] if raw.strip() not in ("", "C")]
         coordinate_widths = tuple(len(row) for row in coordinates)
-        expected_widths = (2, 2) if point_count == 2 else (1, 1)
+        expected_widths = (point_count, point_count)
         if coordinate_widths != expected_widths:
             message = "Graphical reach coordinate count does not match its declared point count"
             raise _problem(message, line, unsupported=True)
         starts.add(start)
-        reaches[_integer(tokens[1], line)] = (_GraphicalReach(tokens[1], line, start, finish), length)
+        reaches[_integer(tokens[1], line)] = (_GraphicalReach(tokens[1], line, start, finish, flags[0]), length)
     if starts != set(nodes) - {outlet}:
         message = "Annotated graphical profile requires one downstream reach per non-outlet node"
         raise _problem(message, unsupported=True)
@@ -991,14 +1120,24 @@ def _annotated_source_span(
 
 
 def _bind_annotated_graphics(
-    header: tuple[str, ...], model: CatchmentModel, node_binding: _AnnotatedNodes, *, background_645: bool
+    header: tuple[str, ...],
+    model: CatchmentModel,
+    node_binding: _AnnotatedNodes,
+    *,
+    background_645: bool,
+    reference_652: bool,
+    gauging: bool,
 ) -> tuple[SourceSpan, ...]:
     """Bind the unchanged computation vector by explicit IDs, not drawing order or unique lengths."""
     nodes, points, outlet, node_spans = node_binding
     if len(model.print_locations) != len(points):
         message = "Ordinary print count differs from the annotated graphical selection"
         raise _problem(message, unsupported=True)
-    graphics = _annotated_graphical_reaches(header, nodes, outlet, background_645=background_645)
+    graphics = _annotated_graphical_reaches(
+        header, nodes, outlet, background_645=background_645, reference_652=reference_652, gauging=gauging
+    )
+    translations = {edge.start: edge for edge, _ in graphics.values() if edge.translation_marker}
+    graphics = {identifier: pair for identifier, pair in graphics.items() if not pair[0].translation_marker}
     lengths = {reach.identifier: reach.length_km for reach in model.reaches}
     areas = {area.identifier: area for area in model.subareas}
     edges: dict[str, _GraphicalReach] = {}
@@ -1027,7 +1166,17 @@ def _bind_annotated_graphics(
     if graphics:
         message = "Computation leaves an unused graphical reach"
         raise _problem(message, unsupported=True)
-    spans.extend(_walk_graphical_prints(model, nodes, points, edges, outlet, code_one_starts_branch=True))
+    spans.extend(
+        _walk_graphical_prints(
+            model,
+            nodes,
+            points,
+            edges,
+            outlet,
+            code_one_starts_branch=True,
+            translations=translations if gauging else None,
+        )
+    )
     return tuple(spans)
 
 
@@ -1221,6 +1370,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     graphical_645 = any(line.strip() == "C RORB_GE 6.45" for line in graphics)
     graphical_652 = any(line.strip() == "C RORB_GE 6.52" for line in graphics)
     background_645 = graphical_645 and _background_645(graphics)
+    reference_652 = graphical_652 and _background_652_reference(graphics)
     annotated_graphics = graphical_652 or background_645
     graphical_spans, multiple_graphical_prints = (
         _validate_645_print_flags(graphics) if graphical_645 and not background_645 else ((), False)
@@ -1240,7 +1390,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     if reach_mode is None or (background_645 and reach_mode != ReachMode.IMPLICIT_NATURAL):
         message = "Unsupported reach mode for the declared graphical dialect"
         raise _problem(message, header_line, unsupported=True)
-    ordinary_codes = (1, 2, 3, 4, 5, 7, 8, 18)
+    ordinary_codes = (1, 2, 3, 4, 5, 7) if reference_652 else (1, 2, 3, 4, 5, 7, 8, 18)
     if reach_mode != ReachMode.IMPLICIT_NATURAL or annotated_graphics:
         allowed_codes = ordinary_codes
     elif graphical_645:
@@ -1257,6 +1407,10 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         allowed_codes = (*allowed_codes, "7.2")
         if reach_mode == ReachMode.IMPLICIT_NATURAL:
             allowed_codes = (*allowed_codes, "7.1")
+    elif background_645:
+        allowed_codes = (*allowed_codes, "7.1", "7.2")
+    elif reference_652:
+        allowed_codes = (*allowed_codes, "7.1")
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
     names: list[str] = []
@@ -1421,7 +1575,16 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     if len(areas) != len(names):
         message = f"Subarea count {len(areas)} differs from source controls {len(names)}"
         raise _problem(message)
-    node_binding = _annotated_graphical_nodes(graphics, background_645=background_645) if annotated_graphics else None
+    gauging = annotated_graphics and _annotated_gauging_layout(
+        controls, background_645=background_645, reference_652=reference_652
+    )
+    node_binding = (
+        _annotated_graphical_nodes(
+            graphics, background_645=background_645, reference_652=reference_652, gauging=gauging
+        )
+        if annotated_graphics
+        else None
+    )
     unprinted_outlet = node_binding[2] if node_binding is not None and node_binding[2] not in node_binding[1] else None
     try:
         model = CatchmentModel(
@@ -1439,7 +1602,9 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     except ValueError as exc:
         raise _problem(str(exc)) from exc
     if node_binding is not None:
-        graphical_spans = _bind_annotated_graphics(graphics, model, node_binding, background_645=background_645)
+        graphical_spans = _bind_annotated_graphics(
+            graphics, model, node_binding, background_645=background_645, reference_652=reference_652, gauging=gauging
+        )
         flag_fields = {span.field for span in graphical_spans}
         model = replace(
             model,
