@@ -812,7 +812,7 @@ def _parse_saved_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ..
     regional_losses = records[532] == "1 1"
     dormant_loss = _saved_design_pair(lines, 23)
     _saved_ensemble_parameter_table(records, dormant_loss)
-    kc, m, il, cl = _saved_validated_run_values(lines, loss_line=23 if regional_losses else 22)
+    kc, m, il, cl = saved_routing_and_loss_values(lines, loss_line=23 if regional_losses else 22)
     area = exact_number(axes[7])
     if not 75 <= area < 140:
         message = "Saved 100 km² areal bin requires the characterised storm-area interval"
@@ -885,7 +885,7 @@ def _parse_saved_filtered_spatial_ensemble(
     if not (75 <= area < 140 if compact_ifd else area == 0):
         message = "Unsupported filtered spatial storm area"
         raise NotImplementedError(message)
-    kc, m, il, cl = _saved_validated_run_values(lines)
+    kc, m, il, cl = saved_routing_and_loss_values(lines)
     return SavedEnsembleSettings(
         lines[3].strip(),
         lines[530].strip(),
@@ -958,7 +958,7 @@ def _parse_saved_wrapped_spatial_ensemble(lines: tuple[str, ...], records: tuple
     if not (0 < area <= 75 if point else 140 <= area <= 1000):
         message = "Wrapped spatial ensembles require a storm area in the witnessed pattern range"
         raise NotImplementedError(message)
-    kc, m, il, cl = _saved_validated_run_values(lines)
+    kc, m, il, cl = saved_routing_and_loss_values(lines)
     return SavedEnsembleSettings(
         lines[3].strip(),
         lines[531].strip(),
@@ -1044,7 +1044,7 @@ def _parse_saved_distributed_spatial_ensemble(
         if line not in (26, 27):
             expected = "0.000 0.800" if (line - 21) % 5 == 0 else "0.000 0.000"
             _saved_profile_record(records, line, expected)
-    kc, m, il, cl = _saved_validated_run_values(lines)
+    kc, m, il, cl = saved_routing_and_loss_values(lines)
     next_kc, next_m = _saved_design_pair(lines, 26)
     next_il, next_cl = _saved_design_pair(lines, 27)
     if min(next_kc, next_m) <= 0 or min(next_il, next_cl) < 0:
@@ -1142,7 +1142,7 @@ def _parse_saved_unfiltered_spatial(
         message = "Unsupported unfiltered spatial storm area"
         raise NotImplementedError(message)
     spatial = _saved_unfiltered_spatial_factors(records, offset)
-    kc, m, il, cl = _saved_validated_run_values(lines)
+    kc, m, il, cl = saved_routing_and_loss_values(lines)
     return SavedEnsembleSettings(
         lines[3].strip(),
         lines[530 + offset].strip(),
@@ -1214,7 +1214,7 @@ def _parse_saved_point_override(lines: tuple[str, ...], records: tuple[str, ...]
     _saved_spatial_ensemble_header(records)
     _saved_point_override_generation(lines, records, count, offset)
     _saved_ensemble_parameter_table(records, _saved_design_pair(lines, 23))
-    kc, m, il, cl = _saved_validated_run_values(lines)
+    kc, m, il, cl = saved_routing_and_loss_values(lines)
     area = exact_number(axes[7])
     if not 75 <= area <= 1000:
         message = "Saved point storm area must be in the witnessed 75 to 1000 km² interval"
@@ -1277,9 +1277,10 @@ def _saved_point_override_generation(lines: tuple[str, ...], records: tuple[str,
     _saved_profile_record(records, len(lines), " ".join(("0",) * 20))
 
 
-def _saved_validated_run_values(
+def saved_routing_and_loss_values(
     lines: tuple[str, ...], *, loss_line: int = 22
 ) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+    """Read the first saved routing pair and the profile-selected active loss pair."""
     kc, m = _saved_design_pair(lines, 21)
     il, cl = _saved_design_pair(lines, loss_line)
     if kc <= 0 or m <= 0 or il < 0 or cl < 0:
@@ -1324,7 +1325,7 @@ def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettin
                 raise NotImplementedError(message)
             exact_number(raw[:10].strip())
     _saved_inactive_depth_table(records, 601 if offset else 571, len(lines))
-    kc, m, il, cl = _saved_validated_run_values(lines)
+    kc, m, il, cl = saved_routing_and_loss_values(lines)
     catchment = lines[3].strip()
     first_probability, last_probability, first, last, _, increments, _, _ = records[13].split()
     return SavedEnsembleSettings(

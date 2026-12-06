@@ -166,12 +166,31 @@ run, rainfall, loss and peak tokens. `mc_duration_outputs` retains each peak
 ordinal and description, and `mc_routing_warnings` retains native convergence
 messages at their original line numbers. These reports remain partial. They lack
 the exact effective storm inputs and probability weights needed for numerical
-replay. Saved Monte Carlo PAR execution remains a separate step.
+replay of an archived draw.
 
 For the characterised active Monte Carlo saves, the PAR reader identifies the
 CATG, BoM IFD, ARR Data Hub and temporal-pattern references and records the
 original duration, horizon, area and embedded-burst filter selectors. The
 native run reports supply the captured sample count. The seed remains unbound.
+
+### Run a supported saved Monte Carlo project
+
+```bash
+python -m pyrorb.saved_monte_carlo model.par --seed 413 --samples-per-division 50 > simulation.jsonl
+```
+
+The command runs new seeded draws through the reference `python-cmd` backend.
+It reads the saved catchment, rainfall settings and all selected durations.
+The current profile covers one routing area, pervious subareas, constant loss
+factors and areal patterns on the saved 12- to 72-hour duration slice. The
+default is 100 rainfall divisions, as in the archived runs. `--divisions` adjusts
+the allocation for an explicitly different run. Use `--catchment`, `--ifd`,
+`--data-hub` or `--patterns` for relocated dependencies.
+
+The Python API `pyrorb.saved_monte_carlo.iter_saved_monte_carlo` yields each
+sample, its effective rainfall and loss and the complete selected-engine outcome.
+The command writes those same records to standard output. Results are reported
+as new seeded PyRORB draws with numerical status `computed_unvalidated`.
 
 To run the same generated storms in `python-cmd`, omit `--stm-only` and
 provide a new result prefix such as `results/run`. The command writes

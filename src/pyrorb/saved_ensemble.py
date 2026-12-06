@@ -40,7 +40,8 @@ from .rorb_readers.parameter_reader import SavedEnsembleSettings, parse_saved_en
 from .rorbwin_preburst import select_rorbwin_preburst_pattern
 
 
-def _read_dependency(par: Path, reference: str, override: Path | None, role: str) -> bytes:
+def read_saved_dependency(par: Path, reference: str, override: Path | None, role: str) -> bytes:
+    """Read an active saved reference or its explicit relocation override."""
     path = (
         override.absolute()
         if override is not None
@@ -49,7 +50,8 @@ def _read_dependency(par: Path, reference: str, override: Path | None, role: str
     return read_bounded_source_bytes(path)
 
 
-def _normalised_region(region: str) -> str:
+def normalise_saved_region_label(region: str) -> str:
+    """Normalise punctuation and spacing in saved ARR region labels."""
     return " ".join(region.casefold().replace("(", "").replace(")", "").split())
 
 
@@ -76,11 +78,11 @@ def _prepare_storms(
     patterns = parse_pattern_csv(pattern_data, kind=settings.pattern_kind)
     regions = {pattern.region for pattern in patterns.patterns}
     declared = {
-        _normalised_region(region.label)
+        normalise_saved_region_label(region.label)
         for region in data_hub.legacy_tp_regions
         if region.kind == settings.pattern_kind
     }
-    if len(regions) != 1 or {_normalised_region(region) for region in regions} != declared:
+    if len(regions) != 1 or {normalise_saved_region_label(region) for region in regions} != declared:
         message = "Data Hub and temporal-pattern regions must agree"
         raise ValueError(message)
     if len(ifd.probabilities) < settings.last_probability_column or len(ifd.durations_min) < settings.last_duration_row:
@@ -228,7 +230,7 @@ def _prepare_probability(
     return tuple(storms)
 
 
-def _filtered_burst(pattern: Pattern, window_limits: tuple[tuple[int, Decimal], ...]) -> tuple[Decimal, ...]:
+def filter_saved_rorbwin_burst(pattern: Pattern, window_limits: tuple[tuple[int, Decimal], ...]) -> tuple[Decimal, ...]:
     """Blend wet increments towards their mean until embedded areal limits hold."""
     weights = pattern.increments_percent
     wet_count = sum(value > 0 for value in weights)
@@ -459,7 +461,7 @@ def _prepare_filtered_point_probability(
         )
         for ordinal, pattern in enumerate(ensemble.patterns, offset + 1):
             key = f"aep{_probability_id(probability)}-{duration}min-tp{ordinal}"
-            burst = _filtered_burst(pattern, limits)
+            burst = filter_saved_rorbwin_burst(pattern, limits)
             storms.append(
                 (
                     key,
@@ -544,7 +546,7 @@ def _prepare_spatial_probability(
     combined_depth = depth * (1 + ratio)
     for ordinal, pattern in enumerate(ensemble.patterns, 1):
         key = f"{key_prefix}-tp{ordinal}"
-        burst = _filtered_burst(pattern, limits)
+        burst = filter_saved_rorbwin_burst(pattern, limits)
         storm = _spatial_storm(settings, key, source_ids, pattern, prefix=prefix, burst=burst, depth=combined_depth)
         storms.append((key, storm))
     return tuple(storms)
@@ -561,10 +563,10 @@ def _load_saved_ensemble(
     par = parameters.absolute()
     raw = read_bounded_source_bytes(par)
     settings = parse_saved_ensemble_settings(SourceDocument.from_bytes(raw).lines)
-    cat_data = _read_dependency(par, settings.catchment_reference, catchment, "catchment")
-    ifd_data = _read_dependency(par, settings.ifd_reference, ifd, "ifd")
-    data = _read_dependency(par, settings.data_hub_reference, data_hub, "data-hub")
-    pattern_data = _read_dependency(par, settings.pattern_reference, patterns, "patterns")
+    cat_data = read_saved_dependency(par, settings.catchment_reference, catchment, "catchment")
+    ifd_data = read_saved_dependency(par, settings.ifd_reference, ifd, "ifd")
+    data = read_saved_dependency(par, settings.data_hub_reference, data_hub, "data-hub")
+    pattern_data = read_saved_dependency(par, settings.pattern_reference, patterns, "patterns")
     catg = parse_catg(cat_data)
     source_ids = tuple(item.identifier for item in catg.model.subareas)
     if len(source_ids) != settings.subarea_count:

@@ -61,6 +61,7 @@ from pyrorb.rorb_readers.parameter_reader import parse_saved_ensemble_settings
 from pyrorb.rorb_readers.readers import read_rorb_bytes
 from pyrorb.saved_ensemble import main as saved_ensemble_main
 from pyrorb.saved_ensemble import run_saved_ensemble
+from pyrorb.saved_monte_carlo import iter_saved_monte_carlo
 
 
 def _inputs(
@@ -1001,6 +1002,56 @@ def test_active_saved_monte_carlo_selectors_and_dependencies() -> None:
     invalid = read_rorb_bytes(raw.replace(b"0 0 8 12 1 200 0 0.00", b"0 0 12 8 1 200 0 0.00"))
     assert any(issue.code == "saved_mc_controls_unverified" for issue in invalid.diagnostics)
     assert not any(r["active"] for r in invalid.section("reference_candidates").rows)
+
+
+def test_saved_monte_carlo_routes_new_seeded_draws_from_original_resources(tmp_path: Path) -> None:
+    raw = _saved_design_bytes(
+        changes={
+            2: "3",
+            14: "0 0 3 7 1 200 1 120.00",
+            15: "ARR2016 MCARR16",
+            527: "F 8",
+            528: "95.00 105.00 100.00 100.00 100.00 100.00 100.00 100.00",
+            531: "depth.csv",
+            532: "data.txt",
+            533: "1 0",
+            534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
+            535: "patterns.csv",
+            536: "STANDARDAREA 2",
+            540: "1 0 1 1 1 1 0 0 0 -999",
+        },
+    )
+    par = tmp_path / "mc.par"
+    par.write_bytes(raw)
+    (tmp_path / "catchment.catg").write_bytes(_intermediate_direct_catg(8))
+    data = (Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt").read_bytes()
+    durations = (720, 1440, 2160, 2880, 4320)
+    rows = "".join(f"{duration} ({duration / 60:.1f}),0.0 (0.000),5.0 (0.050),\n" for duration in durations)
+    (tmp_path / "data.txt").write_bytes(data.replace(b"[PREBURST_META]", rows.encode() + b"[PREBURST_META]"))
+    (tmp_path / "depth.csv").write_text(
+        "IFD Design Rainfall Depth (mm)\nDuration,Duration in min,50%,1%\n"
+        + "\n".join(
+            f"{duration} min,{duration},{80 + 20 * i},{150 + 30 * i}"
+            for i, duration in enumerate((360, 540, *durations))
+        ),
+        encoding="ascii",
+    )
+    pattern_lines = ["EventID,Duration,TimeStep,Region,Area,Increments"]
+    for duration, step in zip(durations, (30, 60, 120, 120, 180), strict=True):
+        weights = ",".join(["10"] * 10 + ["0"] * (duration // step - 10))
+        pattern_lines.extend(
+            f"{duration * 100 + i},{duration},{step},Synthetic Areal Region,100,{weights}" for i in range(1, 11)
+        )
+    (tmp_path / "patterns.csv").write_text("\n".join(pattern_lines), encoding="ascii")
+
+    outcomes = tuple(iter_saved_monte_carlo(par, seed=47, samples_per_division=1, division_count=2))
+    assert tuple(row.sample.duration_min for row in outcomes) == tuple(d for d in durations for _ in range(2))
+    assert len({row.outcome.event_id for row in outcomes}) == 10
+    assert {row.outcome.status for row in outcomes} == {"computed_unvalidated"}
+    assert all(row.outcome.hydrographs for row in outcomes)
+    assert any(row.preburst_mm > 0 for row in outcomes)
+    assert all(row.effective_initial_loss_mm <= row.sample.storm_initial_loss_mm for row in outcomes)
+    assert par.read_bytes() == raw
 
 
 def test_saved_fit_selects_first_pair_over_retained_alternate_settings() -> None:

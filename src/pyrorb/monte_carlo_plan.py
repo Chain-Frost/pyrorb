@@ -25,6 +25,8 @@ from pyrorb.arr_selection import temporal_pattern_label
 from pyrorb.monte_carlo_native_sampling import (
     NATIVE_SAMPLING_POLICY,
     NO_PREBURST_POLICY,
+    SAVED_RORBWIN_PREBURST_POLICY,
+    SAVED_RORBWIN_SAMPLING_POLICY,
     NativeARFSelection,
     native_aep,
 )
@@ -235,15 +237,17 @@ def _check_spec(spec: dict[str, object]) -> _PreparedIFD:
 
 
 def _check_sampling_policy(spec: dict[str, object], policy: dict[str, object]) -> bool:
-    native = f"{policy['id']}/{policy['version']}" == NATIVE_SAMPLING_POLICY
+    identity = f"{policy['id']}/{policy['version']}"
+    native = identity in (NATIVE_SAMPLING_POLICY, SAVED_RORBWIN_SAMPLING_POLICY)
     expected = (NATIVE_JOINT_POLICY, NATIVE_WITHIN_STRATUM) if native else (JOINT_POLICY, "uniform_aep_mass_v1")
     if spec["joint_policy"] != expected[0]:
         _fail("Unsupported joint_policy: it must match the explicitly selected plan method")
     if spec["within_stratum"] != expected[1]:
         _fail("Within-stratum sampling must match the explicitly selected plan method")
     if native:
-        if spec["arf_policy"] != CMD_DIVISION_ARF_POLICY or spec["preburst_policy"] != NO_PREBURST_POLICY:
-            _fail("Native sampling requires shared division ARF and explicit zero preburst")
+        preburst = SAVED_RORBWIN_PREBURST_POLICY if identity == SAVED_RORBWIN_SAMPLING_POLICY else NO_PREBURST_POLICY
+        if spec["arf_policy"] != CMD_DIVISION_ARF_POLICY or spec["preburst_policy"] != preburst:
+            _fail("Native sampling requires shared division ARF and its declared preburst policy")
     elif {"native_arf", "tp_pool_area_km2"} & spec.keys():
         _fail("Explicit native sampling settings require the native sampling policy")
     return native
@@ -253,7 +257,7 @@ def _check_extended_arf_policy(spec: dict[str, object], policy: dict[str, object
     policies = (EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY)
     selected = spec["arf_policy"] in policies
     identity = f"{policy['id']}/{policy['version']}"
-    if identity == NATIVE_SAMPLING_POLICY:
+    if identity in (NATIVE_SAMPLING_POLICY, SAVED_RORBWIN_SAMPLING_POLICY):
         return
     if (selected or identity in policies) and spec["arf_policy"] != identity:
         _fail("Extended ARF selection requires the matching distinct Monte Carlo policy ID")
@@ -519,8 +523,7 @@ def _check_native_inputs(spec: dict[str, object], sources: dict[str, object], st
         raise SamplePlanError(str(exc)) from exc
     if _decimal(spec.get("tp_pool_area_km2"), "explicit TP pool area") <= 0:
         _fail("Native sampling requires positive explicit areal pool area")
-    if _int(spec["duration_min"], "duration", 1, 10080) < 1440:
-        _fail("Native sampling is admitted for long-duration plain bursts (at least 1440 minutes)")
+    _check_native_duration(spec, sources)
     if "initial_loss" in sources:
         _fail("Native sampling uses the pinned ARR loss table or fixed IL")
     loss = _obj(spec["loss"], "loss")
@@ -536,6 +539,18 @@ def _check_native_inputs(spec: dict[str, object], sources: dict[str, object], st
         _fail("Native sampling requires an explicit fixed continuing loss")
     if len(counts) != 1:
         _fail("Native division plans require equal positive samples per division")
+
+
+def _check_native_duration(spec: dict[str, object], sources: dict[str, object]) -> None:
+    duration = _int(spec["duration_min"], "duration", 1, 10080)
+    if spec["preburst_policy"] == SAVED_RORBWIN_PREBURST_POLICY:
+        if not {"parameters", "data_hub"}.issubset(sources) or duration not in (720, 1440, 2160, 2880, 4320):
+            _fail("Saved native sampling requires PAR and Data Hub identities and a witnessed 12- to 72-hour duration")
+        arf = _obj(spec["native_arf"], "native ARF")
+        if arf["source_kind"] != "datahub" or arf["source_id"] != sources["data_hub"]:
+            _fail("Saved native sampling ARF must bind its original Data Hub source")
+    elif duration < 1440:
+        _fail("Native sampling is admitted for long-duration plain bursts (at least 1440 minutes)")
 
 
 def _native_normal_z(p: Decimal) -> Decimal:
@@ -615,6 +630,16 @@ def native_ifd_anchor_tokens(ifd: dict[str, object]) -> tuple[tuple[str, ...], .
     return tuple(
         tuple(_name(point[key], f"IFD {key}") for key in ("label", "kind", "value", "aep", "depth_mm"))
         for point in (_obj(item, "IFD source anchor") for item in points)
+    )
+
+
+def native_division_depth_bounds(
+    source: BoMIFD, duration_min: int, aep_bounds: Iterable[tuple[Decimal, Decimal]]
+) -> tuple[tuple[Decimal, Decimal], ...]:
+    """Evaluate original IFD depths at each supplied frequent and rare division edge."""
+    prepared = _ifd_source_anchors(native_ifd_from_bom(source, duration_min), native=True)
+    return tuple(
+        (_native_edge_depth(frequent, prepared), _native_edge_depth(rare, prepared)) for frequent, rare in aep_bounds
     )
 
 
@@ -1020,6 +1045,8 @@ def create_native_areal_sample_plan(
     initial_loss_mm: Decimal,
     continuing_loss_mm_h: Decimal,
     stochastic_initial_loss: bool,
+    saved_par_sha256: str | None = None,
+    data_hub_sha256: str | None = None,
 ) -> SamplePlan:
     """Build the versioned plan from caller-selected and source-identified inputs."""
     ifd = native_ifd_from_bom(ifd_source, duration_min)
@@ -1031,14 +1058,21 @@ def create_native_areal_sample_plan(
         _prob(strata[0]["aep_lower"], "rare sampling support"),
         _prob(strata[-1]["aep_upper"], "frequent sampling support"),
     )
-    policy_id, version = NATIVE_SAMPLING_POLICY.rsplit("/", 1)
+    sources = {"ifd": ifd_source.sha256, "temporal_patterns": pattern_source.source_sha256}
+    sampling_policy, preburst_policy = NATIVE_SAMPLING_POLICY, NO_PREBURST_POLICY
+    if saved_par_sha256 is not None and data_hub_sha256 is not None:
+        sources.update(parameters=saved_par_sha256, data_hub=data_hub_sha256)
+        sampling_policy, preburst_policy = SAVED_RORBWIN_SAMPLING_POLICY, SAVED_RORBWIN_PREBURST_POLICY
+    elif saved_par_sha256 is not None or data_hub_sha256 is not None:
+        _fail("Saved Monte Carlo sampling requires both the PAR and Data Hub source SHA-256 values")
+    policy_id, version = sampling_policy.rsplit("/", 1)
     return SamplePlan.create(
         {
             "schema_version": SCHEMA_VERSION,
             "policy": {"id": policy_id, "version": version, "status": "provisional"},
             "scenario_id": scenario_id,
             "duration_min": duration_min,
-            "sources": {"ifd": ifd_source.sha256, "temporal_patterns": pattern_source.source_sha256},
+            "sources": sources,
             "rng": {"algorithm": RNG_ALGORITHM, "derivation": RNG_DERIVATION, "root_seed": seed},
             "within_stratum": NATIVE_WITHIN_STRATUM,
             "strata": strata,
@@ -1048,7 +1082,7 @@ def create_native_areal_sample_plan(
             "loss": native_arr_initial_loss(initial_loss_mm, stochastic=stochastic_initial_loss),
             "fixed_parameters": [{"name": "continuing", "value": str(continuing_loss_mm_h), "unit": "mm/h"}],
             "arf_policy": CMD_DIVISION_ARF_POLICY,
-            "preburst_policy": NO_PREBURST_POLICY,
+            "preburst_policy": preburst_policy,
             "joint_policy": NATIVE_JOINT_POLICY,
             "native_arf": arf.to_dict(),
         }
