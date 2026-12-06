@@ -28,7 +28,7 @@ At the same source revision and in the isolated installed Windows CPython 3.14.6
 
 ### Authored Monte Carlo convergence control
 
-An authored 158 km? single-reach catchment used 24-hour design rainfall, four explicit hourly patterns, 100 rainfall divisions, unity ARF, median initial loss of 24 mm, continuing loss of 1.4 mm/h and the implemented ARR stochastic initial-loss factors. The in-memory selected-engine runs extended the same seed-413 population to 1,000, 10,000 and 50,000 draws. All draws completed. The 10,000- and 50,000-draw runs took 16.63 and 71.60 seconds on the isolated Windows wheel. The weighted zero-flow mass of the 50,000-draw finite population was 0.4414.
+An authored 158 km² single-reach catchment used 24-hour design rainfall, four explicit hourly patterns, 100 rainfall divisions, unity ARF, median initial loss of 24 mm, continuing loss of 1.4 mm/h and the implemented ARR stochastic initial-loss factors. The in-memory selected-engine runs extended the same seed-413 population to 1,000, 10,000 and 50,000 draws. All draws completed. The 10,000- and 50,000-draw runs took 16.63 and 71.60 seconds on the isolated Windows wheel. The weighted zero-flow mass of the 50,000-draw finite population was 0.4414.
 
 | AEP | 1,000 draws | 10,000 draws | 50,000 draws | 10,000 draws with an independent seed |
 | --- | ---: | ---: | ---: | ---: |
@@ -39,7 +39,7 @@ An authored 158 km? single-reach catchment used 24-hour design rainfall, four ex
 | 2% | 646.56 | 674.15 | 673.85 | 665.93 |
 | 1% | 854.58 | 875.55 | 867.30 | 845.25 |
 
-Flows are in m?/s. The 10,000- and 50,000-draw estimates agreed within 1% of the 50,000-draw result at 10%, 5%, 2% and 1% AEP. The 50% target was more sensitive to the sample, and the 1,000-draw result was closer to the 50,000-draw result there for this seed. The 50,000 event and peak projection has SHA-256 `17fd44692720dfd3e85ad03edf2d001c8feadcf2c167731e01be26c332bace3b`. This authored check uses the standard native-style report on Python-computed peaks. RORBwin has not run the authored control. The sample-size results do not establish convergence for any original project.
+Flows are in m³/s. The 10,000- and 50,000-draw estimates agreed within 1% of the 50,000-draw result at 10%, 5%, 2% and 1% AEP. The 50% target was more sensitive to the sample, and the 1,000-draw result was closer to the 50,000-draw result there for this seed. The 50,000 event and peak projection has SHA-256 `17fd44692720dfd3e85ad03edf2d001c8feadcf2c167731e01be26c332bace3b`. This authored check uses the standard native-style report on Python-computed peaks. RORBwin has not run the authored control. The sample-size results do not establish convergence for any original project.
 
 ### Saved PAR frequency output
 
