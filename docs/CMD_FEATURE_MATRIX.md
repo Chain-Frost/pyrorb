@@ -1,5 +1,7 @@
 # CMD 6.44 capability and acceptance matrix — single maintained inventory
 
+**Engineering original CATG follow-up (6 December 2026, #197).** The independent `python/engineering-v1` selection executes all 46 runnable original locators under the retained controlled wet inputs. Compared with the qualified `python-cmd` reference, the largest discharge error is 0.542% of reference peak, the largest physical-volume difference is 0.636%, and the peak sample agrees at every checked site. [Engineering work record](work/2026-12-06-original-catg-engineering.md).
+
 **Combined original CATG candidate (6 December 2026, #197/#412/#414).** Source and isolated wheel agree on 46 runnable original locators with controlled wet inputs and one expected rejection by native CMD. The component work records below retain their earlier admission counts. [Combined qualification and regression suite](work/2026-12-06-original-catg-combined.md).
 
 **#414 candidate (6 December 2026):** 33/47 original CATG locators admitted in source and isolated wheel,
