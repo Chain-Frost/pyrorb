@@ -10,6 +10,7 @@
 - [Original combined pre-burst STM import (#410)](2026-12-06-issue410-combined-stm.md) — original import outcomes, byte recovery and a separate authored CMD wet comparison.
 
 - [Combined original CATG qualification (#197/#412/#414)](2026-12-06-original-catg-combined.md) records all 47 original dispositions and the public regression suite.
+- [Engineering-v1 original CATG execution (#197)](2026-12-06-original-catg-engineering.md) compares the 46 runnable original locators with the qualified Python CMD reference.
 - [#414 original graphical gauging controls](2026-12-06-issue414-original-gauging-catg.md) — 33/47 original admissions and bounded CMD branch-gauging qualification.
 - [PYR6-B — original engineering project admission](2026-12-06-pyr6-original-project-admission.md) — bounded opaque-background candidate with 29/47 original admissions, source/wheel equivalence and two retained wet diagnostics; independent review pending.
 

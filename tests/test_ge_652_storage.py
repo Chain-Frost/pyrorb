@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg
 from pyrorb.rorb_model import RunModel, from_json, to_json
@@ -158,7 +159,8 @@ def test_graphical_storage_preserves_gauge_print_and_unprinted_terminal() -> Non
     assert from_json(to_json(doc.model)) == doc.model
 
 
-def test_graphical_storage_below_table_matches_explicit_first_point_deficit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("engine", ["python-cmd", "python"])
+def test_graphical_storage_below_table_matches_explicit_first_point_deficit(tmp_path: Path, engine: str) -> None:
     header = _HEADER.replace("3 10 1 1", "3 8 1 1").replace("C 0 1000000 2000000", "C 1000 10000 100000")
     body = (
         _BODY.replace("3,10,1,", "3,8,1,")
@@ -179,8 +181,8 @@ def test_graphical_storage_below_table_matches_explicit_first_point_deficit(tmp_
     for name, model in (("below", doc.model), ("explicit", deficit.model)):
         path = tmp_path / f"{name}.json"
         write_project(path, Project(name, "legacy-rorb", EmbeddedRun(replace(run, catchment=model))))
-    below = run_engine_project(tmp_path / "below.json")
-    explicit = run_engine_project(tmp_path / "explicit.json")
+    below = run_engine_project(tmp_path / "below.json", selection=EngineSelection.for_engine(engine))
+    explicit = run_engine_project(tmp_path / "explicit.json", selection=EngineSelection.for_engine(engine))
     assert below.status == explicit.status == "computed_unvalidated"
     assert below.physical_time_hours == explicit.physical_time_hours
     assert below.hydrographs == explicit.hydrographs

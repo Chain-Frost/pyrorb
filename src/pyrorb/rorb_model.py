@@ -1373,6 +1373,41 @@ def _supports_cross_boundary_inflow(model: RunModel, codes: tuple[int | str, ...
     )
 
 
+def interstation_membership(
+    catchment: CatchmentModel, stops: tuple[int, ...]
+) -> tuple[tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]], ...]:
+    """Assign each source and reach to the next gauge on its running branch."""
+    source_ids = {area.identifier: index for index, area in enumerate(catchment.subareas, 1)}
+    reach_ids = {reach.identifier: index for index, reach in enumerate(catchment.reaches, 1)}
+    sources: list[int] = []
+    reaches: list[int] = []
+    upstream: list[int] = []
+    stack: list[tuple[list[int], list[int], list[int]]] = []
+    areas: list[tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]] = []
+    # The lists belong to the running branch. A gauge consumes its unassigned
+    # members and records its observation as the new upstream boundary.
+    for index, step in enumerate(catchment.controls):
+        if step.code == 3:
+            stack.append((sources, reaches, upstream))
+            sources, reaches, upstream = [], [], []
+        elif step.code == 4:
+            branch_sources, branch_reaches, branch_upstream = stack.pop()
+            sources.extend(branch_sources)
+            reaches.extend(branch_reaches)
+            upstream.extend(branch_upstream)
+        if step.subarea_id is not None:
+            sources.append(source_ids[step.subarea_id])
+        if step.reach_id is not None:
+            reaches.append(reach_ids[step.reach_id])
+        if index in stops:
+            if not sources or not reaches:
+                message = "Each interstation area needs local rainfall and routing"
+                raise ValueError(message)
+            areas.append((tuple(sorted(sources)), tuple(sorted(reaches)), tuple(sorted(upstream))))
+            sources, reaches, upstream = [], [], [len(areas) - 1]
+    return tuple(areas)
+
+
 def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...]) -> None:
     """Check the supplied forcing and the supported interstation branch profile."""
     catchment, parameters, storm = model.catchment, model.parameters, model.storm

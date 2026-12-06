@@ -704,3 +704,24 @@ def test_interstation_refuses_other_distributed_transfers(control: str) -> None:
     assert parameters is not None
     with pytest.raises(RunInputError, match="concentrated channel flows"):
         parse_run_bytes(parameters.encode(), catchment.encode(), native["storm"].encode())
+
+
+@pytest.mark.parametrize("variant", ["dummy", "observed"])
+def test_engineering_translated_gauges_follow_the_cmd_grid(tmp_path: Path, variant: str) -> None:
+    fixture = OBSERVED.with_name(f"translated-branch-{variant}")
+    path = tmp_path / "engineering.json"
+    write_project(
+        path,
+        import_rorb_project(path, identifier=variant, rainfall_profile="legacy-rorb", parameters=fixture / "model.par"),
+    )
+    engineering = run_engine_project(path, selection=EngineSelection.for_engine("python"))
+    cmd = run_engine_project(path, selection=EngineSelection.for_engine("python-cmd"))
+    assert engineering.status == cmd.status == "computed_unvalidated"
+    assert engineering.effective_selection.engine == "python"
+    assert engineering.physical_time_hours == cmd.physical_time_hours
+    for candidate, reference in zip(engineering.hydrographs, cmd.hydrographs, strict=True):
+        assert (candidate.print_id, candidate.label) == (reference.print_id, reference.label)
+        metrics = assess_cmd_deviation(candidate.discharge_m3_s, reference.discharge_m3_s, timestep_hours=0.5)
+        assert metrics.peak_index_offset == 0
+        assert metrics.max_absolute_ordinate_difference_pct_cmd_peak is not None
+        assert metrics.max_absolute_ordinate_difference_pct_cmd_peak < 1.0
