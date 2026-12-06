@@ -24,7 +24,7 @@ from pyrorb.reach_routing import (
     storage_volume,
     translate_hydrograph,
 )
-from pyrorb.rorb_model import PatternBasis, ReachType, Storage
+from pyrorb.rorb_model import PatternBasis, ReachType, Storage, matches_filtered_dry_burst
 
 ControlCode = Literal[1, 2, 3, 4, 5, 6, 7, 8, 16]
 _Flow = TypeVar("_Flow")
@@ -423,14 +423,24 @@ def _validate_temporal_basis(storm: Storm, total_percent: float) -> None:
             message = "Combined pre-burst requires a positive prefix and a separate burst."
             raise RoutingDomainError(message)
         prefix = math.fsum(storm.percentages[:split])
-        burst = math.fsum(storm.percentages[split:])
+        burst_weights = storm.percentages[split:]
+        burst = math.fsum(burst_weights)
         # S1 checks the inclusive Decimal bounds exactly. Permit one adjacent
         # binary64 value at each bound for conversion and fsum roundoff only.
         # This is not an expansion of the source model's tolerance.
         lower = math.nextafter(99.95, -math.inf)
         upper = math.nextafter(100.05, math.inf)
-        if prefix <= 0 or not lower <= burst <= upper:
-            message = "Combined pre-burst requires positive weights and a full 100% burst segment."
+        valid_burst = (
+            matches_filtered_dry_burst(storm.timestep_hours, split, burst_weights)
+            if prefix == 0
+            else lower <= burst <= upper
+        )
+        if not valid_burst:
+            message = (
+                "Dry pre-burst requires the characterised filtered pattern."
+                if prefix == 0
+                else "Combined pre-burst requires positive weights and a full 100% burst segment."
+            )
             raise RoutingDomainError(message)
         return
     if storm.preburst_bins != 0:
@@ -460,8 +470,6 @@ def _storm_rainfalls(catchment: Catchment, storm: Storm | PreparedRainfallStorm)
     ):
         message = "Calculation horizon must cover all rainfall bins."
         raise RoutingDomainError(message)
-    if isinstance(storm, PreparedRainfallStorm):
-        return _prepared_storm_rainfalls(catchment, storm)
     return represented_storm_rainfalls(catchment, storm)
 
 
@@ -487,8 +495,12 @@ def _prepared_storm_rainfalls(catchment: Catchment, storm: PreparedRainfallStorm
     return (storm.rainfall_mm,) * storm.subarea_count
 
 
-def represented_storm_rainfalls(catchment: Catchment, storm: Storm) -> tuple[tuple[float, ...], ...]:
-    """Materialise the validated common source pattern once for each ordered depth."""
+def represented_storm_rainfalls(
+    catchment: Catchment, storm: Storm | PreparedRainfallStorm
+) -> tuple[tuple[float, ...], ...]:
+    """Materialise gross interval rainfall in catchment source order."""
+    if isinstance(storm, PreparedRainfallStorm):
+        return _prepared_storm_rainfalls(catchment, storm)
     if len(storm.depths_mm) != len(catchment.areas_km2):
         message = "Each subarea must have one rainfall depth."
         raise RoutingDomainError(message)

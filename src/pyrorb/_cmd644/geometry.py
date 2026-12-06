@@ -242,7 +242,7 @@ def _reach_coefficients(
 def _reach_routing_coefficient(
     event: Event, control: Control, reach_id: int, inverse: Fraction, local_factors: tuple[float, ...]
 ) -> tuple[float, float]:
-    if not event.interstation:
+    if not event.interstation or event.lumped_interstation_routing:
         relative = _relative_delay(control, inverse)
         return relative, store_rational(mul53(fraction(event.kc.stored), fraction(relative)))
     index, area = next((index, area) for index, area in enumerate(event.interstation) if reach_id in area.reach_ids)

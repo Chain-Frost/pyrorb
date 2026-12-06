@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .rorb_codec import FormatProblem, parse_catg, parse_design_stm
+from .rorb_codec import FormatProblem, parse_catg, parse_stm
 from .rorb_documents import Diagnostic, Inspection, RorbSource, SourceField
 from .rorb_ge_profile import graphical_catg_source_fields
 from .rorb_model import CatchmentModel
@@ -23,7 +23,7 @@ def inspect_file(path: Path) -> Inspection:
         return inspect_output(source)
     if suffix in {".catg", ".stm"}:
         try:
-            parsed = parse_catg(payload) if suffix == ".catg" else parse_design_stm(payload)
+            parsed = parse_catg(payload) if suffix == ".catg" else parse_stm(payload)
         except FormatProblem as exc:
             diagnostic = Diagnostic(
                 exc.code, str(exc), "unsupported" if exc.status == "unsupported" else "error", exc.line
@@ -44,7 +44,8 @@ def inspect_file(path: Path) -> Inspection:
                 parsed.dialect if parsed.dialect in ("rorb_ge_645_ff", "rorb_ge_649", "rorb_ge_652") else "rorb_ge_002"
             )
             return Inspection(kind, "parsed", source, notes, fields, catchment=parsed.model)
-        return Inspection("design_explicit", "parsed", source, notes, fields, storm=parsed.model)
+        kind = "design_direct_depth" if parsed.dialect == "design_direct_depth" else "design_explicit"
+        return Inspection(kind, "parsed", source, notes, fields, storm=parsed.model)
     if suffix in {".cat", ".dat"}:
         return Inspection(
             suffix.removeprefix("."),

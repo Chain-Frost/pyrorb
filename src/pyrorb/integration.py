@@ -27,9 +27,10 @@ from .rorb_codec import (
     CatgWriterLossError,
     FormatProblem,
     ParsedDocument,
+    S2Payload,
+    bind_stm,
     parse_catg,
     parse_cmd_par,
-    parse_design_stm,
     serialize_catg,
     serialize_cmd_par,
     serialize_design_stm,
@@ -115,7 +116,7 @@ def parse_run_bytes(par: bytes, catg: bytes, stm: bytes) -> ParsedRun:
         error = RunInputError(cast("InputStatus", exc.status), exc.code, str(exc), role="catchment", line=exc.line)
         raise error from exc
     try:
-        storm = parse_design_stm(stm, observed=any(step.code == "7.1" for step in catchment.model.controls))
+        storm = bind_stm(stm, catchment.model)
     except FormatProblem as exc:
         error = RunInputError(cast("InputStatus", exc.status), exc.code, str(exc), role="storm", line=exc.line)
         raise error from exc
@@ -220,7 +221,9 @@ def _checked_positive(value: float, field: str, role: InputRole) -> None:
         raise error
 
 
-def _validated_solver_inputs(model: RunModel) -> tuple[Catchment, Storm, Losses, float, float]:  # noqa: C901 -- explicit source/semantic boundary validation
+def _validated_solver_inputs(
+    model: RunModel,
+) -> tuple[Catchment, Storm | PreparedRainfallStorm, Losses, float, float]:
     """One normalization boundary: source Decimal -> S1 payload -> pure S2 classes."""
     try:
         payload = to_s2_payload(model)
@@ -245,57 +248,6 @@ def _validated_solver_inputs(model: RunModel) -> tuple[Catchment, Storm, Losses,
         message = "Loss values cannot be represented at the finite float boundary"
         error = RunInputError("unsupported", "float_boundary", message, role="parameters")
         raise error
-    if not all(math.isfinite(value) for value in (*payload.percentages, *payload.depths_mm)):
-        message = "Storm depths/percentages cannot be represented as finite floats"
-        error = RunInputError("unsupported", "float_boundary", message, role="storm")
-        raise error
-    source_values = (
-        *zip(model.storm.percentages, payload.percentages, strict=True),
-        *zip(model.storm.depths_mm, payload.depths_mm, strict=True),
-        (model.parameters.losses[0].initial_loss_mm, payload.initial_loss_mm),
-        (
-            model.parameters.losses[0].continuing,
-            payload.runoff_coefficient if payload.runoff_coefficient is not None else payload.continuing_loss_mm_h,
-        ),
-        *zip(
-            (area.impervious_fraction for area in model.catchment.subareas),
-            payload.impervious_fractions,
-            strict=True,
-        ),
-    )
-    if any(source != 0 and converted == 0.0 for source, converted in source_values):
-        message = "A nonzero source value underflows to zero at the S2 float boundary"
-        error = RunInputError("unsupported", "float_boundary", message)
-        raise error
-    try:
-        total_weights = math.fsum(payload.percentages)
-    except OverflowError as exc:
-        message = "S2 storm requires a finite positive source pattern denominator"
-        error = RunInputError("unsupported", "storm_precision", message, role="storm")
-        raise error from exc
-    if not math.isfinite(total_weights) or total_weights <= 0:
-        message = "S2 storm requires a finite positive source pattern denominator"
-        error = RunInputError("unsupported", "storm_precision", message, role="storm")
-        raise error
-    if payload.pattern_basis == "percent_of_depth" and (
-        not Decimal("99.99") <= sum(model.storm.percentages, Decimal(0)) <= Decimal("100.01")
-        or not 99.99 <= total_weights <= 100.01
-    ):
-        message = "S2 requires percentages to total 100 within its 0.01 numerical tolerance"
-        error = RunInputError("unsupported", "storm_precision", message, role="storm")
-        raise error
-    if payload.pattern_basis in ("relative_weights", "combined_preburst_percent"):
-        # The original Decimal ratios, not the rounded absolute magnitudes,
-        # establish the source storm. Equal subnormal floats may conceal
-        # materially different source weights and fabricate a new event.
-        source_total = sum(model.storm.percentages, Decimal(0))
-        for source, converted in zip(model.storm.percentages, payload.percentages, strict=True):
-            source_share = source / source_total
-            converted_share = Decimal(converted / total_weights)
-            if source_share > 0 and abs(converted_share / source_share - 1) > Decimal("1e-12"):
-                message = "Relative storm weights lose their original proportions at the S2 float boundary"
-                error = RunInputError("unsupported", "storm_precision", message, role="storm")
-                raise error
     if any(code not in (1, 2, 3, 4, 5, 6, 7, 8, 16) for code, _ in payload.controls):
         message = "An uncharacterised control code reached the S2 input boundary"
         error = RunInputError("unsupported", "control_code", message, role="catchment")
@@ -315,7 +267,47 @@ def _validated_solver_inputs(model: RunModel) -> tuple[Catchment, Storm, Losses,
         model.catchment.unprinted_outlet_node,
         _engineering_interstation_areas(model),
     )
-    storm = Storm(
+    if payload.interval_depths_mm:
+        storm: Storm | PreparedRainfallStorm = PreparedRainfallStorm(
+            payload.timestep_hours, payload.calculation_increments, payload.interval_depths_mm, len(payload.areas_km2)
+        )
+    else:
+        storm = _weighted_solver_storm(model.storm, payload)
+    losses = Losses(payload.initial_loss_mm, payload.continuing_loss_mm_h, payload.runoff_coefficient)
+    return catchment, storm, losses, payload.kc, payload.m
+
+
+def _weighted_solver_storm(model: StormModel, payload: S2Payload) -> Storm:
+    try:
+        total_weights = math.fsum(payload.percentages)
+    except OverflowError as exc:
+        message = "S2 storm requires a finite positive source pattern denominator"
+        error = RunInputError("unsupported", "storm_precision", message, role="storm")
+        raise error from exc
+    if not math.isfinite(total_weights) or total_weights <= 0:
+        message = "S2 storm requires a finite positive source pattern denominator"
+        error = RunInputError("unsupported", "storm_precision", message, role="storm")
+        raise error
+    if payload.pattern_basis == "percent_of_depth" and (
+        not Decimal("99.99") <= sum(model.percentages, Decimal(0)) <= Decimal("100.01")
+        or not 99.99 <= total_weights <= 100.01
+    ):
+        message = "S2 requires percentages to total 100 within its 0.01 numerical tolerance"
+        error = RunInputError("unsupported", "storm_precision", message, role="storm")
+        raise error
+    if payload.pattern_basis in ("relative_weights", "combined_preburst_percent"):
+        # The original Decimal ratios, not the rounded absolute magnitudes,
+        # establish the source storm. Equal subnormal floats may conceal
+        # materially different source weights and fabricate a new event.
+        source_total = sum(model.percentages, Decimal(0))
+        for source, converted in zip(model.percentages, payload.percentages, strict=True):
+            source_share = source / source_total
+            converted_share = Decimal(converted / total_weights)
+            if source_share > 0 and abs(converted_share / source_share - 1) > Decimal("1e-12"):
+                message = "Relative storm weights lose their original proportions at the S2 float boundary"
+                error = RunInputError("unsupported", "storm_precision", message, role="storm")
+                raise error
+    return Storm(
         payload.timestep_hours,
         payload.calculation_increments,
         payload.percentages,
@@ -323,8 +315,6 @@ def _validated_solver_inputs(model: RunModel) -> tuple[Catchment, Storm, Losses,
         payload.pattern_basis,
         payload.preburst_bins,
     )
-    losses = Losses(payload.initial_loss_mm, payload.continuing_loss_mm_h, payload.runoff_coefficient)
-    return catchment, storm, losses, payload.kc, payload.m
 
 
 def _engineering_interstation_areas(model: RunModel) -> tuple[InterstationRouting, ...]:

@@ -105,7 +105,7 @@ def prepare(event: Event) -> Preparation:
     for weight in event.weights:
         total = add53(total, fraction(weight.stored))
     denominator = store_rational(total)
-    if denominator <= 0 and event.source_count:
+    if denominator <= 0 and event.source_count and not event.interval_depths:
         message = "stored rainfall weight denominator nonpositive"
         raise UnsupportedNumericPath(message)
     duration = store_rational(mul53(fraction(event.h.stored), Fraction(3600)))
@@ -123,9 +123,9 @@ def prepare(event: Event) -> Preparation:
     all_flows: list[tuple[float, ...]] = []
     crossings: list[LossCrossing] = []
 
-    for source_index, (area, depth, impervious) in enumerate(
-        zip(event.areas, event.depths, event.impervious, strict=True), 1
-    ):
+    rainfall = event.interval_depths or event.weights
+    for source_index, (area, impervious) in enumerate(zip(event.areas, event.impervious, strict=True), 1):
+        depth = event.depths[source_index - 1].stored if not event.interval_depths else 0.0
         flow_scale = mul53(mul53(Fraction(1000), fraction(area.stored)), reciprocal_duration)
         pervious = _pervious_fraction(impervious, source_index)
         initial_loss, source_allowance = source_loss_parameters(event, source_index, allowance)
@@ -138,9 +138,11 @@ def prepare(event: Event) -> Preparation:
         post: list[float] = []
         excess: list[float] = []
         flow: list[float] = [0.0]
-        for bin_index, weight in enumerate(event.weights, 1):
-            amount = store_rational(
-                mul53(div53(fraction(weight.stored), fraction(denominator)), fraction(depth.stored))
+        for bin_index, value in enumerate(rainfall, 1):
+            amount = (
+                value.stored
+                if event.interval_depths
+                else store_rational(mul53(div53(fraction(value.stored), fraction(denominator)), fraction(depth)))
             )
             rain.append(amount)
             if crossed:
@@ -159,7 +161,7 @@ def prepare(event: Event) -> Preparation:
             excess_amount = _effective_excess(after, effective_allowance, event.cl.stored, event.loss_model)
             excess.append(excess_amount)
             flow.append(store_rational(mul53(fraction(excess_amount), flow_scale)))
-        flow.extend(0.0 for _ in range(event.n - len(event.weights)))
+        flow.extend(0.0 for _ in range(event.n - len(rainfall)))
         all_rain.append(tuple(rain))
         all_post.append(tuple(post))
         all_excess.append(tuple(excess))

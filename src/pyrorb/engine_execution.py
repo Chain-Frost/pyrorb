@@ -33,7 +33,13 @@ from .engine_types import (
     bind_observed_output,
 )
 from .integration import RunInputError, RunResult, run_conservative_model, run_model, run_prepared_rainfall
-from .native_cmd import NativeBoundaryError, NativeConfiguration, run_native_cmd, run_native_event
+from .native_cmd import (
+    NativeBoundaryError,
+    NativeConfiguration,
+    guard_native_rainfall,
+    run_native_cmd,
+    run_native_event,
+)
 from .preparation_profile import direct_clock_hours
 from .project_json import LoadedProject, load_project
 from .rorb_model import to_json
@@ -56,6 +62,12 @@ def create_engine_outcome_base(
     }
     if (substeps := selection.conservative_substeps) is not None:
         settings.update(routing_method="conservative-theta/1", routing_substeps=substeps)
+    if model.storm.interval_depths_mm:
+        settings.update(
+            rainfall_representation="uniform_interval_depth_mm",
+            rainfall_start_increment=model.storm.start_increment,
+            rainfall_finish_increment=model.storm.start_increment + len(model.storm.interval_depths_mm),
+        )
     return EngineOutcome(
         project_id=loaded.project.identifier,
         project_sha256=hashlib.sha256(loaded.original_json_bytes).hexdigest(),
@@ -307,6 +319,21 @@ def execute_loaded_engine(
             detailed_diagnostics=detailed_cmd_diagnostics,
             implementation=cmd_implementation,
         )
+    return _native(loaded, base, project_path, native_config, materialize_native_event=materialize_native_event)
+
+
+def _native(
+    loaded: LoadedProject,
+    base: EngineOutcome,
+    project_path: Path,
+    native_config: NativeConfiguration | None,
+    *,
+    materialize_native_event: bool,
+) -> EngineOutcome:
+    try:
+        guard_native_rainfall(loaded)
+    except NativeBoundaryError as exc:
+        return _failure(base, exc.status, exc.code, str(exc))
     if native_config is None:
         return _failure(
             base,
@@ -314,7 +341,7 @@ def execute_loaded_engine(
             "native_config_required",
             "rorb-cmd requires explicit local --native-config with executable SHA-256 and HydNNN mapping",
         )
-    if native_config.numerical_profile != effective.numerical_profile:
+    if native_config.numerical_profile != base.effective_selection.numerical_profile:
         return _failure(
             base,
             "unavailable_engine",

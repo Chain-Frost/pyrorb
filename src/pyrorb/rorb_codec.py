@@ -13,6 +13,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 from typing import Generic, Literal, cast
@@ -50,6 +51,7 @@ from .rorb_model import (
     StormModel,
     SubArea,
     VolumeDrawdown,
+    matches_filtered_dry_burst,
 )
 from .rorb_par import inspect_cmd_parameters
 
@@ -210,13 +212,21 @@ def _csv(line: str, location: int) -> list[str]:
 
 
 def _terminated(
-    records: list[tuple[int, str]], start: int, category: str, *, storage_table: bool = False, signed: bool = False
+    records: list[tuple[int, str]],
+    start: int,
+    category: str,
+    *,
+    storage_table: bool = False,
+    signed: bool = False,
+    allow_tabs: bool = False,
 ) -> tuple[tuple[Decimal, ...], int, tuple[SourceSpan, ...]]:
     """Read a complete sentinel-delimited sequence without absorbing following records."""
     values: list[Decimal] = []
     spans: list[SourceSpan] = []
     for index in range(start, len(records)):
         line, raw = records[index]
+        if allow_tabs and "," not in raw:
+            raw = re.sub(r"\t+", ",", raw)
         tokens = _storage_fields(raw) if storage_table else _csv(raw, line)
         for token_index, token in enumerate(tokens):
             value = _number(token, line)
@@ -2000,8 +2010,40 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     return ParsedDocument(dialect, source, model, (*graphical_spans, *spans), graphics)
 
 
+def _preburst_reference_depth(
+    lines: tuple[str, ...], depths: tuple[Decimal, ...], first_depth_line: int
+) -> tuple[Decimal, tuple[SourceSpan, ...]]:
+    if len(set(depths)) == 1:
+        return depths[0], ()
+    # The spatial annotations corroborate the split at catchment scale. The ordered
+    # sub-area totals remain the sole depth operands for routing.
+    layout = re.compile(r"C\s+Spatial pattern\s*:\s*(.*)", re.IGNORECASE)
+    layouts = [match[1] for raw in lines if (match := layout.fullmatch(raw.strip()))]
+    if len(layouts) != 1 or layouts[0].casefold() != "non-uniform":
+        message = "Combined pre-burst spatial depths require a unique Non-uniform spatial pattern annotation"
+        raise _problem(message, first_depth_line, unsupported=True)
+    average = re.compile(
+        r"C\s+Sub-area rainfall depths\s*\(areally weighted average depth\s*=\s*(\S+)\s+mm\)",
+        re.IGNORECASE,
+    )
+    matches = [(n, match[1]) for n, raw in enumerate(lines, 1) if (match := average.fullmatch(raw.strip()))]
+    if len(matches) != 1 or matches[0][0] != first_depth_line - 1:
+        message = "Combined pre-burst spatial depths require a unique areally weighted average above the depth record"
+        raise _problem(message, first_depth_line, unsupported=True)
+    line_number, token = matches[0]
+    depth = _number(token, line_number)
+    if not min(depths) <= depth <= max(depths):
+        message = "Combined pre-burst areally weighted average is outside the supplied sub-area depth range"
+        raise _problem(message, line_number, unsupported=True)
+    return depth, (SourceSpan("preburst_areally_weighted_depth_mm", line_number, token),)
+
+
 def _original_combined_preburst(
-    lines: tuple[str, ...], dt: Decimal, percentages: tuple[Decimal, ...], depths: tuple[Decimal, ...]
+    lines: tuple[str, ...],
+    dt: Decimal,
+    percentages: tuple[Decimal, ...],
+    depths: tuple[Decimal, ...],
+    depth_line: int,
 ) -> tuple[int, tuple[SourceSpan, ...]]:
     """Admit only generator-evidenced pre-burst + 100% burst, not arbitrary >100%."""
     annotations: list[SourceSpan] = []
@@ -2026,31 +2068,105 @@ def _original_combined_preburst(
         values.append(_number(lexeme, line_number))
         annotations.append(SourceSpan("preburst_" + label.lower().replace(" ", "_"), line_number, lexeme))
     duration_h, burst_depth, preburst_depth = values
-    if dt <= 0 or duration_h <= 0 or duration_h / dt != (duration_h / dt).to_integral_value():
+    duration_line = annotations[0].line
+    if dt <= 0 or duration_h <= 0:
         message = "Original design-burst duration is not an exact positive count of storm increments"
+        raise _problem(message, duration_line, unsupported=True)
+    if duration_h >= dt * len(percentages):
+        message = "Original design-burst duration leaves no pre-burst increments"
+        raise _problem(message, duration_line, unsupported=True)
+    burst_bins, off_grid = divmod(duration_h, dt)
+    if off_grid:
+        message = "Original design-burst duration is not an exact positive count of storm increments"
+        raise _problem(message, duration_line, unsupported=True)
+    split = len(percentages) - int(burst_bins)
+    depth, depth_spans = _preburst_reference_depth(lines, depths, depth_line)
+    _check_supplied_preburst(
+        lines, dt, percentages, split, (depth, preburst_depth, burst_depth), spatial=bool(depth_spans)
+    )
+    return split, (*annotations, *depth_spans)
+
+
+def _check_supplied_preburst(
+    lines: tuple[str, ...],
+    dt: Decimal,
+    weights: tuple[Decimal, ...],
+    split: int,
+    depths: tuple[Decimal, Decimal, Decimal],
+    *,
+    spatial: bool,
+) -> None:
+    depth, preburst, burst = depths
+    prefix, suffix = weights[:split], weights[split:]
+    if not any(prefix):
+        # Observed filtered 12-hour storm with a dry 24-hour prefix. CMD uses
+        # the 24 equal weights over the supplied total spatial depths.
+        if (
+            spatial
+            and matches_filtered_dry_burst(dt, split, suffix)
+            and preburst == 0
+            and burst > 0
+            and abs(depth - burst) <= Decimal("0.01")
+            and sum(" ".join(line.casefold().split()) == "c embedded burst filtering applied" for line in lines) == 1
+        ):
+            return
+        message = "Dry pre-burst requires the characterised filtered pattern and matching burst depth"
         raise _problem(message, unsupported=True)
-    burst_bins = int(duration_h / dt)
-    split = len(percentages) - burst_bins
-    if split < 1 or burst_bins < 1 or not depths or len(set(depths)) != 1:
-        message = "Combined pre-burst timing or uniform rainfall depths are not characterised"
-        raise _problem(message, unsupported=True)
-    prefix = sum(percentages[:split], Decimal(0))
-    suffix = sum(percentages[split:], Decimal(0))
-    total = prefix + suffix
-    if prefix <= 0 or abs(suffix - Decimal(100)) > Decimal("0.05") or total <= 0:
+    if abs(sum(suffix, Decimal(0)) - Decimal(100)) > Decimal("0.05"):
         message = "Combined storm must have a positive pre-burst and an independent 100% design burst"
         raise _problem(message, unsupported=True)
-    depth = depths[0]
-    if (
-        preburst_depth <= 0
-        or burst_depth <= 0
-        or abs(depth - (preburst_depth + burst_depth)) > Decimal("0.01")
-        or abs(depth * prefix / total - preburst_depth) > Decimal("0.01")
-        or abs(depth * suffix / total - burst_depth) > Decimal("0.01")
-    ):
+    if not _preburst_depths_reconcile(depth, preburst, burst, prefix, suffix, spatial=spatial):
         message = "Original pre-burst/burst depths do not reconcile with the recorded nonunit pattern"
         raise _problem(message, unsupported=True)
-    return split, tuple(annotations)
+
+
+def _preburst_depths_reconcile(
+    depth: Decimal,
+    preburst: Decimal,
+    burst: Decimal,
+    prefix: tuple[Decimal, ...],
+    suffix: tuple[Decimal, ...],
+    *,
+    spatial: bool,
+) -> bool:
+    if preburst <= 0 or burst <= 0:
+        return False
+    prefix_total, suffix_total = sum(prefix, Decimal(0)), sum(suffix, Decimal(0))
+    total = prefix_total + suffix_total
+    if (
+        abs(depth - (preburst + burst)) <= Decimal("0.01")
+        and abs(depth * prefix_total / total - preburst) <= Decimal("0.01")
+        and abs(depth * suffix_total / total - burst) <= Decimal("0.01")
+    ):
+        return True
+    if not spatial or any(number.as_tuple().exponent != -2 for number in (depth, preburst, burst, *prefix, *suffix)):
+        return False
+    return _spatial_preburst_rounding_consistent(depth, preburst, burst, prefix, suffix)
+
+
+def _spatial_preburst_rounding_consistent(
+    depth: Decimal, preburst: Decimal, burst: Decimal, prefix: tuple[Decimal, ...], suffix: tuple[Decimal, ...]
+) -> bool:
+    # Each supplied token represents a two-decimal display. The burst sums to
+    # 100% before printing, and prefix weights are percentages of burst depth.
+    # These bounds corroborate the split without altering any routing input.
+    half = Fraction(1, 200)
+    if not (
+        sum(max(Fraction(0), Fraction(weight) - half) for weight in suffix)
+        <= 100
+        <= sum(Fraction(weight) + half for weight in suffix)
+    ):
+        return False
+    ratio_low = sum(max(Fraction(0), Fraction(weight) - half) for weight in prefix) / Fraction(100)
+    ratio_high = sum(Fraction(weight) + half for weight in prefix) / Fraction(100)
+    depth_low, depth_high = Fraction(depth) - half, Fraction(depth) + half
+    pre_low, pre_high = Fraction(preburst) - half, Fraction(preburst) + half
+    burst_low, burst_high = Fraction(burst) - half, Fraction(burst) + half
+    # Intersect the allowed burst depths B for which the printed prefix depth,
+    # the implied prefix depth (B * ratio), and the total (B + prefix) can agree.
+    low = max(burst_low, depth_low - pre_high, pre_low / ratio_high, depth_low / (1 + ratio_high))
+    high = min(burst_high, depth_high - pre_low, depth_high / (1 + ratio_low))
+    return low <= high and low * ratio_low <= pre_high
 
 
 def _parse_prescribed_hydrographs(
@@ -2087,7 +2203,7 @@ def _parse_prescribed_hydrographs(
 
 
 def _parse_observed_hydrographs(
-    records: list[tuple[int, str]], start: int
+    records: list[tuple[int, str]], start: int, *, allow_tabs: bool = False
 ) -> tuple[tuple[ObservedHydrograph, ...], tuple[SourceSpan, ...]]:
     timing, cursor, times = _terminated(records, start, "observed_time_increment")
     line = records[start][0]
@@ -2108,7 +2224,7 @@ def _parse_observed_hydrographs(
         if len(name) > 28:
             message = "Observed station name must fit its native 28-character field"
             raise _problem(message, name_line)
-        values, cursor, spans = _terminated(records, cursor + 1, "observed_discharge_m3_s")
+        values, cursor, spans = _terminated(records, cursor + 1, "observed_discharge_m3_s", allow_tabs=allow_tabs)
         try:
             observations.append(ObservedHydrograph(name, int(start_time), int(end_time), values))
         except ValueError as exc:
@@ -2120,9 +2236,12 @@ def _parse_observed_hydrographs(
     return tuple(observations), tuple(source_spans)
 
 
-def parse_design_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[StormModel]:  # noqa: C901 -- distinct DESIGN input contracts
+def parse_design_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[StormModel]:
     """Read supplied storms and terminal-gauge observations on their original grid."""
-    source = SourceDocument.from_bytes(data)
+    return _parse_design_stm(SourceDocument.from_bytes(data), observed=observed)
+
+
+def _parse_design_stm(source: SourceDocument, *, observed: bool) -> ParsedDocument[StormModel]:  # noqa: C901 -- distinct DESIGN input contracts
     lines = source.lines
     if len(lines) < 4:
         message = "Missing explicit storm records"
@@ -2213,7 +2332,7 @@ def parse_design_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[S
     if not relative_weights and abs(sum(percentages, Decimal(0)) - Decimal(100)) > Decimal("0.05"):
         # Source annotations must independently prove the split. A nonunit
         # pattern without its original pre-burst+burst identity is rejected.
-        preburst_bins, preburst_spans = _original_combined_preburst(lines, dt, percentages, depths)
+        preburst_bins, preburst_spans = _original_combined_preburst(lines, dt, percentages, depths, depth_spans[0].line)
         basis = PatternBasis.COMBINED_PREBURST_PERCENT
     try:
         model = StormModel(
@@ -2287,8 +2406,11 @@ def _direct_design_header(records: list[tuple[int, str]]) -> tuple[Decimal, int,
 
 
 def parse_direct_design_stm(data: bytes) -> ParsedDocument[DirectDepthStorm]:
-    """Read the #118 direct-depth DESIGN layout without normalising rainfall."""
-    source = SourceDocument.from_bytes(data)
+    """Read direct-depth DESIGN without normalising rainfall."""
+    return _parse_direct_design_stm(SourceDocument.from_bytes(data))
+
+
+def _parse_direct_design_stm(source: SourceDocument) -> ParsedDocument[DirectDepthStorm]:
     lines = source.lines
     if len(lines) < 4 or lines[1].strip() != "DESIGN":
         message = "Only title followed by a DESIGN storm is supported"
@@ -2306,15 +2428,73 @@ def parse_direct_design_stm(data: bytes) -> ParsedDocument[DirectDepthStorm]:
     if len(depths) != finish - start:
         message = "Direct DESIGN rainfall length differs from the declared burst interval count"
         raise _problem(message, records[1][0])
-    if final_index != len(records):
-        message = "Trailing records after the direct DESIGN rainfall depths"
-        raise _problem(message, records[final_index][0])
+    observations, observation_spans = _direct_design_observations(records, final_index)
     try:
-        model = DirectDepthStorm(lines[0], dt, horizon, depths, start_increment=start)
+        model = DirectDepthStorm(lines[0], dt, horizon, depths, start_increment=start, observations=observations)
     except ValueError as exc:
         raise _problem(str(exc)) from exc
-    spans = (*header_spans, SourceSpan("pluviograph_name", marker_line, marker), *depth_spans)
+    spans = (*header_spans, SourceSpan("pluviograph_name", marker_line, marker), *depth_spans, *observation_spans)
     return ParsedDocument("design_direct_depth", source, model, spans)
+
+
+def _direct_design_observations(
+    records: list[tuple[int, str]], start: int
+) -> tuple[tuple[ObservedHydrograph, ...], tuple[SourceSpan, ...]]:
+    if start == len(records):
+        return (), ()
+    line, timing = records[start]
+    fields = _csv(timing, line)
+    if len(fields) != 7 or _number(fields[-1], line) != -99 or not any("\t" in raw for _, raw in records[start + 1 :]):
+        message = "Trailing records after the direct DESIGN rainfall depths"
+        raise _problem(message, line)
+    return _parse_observed_hydrographs(records, start, allow_tabs=True)
+
+
+def _has_direct_design_signature(lines: tuple[str, ...]) -> bool:
+    if len(lines) < 3 or lines[1].strip() != "DESIGN":
+        return False
+    for line_number, line in enumerate(lines[2:], start=3):
+        if not line.strip() or _is_comment(line):
+            continue
+        try:
+            fields = _csv(line, line_number)
+            return len(fields) == 6 and tuple(_number(token, line_number) for token in fields[2:]) == (1, 1, 0, -99)
+        except FormatProblem:
+            return False
+    return False
+
+
+def parse_stm(data: bytes, *, observed: bool = False) -> ParsedDocument[StormModel] | ParsedDocument[DirectDepthStorm]:
+    """Dispatch a supplied STM by its DESIGN header; preserve the selected parser's diagnostics."""
+    source = SourceDocument.from_bytes(data)
+    if _has_direct_design_signature(source.lines):
+        return _parse_direct_design_stm(source)
+    return _parse_design_stm(source, observed=observed)
+
+
+def bind_stm(data: bytes, catchment: CatchmentModel) -> ParsedDocument[StormModel]:
+    """Bind uniform direct depths to every source subarea in catchment order."""
+    parsed = parse_stm(data, observed=any(step.code == "7.1" for step in catchment.controls))
+    direct = parsed.model
+    if not isinstance(direct, DirectDepthStorm):
+        return ParsedDocument(parsed.dialect, parsed.source, direct, parsed.source_map)
+    if not catchment.subareas:
+        message = "Uniform direct DESIGN requires a catchment with rainfall subareas"
+        raise _problem(message, unsupported=True)
+    storm = StormModel(
+        direct.title,
+        direct.timestep_hours,
+        direct.calculation_increments,
+        direct.start_increment,
+        (),
+        (),
+        tuple(item.identifier for item in catchment.subareas),
+        pattern_basis=PatternBasis.DIRECT_INTERVAL_DEPTH,
+        observed_hydrograph=direct.observations[0] if direct.observations else None,
+        additional_observed_hydrographs=direct.observations[1:],
+        interval_depths_mm=direct.interval_depths_mm,
+    )
+    return ParsedDocument(parsed.dialect, parsed.source, storm, parsed.source_map)
 
 
 def serialize_direct_design_stm(model: DirectDepthStorm) -> bytes:
@@ -2330,8 +2510,15 @@ def serialize_direct_design_stm(model: DirectDepthStorm) -> bytes:
         "Pluviograph 1",
         *(str(value) for value in model.interval_depths_mm),
         "-99",
-        "",
     ]
+    if model.observations:
+        clocks = [
+            str(increment) for item in model.observations for increment in (item.start_increment, item.finish_increment)
+        ]
+        lines.append(",".join([*clocks, "-99"]))
+        for item in model.observations:
+            lines.extend((_safe_label(item.label), "\t".join([*map(str, item.discharge_m3_s), "-99"])))
+    lines.append("")
     result = "\n".join(lines).encode("utf-8")
     if parse_direct_design_stm(result).model != model:
         message = "Direct DESIGN export would alter the typed storm model"
@@ -2341,7 +2528,12 @@ def serialize_direct_design_stm(model: DirectDepthStorm) -> bytes:
 
 def parse_bytes(
     data: bytes, suffix: str
-) -> ParsedDocument[ParameterSet] | ParsedDocument[CatchmentModel] | ParsedDocument[StormModel]:
+) -> (
+    ParsedDocument[ParameterSet]
+    | ParsedDocument[CatchmentModel]
+    | ParsedDocument[StormModel]
+    | ParsedDocument[DirectDepthStorm]
+):
     """Content parser; suffix is only a declared dialect selection."""
     extension = suffix.lower().lstrip(".")
     if extension == "par":
@@ -2349,12 +2541,19 @@ def parse_bytes(
     if extension == "catg" or (extension == "cat" and b"C RORB_GE " in data[:1024]):
         return parse_catg(data)
     if extension == "stm":
-        return parse_design_stm(data)
+        return parse_stm(data)
     message = f"Uncharacterised RORB input dialect: {extension}"
     raise _problem(message, unsupported=True)
 
 
-def read_file(path: Path) -> ParsedDocument[ParameterSet] | ParsedDocument[CatchmentModel] | ParsedDocument[StormModel]:
+def read_file(
+    path: Path,
+) -> (
+    ParsedDocument[ParameterSet]
+    | ParsedDocument[CatchmentModel]
+    | ParsedDocument[StormModel]
+    | ParsedDocument[DirectDepthStorm]
+):
     """Opt-in, read-only filesystem adapter. References in a .par are never followed."""
     return parse_bytes(path.read_bytes(), path.suffix)
 
@@ -2506,6 +2705,12 @@ def serialize_catg(model: CatchmentModel) -> bytes:
 
 def serialize_design_stm(model: StormModel) -> bytes:
     """Export supplied storm records, preserving the observed-event mode."""
+    if (direct := model.direct_depth_storm()) is not None:
+        return serialize_direct_design_stm(direct)
+    return _serialize_pattern_stm(model)
+
+
+def _serialize_pattern_stm(model: StormModel) -> bytes:
     model.__post_init__()
     _canonical_ids(model)
     annotations: list[str] = []
@@ -2593,6 +2798,7 @@ class S2Payload:
     impervious_fractions: tuple[float, ...] = ()
     pattern_basis: PatternBasis = PatternBasis.PERCENT_OF_DEPTH
     preburst_bins: int = 0
+    interval_depths_mm: tuple[float, ...] = ()
     translations: tuple[tuple[int, int], ...] = ()
     reach_profiles: tuple[tuple[ReachType, float | None], ...] = ()
 
@@ -2639,6 +2845,9 @@ def _check_s2_controls(catchment: CatchmentModel, *, observed: bool, dummy_inter
 def to_s2_payload(model: RunModel) -> S2Payload:
     """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
     parameters, catchment, storm = model.parameters, model.catchment, model.storm
+    if storm.interval_depths_mm and storm.observations:
+        message = "The independent Python engine does not implement direct DESIGN with observed gauges"
+        raise ValueError(message)
     terminal_observation = (
         storm.mode == "DESIGN" and len(storm.observations) == 1 and catchment.controls[-1].code == "7.1"
     )
@@ -2687,6 +2896,7 @@ def to_s2_payload(model: RunModel) -> S2Payload:
         tuple(_as_float(area.impervious_fraction) for area in catchment.subareas),
         basis,
         storm.preburst_bins,
+        tuple(_as_float(value) for value in storm.interval_depths_mm),
         tuple(
             (index, step.translation_increments)
             for index, step in enumerate(catchment.controls)
