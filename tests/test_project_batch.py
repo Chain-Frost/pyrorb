@@ -6,6 +6,8 @@ import csv
 import hashlib
 import io
 import json
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -697,3 +699,41 @@ def test_batch_file_writer_is_exclusive_and_tracked(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="already exist"):
         write_batch_results(prefix, report)
     assert before == tuple(hashlib.sha256(item.read_bytes()).hexdigest() for item in created)
+
+
+def test_documented_cmd_example_creates_and_routes_from_fresh_directory(tmp_path: Path) -> None:
+    """Exercise the actual shipped checkout recipe, rather than a recreated model."""
+    script = EXAMPLE.with_name("create_cmd_project.py")
+    events = EXAMPLE.with_name("mvp-events.json")
+    create_command = [sys.executable, str(script)]
+    subprocess.run(create_command, cwd=tmp_path, capture_output=True, check=True)  # noqa: S603
+    project = tmp_path / "cmd-example-project.json"
+    original = project.read_bytes()
+    assert load_project(project).project.engine == EngineSelection.for_engine("python-cmd")
+    subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "pyrorb.project_json", "validate", str(project)],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+    )
+    subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "pyrorb.project_json", "run", str(project), "result.json"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+    )
+    assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))["status"] == "computed_unvalidated"
+    subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "pyrorb.project_batch", str(project), "batch", "--events", str(events)],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+    )
+    batch = json.loads((tmp_path / "batch.json").read_text(encoding="utf-8"))
+    assert batch["requested_event_count"] == batch["completed_event_count"] == 3
+    assert all(row["status"] == "computed_unvalidated" for row in batch["outcomes"])
+    assert (tmp_path / "batch.csv").is_file()
+    assert (tmp_path / "batch.txt").is_file()
+    collision = subprocess.run(create_command, cwd=tmp_path, capture_output=True, check=False)  # noqa: S603
+    assert collision.returncode != 0
+    assert project.read_bytes() == original

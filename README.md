@@ -10,7 +10,7 @@ Python **3.11–3.14** on Linux or Windows is supported. Install the published p
 
 ```sh
 python -m pip install pyrorb
-python -m pyrorb.project_json --help
+python -c "import pyrorb; print(pyrorb.__file__)"
 python -m pyrorb.monte_carlo_execution --help
 ```
 
@@ -40,7 +40,7 @@ A successful computation is not a native-equivalence verdict. See [engine select
 
 - **Design events:** use the [ARR design preparation and batch workflow](docs/ARR_DESIGN_BATCH.md) and [deterministic results guide](docs/ARR_DETERMINISTIC_RESULTS.md). The [synthetic engineering recipe](examples/deterministic_design_workflow.py) demonstrates explicit design cells, event routing and engineering selection.
 - **Monte Carlo:** use the [in-memory simulation](docs/MONTE_CARLO_EXECUTION.md#run-a-python-simulation-in-memory) for routine Python execution, or the [saved plan/prepare/run/frequency/replay workflow](docs/MONTE_CARLO_EXECUTION.md) for durable checkpoints and restart. Native-style areal sampling and imported-IFD frequency are explicit bounded alternatives, not an annual flood-frequency guarantee.
-- **Project organisation:** the [engineering campaign example](docs/ENGINEERING_WORKFLOW.md) demonstrates explicit scenario and loss-case inputs, persisted outputs and reporting. Its separate loss populations are not paired draws; explicit paired IL/CL cases are the next #313 work.
+- **Project organisation:** the [engineering campaign example](docs/ENGINEERING_WORKFLOW.md) demonstrates explicit scenario and loss-case inputs, persisted outputs and reporting. Since v26.12.5.1, its explicitly enumerated fixed IL/CL cases share rainfall draws but retain distinct case and event identities; do not pool them or treat them as independent replicates.
 
 The examples are repository files; obtain the matching release checkout to run them. They use synthetic inputs and demonstrate software, not calibrated catchments or accepted native selection rules.
 
@@ -67,7 +67,7 @@ Projects preserve the engine/profile separately from rainfall source and method.
 
 ## Development priority
 
-The released [v26.12.4.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.4.1) includes merged [#322](https://github.com/Chain-Frost/pyrorb/pull/322): bounded complete-storm and spatial rainfall preparation, explicit conservative routing, expanded source admission, shared CMD preparation, in-memory/saved Monte Carlo, and opt-in native-style areal sampling and frequency conventions. The [current status](docs/STATUS.md) and [backlog](docs/BACKLOG.md) distinguish delivered software from the next practical workflows and native/scientific limitations. #258/#265 performance work is complete: 800,000 events took 504.871343 s on the measured #290 runtime, not a benchmark of this release. Compiled CMD remains opt-in. #9/#228/#329 retain their separate scientific and finite compatibility gates; #10/#213 final MVP remains open. No GUI work.
+The released [v26.12.4.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.4.1) includes merged [#322](https://github.com/Chain-Frost/pyrorb/pull/322): bounded complete-storm and spatial rainfall preparation, explicit conservative routing, expanded source admission, shared CMD preparation, in-memory/saved Monte Carlo, and opt-in native-style areal sampling and frequency conventions. [v26.12.5.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.5.1) additionally includes engineering multi-duration selection and paired loss cases (#355). The later #400 extended routing and storage integration is on main but was deliberately excluded from publication. The [current status](docs/STATUS.md), [backlog](docs/BACKLOG.md) and [bounded MVP acceptance record](docs/work/2026-12-06-pyr6-mvp-acceptance.md) distinguish published and integrated capabilities from remaining qualification. #258/#265 performance work is complete: 800,000 events took 504.871343 s on the measured #290 runtime, not a benchmark of this release. Compiled CMD remains opt-in. #9/#228/#329 retain their separate scientific and finite compatibility gates; #10/#213 final MVP remains open. No GUI work.
 
 ## Regression and outstanding acceptance
 
