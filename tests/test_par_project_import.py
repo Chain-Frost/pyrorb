@@ -9,15 +9,20 @@ import shutil
 import sys
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
+from pyrorb.arr_arf import PreparedARR2019ARF, legacy_datahub_coefficients
+from pyrorb.arr_import import parse_arr_txt
+from pyrorb.bom_ifd import parse_bom_ifd_csv
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome, EngineSelection
 from pyrorb.integration import prepare_model_gross_rainfall
+from pyrorb.monte_carlo_effective import MC_ARR_DECIMAL_CONTEXT
+from pyrorb.monte_carlo_plan import native_division_depth_bounds, native_ifd_from_bom, native_rainfall_divisions
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
 from pyrorb.project_batch import PreparedProjectEvents, ProjectBatchReport, ProjectEvent, iter_project_events
@@ -62,7 +67,13 @@ from pyrorb.rorb_readers.parameter_reader import parse_saved_ensemble_settings
 from pyrorb.rorb_readers.readers import read_rorb_bytes
 from pyrorb.saved_ensemble import main as saved_ensemble_main
 from pyrorb.saved_ensemble import run_saved_ensemble
-from pyrorb.saved_monte_carlo import iter_saved_monte_carlo
+
+# Exercise the effective rainfall bounds before they are passed to the router.
+from pyrorb.saved_monte_carlo import (
+    _iter_saved_monte_carlo,  # pyright: ignore[reportPrivateUsage]
+    _prepare_divisions,  # pyright: ignore[reportPrivateUsage]
+    iter_saved_monte_carlo,
+)
 from pyrorb.saved_monte_carlo import main as saved_mc_main
 
 
@@ -1047,6 +1058,33 @@ def _saved_mc_inputs(tmp_path: Path) -> tuple[Path, bytes, tuple[int, ...]]:
     (tmp_path / "patterns.csv").write_text("\n".join(pattern_lines), encoding="ascii")
 
     return par, raw, durations
+
+
+def test_saved_monte_carlo_embedded_limits_use_each_division_edge(tmp_path: Path) -> None:
+    par, _, _ = _saved_mc_inputs(tmp_path)
+    plan, _, _, _ = next(_iter_saved_monte_carlo(par, seed=47, samples_per_division=1, division_count=2))
+    ifd = parse_bom_ifd_csv((tmp_path / "depth.csv").read_bytes())
+    hub = parse_arr_txt((tmp_path / "data.txt").read_bytes(), legacy_profile="arr2016")
+    coefficients = legacy_datahub_coefficients(hub)
+    area = Decimal(120)
+    strata = native_rainfall_divisions(native_ifd_from_bom(ifd, 720), 2, 1, stored_percent_endpoints=True)
+
+    with localcontext(MC_ARR_DECIMAL_CONTEXT):
+        prepared = _prepare_divisions(plan, ifd, area, coefficients, 720, 30, filtering=True)
+        burst_arf = PreparedARR2019ARF(area, 720, coefficients, MC_ARR_DECIMAL_CONTEXT)
+        short_arf = PreparedARR2019ARF(area, 360, coefficients, MC_ARR_DECIMAL_CONTEXT)
+        for row in strata:
+            upper, lower = Decimal(str(row["aep_upper"])), Decimal(str(row["aep_lower"]))
+            ((frequent, rare),) = native_division_depth_bounds(ifd, 360, ((upper, lower),))
+            frequent_result = short_arf.calculate(upper * 100, allow_rare_aep_extension=True, division_boundary=True)
+            rare_result = short_arf.calculate(
+                max(lower * 100, Decimal("0.05")), allow_rare_aep_extension=True, division_boundary=True
+            )
+            burst_result = burst_arf.calculate(upper * 100, allow_rare_aep_extension=True, division_boundary=True)
+            division = prepared[str(row["id"])]
+            bounds = {bins: (left, right) for bins, left, right in division.limits}
+            assert bounds[12] == (frequent * frequent_result.factor, rare * rare_result.factor)
+            assert division.burst_factor == burst_result.factor
 
 
 def test_saved_monte_carlo_routes_new_seeded_draws_from_original_resources(tmp_path: Path) -> None:

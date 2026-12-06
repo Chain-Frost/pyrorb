@@ -92,16 +92,28 @@ class _Division:
 
 
 def _boundary_factors(
-    area: Decimal, minutes: int, coefficients: ARFCoefficients, bounds: tuple[tuple[Decimal, Decimal], ...]
+    area: Decimal,
+    minutes: int,
+    coefficients: ARFCoefficients,
+    bounds: tuple[tuple[Decimal, Decimal], ...],
+    *,
+    rare_edge: bool = False,
 ) -> tuple[Decimal, ...]:
+    # An embedded limit can reach beyond the ARF domain at the last division edge.
+    aep_percent = (
+        (max(lower * 100, Decimal("0.05")) for _, lower in bounds)
+        if rare_edge
+        else (upper * 100 for upper, _ in bounds)
+    )
     if area > 1000 and minutes <= 720:
         return tuple(
-            calculate_saved_rorbwin_short_filter_arf(area, minutes, upper * 100, division_boundary=True)
-            for upper, _ in bounds
+            calculate_saved_rorbwin_short_filter_arf(area, minutes, probability, division_boundary=True)
+            for probability in aep_percent
         )
     arf = PreparedARR2019ARF(area, minutes, coefficients, MC_ARR_DECIMAL_CONTEXT)
     return tuple(
-        arf.calculate(upper * 100, allow_rare_aep_extension=True, division_boundary=True).factor for upper, _ in bounds
+        arf.calculate(probability, allow_rare_aep_extension=True, division_boundary=True).factor
+        for probability in aep_percent
     )
 
 
@@ -123,10 +135,12 @@ def _prepare_divisions(
     for minutes in ifd.durations_min:
         if filtering and minutes < duration and minutes % step == 0:
             depths = native_division_depth_bounds(ifd, minutes, bounds, clamp_rare_edge=clamp_rare_edge)
+            frequent_factors = _boundary_factors(area, minutes, coefficients, bounds)
+            rare_factors = _boundary_factors(area, minutes, coefficients, bounds, rare_edge=True)
             short_depths[minutes // step] = tuple(
-                (frequent * factor, rare * factor)
-                for (frequent, rare), factor in zip(
-                    depths, _boundary_factors(area, minutes, coefficients, bounds), strict=True
+                (frequent * frequent_factor, rare * rare_factor)
+                for (frequent, rare), frequent_factor, rare_factor in zip(
+                    depths, frequent_factors, rare_factors, strict=True
                 )
             )
     return {
