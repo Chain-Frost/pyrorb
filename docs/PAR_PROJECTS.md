@@ -1,6 +1,6 @@
 # PAR-led RORB project import — CLI and Python API
 
-The [bounded import scope #140](https://github.com/Chain-Frost/pyrorb/issues/140) supports **RORB CMD** saved parameter files with the characterised `# BEGIN`/`# END` field layout. The separate [#144](https://github.com/Chain-Frost/pyrorb/issues/144) bounded candidate admits two characterised 755-record RORBwin saved-settings profiles: existing supplied DESIGN STM, lumped routing, one ISA and burst, IL/CL, five subareas, and the legacy-marker or bounded populated ARR2016 ensemble-marker control layout. Other recognised RORBwin saved PARs remain explicitly unsupported; old computational CAT and combined DAT inputs are excluded. Parsing or importing does **not** establish numerical equivalence.
+The [bounded import scope #140](https://github.com/Chain-Frost/pyrorb/issues/140) supports **RORB CMD** saved parameter files with the characterised `# BEGIN`/`# END` field layout. The bounded RORBwin profiles support a supplied DESIGN STM, lumped routing, one ISA and burst, and IL/CL. The five-subarea legacy and populated ARR2016 profiles come from [#144](https://github.com/Chain-Frost/pyrorb/issues/144). The nine- and ten-subarea spatial layouts come from [#413](https://github.com/Chain-Frost/pyrorb/issues/413). Other recognised RORBwin saved PARs, old computational CAT and combined DAT inputs are outside this import scope.
 
 ## Inspect an existing PAR without loading its dependencies
 
@@ -69,7 +69,7 @@ python -m pyrorb.project_json run project.json result.json
 ## Bounded RORBwin saved-settings source
 
 The characterised RORBwin 6.52 captures use input mode 2 (separate existing
-catchment/storm) and one of two observed complete DESIGN control profiles.
+catchment/storm) and a supported complete DESIGN control profile.
 The decoder is separate from the CMD parser. It validates the legacy
 default tables or the bounded populated ensemble-marker tables, extracts
 exact Decimal routing/loss tokens, and binds the two active references
@@ -107,6 +107,15 @@ original PAR. The reader's activity metadata is scoped to the
 requirements. A mode-2 token or ensemble marker by itself is insufficient.
 The native match covers the tested tuple and event, not every data
 variation accepted by these structural software guards.
+
+The nine- and ten-subarea spatial layouts use the first saved routing and
+IL/CL pairs. Their retained generation controls, spatial factors and repeated
+inactive loss records are validated structurally and kept with the staged
+PAR. Supply the original CATG with one intermediate print and an unprinted
+terminal outlet, and its direct-depth DESIGN STM. The reference implementation
+of `python-cmd` runs that event and keeps the terminal discharge as a
+diagnostic. The [original-project receipt](work/2026-12-06-issue413-original-supplied-design.md)
+records four matched original events.
 
 ## Read-only ARR2016 candidate inspection
 

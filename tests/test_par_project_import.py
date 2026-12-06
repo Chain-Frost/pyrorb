@@ -28,10 +28,18 @@ from pyrorb.project_json import (
     save_project_as,
     write_project,
 )
-from pyrorb.rorb_codec import FormatProblem, parse_cmd_par, serialize_catg, serialize_cmd_par, serialize_design_stm
+from pyrorb.rorb_codec import (
+    FormatProblem,
+    parse_cmd_par,
+    serialize_catg,
+    serialize_cmd_par,
+    serialize_design_stm,
+    serialize_direct_design_stm,
+)
 from pyrorb.rorb_model import (
     CatchmentModel,
     ControlStep,
+    DirectDepthStorm,
     LossValue,
     ParameterSet,
     PatternBasis,
@@ -808,6 +816,95 @@ def test_saved_design_refuses_unqualified_dependency_closure(tmp_path: Path) -> 
         _import(target, par)
     assert not target.exists()
     assert not (tmp_path / "sources").exists()
+
+
+def _saved_spatial_design_bytes(count: int, *, changes: dict[int, str] | None = None) -> bytes:
+    defaults = " ".join(("100.00",) * count)
+    factors = " ".join(("110.00", "90.00", *("100.00",) * (count - 2)))
+    selectors = "2 7" if count == 9 else "3 8"
+    records = {
+        14: f"{selectors} 4 4 1 200 1 120.00",
+        15: "ARR2016 EnsARR16",
+        526: "100 50 10 3.1900 2.2600 1.7100 1.4000 1.2000 1.0000 0.8500 0.6800 0.5300 0.3900 0.1400",
+        527: f"F {count}",
+        528: factors,
+        531: "inactive-depths.csv",
+        532: "inactive-data.txt",
+        533: "1 0",
+        535: "inactive-patterns.csv",
+        536: "STANDARDAREA 2",
+        540: "1 0 1 1 1 1 0 0 0 -999",
+    }
+    for line in range(23, 516):
+        if (line - 21) % 5:
+            records[line] = "35.000 4.000"
+    for line in range(543, 572):
+        records[line] = factors if line <= (552 if count == 9 else 554) else defaults
+    for line in (572, *range(575, 641 if count == 9 else 653, 6)):
+        records[line] = " ".join(("1.25",) * 10)
+        width = 1 if line == 572 and count == 9 else 3
+        records[line + 1] = " ".join(("2.00",) * width + ("-999.00",) * (10 - width))
+    records.update(changes or {})
+    return _saved_design_bytes(changes=records)
+
+
+def _intermediate_direct_catg(count: int) -> bytes:
+    nodes = [f"C {i} {i} 0 1.000 1 0 {i + 1} S{i} 2.000000 0 0 0 0" for i in range(1, count + 1)]
+    nodes.extend(
+        (
+            f"C {count + 1} {count + 1} 0 1.000 0 0 {count + 2} Junction 0.000000 0 70 0 0",
+            "C Intermediate site",
+            f"C {count + 2} {count + 2} 0 1.000 0 1 0 Outlet 0.000000 0 0 7 0",
+        )
+    )
+    reaches = [f"C {i} R{i} {i} {i + 1} 0 1 0 2 0.1 1 0\nC {i + 0.5}\nC 0" for i in range(1, count + 2)]
+    controls = [f"{1 if i == 1 else 2},2,-99,Reach {i} node {i} Sub-area S{i}, Reach R{i}" for i in range(1, count + 1)]
+    return (
+        "Synthetic spatial saved project\nC RORB_GE 6.52\nC #FILE COMMENTS\nC 0\n"
+        "C #SUB-AREA AREA COMMENTS\nC 0\nC #IMPERVIOUS FRACTION COMMENTS\nC 0\nC #BACKGROUND IMAGE\nC T F\n"
+        f"C #NODES\nC {count + 2}\n"
+        + "\n".join(nodes)
+        + f"\nC #REACHES\nC {count + 1}\n"
+        + "\n".join(reaches)
+        + "\nC #STORAGES\nC 0\nC #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n1\n"
+        + "\n".join(controls)
+        + f"\n7,PRINT\nIntermediate site\n5,2,-99,Reach {count + 1} Reach Final\n0\n"
+        + "2.00000," * count
+        + "\n-99\n0,-99,No impervious areas in system\n"
+    ).encode()
+
+
+@pytest.mark.parametrize("count", [9, 10])
+def test_saved_spatial_design_uses_supplied_storm_and_original_print(tmp_path: Path, count: int) -> None:
+    par = tmp_path / "model.par"
+    par.write_bytes(_saved_spatial_design_bytes(count))
+    cat = tmp_path / "catchment.catg"
+    cat.write_bytes(_intermediate_direct_catg(count))
+    stm = tmp_path / "storm.stm"
+    stm.write_bytes(serialize_direct_design_stm(DirectDepthStorm("Test depths", Decimal(1), 40, (Decimal(45),))))
+    target = tmp_path / "saved.json"
+    _import(target, par)
+    loaded = load_project(target)
+    assert len(loaded.run.catchment.subareas) == count
+    assert loaded.run.parameters.losses[0].initial_loss_mm == Decimal("20.123")
+    assert loaded.run.storm.interval_depths_mm == (Decimal(45),)
+    assert len(loaded.project.source_bindings) == 3
+    result = run_engine_project(target, selection=EngineSelection.for_engine("python-cmd"))
+    assert result.status == "computed_unvalidated"
+    (hydrograph,) = result.hydrographs
+    assert hydrograph.label == "Intermediate site"
+    assert len(hydrograph.discharge_m3_s) == 41
+    assert max(hydrograph.discharge_m3_s) > 0
+
+    par.write_bytes(_saved_spatial_design_bytes(10 if count == 9 else 9))
+    with pytest.raises(ProjectError, match="CATG subareas"):
+        _import(tmp_path / "mismatched.json", par)
+
+
+@pytest.mark.parametrize(("line", "value"), [(2, "3"), (14, "2 7 4 4 1 200 0 0.00"), (24, "1 2"), (573, "1")])
+def test_saved_spatial_design_rejects_unqualified_controls(line: int, value: str) -> None:
+    report = inspect_par_bytes(_saved_spatial_design_bytes(9, changes={line: value}))
+    assert report.status == "unsupported"
 
 
 @pytest.mark.parametrize(

@@ -305,6 +305,7 @@ class SuppliedDesignSettings:
     m: Decimal
     initial_loss_mm: Decimal
     continuing_loss_mm_h: Decimal
+    spatial_subarea_count: int | None = None
 
 
 def resembles_supplied_design(lines: tuple[str, ...]) -> bool:
@@ -328,7 +329,9 @@ def _saved_profile_record(records: tuple[str, ...], line: int, expected: str) ->
         raise NotImplementedError(message)
 
 
-def _saved_profile_header(lines: tuple[str, ...], records: tuple[str, ...], *, ensemble: bool) -> None:
+def _saved_profile_header(
+    lines: tuple[str, ...], records: tuple[str, ...], *, ensemble: bool, spatial_subareas: int | None
+) -> None:
     # Bind the whole control tuple to the observed existing-storm DESIGN
     # configuration, rather than assigning guessed meanings to each switch.
     for line, expected in {
@@ -342,13 +345,20 @@ def _saved_profile_header(lines: tuple[str, ...], records: tuple[str, ...], *, e
         11: "3",
         12: "3",
         13: "1",
-        14: "12 12 21 21 1 200 0 0.00" if ensemble else "1 0 2 0 1 200 0 0.00",
         15: "ARR2016 EnsARR16" if ensemble else "ARR SinglARR87",
         16: "T F",
         18: "",
         20: "1 11 1 1 11 12 12 5 1 4 2 2 1 1 100",
     }.items():
         _saved_profile_record(records, line, expected)
+    if spatial_subareas is None:
+        _saved_profile_record(records, 14, "12 12 21 21 1 200 0 0.00" if ensemble else "1 0 2 0 1 200 0 0.00")
+    else:
+        fields = _saved_numeric_record(records, 14, 8)
+        selectors = (2, 7) if spatial_subareas == 9 else (3, 8)
+        if fields[:7] != (*selectors, 4, 4, 1, 200, 1) or fields[7] <= 0:
+            message = "Unsupported RORBwin supplied DESIGN settings at record 14"
+            raise NotImplementedError(message)
     for line in (1, 4, 5, 17, 19):
         value = lines[line - 1].strip()
         if not value or any(ord(char) < 32 for char in value):
@@ -399,23 +409,29 @@ def _saved_numeric_record(records: tuple[str, ...], line: int, count: int) -> tu
         raise ValueError(message) from exc
 
 
-def _saved_ensemble_data_tail(records: tuple[str, ...]) -> None:
+def _saved_ensemble_data_tail(records: tuple[str, ...], *, spatial_subareas: int | None) -> None:
     # The native A2/B2 test qualified the supplied event with these retained
     # selector records. Keep them fixed; do not decode their generation meaning.
     selectors = {
         573: "-999.00 0.25 -999.00 0.50 0.25 -999.00 1.00 1.00 3.00 -999.00",
         574: "3.00 -999.00 2.00 2.00 3.00 3.00 3.00 3.00 3.00 -999.00",
     }
+    data_rows = _ENSEMBLE_DATA_ROWS
+    if spatial_subareas is not None:
+        selectors = {}
+        stop = 641 if spatial_subareas == 9 else 653
+        data_rows = (572, *range(575, stop, 6))
     for line in range(572, 755):
         if line in selectors:
             _saved_profile_record(records, line, selectors[line])
-        elif line in _ENSEMBLE_DATA_ROWS:
+        elif line in data_rows:
             if any(value < 0 for value in _saved_numeric_record(records, line, 10)):
                 message = f"Unsupported populated saved data at record {line}"
                 raise NotImplementedError(message)
-        elif line - 1 in _ENSEMBLE_DATA_ROWS:
+        elif line - 1 in data_rows:
             values = _saved_numeric_record(records, line, 10)
-            if any(value < 0 for value in values[:3]) or values[3:] != (Decimal(-999),) * 7:
+            count = 1 if line == 573 and spatial_subareas == 9 else 3
+            if any(value < 0 for value in values[:count]) or values[count:] != (Decimal(-999),) * (10 - count):
                 message = f"Unsupported saved data/sentinel layout at record {line}"
                 raise NotImplementedError(message)
         else:
@@ -431,10 +447,11 @@ def _saved_ensemble_generation_records(lines: tuple[str, ...], records: tuple[st
             message = f"Unsupported retained ARR2016 reference at record {line}"
             raise NotImplementedError(message)
     _saved_numeric_record(records, 534, 9)
-    _saved_ensemble_data_tail(records)
 
 
-def _saved_design_tables(lines: tuple[str, ...], records: tuple[str, ...], *, ensemble: bool) -> None:
+def _saved_design_tables(
+    lines: tuple[str, ...], records: tuple[str, ...], *, ensemble: bool, spatial_subareas: int | None
+) -> None:
     # Guards for the observed dormant settings, NOT a decoder of ARR
     # generation, loss-factor or spatial tables.
     for line, expected in {
@@ -448,32 +465,51 @@ def _saved_design_tables(lines: tuple[str, ...], records: tuple[str, ...], *, en
         523: "0.0000E+00" * 3,
         524: "0.0000E+00" * 2,
         525: "0.0000E+00" * 2,
-        526: "50 20 10 3.1900 2.2600 1.7100 1.4000 1.2000 1.0000 0.8500 0.6800 0.5300 0.3900 0.1400",
-        527: "T 5",
-        528: " ".join(("100.00",) * 5),
         529: " ".join(("1.00",) * 30),
         530: "ARR2016",
-        533: "1 1",
-        536: "STANDARDAREA 1",
+        533: "1 0" if spatial_subareas else "1 1",
+        536: "STANDARDAREA 2" if spatial_subareas else "STANDARDAREA 1",
         537: " ".join(("1",) * 30),
         538: "1",
         539: "",
-        540: "0 0 0 0 1 1 0 0 0 -999",
+        540: "1 0 1 1 1 1 0 0 0 -999" if spatial_subareas else "0 0 0 0 1 1 0 0 0 -999",
         541: "0",
         542: "0.00 0.00 0.00 0.00",
         755: " ".join(("0",) * 20),
     }.items():
         _saved_profile_record(records, line, expected)
-    for line in range(543, 572):
-        _saved_profile_record(records, line, " ".join(("100.00",) * 5))
+    selector = "100 50 10" if spatial_subareas else "50 20 10"
+    _saved_profile_record(
+        records, 526, f"{selector} 3.1900 2.2600 1.7100 1.4000 1.2000 1.0000 0.8500 0.6800 0.5300 0.3900 0.1400"
+    )
+    _saved_spatial_rows(records, spatial_subareas)
     if ensemble:
         _saved_ensemble_generation_records(lines, records)
+        _saved_ensemble_data_tail(records, spatial_subareas=spatial_subareas)
     else:
         for line in (531, 532, 535):
             _saved_profile_record(records, line, "")
         _saved_profile_record(records, 534, " ".join(("0.0000",) * 9))
         for line in range(572, 755):
             _saved_profile_record(records, line, " ".join(("-999.00",) * 10))
+
+
+def _saved_spatial_rows(records: tuple[str, ...], count: int | None) -> None:
+    _saved_profile_record(records, 527, f"F {count}" if count else "T 5")
+    defaults = " ".join(("100.00",) * (count or 5))
+    if count is None:
+        _saved_profile_record(records, 528, defaults)
+        last_populated = 542
+    else:
+        last_populated = 552 if count == 9 else 554
+        # These are the inactive generator's stored spatial vectors. The
+        # supplied storm supplies the active rainfall instead.
+        for line in (528, *range(543, last_populated + 1)):
+            if any(value <= 0 for value in _saved_numeric_record(records, line, count)):
+                message = f"Unsupported saved spatial factors at record {line}"
+                raise NotImplementedError(message)
+    for line in range(last_populated + 1, 572):
+        _saved_profile_record(records, line, defaults)
 
 
 def _saved_design_pair(lines: tuple[str, ...], line: int) -> tuple[Decimal, Decimal]:
@@ -501,18 +537,25 @@ def parse_supplied_design_settings(lines: tuple[str, ...]) -> SuppliedDesignSett
         raise NotImplementedError(message)
     records = tuple(" ".join(line.split()) for line in lines)
     ensemble = records[14] == "ARR2016 EnsARR16"
-    _saved_profile_header(lines, records, ensemble=ensemble)
+    spatial_subareas = {"F 9": 9, "F 10": 10}.get(records[526]) if ensemble else None
+    _saved_profile_header(lines, records, ensemble=ensemble, spatial_subareas=spatial_subareas)
     kc, m = _saved_design_pair(lines, 21)
     initial, continuing = _saved_design_pair(lines, 22)
     if kc <= 0 or m <= 0 or initial < 0 or continuing < 0:
         message = "Saved routing must be positive and IL/CL nonnegative"
         raise ValueError(message)
     if ensemble:
-        _saved_ensemble_parameter_table(records, (initial, continuing))
+        # The spatial saves retain a separate dormant loss pair. The matched
+        # supplied events all use the first pair, even when the pairs differ.
+        dormant_loss = _saved_design_pair(records, 23) if spatial_subareas else (initial, continuing)
+        if min(dormant_loss) < 0:
+            message = "Unsupported negative inactive saved loss pair at record 23"
+            raise NotImplementedError(message)
+        _saved_ensemble_parameter_table(records, dormant_loss)
     else:
         _saved_default_parameter_table(records)
-    _saved_design_tables(lines, records, ensemble=ensemble)
-    return SuppliedDesignSettings(lines[3].strip(), lines[4].strip(), kc, m, initial, continuing)
+    _saved_design_tables(lines, records, ensemble=ensemble, spatial_subareas=spatial_subareas)
+    return SuppliedDesignSettings(lines[3].strip(), lines[4].strip(), kc, m, initial, continuing, spatial_subareas)
 
 
 def _read_effective_ensemble_settings(doc: RorbDocument) -> bool:

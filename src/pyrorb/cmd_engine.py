@@ -247,7 +247,7 @@ def check_direct_cmd_scope(run: RunModel) -> None:
         not params.lumped_kc
         or params.loss_model != 1
         or params.num_isa != 1
-        or catchment.unprinted_outlet_node is not None
+        or (catchment.unprinted_outlet_node is not None and (observed or len(catchment.print_locations) != 1))
         or catchment.raw_excess_subarea_ids
         or any(step.code not in allowed for step in catchment.controls)
         or any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)

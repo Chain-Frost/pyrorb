@@ -505,8 +505,10 @@ def _resolve_run(
     references = (source.parameters, source.catchment, source.storm)
     raw = tuple(_source_bytes(directory, item) for item in references)
     try:
-        parameters, source_kind = read_project_parameters(raw[0])
-        run, dialect = bind_project_inputs_with_dialect(parameters, source_kind, raw[1], raw[2])
+        parameters, source_kind, saved_spatial_subareas = read_project_parameters(raw[0])
+        run, dialect = bind_project_inputs_with_dialect(
+            parameters, source_kind, raw[1], raw[2], saved_spatial_subareas=saved_spatial_subareas
+        )
     except (FormatProblem, TypeError, ValueError) as exc:
         message = f"RORB source cannot form supported S1 RunModel: {exc}"
         raise ProjectError(message) from exc

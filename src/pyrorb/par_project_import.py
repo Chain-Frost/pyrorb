@@ -145,7 +145,7 @@ def _stage_selected(
 
 def read_project_parameters(
     data: bytes, *, source_path: Path | None = None
-) -> tuple[ParameterSet, ParameterSourceKind]:
+) -> tuple[ParameterSet, ParameterSourceKind, int | None]:
     """Resolve the supported PAR dialect to the common typed parameter model."""
     from .project_json import ProjectError  # noqa: PLC0415 -- filesystem adapter boundary
 
@@ -157,7 +157,7 @@ def read_project_parameters(
         raise ProjectError(message)
     try:
         if inspection.kind == "cmd_par":
-            return parse_cmd_par(data).model, "cmd_par"
+            return parse_cmd_par(data).model, "cmd_par", None
         if inspection.kind == "rorbwin_saved_par":
             return (
                 ParameterSet(
@@ -175,6 +175,7 @@ def read_project_parameters(
                     ),
                 ),
                 "rorbwin_saved_par",
+                original.saved_spatial_subareas,
             )
     except (FormatProblem, TypeError, ValueError) as exc:
         message = f"Cannot import supported {inspection.kind}: {exc}"
@@ -184,22 +185,33 @@ def read_project_parameters(
 
 
 def bind_project_inputs_with_dialect(
-    parameters: ParameterSet, source_kind: ParameterSourceKind, catchment_data: bytes, storm_data: bytes
+    parameters: ParameterSet,
+    source_kind: ParameterSourceKind,
+    catchment_data: bytes,
+    storm_data: bytes,
+    *,
+    saved_spatial_subareas: int | None = None,
 ) -> tuple[RunModel, Dialect]:
     """Bind immutable inputs and retain their catchment wire dialect for engine admission."""
     catchment = parse_catg(catchment_data)
     storm = bind_stm(storm_data, catchment.model).model
-    if source_kind == "rorbwin_saved_par" and len(catchment.model.subareas) != 5:
-        message = "Saved RORBwin supplied DESIGN profile requires the characterised five-subarea catchment"
-        raise ValueError(message)
+    if source_kind == "rorbwin_saved_par":
+        if saved_spatial_subareas is None and len(catchment.model.subareas) != 5:
+            message = "Saved RORBwin supplied DESIGN profile requires the characterised five-subarea catchment"
+            raise ValueError(message)
+        if saved_spatial_subareas is not None and (
+            len(catchment.model.subareas) != saved_spatial_subareas
+            or catchment.model.unprinted_outlet_node is None
+            or len(catchment.model.print_locations) != 1
+            or not storm.interval_depths_mm
+            or bool(storm.observations)
+        ):
+            message = (
+                f"Saved spatial DESIGN requires {saved_spatial_subareas} CATG subareas, one intermediate print, "
+                "an unprinted outlet and a supplied direct-depth DESIGN STM"
+            )
+            raise ValueError(message)
     return RunModel(parameters, catchment.model, storm), catchment.dialect
-
-
-def bind_project_inputs(
-    parameters: ParameterSet, source_kind: ParameterSourceKind, catchment_data: bytes, storm_data: bytes
-) -> RunModel:
-    """Validate the selected original input closure at import and reopen."""
-    return bind_project_inputs_with_dialect(parameters, source_kind, catchment_data, storm_data)[0]
 
 
 def import_from_par(
@@ -228,7 +240,7 @@ def import_from_par(
         raise FileExistsError(destination)
     par_path = parameters.absolute()
     par_data = read_bounded_source_bytes(par_path)
-    params, source_kind = read_project_parameters(par_data, source_path=par_path)
+    params, source_kind, saved_spatial_subareas = read_project_parameters(par_data, source_path=par_path)
 
     base = par_path.parent if base_directory is None else base_directory.absolute()
     if not base.is_dir():
@@ -240,7 +252,9 @@ def import_from_par(
         _selected_input("storm", params.storm_reference, storm, base),
     ]
     try:
-        bind_project_inputs(params, source_kind, selected[1][-1], selected[2][-1])
+        bind_project_inputs_with_dialect(
+            params, source_kind, selected[1][-1], selected[2][-1], saved_spatial_subareas=saved_spatial_subareas
+        )
     except (FormatProblem, TypeError, ValueError) as exc:
         message = f"Selected PAR/CATG/STM inputs cannot form a supported run: {exc}"
         raise ProjectError(message) from exc

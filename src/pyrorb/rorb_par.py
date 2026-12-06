@@ -176,6 +176,7 @@ def _inspect_saved_design(source: RorbSource) -> Inspection:
         1,
         (RoutingParameter(1, saved.kc, saved.m, 21),),
         (LossParameter(1, 1, saved.initial_loss_mm, saved.continuing_loss_mm_h, 22),),
+        saved_spatial_subareas=saved.spatial_subarea_count,
     )
     return Inspection(
         "rorbwin_saved_par",

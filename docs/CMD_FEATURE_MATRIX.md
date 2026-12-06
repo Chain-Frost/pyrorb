@@ -105,6 +105,12 @@ data/sentinel slots; unproved other layouts remain partial or refused. The publi
 case also matches A's native printed Q by sample index with distinct raw clocks. No new original
 174/394 cohort admission or general native-equivalence claim; no native CMD conversion.
 See the linked work record. C/#144 owns the next bounded original saved-project work, consuming B/#197 typed admission; F coordinates review and integration.
+
+The [#413 supplied-design slice](work/2026-12-06-issue413-original-supplied-design.md)
+admits four original RORBwin saved PAR locators with the retained CATG and
+direct-depth DESIGN STM. The `python-cmd` reference backend matched all 404
+native RORBwin CSV discharge ordinates at their printed precision. This is
+separate from CMD 6.44 numerical acceptance and generated rainfall modes.
 The [sole live workpack register](https://github.com/Chain-Frost/pyrorb/issues/1) controls sequencing.
 Preserve source recognition, admission, effective parameters, execution, physical output binding, and
 numerical/scientific acceptance separately; no new reference, tolerance or engine-default change.

@@ -91,6 +91,7 @@ class ParameterModel:
     num_bursts: int
     routing: tuple[RoutingParameter, ...]
     losses: tuple[LossParameter, ...]
+    saved_spatial_subareas: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +130,8 @@ class Inspection:
     def to_json(self) -> str:
         """Return deterministic machine-readable inspection diagnostics."""
         data = asdict(self)
+        if self.parameters is not None and self.parameters.saved_spatial_subareas is None:
+            del data["parameters"]["saved_spatial_subareas"]
         if self.catchment is not None and self.catchment.unprinted_outlet_node is None:
             del data["catchment"]["unprinted_outlet_node"]
         if isinstance(self.storm, StormModel) and not self.storm.interval_depths_mm:
