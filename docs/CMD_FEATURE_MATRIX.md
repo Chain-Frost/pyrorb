@@ -7,6 +7,14 @@ observed gauges. Both witnesses include one +2 code-8 translation and a pending 
 gauge. Original observed-event equivalence, wider combinations and compiled support remain open.
 [Work record](work/2026-12-06-issue414-original-gauging-catg.md).
 
+**#411/#420 direct-depth DESIGN candidate:** the reference `python-cmd`
+and file-backed `rorb-cmd` paths execute the bounded lumped natural IL/CL
+profile, including the GE 6.45 three-gauge translated branch. Two unchanged
+original CATG/STM pairs ran with authored CMD settings and matched all
+552 printed ordinates. The independent and compiled observed profiles
+and original saved-PAR interpretation remain open.
+[Work record](work/2026-12-06-issue411-direct-depth-stm.md#cmd-644-direct-design-execution).
+
 **Combined candidate #400 (6 December 2026).** PYR4/PYR5 component changes are present in the proposed integration tree. The updated rows below describe bounded implementation and authored/retained CMD witnesses, not a fresh combined execution receipt or general scientific acceptance. Q remains U where independent qualification or wider feature coverage is outstanding. See the [work index](work/README.md) for dated component evidence. The original 50-case population, tolerances, adverse observations and reported-versus-physical volume distinction are unchanged.
 
 **PYR6-B candidate (6 December 2026; #197/#144):** The bounded GE 6.52 opaque WMF-reference profile raises original CATG admission from **26/47 to 29/47** with all earlier admissions preserved. Source and isolated wheel agree individually on 47 CATGs, 594 STMs, 174 PARs and 394 attempts. STM admission is 531/594 and saved PAR admission is 0/174. Two frozen report-projected wet events reproduce the retained differences (288/402 printed Q); the third selected attempt has two all-zero report series and stops at an incompatible STM/report clock. Zero-print models remain refused, and historical matched-input acceptance remains open. [Work record](work/2026-12-06-pyr6-original-project-admission.md).

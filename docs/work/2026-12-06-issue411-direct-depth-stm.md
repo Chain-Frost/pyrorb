@@ -107,3 +107,61 @@ The isolated wheel SHA-256 is
 `621a30e535d35ec32ed2d8e5e8e3aa7e2b6d196cf128afe8a91605e6dd16f488`.
 The package-code SHA-256 (v1) is
 `fccb6ceec59f078172fe3492811dc3167ee3d193d3c97caa0ab0871dcb86f43b`.
+
+## CMD 6.44 direct DESIGN execution
+
+The installed `RORB_CMD.exe` matched SHA-256
+`10999ca29f9516c6a7abd26df37cafd433a1cd4ae70d7ac61aa7213845c5ab6f`.
+The first bounded capture used one authored rainfall-only storm and the two
+unedited original observed CATG/STM pairs. All used explicitly authored CMD
+parameters (lumped kc 2, m 0.8, IL 2 mm and CL 1 mm/h). All three exited zero.
+The old report reader refused the observed runs at their loss-table boundary
+despite all six hydrograph columns being present. The updated reader verifies
+the loss-table terminator against the ordered gauge headings. The normal
+`rorb-cmd` project entry point then captured and verified all three cases.
+
+The `python-cmd` reference implementation uses stored interval depths
+directly. For the observed combination it uses the whole-catchment routing
+coefficient, branch-ordered loss ownership, the staged loss tuple in area
+one and zero losses in areas two and three. Three retained native comparisons
+reproduced each full Q series at printed precision, including all actual
+ordinates, the raw one-based clock and the aligned elapsed clock. The two
+original observed cases gave 552 matching ordinates (6 × 46 × 2) and the
+authored rainfall-only case gave 101. The two originals share the same
+calculated hydrographs with these authored settings.
+
+| Calculated column, both originals | Max / RMS Q error (m³/s) | Max / RMS Q error (% of CMD peak) | Signed peak difference (m³/s / %) | Signed trapezoidal volume difference (m³ / %) |
+| --- | --- | --- | --- | --- |
+| Hyd001 | 0.004663 / 0.002532 | 0.0003977 / 0.0002160 | −0.003379 / −0.0002882 | +26.107 / +0.0001024 |
+| Hyd003 | 0.000497 / 0.000323 | 0.0001348 / 0.0000877 | −0.000275 / −0.0000746 | +7.099 / +0.0000478 |
+| Hyd005 | 0.004979 / 0.003004 | 0.0002617 / 0.0001579 | +0.003130 / +0.0001645 | −17.957 / −0.0000346 |
+
+First-peak indices aligned. The printed peak, peak time and native
+inclusive volume tokens passed for the six series in each observed case.
+The complete private source/isolated-wheel comparison receipts agreed.
+
+A fourth, independently authored [three-gauge fixture](../../tests/fixtures/rorb/cmd644-gauging/translated-branch-direct-observed/native.out)
+adds 126 printed Q ordinates and scalar checks without private source bytes.
+The original report SHA-256 is
+`d2797277647bf65e9da0bf7e8a43138455c1d02bc2ddd80948d176cb25a5ce4d`.
+Removing the capture directory from the two file references produces report
+SHA-256 `88c43f709773c5a5d6eda29f4be4af81da749d526c4be3ed551a87f5aa8804c9`.
+The published CMD PAR uses relative fixture paths and preserves the captured
+settings. The STM and reused authored CATG are byte-exact.
+
+The three associated original RORBwin saves still have the 784-record
+mode-2 `ARR2016 MCARR16` layout. No CMD PAR or original output reference
+matching either STM was found in the retained archive (430 output headers
+checked). Execution with authored settings qualifies this CMD profile and
+leaves historical effective settings and saved-PAR import with #413.
+
+Local quality on Windows 10 / CPython 3.14.6 passed with 2,980 tests and
+96 skips. The isolated wheel passed 271 focused tests with eight skips.
+The complete 50-case public CMD source and wheel reports were identical,
+with 19,550 matched printed ordinates, 48 scalar passes and the two retained
+undefined zero-flow peak times. The report SHA-256 is
+`1cdcf22aadff1cd8beefdbb82b98edd95a7de39bb408746fd26fc378fba9ad44`.
+The wheel SHA-256 is
+`552569a401333032701ae3e24bc89a21fb1adc3b827d61274d714ba534e1dd3c`.
+The package-code SHA-256 (v1) is
+`50646e4c34efdd02e7eb5f503d49facbffcc584049baaef309b739e1b413234b`.

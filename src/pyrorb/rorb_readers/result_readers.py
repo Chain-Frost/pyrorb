@@ -39,7 +39,7 @@ def _interstation_losses(doc: RorbDocument, heading: int, start: int, *, routing
             # Single spaces belong to printed names; multiple spaces delimit the two numeric fields.
             match = re.fullmatch(pattern, doc.lines[i].strip())
             if match is None:
-                if routing and _ends_at_observed_gauges(doc, i, section):
+                if _ends_at_observed_gauges(doc, i, section):
                     section.completeness = "terminated"
                     return
                 msg = "Expected an area identity and its parameter values before the outlet terminator."

@@ -230,6 +230,29 @@ def _check_area_free_channel_scope(run: RunModel) -> None:
         )
 
 
+def check_direct_cmd_scope(run: RunModel) -> None:
+    """Bound the direct-depth profile to the observed lumped natural-reach IL/CL events."""
+    if not run.storm.interval_depths_mm:
+        return
+    catchment, params = run.catchment, run.parameters
+    observed = bool(run.storm.observations)
+    allowed = (1, 2, 3, 4, 5, 8, "7.1") if observed else (1, 2, 3, 4, 5, 7)
+    shifts = tuple(step.translation_increments for step in catchment.controls if step.code == 8)
+    if (
+        not params.lumped_kc
+        or params.loss_model != 1
+        or params.num_isa != 1
+        or catchment.unprinted_outlet_node is not None
+        or catchment.raw_excess_subarea_ids
+        or any(step.code not in allowed for step in catchment.controls)
+        or any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
+        or (observed and (shifts != (2,) or any(area.impervious_fraction for area in catchment.subareas)))
+    ):
+        _unsupported(
+            "cmd_direct_depth_stm", "Direct CMD DESIGN requires the characterised lumped natural IL/CL profile"
+        )
+
+
 def _check_scope(loaded: LoadedProject) -> None:
     """Reject every input dimension not present in the qualified event path."""
 
@@ -237,8 +260,7 @@ def _check_scope(loaded: LoadedProject) -> None:
     parameters = run.parameters
     storm = run.storm
     catchment = run.catchment
-    if storm.interval_depths_mm:
-        _unsupported("cmd_direct_depth_stm", "python-cmd has no qualified direct interval-depth DESIGN STM profile")
+    check_direct_cmd_scope(run)
     if loaded.project.rainfall_profile not in ("explicit", "legacy-rorb"):
         _unsupported("cmd_rainfall_profile", "CMD requires a supplied explicit DESIGN storm")
     if any(asset.role != "reference" for asset in loaded.project.assets):
@@ -642,7 +664,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_reach_order", "Reach/control count differs")
     pattern = (Decimal(0),) * run.storm.start_increment + run.storm.percentages
     weights = tuple(_number(value) for value in pattern)
-    if run.catchment.subareas and not any(weight.stored > 0 for weight in weights):
+    if run.catchment.subareas and not run.storm.interval_depths_mm and not any(weight.stored > 0 for weight in weights):
         _unsupported("cmd_zero_pattern", "All rainfall pattern weights vanished after CMD storage")
     parameters = run.parameters
     native_loss_mode: Literal[1, 2] = 1 if parameters.loss_model == 1 else 2
@@ -664,11 +686,15 @@ def adapt_event(loaded: LoadedProject) -> Event:
         run.storm.calculation_increments,
         native_loss_mode,
         _interstation_areas(loaded),
+        interval_depths=tuple(_number(value) for value in run.storm.interval_depths_mm),
+        lumped_interstation_routing=bool(run.storm.interval_depths_mm and run.storm.observations),
     )
 
 
 def _interstation_areas(loaded: LoadedProject) -> tuple[InterstationArea, ...]:
     run = loaded.run
+    if run.storm.interval_depths_mm and run.storm.observations:
+        return _direct_observed_areas(run)
     boundaries = run.interstation_boundaries
     if not boundaries:
         return ()
@@ -689,6 +715,22 @@ def _interstation_areas(loaded: LoadedProject) -> tuple[InterstationArea, ...]:
         for stop, (sources, reaches, upstream), k, loss in zip(
             stops, members, run.parameters.routing, run.parameters.losses, strict=True
         )
+    )
+
+
+def _direct_observed_areas(run: RunModel) -> tuple[InterstationArea, ...]:
+    stops = tuple(i for i, step in enumerate(run.catchment.controls) if step.code == "7.1")
+    (routing,) = run.parameters.routing
+    (losses,) = run.parameters.losses
+    kc, m = _number(routing.kc), _number(routing.m)
+    first_il, first_cl = _number(losses.initial_loss_mm), _number(losses.continuing)
+    zero = _number(Decimal(0))
+    membership = _interstation_membership(run.catchment, stops)
+    return tuple(
+        InterstationArea(
+            stop, sources, reaches, upstream, kc, m, first_il if i == 0 else zero, first_cl if i == 0 else zero
+        )
+        for i, (stop, (sources, reaches, upstream)) in enumerate(zip(stops, membership, strict=True))
     )
 
 
@@ -875,6 +917,8 @@ def run_cmd_model(
     """
 
     event = adapt_event(loaded)
+    if implementation == "numba" and event.interval_depths:
+        _unsupported("cmd_compiled_direct_depth", "Direct DESIGN requires the reference CMD implementation")
     if implementation == "numba" and loaded.run.storm.observed_hydrograph is not None:
         _unsupported("cmd_compiled_gauging", "Actual observed gauges require the reference CMD implementation")
     if prepared is not None and (
@@ -1145,6 +1189,7 @@ def _interstation_diagnostics(
     source_ids = tuple(item.identifier for item in catchment.subareas)
     reach_ids = tuple(item.identifier for item in catchment.reaches)
     gauge_points = {index: step.print_id for index, step in enumerate(catchment.controls) if step.print_id is not None}
+    direct = bool(loaded.run.storm.interval_depths_mm)
     return tuple(
         {
             "isa": index + 1,
@@ -1154,10 +1199,10 @@ def _interstation_diagnostics(
             "local_source_distances_km": tuple(geometry.interstation_distances[i - 1] for i in area.source_ids),
             "local_mean_distance_km": geometry.interstation_means[index],
             "routing_coefficients_hours": tuple(geometry.reaches[i - 1].coefficient for i in area.reach_ids),
-            "kc": str(parameters.routing[index].kc),
-            "m": str(parameters.routing[index].m),
-            "initial_loss_mm": str(parameters.losses[index].initial_loss_mm),
-            "continuing_loss_mm_h": str(parameters.losses[index].continuing),
+            "kc": area.kc.lexeme if direct else str(parameters.routing[index].kc),
+            "m": area.m.lexeme if direct else str(parameters.routing[index].m),
+            "initial_loss_mm": area.il.lexeme if direct else str(parameters.losses[index].initial_loss_mm),
+            "continuing_loss_mm_h": area.cl.lexeme if direct else str(parameters.losses[index].continuing),
             "continuing_loss_mm_h_stored": areas[index].cl.stored,
         }
         for index, area in enumerate(areas)

@@ -120,6 +120,8 @@ class Event:
     n: int
     loss_model: Literal[1, 2] = 1
     interstation: tuple[InterstationArea, ...] = ()
+    interval_depths: tuple[NumberInput, ...] = ()
+    lumped_interstation_routing: bool = False
 
     def reach_exponent(self, reach_id: int) -> float:
         """Return the stored exponent for an original one-based reach index."""
