@@ -115,6 +115,10 @@ The [interstation follow-up](work/2026-12-06-issue413-original-interstation-desi
 adds three original saved projects with three observed gauges, ordered local
 parameters and direct-depth DESIGN. Their 18 calculated and observed native
 hydrographs contribute another 828 printed ordinate matches.
+Distributed DESIGN also retains positive relative temporal weights from saved
+Monte Carlo preparation. The [matched CMD control](work/2026-12-06-issue413-saved-monte-carlo-expanded.md#distributed-design-with-rounded-temporal-weights)
+uses an original catchment and one previously rejected 99.94-total pattern. It
+matches all 603 printed discharge ordinates across three sites.
 The [direct FIT follow-up](work/2026-12-06-issue413-original-direct-fit.md)
 adds 206 matching RORBwin ordinates from an original terminal-gauge project
 using fixed saved IL/CL and a supplied direct-depth rainfall series.
