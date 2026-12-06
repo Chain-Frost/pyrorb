@@ -17,6 +17,7 @@ from typing import Any, Protocol, cast
 
 import pytest
 
+from pyrorb.arr_data import LegacyPreburst
 from pyrorb.monte_carlo_frequency import (
     CurvePopulation,
     FrequencyScope,
@@ -26,6 +27,26 @@ from pyrorb.monte_carlo_frequency import (
     UnmodelledTails,
     build_frequency_curves,
 )
+from pyrorb.monte_carlo_native_sampling import NativeMCPreburstRatios
+
+
+def test_native_preburst_interpolates_ratio_on_normal_coordinate() -> None:
+    table = LegacyPreburst(
+        percentile=50,
+        source_tag="PREBURST",
+        durations_min=(720,),
+        aep_percent=(Decimal(10), Decimal(50)),
+        depths_mm=((Decimal(25), Decimal(10)),),
+        ratios=((Decimal("0.12"), Decimal("0.00")),),
+        metadata=(),
+    )
+    ratios = NativeMCPreburstRatios.from_table(table, 720)
+    midpoint = Decimal("0.6407757827723004")
+    assert ratios.ratio_at(midpoint) == pytest.approx(Decimal("0.06"), abs=Decimal("1e-15"))
+    assert ratios.ratio_at(Decimal(-3)) == 0
+    assert ratios.ratio_at(Decimal(3)) == Decimal("0.12")
+    with pytest.raises(ValueError, match="median source table"):
+        NativeMCPreburstRatios.from_table(table, 1440)
 
 
 class _SamplerAPI(Protocol):

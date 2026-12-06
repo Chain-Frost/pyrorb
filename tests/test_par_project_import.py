@@ -983,6 +983,26 @@ def test_saved_interstation_design_decodes_three_ordered_active_pairs() -> None:
     assert inspect_par_bytes(_saved_interstation_design_bytes(input_mode="3")).status == "unsupported"
 
 
+def test_active_saved_monte_carlo_selectors_and_dependencies() -> None:
+    raw = _saved_interstation_design_bytes(input_mode="3")
+    doc = read_rorb_bytes(raw)
+    assert doc.original_bytes == raw
+    assert doc.status == "partial"
+    assert doc.metadata["saved_mc_first_duration_row"] == 8
+    assert doc.metadata["saved_mc_last_duration_row"] == 12
+    assert doc.metadata["saved_mc_embedded_burst_filter"] is True
+    assert [r["role"] for r in doc.section("reference_candidates").rows if r["active"]] == [
+        "catchment",
+        "design_depths",
+        "data_hub",
+        "temporal_patterns",
+    ]
+    assert any(issue.code == "saved_mc_draw_settings_unavailable" for issue in doc.diagnostics)
+    invalid = read_rorb_bytes(raw.replace(b"0 0 8 12 1 200 0 0.00", b"0 0 12 8 1 200 0 0.00"))
+    assert any(issue.code == "saved_mc_controls_unverified" for issue in invalid.diagnostics)
+    assert not any(r["active"] for r in invalid.section("reference_candidates").rows)
+
+
 def test_saved_fit_selects_first_pair_over_retained_alternate_settings() -> None:
     spatial = " ".join(("100.00",) * 6)
     records = (

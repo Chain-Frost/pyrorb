@@ -168,6 +168,11 @@ messages at their original line numbers. These reports remain partial. They lack
 the exact effective storm inputs and probability weights needed for numerical
 replay. Saved Monte Carlo PAR execution remains a separate step.
 
+For the characterised active Monte Carlo saves, the PAR reader identifies the
+CATG, BoM IFD, ARR Data Hub and temporal-pattern references and records the
+original duration, horizon, area and embedded-burst filter selectors. The
+native run reports supply the captured sample count. The seed remains unbound.
+
 To run the same generated storms in `python-cmd`, omit `--stm-only` and
 provide a new result prefix such as `results/run`. The command writes
 the standard batch JSON, CSV and text reports. Python callers can use

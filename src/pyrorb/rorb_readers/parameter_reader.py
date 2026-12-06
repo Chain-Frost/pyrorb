@@ -290,6 +290,8 @@ def read_saved_settings(doc: RorbDocument) -> None:
             )
             records.source_tokens.append(tokens.copy())
     records.valid = len(records.rows) == len(labels)
+    if doc.lines[1].strip() == "3" and doc.lines[14].split() == ["ARR2016", "MCARR16"]:
+        _read_saved_monte_carlo_controls(doc, anchor, references)
     doc.issue(
         "saved_settings_partial",
         "Conditional flags, activity, loss-model interpretation and other positional records are unverified; raw records retained. Do not use candidate pairs as active model parameters.",
@@ -336,6 +338,113 @@ class SavedEnsembleSettings:
     standard_area_bin: str | None = None
     additional_areas: tuple[tuple[Decimal, Decimal, Decimal, Decimal], ...] = ()
     spatial_factors_by_duration: tuple[tuple[Decimal, ...], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SavedMonteCarloSettings:
+    """Source-bound ARR2016 Monte Carlo inputs and witnessed saved selectors."""
+
+    catchment_reference: str
+    ifd_reference: str
+    data_hub_reference: str
+    pattern_reference: str
+    first_duration_row: int
+    last_duration_row: int
+    calculation_increments: int
+    storm_area_km2: Decimal | None
+    spatial_factors_percent: tuple[Decimal, ...]
+    standard_area_selector: int
+    embedded_burst_filter: bool
+    arf_coefficients: tuple[Decimal, ...]
+
+
+def parse_saved_monte_carlo_settings(lines: tuple[str, ...]) -> SavedMonteCarloSettings:
+    """Bind the active references and controls shared by the observed Monte Carlo saves."""
+    anchor = _arr2016_anchor(lines)
+    if anchor is None or lines[1].strip() != "3" or lines[14].split() != ["ARR2016", "MCARR16"]:
+        message = "Expected a characterised active ARR2016 Monte Carlo save"
+        raise NotImplementedError(message)
+    records = tuple(" ".join(line.split()) for line in lines)
+    for line, expected in {9: "3", 11: "3", 12: "3", 13: "1", 16: "T F", anchor + 3: "1 0"}.items():
+        _saved_profile_record(records, line, expected)
+    axes = _saved_numeric_record(records, 14, 8)
+    first, last, increments, override = axes[2:4] + axes[5:7]
+    area = axes[7]
+    if (
+        axes[:2] != (0, 0)
+        or axes[4] != 1
+        or increments not in (200, 400)
+        or any(value != value.to_integral_value() for value in (first, last))
+        or not 1 <= first <= last <= 29
+        or override not in (0, 1)
+        or (override == 1 and area <= 0)
+        or (override == 0 and area != 0)
+    ):
+        message = "Unsupported ARR2016 Monte Carlo duration, horizon or area selectors at record 14"
+        raise NotImplementedError(message)
+    _saved_ensemble_generation_records(lines, records, anchor - 530)
+    flags = re.fullmatch(r"([01]) 0 [01] 1 [01] 1 0 0 0\s*(-999|1)", records[anchor + 9])
+    standard = re.fullmatch(r"STANDARDAREA (\d+)", records[anchor + 5])
+    if flags is None or standard is None or not 1 <= int(standard[1]) <= 14:
+        message = "Unsupported ARR2016 Monte Carlo filter or standard-area controls"
+        raise NotImplementedError(message)
+    return SavedMonteCarloSettings(
+        lines[3].strip(),
+        lines[anchor].strip(),
+        lines[anchor + 1].strip(),
+        lines[anchor + 4].strip(),
+        int(first),
+        int(last),
+        int(increments),
+        area if override else None,
+        _saved_monte_carlo_spatial_factors(records, anchor),
+        int(standard[1]),
+        flags[1] == "1",
+        _saved_numeric_record(records, anchor + 4, 9),
+    )
+
+
+def _saved_monte_carlo_spatial_factors(records: tuple[str, ...], anchor: int) -> tuple[Decimal, ...]:
+    for row in range(anchor - 5, anchor - 1):
+        if (header := re.fullmatch(r"([TF]) (\d+)", records[row - 1])) is not None:
+            count = int(header[2])
+            widths = tuple(min(10, count - offset) for offset in range(0, count, 10))
+            if 1 <= count <= 30 and row + len(widths) == anchor - 2:
+                factors = tuple(
+                    factor
+                    for line, width in enumerate(widths, row + 1)
+                    for factor in _saved_numeric_record(records, line, width)
+                )
+                if all(factor > 0 for factor in factors) and (
+                    header[1] == "F" or all(factor == 100 for factor in factors)
+                ):
+                    return factors
+    message = "Unsupported ARR2016 Monte Carlo spatial factor record layout"
+    raise NotImplementedError(message)
+
+
+def _read_saved_monte_carlo_controls(doc: RorbDocument, anchor: int, references: Section) -> None:
+    try:
+        settings = parse_saved_monte_carlo_settings(doc.lines)
+    except (NotImplementedError, ValueError) as exc:
+        doc.issue("saved_mc_controls_unverified", str(exc))
+        return
+    roles = {"catchment", "design_depths", "data_hub", "temporal_patterns"}
+    for row in references.rows:
+        if row["role"] in roles:
+            row["active"] = True
+    doc.metadata.update(
+        saved_mc_first_duration_row=settings.first_duration_row,
+        saved_mc_last_duration_row=settings.last_duration_row,
+        saved_mc_calculation_increments=settings.calculation_increments,
+        saved_mc_standard_area_selector=settings.standard_area_selector,
+        saved_mc_embedded_burst_filter=settings.embedded_burst_filter,
+    )
+    doc.issue(
+        "saved_mc_draw_settings_unavailable",
+        "Monte Carlo sample count and seed require independent provenance.",
+        anchor,
+    )
 
 
 def resembles_supplied_design(lines: tuple[str, ...]) -> bool:
