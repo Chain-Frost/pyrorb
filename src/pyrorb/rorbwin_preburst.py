@@ -98,8 +98,7 @@ class RORBwinPreburstPattern:
         first_column_preburst_mm: Decimal | None = None,
     ) -> tuple[Decimal, tuple[Decimal, ...], Decimal]:
         """Return effective prefix depth, written weights and written combined depth."""
-        _, source_step, _, tokens = _ROWS[self.row_id]
-        event_step = self._event_step(duration_min, len(burst_weights))
+        self._event_step(duration_min, len(burst_weights))
         if not burst_mm.is_finite() or burst_mm < 0 or not ratio.is_finite() or ratio < 0:
             msg = "RORBwin preburst requires finite nonnegative burst depth and depth ratio"
             raise ARRFormatError(msg)
@@ -123,17 +122,26 @@ class RORBwinPreburstPattern:
         total_mm = combined_mm.quantize(_HUNDREDTH, rounding=ROUND_HALF_EVEN)
         if not ratio or not burst_mm:
             return Decimal(0), burst_weights, total_mm
-        increments = tuple(Decimal(token) for token in tokens.split())
-        resampled, denominator = _grid_weights(increments, source_step, event_step)
-        prefix = tuple(
-            (increment * ratio * 100 / denominator).quantize(_HUNDREDTH, rounding=ROUND_HALF_EVEN)
-            for increment in resampled
-        )
+        prefix = self.written_prefix(duration_min, len(burst_weights), ratio)
         prefix_total = sum(prefix, Decimal(0))
         if not prefix_total or not total_mm:
             msg = "Positive RORBwin preburst rounds to zero on the admitted written grid"
             raise ARRFormatError(msg)
         return total_mm * prefix_total / (100 + prefix_total), (*prefix, *burst_weights), total_mm
+
+    def written_prefix(self, duration_min: int, burst_bins: int, ratio: Decimal) -> tuple[Decimal, ...]:
+        """Return the pre-burst weights on the saved grid, including zero bins."""
+        if not ratio.is_finite() or ratio < 0:
+            msg = "RORBwin preburst requires a finite nonnegative ratio"
+            raise ARRFormatError(msg)
+        _, source_step, _, tokens = _ROWS[self.row_id]
+        event_step = self._event_step(duration_min, burst_bins)
+        increments = tuple(Decimal(token) for token in tokens.split())
+        resampled, denominator = _grid_weights(increments, source_step, event_step)
+        return tuple(
+            (increment * ratio * 100 / denominator).quantize(_HUNDREDTH, rounding=ROUND_HALF_EVEN)
+            for increment in resampled
+        )
 
 
 def select_rorbwin_preburst_pattern(duration_min: int, area_km2: Decimal, zone: GSAMZone) -> RORBwinPreburstPattern:

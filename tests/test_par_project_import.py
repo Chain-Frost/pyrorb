@@ -1020,6 +1020,54 @@ def test_saved_fit_selects_first_pair_over_retained_alternate_settings() -> None
     assert document.metadata["arr2016_reference_record"] == 533
 
 
+def test_export_saved_spatial_preburst_ensemble(tmp_path: Path) -> None:
+    par = tmp_path / "model.par"
+    originals = _saved_spatial_design_bytes(
+        9,
+        changes={
+            2: "3",
+            11: "3",
+            531: "ifd.csv",
+            532: "data.txt",
+            534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
+            535: "patterns.csv",
+        },
+    )
+    par.write_bytes(originals)
+    catg = _intermediate_direct_catg(9)
+    (tmp_path / "catchment.catg").write_bytes(catg)
+    source = (Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt").read_bytes()
+    (tmp_path / "data.txt").write_bytes(
+        source.replace(b"[PREBURST_META]", b"1440 (24.0),0.0 (0.000),5.0 (0.050),\n[PREBURST_META]")
+    )
+    (tmp_path / "ifd.csv").write_text(
+        "IFD Design Rainfall Depth (mm)\nDuration,Duration in min,63.20%,50%,20%,10%,5%,2%,1%\n"
+        + "\n".join(
+            f"{minute} min,{minute}," + ",".join((depth,) * 7)
+            for minute, depth in ((360, "49"), (540, "75"), (720, "85"), (1440, "100"))
+        ),
+        encoding="ascii",
+    )
+    weights = ",".join(("34", "20", "10", "6", "5", "4", "3", "2", *("1",) * 16))
+    (tmp_path / "patterns.csv").write_text(
+        "EventID,Duration,TimeStep,Region,Area,Increments\n"
+        + "\n".join(f"{i},1440,60,Synthetic Areal Region,100,{weights}" for i in range(1, 11)),
+        encoding="ascii",
+    )
+    directory = tmp_path / "storms"
+    assert saved_ensemble_main([str(par), str(directory), "--stm-only"]) == 0
+    assert len(tuple(directory.glob("*.stm"))) == 60
+    model = parse_catg(catg).model
+    dry_prefix = bind_stm((directory / "aep50pct-1440min-tp1.stm").read_bytes(), model).model
+    assert dry_prefix.percentages[:21] == (Decimal(0),) * 21
+    combined = bind_stm((directory / "aep1pct-1440min-tp1.stm").read_bytes(), model).model
+    assert combined.preburst_bins == 21
+    assert max(combined.percentages[:21]) > 0
+    assert 2 < max(combined.percentages[21:]) < 34
+    assert combined.depths_mm[0] > combined.depths_mm[2] > combined.depths_mm[1]
+    assert par.read_bytes() == originals
+
+
 @pytest.mark.parametrize(
     ("point", "multiple", "large_layout"),
     [(False, False, False), (True, False, False), (True, True, False), (False, True, True)],

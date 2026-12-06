@@ -2725,38 +2725,56 @@ def serialize_catg(model: CatchmentModel) -> bytes:
     return render_catg_with_graphics(model)
 
 
-def serialize_design_stm(model: StormModel) -> bytes:
-    """Export supplied storm records, preserving the observed-event mode."""
+def serialize_design_stm(model: StormModel, *, subarea_areas_km2: tuple[Decimal, ...] = ()) -> bytes:
+    """Export storm records with ordered subarea areas for spatial combined pre-burst."""
     if (direct := model.direct_depth_storm()) is not None:
         return serialize_direct_design_stm(direct)
-    return _serialize_pattern_stm(model)
+    return _serialize_pattern_stm(model, subarea_areas_km2)
 
 
-def _serialize_pattern_stm(model: StormModel) -> bytes:
+def _spatial_stm_reference_depth(model: StormModel, subarea_areas_km2: tuple[Decimal, ...]) -> Decimal:
+    if (
+        len(subarea_areas_km2) != len(model.depths_mm)
+        or any(not area.is_finite() or area < 0 for area in subarea_areas_km2)
+        or not sum(subarea_areas_km2)
+    ):
+        message = "Spatial combined pre-burst DESIGN export requires ordered nonnegative subarea areas"
+        raise ValueError(message)
+    return sum(
+        (depth * area for depth, area in zip(model.depths_mm, subarea_areas_km2, strict=True)), Decimal(0)
+    ) / sum(subarea_areas_km2)
+
+
+def _stm_rainfall_annotations(model: StormModel, subarea_areas_km2: tuple[Decimal, ...]) -> tuple[list[str], str]:
+    depth_marker = "C Sub-area rainfall depths"
+    if model.pattern_basis != "combined_preburst_percent":
+        return [], depth_marker
+    total = sum(model.percentages, Decimal(0))
+    prefix = sum(model.percentages[: model.preburst_bins], Decimal(0))
+    suffix = sum(model.percentages[model.preburst_bins :], Decimal(0))
+    duration = model.timestep_hours * (len(model.percentages) - model.preburst_bins)
+    spatial = len(set(model.depths_mm)) != 1
+    depth = _spatial_stm_reference_depth(model, subarea_areas_km2) if spatial else model.depths_mm[0]
+    preburst_depth, burst_depth = depth * prefix / total, depth * suffix / total
+    if duration <= 0 or preburst_depth <= 0 or burst_depth <= 0:
+        message = "Combined pre-burst annotation quantities must be positive"
+        raise ValueError(message)
+    annotations = [
+        "C Export annotation: derived from typed combined storm; not original generator metadata",
+        f"C Storm duration: {duration} hours",
+        f"C ARF*BurDepth(mm): {burst_depth}",
+        f"C Pre-burst depth(mm): {preburst_depth}",
+    ]
+    if spatial:
+        depth_marker += f" (areally weighted average depth = {depth} mm)"
+        annotations.append("C Spatial pattern: Non-uniform")
+    return annotations, depth_marker
+
+
+def _serialize_pattern_stm(model: StormModel, subarea_areas_km2: tuple[Decimal, ...]) -> bytes:
     model.__post_init__()
     _canonical_ids(model)
-    annotations: list[str] = []
-    if model.pattern_basis == "combined_preburst_percent":
-        if len(set(model.depths_mm)) != 1:
-            message = "Combined pre-burst DESIGN export currently requires uniform source depths"
-            raise ValueError(message)
-        total = sum(model.percentages, Decimal(0))
-        prefix = sum(model.percentages[: model.preburst_bins], Decimal(0))
-        suffix = sum(model.percentages[model.preburst_bins :], Decimal(0))
-        duration = model.timestep_hours * (len(model.percentages) - model.preburst_bins)
-        depth = model.depths_mm[0]
-        preburst_depth, burst_depth = depth * prefix / total, depth * suffix / total
-        if duration <= 0 or preburst_depth <= 0 or burst_depth <= 0:
-            message = "Combined pre-burst annotation quantities must be positive"
-            raise ValueError(message)
-        # Required by the source reader for a nonunit 100%-burst-plus-preburst
-        # pattern. These are new calculations, not copied generator provenance.
-        annotations = [
-            "C Export annotation: derived from typed combined storm; not original generator metadata",
-            f"C Storm duration: {duration} hours",
-            f"C ARF*BurDepth(mm): {burst_depth}",
-            f"C Pre-burst depth(mm): {preburst_depth}",
-        ]
+    annotations, depth_marker = _stm_rainfall_annotations(model, subarea_areas_km2)
     lines = [
         _safe_label(model.title),
         model.mode,
@@ -2765,7 +2783,7 @@ def _serialize_pattern_stm(model: StormModel) -> bytes:
         f"{model.start_increment},{len(model.percentages)}",
         "Temporal weights" if model.pattern_basis == "relative_weights" else "Temporal pattern (% of depth)",
         ", ".join([*(str(item) for item in model.percentages), "-99"]),
-        "C Sub-area rainfall depths",
+        depth_marker,
         ", ".join([*(str(item) for item in model.depths_mm), "-99"]),
         "",
     ]

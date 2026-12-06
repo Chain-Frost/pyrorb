@@ -4,22 +4,24 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-from decimal import Decimal
+from decimal import Decimal, getcontext
 from pathlib import Path
 from typing import Literal
 
 from ._cmd644.precision import store
-from .arr_arf import ARFCoefficients, calculate_arr2019_arf, legacy_datahub_coefficients
+from .arr_arf import ARFCoefficients, PreparedARR2019ARF, calculate_arr2019_arf, legacy_datahub_coefficients
+from .arr_data import LegacyPreburst
 from .arr_import import parse_arr_txt
-from .arr_patterns import PatternSet, parse_pattern_csv
+from .arr_patterns import Pattern, PatternSet, parse_pattern_csv
 from .arr_selection import select_arr2019_ensemble
 from .bom_ifd import BoMIFD, BoMProbability, parse_bom_ifd_csv
 from .par_project_import import resolve_par_reference_path
 from .project_batch import ProjectBatchReport, ProjectEvent, run_project_events, write_batch_results
 from .project_json import EmbeddedRun, LoadedProject, Project, project_to_json, read_bounded_source_bytes
 from .rorb_codec import SourceDocument, parse_catg, serialize_design_stm
-from .rorb_model import LossValue, ParameterSet, RoutingValue, RunModel, StormModel
+from .rorb_model import LossValue, ParameterSet, PatternBasis, RoutingValue, RunModel, StormModel
 from .rorb_readers.parameter_reader import SavedEnsembleSettings, parse_saved_ensemble_settings
+from .rorbwin_preburst import select_rorbwin_preburst_pattern
 
 
 def _read_dependency(par: Path, reference: str, override: Path | None, role: str) -> bytes:
@@ -65,6 +67,13 @@ def _prepare_storms(
         message = "Saved IFD selectors exceed the supplied table axes"
         raise ValueError(message)
     region = next(iter(regions))
+    if settings.storm_area_km2 is not None:
+        preburst = next((table for table in data_hub.legacy_preburst if table.percentile == 50), None)
+        if preburst is None:
+            message = "Saved spatial ensemble requires the Data Hub median pre-burst table"
+            raise ValueError(message)
+        return _prepare_spatial_storms(settings, source_ids, ifd, patterns, factors, preburst, region)
+
     probabilities = ifd.probabilities[settings.first_probability_column - 1 : settings.last_probability_column]
     labels = ("50%", "0.5EY", "20%", "0.2EY", "10%", "5%", "2%", "1%", "1 in 200", "1 in 500")
     expected = labels[settings.first_probability_column - 7 : settings.last_probability_column - 6]
@@ -110,6 +119,10 @@ def _probability_aep(probability: BoMProbability) -> Decimal:
     return probability.value
 
 
+def _probability_id(probability: BoMProbability) -> str:
+    return probability.label.casefold().replace("%", "pct").replace(".", "p").replace(" ", "")
+
+
 def _prepare_probability(
     settings: SavedEnsembleSettings,
     probability: BoMProbability,
@@ -128,7 +141,7 @@ def _prepare_probability(
         "frequent" if aep >= Decimal("14.4") else "intermediate" if aep >= 5 else "rare"
     )
     offset = {"frequent": 0, "intermediate": 10, "rare": 20}[band] if point else 0
-    probability_id = probability.label.casefold().replace("%", "pct").replace(".", "p").replace(" ", "")
+    probability_id = _probability_id(probability)
     storms: list[tuple[str, StormModel]] = []
     for duration in durations:
         ensemble = select_arr2019_ensemble(
@@ -175,6 +188,119 @@ def _prepare_probability(
     return tuple(storms)
 
 
+def _filtered_burst(pattern: Pattern, window_limits: tuple[tuple[int, Decimal], ...]) -> tuple[Decimal, ...]:
+    """Blend wet increments towards their mean until embedded areal limits hold."""
+    weights = pattern.increments_percent
+    mean = Decimal(100) / sum(value > 0 for value in weights)
+    slope = Decimal(1)
+    for length, limit in window_limits:
+        for start in range(len(weights) - length + 1):
+            window = weights[start : start + length]
+            raw = sum(window, Decimal(0))
+            uniform = mean * sum(value > 0 for value in window)
+            if raw > uniform:
+                slope = min(slope, max(Decimal(0), (limit - uniform) / (raw - uniform)))
+    if slope == 1:
+        return weights
+    return tuple((mean + (value - mean) * slope).quantize(Decimal("0.01")) if value else value for value in weights)
+
+
+def _spatial_storm(
+    settings: SavedEnsembleSettings,
+    key: str,
+    source_ids: tuple[str, ...],
+    pattern: Pattern,
+    *,
+    prefix: tuple[Decimal, ...],
+    burst: tuple[Decimal, ...],
+    depth: Decimal,
+) -> StormModel:
+    weights = (*prefix, *burst)
+    combined = abs(sum(weights, Decimal(0)) - 100) > Decimal("0.05")
+    depths = tuple(
+        Decimal(store(store(float(depth)) * store(float(percent)) / 100)).quantize(Decimal("0.01"))
+        for percent in settings.spatial_factors_percent
+    )
+    return StormModel(
+        key,
+        (Decimal(pattern.timestep_min) / 60).quantize(Decimal("0.00001")),
+        settings.calculation_increments,
+        0,
+        weights,
+        depths,
+        source_ids,
+        pattern_basis=PatternBasis.COMBINED_PREBURST_PERCENT if combined else PatternBasis.PERCENT_OF_DEPTH,
+        preburst_bins=len(prefix) if combined else 0,
+    )
+
+
+def _prepare_spatial_storms(
+    settings: SavedEnsembleSettings,
+    source_ids: tuple[str, ...],
+    ifd: BoMIFD,
+    patterns: PatternSet,
+    factors: ARFCoefficients,
+    preburst: LegacyPreburst,
+    region: str,
+) -> tuple[tuple[str, StormModel], ...]:
+    area = settings.storm_area_km2
+    if area is None:
+        message = "Saved spatial ensemble is missing its storm area"
+        raise ValueError(message)
+    probabilities = ifd.probabilities[settings.first_probability_column - 1 : settings.last_probability_column]
+    labels = tuple(probability.label for probability in probabilities)
+    frequent = ("50%", "20%", "10%", "5%", "2%", "1%")
+    duration = 1440
+    if labels not in {frequent, ("63.20%", *frequent)} or ifd.durations_min[:4] != (360, 540, 720, duration):
+        message = "Saved spatial ensemble requires the witnessed 24-hour IFD axis"
+        raise NotImplementedError(message)
+    if duration not in preburst.durations_min:
+        message = "Saved spatial ensemble requires a 24-hour Data Hub pre-burst row"
+        raise ValueError(message)
+    preburst_ratios = dict(
+        zip(preburst.aep_percent, preburst.ratios[preburst.durations_min.index(duration)], strict=True)
+    )
+    prefix_pattern = select_rorbwin_preburst_pattern(duration, area, "inland")
+    arf_by_duration = {
+        minutes: PreparedARR2019ARF(area, minutes, factors, getcontext()) for minutes in ifd.durations_min[:4]
+    }
+    storms: list[tuple[str, StormModel]] = []
+    for probability in probabilities:
+        aep = _probability_aep(probability)
+        ensemble = select_arr2019_ensemble(
+            patterns,
+            catchment_area_km2=area,
+            duration_min=duration,
+            aep_percent=aep,
+            region=region,
+            saved_rorbwin_aep_band="frequent" if aep >= 20 else "intermediate" if aep >= 5 else "rare",
+        )
+        areal_depths = {
+            minutes: ifd.depth_mm_at(minutes, probability) * policy.calculate(aep, division_boundary=aep > 50).factor
+            for minutes, policy in arf_by_duration.items()
+        }
+        nominal = areal_depths.pop(duration)
+        if any(pattern.timestep_min != 60 for pattern in ensemble.patterns):
+            message = "Saved 24-hour spatial ensemble requires the witnessed 60-minute pattern grid"
+            raise NotImplementedError(message)
+        ratio = preburst_ratios.get(aep, Decimal(0))
+        prefix = prefix_pattern.written_prefix(duration, duration // 60, ratio)
+        limits = tuple((minutes // 60, 100 * depth / nominal) for minutes, depth in areal_depths.items())
+        key_prefix = f"aep{_probability_id(probability)}-{duration}min"
+        for ordinal, pattern in enumerate(ensemble.patterns, 1):
+            burst = _filtered_burst(pattern, limits)
+            key = f"{key_prefix}-tp{ordinal}"
+            storms.append(
+                (
+                    key,
+                    _spatial_storm(
+                        settings, key, source_ids, pattern, prefix=prefix, burst=burst, depth=nominal * (1 + ratio)
+                    ),
+                )
+            )
+    return tuple(storms)
+
+
 def _load_saved_ensemble(
     parameters: Path,
     *,
@@ -193,7 +319,7 @@ def _load_saved_ensemble(
     catg = parse_catg(cat_data)
     source_ids = tuple(item.identifier for item in catg.model.subareas)
     if len(source_ids) != settings.subarea_count:
-        message = f"Saved uniform ensemble requires {settings.subarea_count} CATG subareas"
+        message = f"Saved ensemble requires {settings.subarea_count} CATG subareas"
         raise ValueError(message)
     prepared = _prepare_storms(
         settings,
@@ -251,6 +377,8 @@ def run_saved_ensemble(
                 "calculation_increments": storm.calculation_increments,
                 "percentages": [str(value) for value in storm.percentages],
                 "depths_mm": [str(value) for value in storm.depths_mm],
+                "pattern_basis": str(storm.pattern_basis),
+                "preburst_bins": storm.preburst_bins,
             },
         )
         for key, storm in prepared
@@ -268,8 +396,14 @@ def export_saved_ensemble_stms(
     patterns: Path | None = None,
 ) -> tuple[Path, ...]:
     """Write canonical DESIGN STMs in event order to a new directory without routing."""
-    _, prepared = _load_saved_ensemble(parameters, catchment=catchment, ifd=ifd, data_hub=data_hub, patterns=patterns)
-    payloads = tuple((output_directory / f"{key}.stm", serialize_design_stm(storm)) for key, storm in prepared)
+    loaded, prepared = _load_saved_ensemble(
+        parameters, catchment=catchment, ifd=ifd, data_hub=data_hub, patterns=patterns
+    )
+    subarea_areas = tuple(area.area_km2 for area in loaded.run.catchment.subareas)
+    payloads = tuple(
+        (output_directory / f"{key}.stm", serialize_design_stm(storm, subarea_areas_km2=subarea_areas))
+        for key, storm in prepared
+    )
 
     output_directory.mkdir()
     created: list[Path] = []

@@ -98,3 +98,33 @@ The CPython 3.14.6 Windows wheel SHA-256 is
 `c0ee48c8eb2852eaa384f24bec4944477640dd0ddce8715cbc8aa492e6ef5a7b`.
 The package code fingerprint is
 `9f9712bb4a50cdf600ffa297a0917765166d570e53660b35f7c16814dd1fa98a`.
+
+## Filtered 24-hour spatial ensembles
+
+Four 755-record projects now use their saved 100 km² temporal patterns,
+storm area override and ordered spatial rainfall factors. The preparation
+applies the six-, nine- and twelve-hour areal IFD limits to embedded
+bursts, using the wet-interval mean for the filter. The source Data Hub
+median pre-burst ratio and Inland pattern supply the 21 leading bins.
+Dry prefixes with ordinary written percentages retain their zero bins
+and clock. The active loss pair remains the saved fixed IL and CL.
+
+All 250 generated storms match their native timestep, calculation horizon,
+weights and spatial depths in the source and isolated-wheel exports.
+The complete source and wheel routing results agree with one another
+and match all 50,250 native printed discharge ordinates. All 250 peak
+indices and physical-volume intervals agree. The public 50-case CMD
+results are identical from source and wheel, including the two existing
+incomplete zero-flow scalar checks.
+
+The CPython 3.14.6 Windows wheel SHA-256 is
+`f1320ec2ab62141c1bcd153fec0f9e88414c39ee7d9b36039a48d233b229770e`.
+The package code fingerprint is
+`8a31a261edd702f8439669902e114e66ce338a134edfbb191e47bfd1c18eb81a`.
+
+Eighteen of the newer eleven-subarea projects have now completed both
+routing comparisons. Together these bring the qualified total to 38 of
+the 128 native-completed originals. All 25,890 eleven-subarea storms
+also match from the installed export. The remaining routing comparisons
+for that cohort continue. The 12-hour spatial relative-weight case and
+the saved regional-loss selection are outside this increment.
