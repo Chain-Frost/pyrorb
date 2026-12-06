@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+from collections.abc import Iterable
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -19,6 +20,7 @@ from pyrorb.engine_types import EngineOutcome, EngineSelection
 from pyrorb.integration import prepare_model_gross_rainfall
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
+from pyrorb.project_batch import ProjectBatchReport, ProjectEvent
 from pyrorb.project_json import (
     LegacyRunFiles,
     ProjectError,
@@ -1015,14 +1017,18 @@ def test_saved_fit_selects_first_pair_over_retained_alternate_settings() -> None
     assert document.metadata["arr2016_reference_record"] == 533
 
 
-@pytest.mark.parametrize("point", [False, True], ids=["areal", "point"])
-def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(tmp_path: Path, point: bool) -> None:
+@pytest.mark.parametrize(("point", "multiple"), [(False, False), (True, False), (True, True)])
+def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: bool, multiple: bool
+) -> None:
+    probability_selectors = "9 16" if multiple else "7 7"
+    duration_selectors = "6 21" if point else "19 26"
     records = (
         _saved_design_bytes(
             changes={
                 2: "3",
                 11: "1",
-                14: "7 7 6 21 1 200 0 0.00" if point else "7 7 19 26 1 200 0 0.00",
+                14: f"{probability_selectors} {duration_selectors} 1 200 0 0.00",
                 15: "ARR2016 EnsARR16",
                 527: "T 7",
                 528: " ".join(("100.00",) * 7),
@@ -1054,9 +1060,16 @@ def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(tmp_path: Path, po
         if point
         else (720, 1080, 1440, 1800, 2160, 2880, 4320, 5760)
     )
-    ifd = ["IFD Design Rainfall Depth (mm)", "Duration,Duration in min,12EY,6EY,4EY,3EY,2EY,63.20%,50%"]
-    ifd.extend(f"{n} min,{n}," + ",".join(("80",) * 7) for n in (*range(1, 6 if point else 19), *durations))
-    (tmp_path / "ifd.csv").write_text("\n".join(ifd), encoding="utf-8")
+    probabilities = "12EY,6EY,4EY,3EY,2EY,63.20%,50%"
+    if multiple:
+        probabilities += ",0.5EY,20%,0.2EY,10%,5%,2%,1%,1 in 200,1 in 500"
+    ifd = ["IFD Design Rainfall Depth (mm)", f"Duration,Duration in min,{probabilities}"]
+    ifd.extend(
+        f"{n} min,{n}," + ",".join(("80",) * (16 if multiple else 7))
+        for n in (*range(1, 6 if point else 19), *durations)
+    )
+    ifd_data = "\n".join(ifd).encode()
+    (tmp_path / "ifd.csv").write_bytes(ifd_data)
     header = (
         "EventID,Duration,TimeStep,Region,AEP,Increments"
         if point
@@ -1068,8 +1081,38 @@ def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(tmp_path: Path, po
         if duration != 1800:
             step = (5 if duration <= 960 else 15) if point else 60
             weights = ",".join(("100", *("0",) * (duration // step - 1)))
-            increments.extend(f"{duration * 10 + i},{duration},{step},{pattern_fields},{weights}" for i in range(10))
-    (tmp_path / "increments.csv").write_text("\n".join(increments), encoding="utf-8")
+            fields = (
+                (pattern_fields, "Synthetic Point Region,intermediate", "Synthetic Point Region,rare")
+                if multiple
+                else (pattern_fields,)
+            )
+            for group, fields_text in enumerate(fields):
+                increments.extend(
+                    f"{duration * 100 + group * 10 + i},{duration},{step},{fields_text},{weights}" for i in range(10)
+                )
+    pattern_data = "\n".join(increments).encode()
+    (tmp_path / "increments.csv").write_bytes(pattern_data)
+    if multiple:
+        events: list[str] = []
+
+        def capture_events(_project: Path, requests: Iterable[object], **_kwargs: object) -> ProjectBatchReport:
+            events.extend(request.event_id for request in requests if isinstance(request, ProjectEvent))
+            return ProjectBatchReport(())
+
+        monkeypatch.setattr("pyrorb.saved_ensemble.run_project_events", capture_events)
+        run_saved_ensemble(par)
+        assert len(events) == 1280
+        assert tuple(events[::160]) == (
+            "aep20pct-10min-tp1",
+            "aep0p2ey-10min-tp1",
+            "aep10pct-10min-tp11",
+            "aep5pct-10min-tp11",
+            "aep2pct-10min-tp21",
+            "aep1pct-10min-tp21",
+            "aep1in200-10min-tp21",
+            "aep1in500-10min-tp21",
+        )
+        return
     result = run_saved_ensemble(par)
     assert result.succeeded
     assert len(result.outcomes) == (160 if point else 70)

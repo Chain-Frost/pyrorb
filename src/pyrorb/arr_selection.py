@@ -16,6 +16,7 @@ from pyrorb.arr_patterns import Pattern, PatternSet
 TP_SELECTION_POLICY = "ARR2019_BOOK2_5_9_REGIONAL_V1"
 UNBANDED_AREAL_SELECTION_POLICY = "UNBANDED_AREAL_EXACT_DURATION_AREA_REGION_V1"
 SAVED_RORBWIN_POINT_SELECTION_POLICY = "SAVED_RORBWIN_EXPLICIT_POINT_DURATION_REGION_V1"
+SAVED_RORBWIN_AREAL_SELECTION_POLICY = "SAVED_RORBWIN_AREAL_DURATION_REGION_V1"
 # The lower bound of each band is inclusive. The next lower bound is exclusive.
 _AREAL_BINS: tuple[tuple[int, str], ...] = (
     (75, "100"),
@@ -99,6 +100,7 @@ def select_arr2019_ensemble(
     expected_count: int = 10,
     allow_unbanded_areal: bool = False,
     saved_rorbwin_point: bool = False,
+    saved_rorbwin_aep_band: Literal["frequent", "intermediate", "rare"] | None = None,
 ) -> TemporalPatternSelection:
     """Filter one supplied regional archive using ARR2019 Table 2.5.9.
 
@@ -117,7 +119,7 @@ def select_arr2019_ensemble(
     if not aep_percent.is_finite():
         msg = "AEP must be a finite Decimal percentage, not EY or ARI"
         raise ARRFormatError(msg)
-    aep_band = _AEP_BINS.get(aep_percent)
+    aep_band = saved_rorbwin_aep_band or _AEP_BINS.get(aep_percent)
     unbanded_areal = aep_band is None and allow_unbanded_areal and area_bin is not None and 1 <= aep_percent <= 50
     if aep_band is None and not unbanded_areal:
         msg = f"ARR2019 temporal-pattern frequency selection is not characterised for {aep_percent}% AEP"
@@ -148,13 +150,7 @@ def select_arr2019_ensemble(
         msg = "Mixed or missing areal AEP metadata within the selected ensemble"
         raise ARRFormatError(msg)
     return TemporalPatternSelection(
-        policy_version=(
-            SAVED_RORBWIN_POINT_SELECTION_POLICY
-            if saved_rorbwin_point
-            else UNBANDED_AREAL_SELECTION_POLICY
-            if unbanded_areal
-            else TP_SELECTION_POLICY
-        ),
+        policy_version=_selection_policy(saved_rorbwin_point, saved_rorbwin_aep_band, unbanded_areal=unbanded_areal),
         catchment_area_km2=catchment_area_km2,
         duration_min=duration_min,
         aep_percent=aep_percent,
@@ -166,3 +162,11 @@ def select_arr2019_ensemble(
         patterns=matched,
         expected_count=expected_count,
     )
+
+
+def _selection_policy(saved_point: bool, saved_band: str | None, *, unbanded_areal: bool) -> str:
+    if saved_point:
+        return SAVED_RORBWIN_POINT_SELECTION_POLICY
+    if saved_band is not None:
+        return SAVED_RORBWIN_AREAL_SELECTION_POLICY
+    return UNBANDED_AREAL_SELECTION_POLICY if unbanded_areal else TP_SELECTION_POLICY

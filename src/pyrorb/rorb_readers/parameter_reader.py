@@ -312,14 +312,15 @@ class SuppliedDesignSettings:
 
 @dataclass(frozen=True, slots=True)
 class SavedEnsembleSettings:
-    """Saved long-duration ARR2016 ensemble controls, before binding the input files."""
+    """Saved ARR2016 ensemble controls, before binding the input files."""
 
     catchment_reference: str
     ifd_reference: str
     data_hub_reference: str
     pattern_reference: str
     pattern_kind: Literal["areal", "point"]
-    probability_column: int
+    first_probability_column: int
+    last_probability_column: int
     first_duration_row: int
     last_duration_row: int
     calculation_increments: int
@@ -643,7 +644,7 @@ def _saved_inactive_depth_table(records: tuple[str, ...], start: int, stop: int)
 
 
 def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettings:
-    """Bind the observed uniform, fixed-loss areal ARR2016 ensemble layout."""
+    """Bind the observed uniform, fixed-loss ARR2016 ensemble layouts."""
     if len(lines) != 754 or _arr2016_anchor(lines) != 530:
         message = "Unsupported ARR2016 saved ensemble layout"
         raise NotImplementedError(message)
@@ -669,14 +670,15 @@ def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettin
     if not catchment.lower().endswith(".catg"):
         message = "Saved ensemble requires an original graphical CATG reference"
         raise NotImplementedError(message)
-    probability, _, first, last, _, increments, _, _ = records[13].split()
+    first_probability, last_probability, first, last, _, increments, _, _ = records[13].split()
     return SavedEnsembleSettings(
         catchment,
         lines[530].strip(),
         lines[531].strip(),
         lines[534].strip(),
         "point" if first == "6" else "areal",
-        int(probability),
+        int(first_probability),
+        int(last_probability),
         int(first),
         int(last),
         int(increments),
@@ -689,7 +691,12 @@ def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettin
 
 
 def _saved_ensemble_controls(records: tuple[str, ...]) -> None:
-    if records[13] not in ("7 7 19 26 1 200 0 0.00", "7 7 6 21 1 200 0 0.00"):
+    axes = records[13].split()
+    if (
+        axes[:2] not in (["7", "7"], ["9", "14"], ["9", "16"])
+        or axes[2:4] not in (["19", "26"], ["6", "21"])
+        or axes[4:] != ["1", "200", "0", "0.00"]
+    ):
         message = "Unsupported saved ensemble selectors at record 14"
         raise NotImplementedError(message)
     for line, expected in {

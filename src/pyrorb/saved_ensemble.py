@@ -6,12 +6,13 @@ import argparse
 import hashlib
 from decimal import Decimal
 from pathlib import Path
+from typing import Literal
 
-from .arr_arf import calculate_arr2019_arf, legacy_datahub_coefficients
+from .arr_arf import ARFCoefficients, calculate_arr2019_arf, legacy_datahub_coefficients
 from .arr_import import parse_arr_txt
-from .arr_patterns import parse_pattern_csv
+from .arr_patterns import PatternSet, parse_pattern_csv
 from .arr_selection import select_arr2019_ensemble
-from .bom_ifd import parse_bom_ifd_csv
+from .bom_ifd import BoMIFD, BoMProbability, parse_bom_ifd_csv
 from .par_project_import import resolve_par_reference_path
 from .project_batch import ProjectBatchReport, ProjectEvent, run_project_events, write_batch_results
 from .project_json import EmbeddedRun, LoadedProject, Project, project_to_json, read_bounded_source_bytes
@@ -59,13 +60,26 @@ def _prepare_storms(
     if len(regions) != 1 or {_normalised_region(region) for region in regions} != declared:
         message = "Data Hub and temporal-pattern regions must agree"
         raise ValueError(message)
-    if len(ifd.probabilities) < settings.probability_column or len(ifd.durations_min) < settings.last_duration_row:
+    if len(ifd.probabilities) < settings.last_probability_column or len(ifd.durations_min) < settings.last_duration_row:
         message = "Saved IFD selectors exceed the supplied table axes"
         raise ValueError(message)
     region = next(iter(regions))
-    probability = ifd.probabilities[settings.probability_column - 1]
-    if probability.kind != "AEP_PERCENT" or probability.value != 50:
-        message = "Only the saved 50% AEP ensemble profile is characterised"
+    probabilities = ifd.probabilities[settings.first_probability_column - 1 : settings.last_probability_column]
+    expected = (
+        ("50%",)
+        if settings.first_probability_column == 7
+        else (
+            "20%",
+            "0.2EY",
+            "10%",
+            "5%",
+            "2%",
+            "1%",
+            *(("1 in 200", "1 in 500") if settings.last_probability_column == 16 else ()),
+        )
+    )
+    if tuple(probability.label for probability in probabilities) != expected:
+        message = "Saved probability columns do not resolve to the characterised BoM labels"
         raise NotImplementedError(message)
     durations = ifd.durations_min[settings.first_duration_row - 1 : settings.last_duration_row]
     point = settings.pattern_kind == "point"
@@ -77,21 +91,65 @@ def _prepare_storms(
     if durations != expected_durations:
         message = "The saved duration selectors must resolve to the characterised IFD rows"
         raise NotImplementedError(message)
-    storms: list[tuple[str, StormModel]] = []
     available = {pattern.duration_min for pattern in patterns.patterns}
+    # RORBwin passes over the 30-hour IFD row when the source has no
+    # pattern at that duration. Never substitute a different time grid.
+    durations = tuple(duration for duration in durations if duration != 1800 or duration in available)
+    return tuple(
+        event
+        for probability in probabilities
+        for event in _prepare_probability(
+            settings,
+            probability,
+            durations=durations,
+            area=area,
+            source_ids=source_ids,
+            ifd=ifd,
+            patterns=patterns,
+            factors=factors,
+            region=region,
+        )
+    )
+
+
+def _probability_aep(probability: BoMProbability) -> Decimal:
+    if probability.kind == "EY":
+        return (1 - (-probability.value).exp()) * 100
+    if probability.kind == "AEP_ONE_IN":
+        return 100 / probability.value
+    return probability.value
+
+
+def _prepare_probability(
+    settings: SavedEnsembleSettings,
+    probability: BoMProbability,
+    *,
+    durations: tuple[int, ...],
+    area: Decimal,
+    source_ids: tuple[str, ...],
+    ifd: BoMIFD,
+    patterns: PatternSet,
+    factors: ARFCoefficients,
+    region: str,
+) -> tuple[tuple[str, StormModel], ...]:
+    point = settings.pattern_kind == "point"
+    aep = _probability_aep(probability)
+    band: Literal["frequent", "intermediate", "rare"] = (
+        "frequent" if aep >= Decimal("14.4") else "intermediate" if aep >= 5 else "rare"
+    )
+    offset = {"frequent": 0, "intermediate": 10, "rare": 20}[band] if point else 0
+    probability_id = probability.label.casefold().replace("%", "pct").replace(".", "p").replace(" ", "")
+    storms: list[tuple[str, StormModel]] = []
     for duration in durations:
-        # RORBwin passes over the 30-hour IFD row when the source has no
-        # pattern at that duration. Never substitute a different time grid.
-        if duration == 1800 and duration not in available:
-            continue
         ensemble = select_arr2019_ensemble(
             patterns,
             catchment_area_km2=area,
             duration_min=duration,
-            aep_percent=probability.value,
+            aep_percent=aep,
             region=region,
             allow_unbanded_areal=True,
             saved_rorbwin_point=point,
+            saved_rorbwin_aep_band=band,
         )
         if not point and ensemble.area_bin != "100":
             message = "Saved standard-area selector 1 requires the witnessed 100 km² areal patterns"
@@ -99,13 +157,14 @@ def _prepare_storms(
         arf = calculate_arr2019_arf(
             catchment_area_km2=area,
             duration_min=duration,
-            aep_percent=probability.value,
+            aep_percent=aep,
             coefficients=factors,
             allow_short_extrapolation=point and duration < 30,
+            allow_rare_aep_extension=aep < 1,
         )
         depth = (ifd.depth_mm_at(duration, probability) * arf.factor).quantize(Decimal("0.01"))
-        for ordinal, pattern in enumerate(ensemble.patterns, 1):
-            key = f"aep50pct-{duration}min-tp{ordinal}"
+        for ordinal, pattern in enumerate(ensemble.patterns, offset + 1):
+            key = f"aep{probability_id}-{duration}min-tp{ordinal}"
             storms.append(
                 (
                     key,

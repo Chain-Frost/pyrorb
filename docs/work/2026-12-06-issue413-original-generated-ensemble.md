@@ -43,8 +43,23 @@ CMD discharge cases still pass. The Windows CPython 3.14.6 wheel SHA-256 is
 The package code fingerprint is
 `028916ebb2becbb2b1939dc7656a6fa2bcd3fa60e1013d93ac039211f08fff1e`.
 
-These four generated ensembles and eight supplied-storm projects qualify
-12 of the 128 original projects that ran in RORBwin. Other saved ensembles
-include EY and rare AEP selectors. The first family containing those
-selectors has a complete forcing comparison for four more originals.
-Runnable wrapper and numerical qualification remain open for those cases.
+Four additional original ensembles bind the saved 20%, 0.2 EY, 10%, 5%,
+2% and 1% columns, with the two longer probability selections also using
+1 in 200 and 1 in 500. All 3,220 generated storms match the native
+timestep, calculation horizon, pattern weights and depths. The original
+inputs run directly in the source and the isolated wheel. Both produce the
+same clocks, site identities and all 1,294,440 discharge ordinates. Every
+ordinate agrees at native printed precision. All 6,440 physical volumes are
+within the native discharge-rounding interval. One first maximum occurs at
+a different index on a rounded native discharge plateau.
+
+All 50 public CMD cases still agree at printed discharge precision in both
+runtimes. The existing two zero-flow cases have incomplete scalar checks.
+The CPython 3.14.6 Windows wheel SHA-256 is
+`c933619bd170cc37e0ad6d721b720bc0718b8af5aaa3b7e54c063529b3f3ac57`.
+The package code fingerprint is
+`c6b5a627b909ae0490a4dbde1dd9596d76f2381560f5c7ecdd0f3f3fe9d6223b`.
+
+Eight generated ensembles and eight supplied-storm projects qualify 16 of the
+128 original projects completed in RORBwin. The generated ensembles cover
+3,680 events and 1,479,360 printed discharge ordinates.
