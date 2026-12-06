@@ -51,6 +51,7 @@ REGION = "South-West Western Australia"
 
 def test_saved_point_mc_bands_preserve_source_order_and_global_rank(tmp_path: Path) -> None:
     _, ifd_path, _, _ = _spec(tmp_path)
+    ifd_path.write_bytes(ifd_path.read_bytes().replace(b"4EY", b"12EY"))
     rows = ["EventID,Duration,TimeStep,Region,AEP,Increments"]
     for group, band in enumerate(("frequent", "intermediate", "rare"), start=1):
         rows.extend(f"{100 * group + i},1440,60,Control,{band},100" + ",0" * 23 for i in range(1, 11))
@@ -86,6 +87,26 @@ def test_saved_point_mc_bands_preserve_source_order_and_global_rank(tmp_path: Pa
     assert {sample.tp_bin_id for sample in samples} == {"frequent", "intermediate", "rare"}
     assert all(sample.tp_pool_rank == sample.tp_source_order for sample in samples)
     validate_sample_records(plan, samples)
+
+    spec: dict[str, Any] = plan.spec()
+    assert spec["policy"]["version"] == "2"
+    # Independent binary32 AEP percent conversion and scipy.special.ndtri.
+    rare_centre, frequent_centre = 3.290526718128821, -4.370473041219553
+    frequent_edge = frequent_centre - (rare_centre - frequent_centre) / 14
+    assert float(spec["strata"][-1]["z_frequent"]) == pytest.approx(frequent_edge, abs=1e-9)
+
+    legacy_strata = native_rainfall_divisions(spec["ifd"], 8, 10)
+    with pytest.raises(SamplePlanError, match="source endpoint-centred finite grid"):
+        SamplePlan.create({**spec, "strata": legacy_strata})
+
+    spec["policy"]["version"] = "1"
+    spec["strata"] = legacy_strata
+    spec["tp_bins"][0]["aep_lower"] = legacy_strata[0]["aep_lower"]
+    spec["tp_bins"][-1]["aep_upper"] = legacy_strata[-1]["aep_upper"]
+    legacy = SamplePlan.create(spec)
+    assert legacy.plan_id != plan.plan_id
+    legacy_samples = tuple(iter_plan_samples(legacy))
+    validate_sample_records(legacy, legacy_samples)
 
 
 def _spec(root: Path, *, unity: bool = False) -> tuple[Path, Path, Path, dict[str, Any]]:

@@ -20,11 +20,13 @@ from pathlib import Path
 from statistics import NormalDist
 from typing import TYPE_CHECKING, Never, cast
 
+from pyrorb._cmd644.precision import store
 from pyrorb.arr_arf import CMD_DIVISION_ARF_POLICY, EXTENDED_MC_ARF_POLICY
 from pyrorb.arr_selection import temporal_pattern_label
 from pyrorb.monte_carlo_native_sampling import (
     NATIVE_SAMPLING_POLICY,
     NO_PREBURST_POLICY,
+    SAVED_RORBWIN_PERCENT_SAMPLING_POLICY,
     SAVED_RORBWIN_PREBURST_POLICY,
     SAVED_RORBWIN_SAMPLING_POLICY,
     NativeARFSelection,
@@ -41,6 +43,7 @@ JOINT_POLICY = "conditional-tp-on-aep__independent-storm-il-v1"
 BOM2016_EXTENDED_IFD_PROFILE = "bom2016_poisson_ey_z_linear_depth_v1"
 NATIVE_RAINFALL_PROFILE = "rorbwin-6.52-division-edge-log-reciprocal-aep/1"
 NATIVE_WITHIN_STRATUM = "uniform-normal-coordinate/1"
+_SAVED_SAMPLING_POLICIES = (SAVED_RORBWIN_SAMPLING_POLICY, SAVED_RORBWIN_PERCENT_SAMPLING_POLICY)
 NATIVE_JOINT_POLICY = "explicit-uniform-areal-pool__independent-storm-il/1"
 NATIVE_LOSS_SOURCE = (
     "ARR Book 5 v4.2 Table 5.3.13 / SHA-256 28f8b8d8a4a9806d78557487e0a97a8832064909cc83af9306ee38c64096e1e7"
@@ -241,14 +244,14 @@ def _check_spec(spec: dict[str, object]) -> _PreparedIFD:
 
 def _check_sampling_policy(spec: dict[str, object], policy: dict[str, object]) -> bool:
     identity = f"{policy['id']}/{policy['version']}"
-    native = identity in (NATIVE_SAMPLING_POLICY, SAVED_RORBWIN_SAMPLING_POLICY)
+    native = identity in (NATIVE_SAMPLING_POLICY, *_SAVED_SAMPLING_POLICIES)
     expected = (NATIVE_JOINT_POLICY, NATIVE_WITHIN_STRATUM) if native else (JOINT_POLICY, "uniform_aep_mass_v1")
     if spec["joint_policy"] != expected[0]:
         _fail("Unsupported joint_policy: it must match the explicitly selected plan method")
     if spec["within_stratum"] != expected[1]:
         _fail("Within-stratum sampling must match the explicitly selected plan method")
     if native:
-        preburst = SAVED_RORBWIN_PREBURST_POLICY if identity == SAVED_RORBWIN_SAMPLING_POLICY else NO_PREBURST_POLICY
+        preburst = SAVED_RORBWIN_PREBURST_POLICY if identity in _SAVED_SAMPLING_POLICIES else NO_PREBURST_POLICY
         if spec["arf_policy"] != CMD_DIVISION_ARF_POLICY or spec["preburst_policy"] != preburst:
             _fail("Native sampling requires shared division ARF and its declared preburst policy")
     elif {"native_arf", "tp_pool_area_km2"} & spec.keys():
@@ -260,7 +263,7 @@ def _check_extended_arf_policy(spec: dict[str, object], policy: dict[str, object
     policies = (EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY)
     selected = spec["arf_policy"] in policies
     identity = f"{policy['id']}/{policy['version']}"
-    if identity in (NATIVE_SAMPLING_POLICY, SAVED_RORBWIN_SAMPLING_POLICY):
+    if identity in (NATIVE_SAMPLING_POLICY, *_SAVED_SAMPLING_POLICIES):
         return
     if (selected or identity in policies) and spec["arf_policy"] != identity:
         _fail("Extended ARF selection requires the matching distinct Monte Carlo policy ID")
@@ -362,7 +365,9 @@ def _check_ifd(spec: dict[str, object], strata: list[object], *, native: bool) -
         _fail("Extended BoM probability conversion requires an explicitly provisional plan")
     prepared = _ifd_source_anchors(ifd, native=native)
     if native:
-        _validate_native_geometry(ifd, strata)
+        policy = _obj(spec["policy"], "policy")
+        stored_percent_endpoints = f"{policy['id']}/{policy['version']}" == SAVED_RORBWIN_PERCENT_SAMPLING_POLICY
+        _validate_native_geometry(ifd, strata, stored_percent_endpoints=stored_percent_endpoints)
         _validate_native_edge_depths(strata, prepared)
     elif (
         _prob(_obj(strata[0], "stratum")["aep_lower"], "stratum.aep_lower") < prepared.anchors[0][0]
@@ -629,7 +634,11 @@ def native_ifd_from_bom(source: BoMIFD, duration_min: int) -> dict[str, object]:
 
 
 def native_rainfall_divisions(
-    ifd: dict[str, object], divisions: int, samples_per_division: int
+    ifd: dict[str, object],
+    divisions: int,
+    samples_per_division: int,
+    *,
+    stored_percent_endpoints: bool = False,
 ) -> list[dict[str, object]]:
     """Build finite half-step divisions in ascending AEP order (native order reversed)."""
     _int(divisions, "division count", 2, MAX_STRATA)
@@ -637,8 +646,15 @@ def native_rainfall_divisions(
     points = _list(ifd["points"], "IFD anchors")
     if len(points) < 2:
         _fail("Native divisions require two or more distinct source anchors")
-    rare_z = _native_normal_z(_prob(_obj(points[0], "rare IFD anchor")["aep"], "rare IFD AEP"))
-    frequent_z = _native_normal_z(_prob(_obj(points[-1], "frequent IFD anchor")["aep"], "frequent IFD AEP"))
+    rare = _prob(_obj(points[0], "rare IFD anchor")["aep"], "rare IFD AEP")
+    frequent = _prob(_obj(points[-1], "frequent IFD anchor")["aep"], "frequent IFD AEP")
+    if stored_percent_endpoints:
+        # The saved PAR profile forms the normal coordinate from a stored percent,
+        # then stores the fraction again. Keep the exact labelled IFD anchors for depth interpolation.
+        rare = Decimal(str(store(store(float(rare) * 100) / 100)))
+        frequent = Decimal(str(store(store(float(frequent) * 100) / 100)))
+    rare_z = _native_normal_z(rare)
+    frequent_z = _native_normal_z(frequent)
     with localcontext(_SAMPLER_CONTEXT):
         step = (rare_z - frequent_z) / (divisions - 1)
         edges = [frequent_z + step * (Decimal(index) - Decimal("0.5")) for index in range(divisions + 1)]
@@ -678,9 +694,9 @@ def native_division_depth_bounds(
     )
 
 
-def _validate_native_geometry(ifd: dict[str, object], strata: list[object]) -> None:
+def _validate_native_geometry(ifd: dict[str, object], strata: list[object], *, stored_percent_endpoints: bool) -> None:
     count = _int(_obj(strata[0], "stratum")["count"], "count", 1, MAX_SAMPLES)
-    if strata != native_rainfall_divisions(ifd, len(strata), count):
+    if strata != native_rainfall_divisions(ifd, len(strata), count, stored_percent_endpoints=stored_percent_endpoints):
         _fail("Native divisions must use the source endpoint-centred finite grid and equal allocations")
 
 
@@ -1102,19 +1118,24 @@ def create_native_areal_sample_plan(
 ) -> SamplePlan:
     """Build the versioned plan from caller-selected and source-identified inputs."""
     ifd = native_ifd_from_bom(ifd_source, duration_min)
-    strata = native_rainfall_divisions(ifd, division_count, samples_per_division)
-    lower = _prob(strata[0]["aep_lower"], "rare sampling support")
-    upper = _prob(strata[-1]["aep_upper"], "frequent sampling support")
     sources = {"ifd": ifd_source.sha256, "temporal_patterns": pattern_source.source_sha256}
     sampling_policy, preburst_policy = NATIVE_SAMPLING_POLICY, NO_PREBURST_POLICY
     if saved_par_sha256 is not None and data_hub_sha256 is not None:
         sources.update(parameters=saved_par_sha256, data_hub=data_hub_sha256)
-        sampling_policy, preburst_policy = SAVED_RORBWIN_SAMPLING_POLICY, SAVED_RORBWIN_PREBURST_POLICY
+        sampling_policy, preburst_policy = SAVED_RORBWIN_PERCENT_SAMPLING_POLICY, SAVED_RORBWIN_PREBURST_POLICY
     elif saved_par_sha256 is not None or data_hub_sha256 is not None:
         _fail("Saved Monte Carlo sampling requires both the PAR and Data Hub source SHA-256 values")
+    strata = native_rainfall_divisions(
+        ifd,
+        division_count,
+        samples_per_division,
+        stored_percent_endpoints=sampling_policy == SAVED_RORBWIN_PERCENT_SAMPLING_POLICY,
+    )
+    lower = _prob(strata[0]["aep_lower"], "rare sampling support")
+    upper = _prob(strata[-1]["aep_upper"], "frequent sampling support")
     bins = (
         _saved_point_tp_bins(pattern_source, duration_min, lower, upper)
-        if sampling_policy == SAVED_RORBWIN_SAMPLING_POLICY and pattern_source.kind == "point" and pool_area_km2 == 0
+        if sampling_policy in _SAVED_SAMPLING_POLICIES and pattern_source.kind == "point" and pool_area_km2 == 0
         else [native_areal_tp_bin(pattern_source, duration_min, pool_area_km2, lower, upper)]
     )
     policy_id, version = sampling_policy.rsplit("/", 1)
