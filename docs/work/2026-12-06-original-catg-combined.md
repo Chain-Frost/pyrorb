@@ -11,12 +11,12 @@ All available discharge values in the matched wet comparisons agree at native pr
 Run this focused suite from the repository root. It uses synthetic source files and retained public native CMD reports.
 
 ```text
-python -m pytest tests/test_ge_annotated_profiles.py tests/test_ge_645_multiple_prints.py tests/test_ge_649_profile.py tests/test_ge_652_storage.py tests/test_cmd_engine.py tests/test_cmd_gauging.py tests/test_rorb_reader_contract.py
+python -m pytest tests/test_ge_652_profile.py tests/test_ge_645_multiple_prints.py tests/test_ge_649_profile.py tests/test_ge_652_storage.py tests/test_cmd_engine.py tests/test_cmd_gauging.py tests/test_rorb_reader_contract.py
 ```
 
 | Test module | Regression coverage |
 | --- | --- |
-| `test_ge_annotated_profiles.py` and `test_ge_645_multiple_prints.py` | Original byte round trips, annotated graph bindings, impervious tables, output selection, and translated or unprinted terminals |
+| `test_ge_652_profile.py` and `test_ge_645_multiple_prints.py` | Original byte round trips, annotated graph bindings, impervious tables, output selection, and translated or unprinted terminals |
 | `test_ge_649_profile.py` and `test_ge_652_storage.py` | Drawing-only connectors, dummy gauges, storage inlet/outlet identity, below-table initial elevation, and explicit rejection of incomplete pipe storage |
 | `test_cmd_engine.py` and `test_cmd_gauging.py` | Routing precision during recession, interstation branch membership, selected engine and native hydrograph comparisons |
 | `test_rorb_reader_contract.py` | Native gauge-report identities and table boundaries |
