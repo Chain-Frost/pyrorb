@@ -18,6 +18,7 @@ NATIVE_SAMPLING_POLICY = "monte-carlo-rorbwin-areal-sampling/1"
 NO_PREBURST_POLICY = "storm-IL-before-one-time-preburst-adjustment-by-event-owner"
 SAVED_RORBWIN_SAMPLING_POLICY = "monte-carlo-rorbwin-saved-par-sampling/1"
 SAVED_RORBWIN_PERCENT_SAMPLING_POLICY = "monte-carlo-rorbwin-saved-par-sampling/2"
+SAVED_RORBWIN_REPEATED_RARE_SAMPLING_POLICY = "monte-carlo-rorbwin-saved-par-sampling/3"
 SAVED_RORBWIN_PREBURST_POLICY = "rorbwin-saved-par-sampled-preburst-subtraction/1"
 
 

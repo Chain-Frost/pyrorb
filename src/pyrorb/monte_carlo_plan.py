@@ -28,6 +28,7 @@ from pyrorb.monte_carlo_native_sampling import (
     NO_PREBURST_POLICY,
     SAVED_RORBWIN_PERCENT_SAMPLING_POLICY,
     SAVED_RORBWIN_PREBURST_POLICY,
+    SAVED_RORBWIN_REPEATED_RARE_SAMPLING_POLICY,
     SAVED_RORBWIN_SAMPLING_POLICY,
     NativeARFSelection,
     native_aep,
@@ -43,7 +44,8 @@ JOINT_POLICY = "conditional-tp-on-aep__independent-storm-il-v1"
 BOM2016_EXTENDED_IFD_PROFILE = "bom2016_poisson_ey_z_linear_depth_v1"
 NATIVE_RAINFALL_PROFILE = "rorbwin-6.52-division-edge-log-reciprocal-aep/1"
 NATIVE_WITHIN_STRATUM = "uniform-normal-coordinate/1"
-_SAVED_SAMPLING_POLICIES = (SAVED_RORBWIN_SAMPLING_POLICY, SAVED_RORBWIN_PERCENT_SAMPLING_POLICY)
+_SAVED_PERCENT_POLICIES = (SAVED_RORBWIN_PERCENT_SAMPLING_POLICY, SAVED_RORBWIN_REPEATED_RARE_SAMPLING_POLICY)
+_SAVED_SAMPLING_POLICIES = (SAVED_RORBWIN_SAMPLING_POLICY, *_SAVED_PERCENT_POLICIES)
 NATIVE_JOINT_POLICY = "explicit-uniform-areal-pool__independent-storm-il/1"
 NATIVE_LOSS_SOURCE = (
     "ARR Book 5 v4.2 Table 5.3.13 / SHA-256 28f8b8d8a4a9806d78557487e0a97a8832064909cc83af9306ee38c64096e1e7"
@@ -77,6 +79,7 @@ class _PreparedIFD:
     anchors: tuple[_IFDAnchor, ...]
     brackets: tuple[tuple[_IFDAnchor, _IFDAnchor], ...]
     native: bool = False
+    clamp_rare_edge: bool = False
 
 
 class SamplePlanError(ValueError):
@@ -318,7 +321,7 @@ def _check_strata(spec: dict[str, object], *, native: bool) -> list[object]:
     return strata
 
 
-def _ifd_source_anchors(ifd: dict[str, object], *, native: bool) -> _PreparedIFD:
+def _ifd_source_anchors(ifd: dict[str, object], *, native: bool, clamp_rare_edge: bool = False) -> _PreparedIFD:
     points = _list(ifd["points"], "ifd.points")
     if not 2 <= len(points) <= 128:
         _fail("IFD interpolation needs 2..128 source cells")
@@ -337,7 +340,7 @@ def _ifd_source_anchors(ifd: dict[str, object], *, native: bool) -> _PreparedIFD
         _check_anchor_probability(ifd, point, p, native=native)
         anchors.append((p, depth, _native_normal_z(p) if native else _normal_z(p)))
         previous_p, previous_depth = p, depth
-    return _PreparedIFD(tuple(anchors), tuple(pairwise(anchors)), native=native)
+    return _PreparedIFD(tuple(anchors), tuple(pairwise(anchors)), native=native, clamp_rare_edge=clamp_rare_edge)
 
 
 def _check_anchor_probability(ifd: dict[str, object], point: dict[str, object], p: Decimal, *, native: bool) -> None:
@@ -363,11 +366,13 @@ def _check_ifd(spec: dict[str, object], strata: list[object], *, native: bool) -
         and _obj(spec["policy"], "policy")["status"] != "provisional"
     ):
         _fail("Extended BoM probability conversion requires an explicitly provisional plan")
-    prepared = _ifd_source_anchors(ifd, native=native)
+    policy = _obj(spec["policy"], "policy")
+    policy_id = f"{policy['id']}/{policy['version']}"
+    prepared = _ifd_source_anchors(
+        ifd, native=native, clamp_rare_edge=policy_id == SAVED_RORBWIN_REPEATED_RARE_SAMPLING_POLICY
+    )
     if native:
-        policy = _obj(spec["policy"], "policy")
-        stored_percent_endpoints = f"{policy['id']}/{policy['version']}" == SAVED_RORBWIN_PERCENT_SAMPLING_POLICY
-        _validate_native_geometry(ifd, strata, stored_percent_endpoints=stored_percent_endpoints)
+        _validate_native_geometry(ifd, strata, stored_percent_endpoints=policy_id in _SAVED_PERCENT_POLICIES)
         _validate_native_edge_depths(strata, prepared)
     elif (
         _prob(_obj(strata[0], "stratum")["aep_lower"], "stratum.aep_lower") < prepared.anchors[0][0]
@@ -685,10 +690,12 @@ def native_ifd_anchor_tokens(ifd: dict[str, object]) -> tuple[tuple[str, ...], .
 
 
 def native_division_depth_bounds(
-    source: BoMIFD, duration_min: int, aep_bounds: Iterable[tuple[Decimal, Decimal]]
+    source: BoMIFD, duration_min: int, aep_bounds: Iterable[tuple[Decimal, Decimal]], *, clamp_rare_edge: bool = False
 ) -> tuple[tuple[Decimal, Decimal], ...]:
     """Evaluate original IFD depths at each supplied frequent and rare division edge."""
-    prepared = _ifd_source_anchors(native_ifd_from_bom(source, duration_min), native=True)
+    prepared = _ifd_source_anchors(
+        native_ifd_from_bom(source, duration_min), native=True, clamp_rare_edge=clamp_rare_edge
+    )
     return tuple(
         (_native_edge_depth(frequent, prepared), _native_edge_depth(rare, prepared)) for frequent, rare in aep_bounds
     )
@@ -1123,13 +1130,15 @@ def create_native_areal_sample_plan(
     if saved_par_sha256 is not None and data_hub_sha256 is not None:
         sources.update(parameters=saved_par_sha256, data_hub=data_hub_sha256)
         sampling_policy, preburst_policy = SAVED_RORBWIN_PERCENT_SAMPLING_POLICY, SAVED_RORBWIN_PREBURST_POLICY
+        if ifd_source.terminal_probability_repeated:
+            sampling_policy = SAVED_RORBWIN_REPEATED_RARE_SAMPLING_POLICY
     elif saved_par_sha256 is not None or data_hub_sha256 is not None:
         _fail("Saved Monte Carlo sampling requires both the PAR and Data Hub source SHA-256 values")
     strata = native_rainfall_divisions(
         ifd,
         division_count,
         samples_per_division,
-        stored_percent_endpoints=sampling_policy == SAVED_RORBWIN_PERCENT_SAMPLING_POLICY,
+        stored_percent_endpoints=sampling_policy in _SAVED_PERCENT_POLICIES,
     )
     lower = _prob(strata[0]["aep_lower"], "rare sampling support")
     upper = _prob(strata[-1]["aep_upper"], "frequent sampling support")
@@ -1541,6 +1550,8 @@ def _native_edge_depth(p: Decimal, prepared: _PreparedIFD) -> Decimal:
     p0, d0, _ = prepared.anchors[0]
     p1, d1, _ = prepared.anchors[-1]
     if p <= p0:
+        if prepared.clamp_rare_edge:
+            return d0
         (_, _, _), (p1, d1, _) = prepared.brackets[0]
     elif p >= p1:
         (p0, d0, _), (_, _, _) = prepared.brackets[-1]

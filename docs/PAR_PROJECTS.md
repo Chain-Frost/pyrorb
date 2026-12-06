@@ -245,7 +245,9 @@ frequency reliability flags. Report sites follow the catchment's control order.
 Code 16 contributes the storage outflow and inflow series, in that order.
 Their `print_id` values use the existing storage series identifiers. The report
 includes the rare target when the original IFD contains a verified repeated
-terminal rare column. A duration with missing
+terminal rare column. New plans for that input use sampling policy version 3.
+The rarest rainfall division uses the repeated source depth at its rare edge.
+Earlier plan versions replay using their stored policy. A duration with missing
 or failed draws reports its status and draw counts. A critical duration is only
 reported for a site and target that could be evaluated at every saved duration.
 The report retains the original targets. The saved-PAR native regression scores

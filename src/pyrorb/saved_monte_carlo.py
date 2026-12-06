@@ -118,10 +118,11 @@ def _prepare_divisions(
     strata = cast("list[dict[str, object]]", plan.spec()["strata"])
     bounds = tuple((Decimal(str(row["aep_upper"])), Decimal(str(row["aep_lower"]))) for row in strata)
     factors = _boundary_factors(area, duration, coefficients, bounds)
+    clamp_rare_edge = plan.prepared_ifd is not None and plan.prepared_ifd.clamp_rare_edge
     short_depths: dict[int, tuple[tuple[Decimal, Decimal], ...]] = {}
     for minutes in ifd.durations_min:
         if filtering and minutes < duration and minutes % step == 0:
-            depths = native_division_depth_bounds(ifd, minutes, bounds)
+            depths = native_division_depth_bounds(ifd, minutes, bounds, clamp_rare_edge=clamp_rare_edge)
             short_depths[minutes // step] = tuple(
                 (frequent * factor, rare * factor)
                 for (frequent, rare), factor in zip(

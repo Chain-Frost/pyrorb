@@ -12,7 +12,7 @@ import pytest
 
 from pyrorb.arr_arf import published_coefficients
 from pyrorb.arr_patterns import parse_pattern_csv, read_pattern_file
-from pyrorb.bom_ifd import read_bom_ifd_csv
+from pyrorb.bom_ifd import parse_bom_ifd_csv, read_bom_ifd_csv
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import (
     MCInputError,
@@ -196,6 +196,53 @@ def test_native_geometry_source_knots_and_rank(tmp_path: Path) -> None:
     validate_sample_records(plan, samples)
     with pytest.raises(SamplePlanError, match="normal coordinate"):
         validate_sample_records(plan, [replace(samples[0], rainfall_normal_z=Decimal(0)), *samples[1:]])
+
+
+def test_saved_plan_repeated_rare_depth_preserves_legacy_replay(tmp_path: Path) -> None:
+    _, ifd_path, patterns_path, spec = _spec(tmp_path)
+    raw = ifd_path.read_bytes().replace(b"1%,0.05%", b"1%,0.05%,0.05%").replace(b"51,88,142", b"51,88,142,142")
+    ifd = parse_bom_ifd_csv(raw, allow_exact_terminal_repeat=True)
+    assert ifd.terminal_probability_repeated
+    plan = create_native_areal_sample_plan(
+        scenario_id="repeated-edge",
+        duration_min=1440,
+        ifd_source=ifd,
+        pattern_source=read_pattern_file(patterns_path, kind="areal"),
+        pool_area_km2=Decimal(200),
+        division_count=100,
+        samples_per_division=2,
+        seed=42,
+        arf=NativeARFSelection.from_dict({**spec["native_arf"], "source_kind": "datahub", "source_id": "3" * 64}),
+        initial_loss_mm=Decimal(9),
+        continuing_loss_mm_h=Decimal("0.1"),
+        stochastic_initial_loss=True,
+        saved_par_sha256="2" * 64,
+        data_hub_sha256="3" * 64,
+    )
+    settings: dict[str, Any] = plan.spec()
+    assert settings["policy"]["version"] == "3"
+    edge = settings["strata"][0]
+    frequent_aep, rare_aep = Decimal(edge["aep_upper"]), Decimal(edge["aep_lower"])
+    frequent_depth = interpolate_ifd_depth(plan, frequent_aep)
+    extrapolated_depth = (
+        Decimal(142)
+        + Decimal(-54) * (Decimal("0.0005") / rare_aep).log10() / (Decimal("0.0005") / Decimal("0.01")).log10()
+    )
+    assert extrapolated_depth > 142
+    settings["policy"]["version"] = "2"
+    legacy = SamplePlan.create(settings)
+    assert legacy.plan_id != plan.plan_id
+    for original, rare_depth in ((plan, Decimal(142)), (legacy, extrapolated_depth)):
+        restored = SamplePlan.from_dict(original.to_dict())
+        samples = tuple(iter_plan_samples(restored))
+        assert samples == tuple(iter_plan_samples(original))
+        for sample in samples[:2]:
+            assert sample.rainfall_normal_z is not None
+            frequent_z, rare_z = Decimal(edge["z_frequent"]), Decimal(edge["z_rare"])
+            fraction = (sample.rainfall_normal_z - frequent_z) / (rare_z - frequent_z)
+            depth = frequent_depth + fraction * (rare_depth - frequent_depth)
+            assert float(sample.gross_ifd_depth_mm) == pytest.approx(float(depth), abs=1e-10)
+        validate_sample_records(restored, samples)
 
 
 @pytest.mark.parametrize("unity", [False, True])

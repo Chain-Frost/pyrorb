@@ -1094,6 +1094,7 @@ def test_saved_mc_cli_frequency_preserves_repeated_rare_anchor_and_all_durations
     for item in report["durations"]:
         assert item["draw_status_counts"] == {"computed_unvalidated": 4}
         assert item["repeated_terminal_ifd_label"] == "1%"
+        assert item["sampling_policy"]["version"] == "3"
         assert len(item["sites"]) == 1
         [target] = item["sites"][0]["targets"]
         assert target["aep"] == 0.01
