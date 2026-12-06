@@ -1,5 +1,8 @@
 # Original combined pre-burst STM import (#410)
 
+The [follow-up qualification](#follow-up-qualification) admits all 36 targeted STMs.
+The first-pass measurements below remain specific to their recorded revision.
+
 Base `4d8967736eb2d05e6121ed679ab0617f4796ab12`. Published implementation
 `a52fe8680f9a9f2b755c18238a72b125b3420cae` has the same tested source and test tree as local revision
 `2b3c997d47bb01338e00bbec1c5d0b6feb18899e`. The tested package subtree is
@@ -103,3 +106,83 @@ and source identities, Q and clock arrays agree. Receipt SHA-256
 Next action is independent PR review. Further work on the 24 STM refusals needs evidence for
 the realised filter/rounding and effective rainfall semantics. Original wet replay needs an
 independently bound reference for the unchanged inputs.
+
+## Follow-up qualification
+
+Source `1214ca22e0ede7c59ffb412ef38754b7d0e18dcc` on the same main base. The
+**36/36 target STMs now import**, taking the ordinary DESIGN reader from **531/594 to 567/594**.
+The prior 543 admitted models and source maps agree individually, as do all 27 non-target
+refusals. All 567 admitted STMs recover their original bytes and round-trip through typed JSON.
+
+The 23 depth-annotation failures are compatible with half a last-place unit on each
+two-decimal source token (`0.005` percentage points per weight and `0.005 mm` per depth).
+The check uses exact rational bounds. The burst-weight intervals must include a 100% sum.
+The prefix-weight bounds, interpreted as percentages of burst depth, must admit a single
+positive burst depth and pre-burst depth that satisfy both depth annotations and their
+sum under the spatial mean's bound. The nearest-rounding hypothesis tests consistency of
+the displayed values. The reader retains the existing written-weight guard and uses every
+original token and depth in its original order for routing. The tightly bounded spatial
+check changes source admission only.
+
+Case 18 has 48 declared dry half-hour bins followed by 24 written `5.56` weights,
+a zero pre-burst depth, a filtered pattern annotation and matching areally reduced burst
+and total depth comments. The independent CMD 6.44 observation below confirms the full
+supplied spatial depths are allocated over the 24 wet bins. The source check admits only
+this evidenced filtered dry layout. The typed project and both Python engines retain the
+48-bin boundary, written **133.44%** sum and 400-increment horizon. Automatic generation,
+filtering and Monte Carlo retain their existing scope.
+
+### Projects from the original files
+
+| Composition or check | Target disposition |
+| --- | --- |
+| Refreshed main plus #410 | 21 reopen using original CATG/STM and an authored CMD PAR (14–15, 18–36). Thirteen reach the CATG background flag (01–13) and two the terminal print-selection guard (16–17). |
+| Local composition with [#408](https://github.com/Chain-Frost/pyrorb/pull/408) at `a1511e9afda619ee239afe3161ea8ca02d1518b3) | 22 reopen. Case 13 also runs wet in the local composition. Cases 01–12 reach the graphical storage guard. Cases 16–17 retain the terminal print-selection refusal. |
+| Local composition with [#419](https://github.com/Chain-Frost/pyrorb/pull/419) at `f4bc321cf57d456c60da1c404242bc6e4e5776f6) | Cases 01–12 reach the more precise below-table initial elevation refusal. Cases 16–17 still stop at terminal print selection, including with [#415](https://github.com/Chain-Frost/pyrorb/pull/415) checked separately. |
+
+Under explicitly authored kc 10, m 0.8, IL 0.5 mm and CL 1 mm/h, all 21 base projects run wet
+through `python-cmd`. Source and wheel results agree, including 6,821 discharge ordinates
+and full clocks. This supplemental run used `b2b72274f7c8771a1a7ae59425f09e43b5dd9d2f`;
+the next code revision restores refusal messages only. Individual execution receipt SHA-256
+`0528fd05023f571eba0f10408e860298d2730290a1a74eb9fe826bb6520fe475`.
+Historical effective settings and native equivalence for these originals remain unqualified.
+The CATG compositions were local, source-only cross-checks of pending branches.
+
+### Additional wet controls
+
+Two authored spatial controls bind the same two ordered areas and physical terminal print
+as the first-pass control, a half-hour grid, full declared horizon, and the exact staged
+STM/CATG, executable, report and settings. The rounded control has a low positive prefix
+whose reported depth lands beyond the first-pass point guard. The dry-prefix control
+uses the original 48/24 shape and written 133.44% sum. CMD echoes that sum at report precision
+and reports the full 12 and 24 mm area totals. Both keep the native table's one-based clock
+and the projected zero-based physical clock separately.
+
+The initial kc 0.5 controls ran in native CMD and hit PyRORB's finite-normal binary32 limit
+in the long tails. Those outcomes are retained. A separate slower-decay control used kc 3
+with the same m 1, IL 1 mm, CL 0.5 mm/h, rainfall and declared horizon. The selected
+compatible backend matches all native printed Q and first-peak indices in both slower controls.
+
+| Control | Q agreement | Max Q error (m³/s / % CMD peak) | Signed peak difference (m³/s / %) | Signed physical volume difference (m³ / %) |
+| --- | ---: | ---: | ---: | ---: |
+| Rounded annotation | 201/201 | 0.00004983 / 0.00085984% | −0.00001825 / −0.00031489% | −0.12281 / −0.00015745% |
+| Filtered dry prefix | 401/401 | 0.00004983 / 0.00367540% | +0.00000516 / +0.00038048% | −0.97913 / −0.00171024% |
+
+The two slower-control native report SHA-256s are
+`05e097df523b42697ad33c1322d26748f30992155d43f1799c935c7a08abd1a1` and
+`6a96c8599f1082791890093d4362f4722493dc224802d19b42103e474fe1d698`.
+Equal source and wheel comparison receipt SHA-256
+`ab136b7ecd83aaa435479ce7133cf7baac7133d7f1a7643501d9db5ed06225e9`.
+
+### Follow-up software verification
+
+Windows 10 build 19045 and CPython 3.14.6. The externally installed wheel was imported under
+`-I` and checked against the source bytes. Wheel SHA-256
+`4de6847b3a413997b9734f235961630e033eace4bfa1f889a3084e5c64005d3d`.
+Package-code fingerprint v1 `f793631ae0cdc6c4eda412b85a94b53628360370c311503f764dde8f9e91113b`.
+The equal full 594-locator ledgers have SHA-256
+`d91dc33effac8206edaa605a52a82018f9dc8bad288e4d76a78c68640d916883`.
+The actual checkout passed all 254 fixture index checks and the isolated-wheel focused suite
+passed 197 tests. Source and installed wheel passed all 50 public CMD cases and 19,550 Q
+ordinates, with 48 scalar passes and two undefined all-zero peak times. Their full reports
+are byte-identical at SHA-256 `9b3cf14c8cb99fbb674931ded9fb805dbfa7279cd9ac31a6ed085d967af27036`.
