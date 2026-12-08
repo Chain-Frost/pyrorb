@@ -17,6 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 from typing import Any, cast
 
+from .cmd_engine import CmdBoundaryError, check_direct_cmd_scope
 from .engine_types import EngineHydrograph, EngineStatus
 from .project_json import LegacyRunFiles, LoadedProject, SourceFile, load_project, write_project
 from .project_native_review import (
@@ -26,8 +27,10 @@ from .reference import capture_cmd, fingerprint, verify_manifest
 from .regression_metrics import token_interval
 from .rorb_codec import parse_cmd_par
 from .rorb_documents import HydrographReport, RorbSource
+from .rorb_model import ObservedHydrograph, RunModel
 from .rorb_out import checked_canonical_report, inspect_output
 from .rorb_readers.output_reader import bind_output_site_columns
+from .rorb_readers.reader_types import RorbDocument
 
 _SUPPORTED_PROFILE = "cmd-6.44"
 _SHA256 = re.compile(r"[a-f0-9]{64}\Z")
@@ -157,10 +160,19 @@ class NativeObservation:
     prepared_package_sha256: str | None = None
 
 
+def guard_native_rainfall(loaded: LoadedProject) -> None:
+    """Check native rainfall applicability independently of executable availability."""
+    try:
+        check_direct_cmd_scope(loaded.run)
+    except CmdBoundaryError as exc:
+        raise NativeBoundaryError(str(exc), status="unsupported_feature", code="native_direct_depth_stm") from exc
+
+
 def _guard_native_effective_sources(loaded: LoadedProject) -> None:
     """Reject native capture runs that would misattribute edited source assets."""
     model = loaded.run
-    if any(step.code in (8, 18) for step in model.catchment.controls):
+    guard_native_rainfall(loaded)
+    if not _direct_observed(model) and any(step.code in (8, 18) for step in model.catchment.controls):
         message = "Hydrograph translation is supported by the python-cmd reference implementation"
         raise NativeBoundaryError(message, status="unsupported_feature", code="native_translation")
     if model.catchment.storages:
@@ -208,7 +220,9 @@ def _preflight(loaded: LoadedProject, config: NativeConfiguration) -> LegacyRunF
     if loaded.parameter_source_kind == "rorbwin_saved_par":
         message = "Native CMD conversion from a RORBwin saved PAR has not been qualified"
         raise NativeBoundaryError(message, status="unsupported_feature", code="native_saved_par_source")
-    if loaded.catchment_source_dialect in ("rorb_ge_652", "rorb_ge_645_ff"):
+    if loaded.catchment_source_dialect == "rorb_ge_652" or (
+        loaded.catchment_source_dialect == "rorb_ge_645_ff" and not _direct_observed(model)
+    ):
         profile, code = (
             ("6.52", "native_ge652_source")
             if loaded.catchment_source_dialect == "rorb_ge_652"
@@ -262,12 +276,19 @@ def validate_native_event_source(loaded: LoadedProject, config: NativeConfigurat
 
 def _native_print_mapping(loaded: LoadedProject, config: NativeConfiguration) -> dict[str, str]:
     mapping = {column: f"caller_asserted:{site}" for site, column in config.print_columns}
-    if loaded.run.storm.observed_hydrograph is not None:
-        if tuple(mapping) != ("Hyd001",):
-            message = "Code 7.1 requires Hyd001 for the calculated station and reserves Hyd002 for the observation"
-            raise NativeBoundaryError(message, status="invalid_input", code="native_observed_columns")
-        mapping["Hyd002"] = f"observed:{config.print_columns[0][0]}"
+    if loaded.run.storm.observations:
+        supplied = dict(config.print_columns)
+        for index, location in enumerate(loaded.run.catchment.print_locations):
+            calculated = f"Hyd{2 * index + 1:03d}"
+            if supplied.get(location.identifier) != calculated:
+                message = f"Code 7.1 requires {calculated} for calculated site {location.identifier}"
+                raise NativeBoundaryError(message, status="invalid_input", code="native_observed_columns")
+            mapping[f"Hyd{2 * index + 2:03d}"] = f"observed:{location.identifier}"
     return mapping
+
+
+def _direct_observed(model: RunModel) -> bool:
+    return bool(model.storm.interval_depths_mm and model.storm.observations)
 
 
 def _make_spec(
@@ -431,11 +452,11 @@ def _inspect(  # noqa: C901 -- report verification deliberately checks each inde
             )
         outputs_by_site.append(EngineHydrograph(location.identifier, location.label, values, column, tokens))
     physical_clock = tuple(str(row.time_hours) for row in report.rows)
-    if loaded.run.interstation_boundary is not None:
+    if loaded.run.interstation_boundary is not None and not loaded.run.storm.observations:
         _check_interstation_report(loaded, source_report, config, manifest_path)
         physical_clock = tuple(str((row.increment - 1) * loaded.run.storm.timestep_hours) for row in report.rows)
     if loaded.run.storm.observed_hydrograph is not None:
-        comparison = _native_observed_pair(loaded, source_report, report, manifest_path)
+        comparison = _native_observed_pairs(loaded, source_report, report, manifest_path)
         outputs_by_site = list(comparison)
         physical_clock = tuple(str((row.increment - 1) * loaded.run.storm.timestep_hours) for row in report.rows)
     return NativeObservation(
@@ -485,6 +506,18 @@ def _check_interstation_report(
         mapping[gauge.identifier]: f"Calc. hyd. for ungauged interstation site at: {gauge.label}" for gauge in gauges
     }
     expected[mapping[outlet.identifier]] = f"Calculated hydrograph,  {outlet.label}"
+    if {item.column: item.description for item in columns} != expected:
+        message = "Native interstation areas or physical print locations do not match the source"
+        raise NativeBoundaryError(
+            message, status="incomplete_output", code="native_interstation_binding", manifest=manifest
+        )
+    _check_distributed_parameters(model, document, (*(gauge.label for gauge in gauges), "Catchment outlet"), manifest)
+
+
+def _check_distributed_parameters(
+    model: RunModel, document: RorbDocument, area_names: tuple[str, ...], manifest: Path
+) -> None:
+    """Verify the ordered distributed routing and loss rows for either gauge profile."""
     try:
         table = document.section("interstation_losses")
     except StopIteration as exc:
@@ -493,9 +526,8 @@ def _check_interstation_report(
             message, status="incomplete_output", code="native_interstation_binding", manifest=manifest
         ) from exc
     if (
-        {item.column: item.description for item in columns} != expected
-        or not table.valid
-        or tuple(row["area"] for row in table.rows) != (*(gauge.label for gauge in gauges), "Catchment outlet")
+        not table.valid
+        or tuple(row["area"] for row in table.rows) != area_names
         or not {"kc", "m", "IL", "CL"}.issubset(table.columns)
     ):
         message = "Native interstation areas or physical print locations do not match the source"
@@ -519,56 +551,113 @@ def _check_interstation_report(
                 )
 
 
-def _native_observed_pair(
+def _native_observed_pairs(
     loaded: LoadedProject, source: RorbSource, report: HydrographReport, manifest: Path
+) -> tuple[EngineHydrograph, ...]:
+    model = loaded.run
+    document = checked_canonical_report(source)
+    columns = bind_output_site_columns(document)
+    expected = tuple(
+        (f"Hyd{2 * index + offset:03d}", f"Gauging station at: {gauge.label} - {role}")
+        for index, gauge in enumerate(model.storm.observations)
+        for offset, role in ((1, "Calculated"), (2, "Actual"))
+    )
+    if tuple((item.column, item.description) for item in columns) != expected:
+        message = "Native gauging station labels differ from the source-bound comparison"
+        raise NativeBoundaryError(
+            message, status="incomplete_output", code="native_observed_binding", manifest=manifest
+        )
+    if model.uses_distributed_direct_design:
+        _check_distributed_parameters(
+            model, document, tuple(gauge.label for gauge in model.storm.observations), manifest
+        )
+    elif _direct_observed(model):
+        _check_lumped_observed_losses(model, document, manifest)
+    return tuple(
+        hydrograph
+        for index, (site, observed) in enumerate(
+            zip(model.catchment.print_locations, model.storm.observations, strict=True)
+        )
+        for hydrograph in _native_observed_pair(source, report, manifest, site.identifier, observed, 2 * index)
+    )
+
+
+def _check_lumped_observed_losses(model: RunModel, document: RorbDocument, manifest: Path) -> None:
+    try:
+        table = document.section("interstation_losses")
+    except StopIteration as exc:
+        message = "Native direct observed DESIGN report has no echoed interstation loss table"
+        raise NativeBoundaryError(
+            message, status="incomplete_output", code="native_observed_parameters", manifest=manifest
+        ) from exc
+    observed = model.storm.observations
+    (first,) = model.parameters.losses
+    (routing,) = model.parameters.routing
+    echoed_routing = tuple(tokens for tokens in document.section("parameters").source_tokens if "kc" in tokens)
+    if len(echoed_routing) != 1 or not all(
+        (bounds := token_interval(echoed_routing[0][key]))[0] <= Fraction(value) <= bounds[1]
+        for key, value in (("kc", routing.kc), ("m", routing.m))
+    ):
+        message = "Native direct observed DESIGN reports different lumped routing parameters"
+        raise NativeBoundaryError(
+            message, status="incomplete_output", code="native_observed_parameters", manifest=manifest
+        )
+    expected = ((first.initial_loss_mm, first.continuing), *((Decimal(0), Decimal(0)),) * (len(observed) - 1))
+    if not table.valid or tuple(row["area"] for row in table.rows) != tuple(item.label for item in observed):
+        message = "Native direct observed DESIGN loss areas differ from the ordered source gauges"
+        raise NativeBoundaryError(
+            message, status="incomplete_output", code="native_observed_parameters", manifest=manifest
+        )
+    for tokens, values in zip(table.source_tokens, expected, strict=True):
+        for key, value in zip(("IL", "CL"), values, strict=True):
+            lower, upper = token_interval(tokens[key])
+            if not lower <= Fraction(value) <= upper:
+                message = "Native direct observed DESIGN reports different interstation losses"
+                raise NativeBoundaryError(
+                    message, status="incomplete_output", code="native_observed_parameters", manifest=manifest
+                )
+
+
+def _native_observed_pair(
+    source: RorbSource, report: HydrographReport, manifest: Path, site: str, observed: ObservedHydrograph, index: int
 ) -> tuple[EngineHydrograph, EngineHydrograph]:
-    observed = loaded.run.storm.observed_hydrograph
-    if observed is None:
-        message = "Observed input required to bind the native code-7.1 comparison"
-        raise ValueError(message)
-    site = loaded.run.catchment.print_locations[0]
-    columns = bind_output_site_columns(checked_canonical_report(source))
     labels = (f"{observed.label} - Calculated", f"{observed.label} - Actual")
-    actual = tuple(row.values[1] for row in report.rows)
+    actual = tuple(row.values[index + 1] for row in report.rows)
     aligned = tuple(
         observed.discharge_m3_s[index - observed.start_increment]
         if observed.start_increment <= index <= observed.finish_increment
         else Decimal(0)
         for index in range(len(actual))
     )
-    if (
-        tuple(item.column for item in columns) != ("Hyd001", "Hyd002")
-        or tuple(item.description for item in columns) != tuple(f"Gauging station at: {label}" for label in labels)
-        or any(
-            abs(value - expected) > Decimal(1).scaleb(int(value.as_tuple().exponent)) / 2
-            for value, expected in zip(actual, aligned, strict=True)
-        )
+    if any(
+        abs(value - expected) > Decimal(1).scaleb(int(value.as_tuple().exponent)) / 2
+        for value, expected in zip(actual, aligned, strict=True)
     ):
-        message = "Native gauging station labels or actual ordinates differ from the source-bound comparison"
+        message = "Native actual ordinates differ from the source-bound comparison"
         raise NativeBoundaryError(
             message, status="incomplete_output", code="native_observed_binding", manifest=manifest
         )
     return (
         EngineHydrograph(
-            site.identifier,
+            site,
             labels[0],
-            tuple(float(row.values[0]) for row in report.rows),
-            "Hyd001",
-            tuple(source.lines[row.line - 1].split()[2] for row in report.rows),
+            tuple(float(row.values[index]) for row in report.rows),
+            report.columns[index],
+            tuple(source.lines[row.line - 1].split()[index + 2] for row in report.rows),
         ),
         EngineHydrograph(
-            f"{site.identifier}_actual",
+            f"{site}_actual",
             labels[1],
             tuple(map(float, actual)),
-            "Hyd002",
-            tuple(source.lines[row.line - 1].split()[3] for row in report.rows),
+            report.columns[index + 1],
+            tuple(source.lines[row.line - 1].split()[index + 3] for row in report.rows),
         ),
     )
 
 
 def run_native_cmd(loaded: LoadedProject, config: NativeConfiguration, project_path: Path) -> NativeObservation:
     """Isolated capture with a strict S0 manifest/S1 report gate; never infer internal state."""
-    if loaded.run.storm.additional_observed_hydrographs:
+    if loaded.run.storm.additional_observed_hydrographs and not _direct_observed(loaded.run):
         message = "The file-backed CMD adapter requires one observed gauge"
         raise NativeBoundaryError(message, status="unsupported_feature", code="native_observed_gauges")
     source = _preflight(loaded, config)

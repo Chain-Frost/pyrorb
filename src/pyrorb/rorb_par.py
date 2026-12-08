@@ -22,10 +22,15 @@ from .rorb_documents import (
 )
 from .rorb_readers.parameter_reader import (
     parse_supplied_design_settings,
+    read_saved_settings,
     recognises_rorbwin_saved_par,
+    resembles_saved_settings,
     resembles_supplied_design,
     resembles_supplied_ensemble_design,
+    resembles_supplied_fit,
+    resembles_supplied_interstation_design,
 )
+from .rorb_readers.reader_types import RorbDocument
 
 
 @dataclass(slots=True)
@@ -132,7 +137,12 @@ def inspect_par_bytes(data: bytes, *, source_path: Path | None = None) -> Inspec
         encoding,
         tuple(text.splitlines()),
     )
-    if resembles_supplied_design(source.lines) or resembles_supplied_ensemble_design(source.lines):
+    if (
+        resembles_supplied_design(source.lines)
+        or resembles_supplied_ensemble_design(source.lines)
+        or resembles_supplied_interstation_design(source.lines)
+        or resembles_supplied_fit(source.lines)
+    ):
         return _inspect_saved_design(source)
     return inspect_cmd_parameters(source)
 
@@ -142,12 +152,7 @@ def _inspect_saved_design(source: RorbSource) -> Inspection:
     try:
         saved = parse_supplied_design_settings(source.lines)
     except NotImplementedError as exc:
-        return Inspection(
-            "rorbwin_saved_par",
-            "unsupported",
-            source,
-            (Diagnostic("saved_design_unsupported", str(exc), "unsupported"),),
-        )
+        return _inspect_saved_candidates(source, Diagnostic("saved_design_unsupported", str(exc), "unsupported"))
     except ValueError as exc:
         return Inspection(
             "rorbwin_saved_par",
@@ -155,6 +160,9 @@ def _inspect_saved_design(source: RorbSource) -> Inspection:
             source,
             (Diagnostic("saved_design_invalid", str(exc), "error"),),
         )
+    area_values = ((saved.kc, saved.m, saved.initial_loss_mm, saved.continuing_loss_mm_h), *saved.additional_areas)
+    routing = tuple(RoutingParameter(i, kc, m, 16 + 5 * i) for i, (kc, m, _, _) in enumerate(area_values, 1))
+    losses = tuple(LossParameter(i, 1, il, cl, 17 + 5 * i) for i, (_, _, il, cl) in enumerate(area_values, 1))
     fields = tuple(
         SourceField(line, label, source.lines[line - 1].strip(), source.lines[line - 1])
         for line, label in (
@@ -164,20 +172,24 @@ def _inspect_saved_design(source: RorbSource) -> Inspection:
             (9, "output_detail"),
             (10, "lumped_kc"),
             (15, "stored_mode_marker"),
-            (21, "routing_pair"),
-            (22, "loss_pair"),
+            *(
+                record
+                for route, loss in zip(routing, losses, strict=True)
+                for record in ((route.line, "routing_pair"), (loss.line, "loss_pair"))
+            ),
         )
     )
     parameters = ParameterModel(
         saved.catchment_reference,
         saved.storm_reference,
-        True,
+        not saved.additional_areas,
         3,
         1,
+        len(area_values),
         1,
-        1,
-        (RoutingParameter(1, saved.kc, saved.m, 21),),
-        (LossParameter(1, 1, saved.initial_loss_mm, saved.continuing_loss_mm_h, 22),),
+        routing,
+        losses,
+        saved_spatial_subareas=saved.spatial_subarea_count,
     )
     return Inspection(
         "rorbwin_saved_par",
@@ -200,22 +212,46 @@ def read_par_file(path: Path) -> Inspection:
     return inspect_par_bytes(path.read_bytes(), source_path=path.absolute())
 
 
+def _inspect_saved_candidates(source: RorbSource, diagnostic: Diagnostic) -> Inspection:
+    """Expose parsed records even when the selected native scenario is unverified."""
+    if not resembles_saved_settings(source.lines):
+        return Inspection("rorbwin_saved_par", "unsupported", source, (diagnostic,))
+    document = RorbDocument(source.path, "saved_settings", source.encoding, source.sha256, source.lines)
+    read_saved_settings(document)
+    fields: list[SourceField] = []
+    for section in document.sections:
+        if section.name == "parameter_candidates":
+            continue
+        if section.name == "saved_selectors":
+            raw = source.lines[13]
+            fields.append(SourceField(14, "saved_selectors", raw.strip(), raw))
+            continue
+        for row in section.rows:
+            line = int(str(row["line"]))
+            raw = source.lines[line - 1]
+            label = row.get("field") or row.get("role") or row.get("record") or section.name
+            fields.append(SourceField(line, str(label), raw.strip(), raw))
+    errors = tuple(
+        Diagnostic(issue.code, issue.message, "error", issue.line)
+        for issue in document.diagnostics
+        if issue.severity == "error"
+    )
+    if errors:
+        return Inspection("rorbwin_saved_par", "invalid", source, errors, tuple(fields))
+    return Inspection("rorbwin_saved_par", "unsupported", source, (diagnostic,), tuple(fields))
+
+
 def inspect_cmd_parameters(source: RorbSource) -> Inspection:
     """Only the documented CMD V2 signature is accepted; GUI .par is not CMD."""
     lines = source.lines
     if not lines or lines[0] != "# BEGIN":
         if recognises_rorbwin_saved_par(lines):
-            return Inspection(
-                "rorbwin_saved_par",
-                "unsupported",
+            return _inspect_saved_candidates(
                 source,
-                (
-                    Diagnostic(
-                        "rorbwin_saved_par_deferred",
-                        "Recognised RORBwin saved PAR outside this CMD parser. "
-                        "Use saved-PAR inspection; never treat GUI settings as CMD.",
-                        "unsupported",
-                    ),
+                Diagnostic(
+                    "rorbwin_saved_par_deferred",
+                    "Recognised RORBwin saved PAR. The saved selector and effective run settings are unverified.",
+                    "unsupported",
                 ),
             )
         return Inspection(

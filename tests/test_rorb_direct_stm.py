@@ -1,9 +1,10 @@
-"""Format-only synthetic direct-depth DESIGN controls for issue #250."""
+"""Synthetic direct-depth DESIGN codec and inspection controls."""
 
 from __future__ import annotations
 
 from dataclasses import replace
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -12,8 +13,10 @@ from pyrorb.rorb_codec import (
     original_bytes,
     parse_design_stm,
     parse_direct_design_stm,
+    read_file,
     serialize_direct_design_stm,
 )
+from pyrorb.rorb_inspect import inspect_file
 from pyrorb.rorb_model import DirectDepthStorm
 
 # Independent literal #118-style synthetic fixture. The routing tail is not rainfall.
@@ -66,6 +69,29 @@ def test_original_crlf_and_fortran_tokens() -> None:
     parsed = parse_direct_design_stm(raw)
     assert original_bytes(parsed) == raw
     assert parsed.model == parse_direct_design_stm(DIRECT).model
+
+
+def test_normal_inspection_dispatches_direct_design(tmp_path: Path) -> None:
+    raw = DIRECT.replace(b"1,1,0,-99", b"1.0,1,0D0,-99,").replace(b"\n", b"\r\n")
+    path = tmp_path / "event.stm"
+    path.write_bytes(raw)
+    expected = parse_direct_design_stm(raw)
+    reported = inspect_file(path)
+    assert (reported.kind, reported.status, reported.storm) == ("design_direct_depth", "parsed", expected.model)
+    assert reported.source.sha256 == expected.source.sha256
+    assert reported.fields[-1].label == "interval_depth_mm"
+    assert original_bytes(read_file(path)) == raw
+
+
+def test_normal_inspection_keeps_direct_trailing_record_refusal(tmp_path: Path) -> None:
+    path = tmp_path / "extra.stm"
+    path.write_bytes(DIRECT + b"1,2,-99\nExtra record\n0,-99\n")
+    reported = inspect_file(path)
+    assert reported.status == "invalid"
+    (diagnostic,) = reported.diagnostics
+    assert diagnostic.code == "malformed_record"
+    assert diagnostic.message == "Trailing records after the direct DESIGN rainfall depths"
+    assert diagnostic.line == len(DIRECT.splitlines()) + 1
 
 
 @pytest.mark.parametrize(

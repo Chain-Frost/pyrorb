@@ -113,6 +113,7 @@ class BoMIFD:
     values: tuple[tuple[Decimal, ...], ...]
     raw_preamble: tuple[tuple[str, ...], ...]
     source_system: str = "BoM Design Rainfall System (2016 methodology)"
+    terminal_probability_repeated: bool = False
 
     def __post_init__(self) -> None:
         _validate_bom_axes(self)
@@ -305,8 +306,9 @@ def parse_bom_ifd_csv(
     locator: str | None = None,
     encoding: str = "utf-8-sig",
     source_unit: RainfallUnit | None = None,
+    allow_exact_terminal_repeat: bool = False,
 ) -> BoMIFD:
-    """Import a BoM Design Rainfall System depth/intensity CSV, offline and unmodified."""
+    """Import a BoM CSV, optionally projecting an exact redundant terminal column."""
     rows = _csv_rows(raw, encoding)
     header_index = _header(rows)
     preamble = rows[:header_index]
@@ -314,7 +316,8 @@ def parse_bom_ifd_csv(
     header = rows[header_index]
     if any(not cell.strip() for cell in header[2:]):
         _invalid("Blank BoM probability column label")
-    probabilities = tuple(_parse_probability(label) for label in header[2:])
+    repeated_terminal = allow_exact_terminal_repeat and len(header) >= 4 and header[-1].strip() == header[-2].strip()
+    probabilities = tuple(_parse_probability(label) for label in header[2 : -1 if repeated_terminal else None])
     duration_labels: list[str] = []
     durations: list[int] = []
     values: list[tuple[Decimal, ...]] = []
@@ -332,7 +335,10 @@ def parse_bom_ifd_csv(
             _invalid(f"BoM duration mismatch at row {i}: {label!r} versus {row[1]!r} minutes")
         duration_labels.append(label)
         durations.append(duration)
-        values.append(tuple(_decimal(value, f"BoM rainfall row {i}") for value in row[2:]))
+        rainfall = tuple(_decimal(value, f"BoM rainfall row {i}") for value in row[2:])
+        if repeated_terminal and rainfall[-2] != rainfall[-1]:
+            _invalid(f"Repeated terminal BoM probabilities differ at CSV row {i}")
+        values.append(rainfall[:-1] if repeated_terminal else rainfall)
     issued, label, lat, lon, nearest_lat, nearest_lon = _metadata(preamble)
     return BoMIFD(
         sha256=hashlib.sha256(raw).hexdigest(),
@@ -351,6 +357,7 @@ def parse_bom_ifd_csv(
         duration_labels=tuple(duration_labels),
         values=tuple(values),
         raw_preamble=tuple(tuple(row) for row in preamble),
+        terminal_probability_repeated=repeated_terminal,
     )
 
 

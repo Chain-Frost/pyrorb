@@ -1638,6 +1638,8 @@ def _recifd_selection_audit(cell: RecIFDCell | None) -> dict[str, object]:
 
 def _read_design_patterns(config: DesignConfig) -> PatternSet:
     patterns = read_pattern_file(config.temporal_patterns, kind=config.pattern_kind)
+    if config.recifd is not None and patterns.prepared is not None:
+        _fail("Explicit RecIFD requires its previously admitted original temporal-pattern source")
     if config.recifd is not None and patterns.source_sha256 != config.recifd.tp_sha256:
         _fail("Temporal-pattern source SHA-256 differs from explicit RecIFD source admission")
     return patterns
@@ -1742,6 +1744,7 @@ def _run_design_config(config: DesignConfig, *, native_config: NativeConfigurati
                 "path": str(config.temporal_patterns),
                 "sha256": patterns.source_sha256,
                 "kind": patterns.kind,
+                **({"prepared": patterns.prepared.reference.audit()} if patterns.prepared is not None else {}),
                 "members": [
                     {"locator": member.locator, "sha256": member.sha256, "byte_length": member.byte_length}
                     for member in patterns.members

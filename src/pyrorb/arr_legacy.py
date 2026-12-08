@@ -45,6 +45,20 @@ _PREBURST_PERCENTILES: dict[str, Literal[10, 25, 50, 75, 90]] = {
 }
 _DURATION = re.compile(r"^(\d+)\s*\(\s*\d+(?:\.\d+)?\s*\)$")
 _DEPTH_RATIO = re.compile(r"^([^()]+?)\s*\(\s*([^()]+)\s*\)$")
+_CCF_TABLES = (
+    "SSP1-2.6",
+    "SSP2-4.5",
+    "SSP3-7.0",
+    "SSP5-8.5",
+    "Climate_Change_INITIAL_LOSS",
+    "Climate_Change_CONTINUING_LOSS",
+    "TEMPERATURE_CHANGES",
+)
+_CCF_MARKERS = tuple(marker for table in _CCF_TABLES for marker in (f"[{table}]", f"[END_{table}]"))
+_CLIMATE_ANNOTATION = re.compile(
+    r"\*\*\* DATA MODIFIED ON \d{4}-\d{2}-\d{2} WITH CLIMATE CHANGE FACTORS FOR "
+    r"SSP[1-5]-\d+\.\d+ AT \d{4} \(\d+(?:\.\d+)?C of warming\)\. \*\*\*"
+)
 
 
 def _error(message: str) -> Never:
@@ -64,9 +78,12 @@ def _decimal(value: str, path: str, *, nonnegative: bool = True) -> Decimal:
 def _pairs(lines: list[str], context: str) -> tuple[tuple[str, str], ...]:
     result: list[tuple[str, str]] = []
     seen: set[str] = set()
-    for line in lines:
+    for raw_line in lines:
+        line = raw_line
         if not line.strip():
             continue
+        if context.endswith(" metadata") and _CLIMATE_ANNOTATION.fullmatch(line):
+            line = f"Climate adjustment annotation,{line}"
         if "," not in line:
             # Long 'Note' entries occasionally wrap in printed/exported copies.
             if context.endswith("metadata") and result and result[-1][0].lower() == "note":
@@ -118,15 +135,20 @@ def _block(lines: list[str], tag: str) -> tuple[list[str], tuple[tuple[str, str]
         content, metadata = lines[:boundary], _pairs(lines[boundary + 1 :], f"{tag} metadata")
     else:
         content, metadata = lines, ()
-    if any(line.startswith("[") for line in content):
+    markers = tuple(line for line in content if line.startswith("["))
+    if markers and (tag != "CCF" or markers != _CCF_MARKERS):
         _error(f"Unexpected bracket marker inside legacy {tag}")
     return content, metadata
 
 
 def _loss(fields: tuple[tuple[str, str], ...], metadata: tuple[tuple[str, str], ...]) -> LegacyStormLoss:
     _only(fields, {"id", "storm initial losses (mm)", "storm continuing losses (mm/h)"}, "LOSSES")
-    il = _decimal(_require(fields, "Storm Initial Losses (mm)", "LOSSES"), "LOSSES IL", nonnegative=False)
-    cl = _decimal(_require(fields, "Storm Continuing Losses (mm/h)", "LOSSES"), "LOSSES CL", nonnegative=False)
+    initial = _require(fields, "Storm Initial Losses (mm)", "LOSSES")
+    continuing = _require(fields, "Storm Continuing Losses (mm/h)", "LOSSES")
+    if (initial.casefold(), continuing.casefold()) == ("nan", "nan"):
+        return LegacyStormLoss(None, None, _select(fields, "ID"), metadata, fields)
+    il = _decimal(initial, "LOSSES IL", nonnegative=False)
+    cl = _decimal(continuing, "LOSSES CL", nonnegative=False)
     if (il < 0 and il != -50) or (cl < 0 and cl != -50):
         _error("Negative legacy storm loss other than -50 missing-data sentinel")
     return LegacyStormLoss(
@@ -221,9 +243,9 @@ def _collect_sections(payload: list[str]) -> dict[str, list[str]]:
         if tag in sections:
             _error(f"Duplicate legacy section [{tag}]")
         terminator = f"[END_{tag}]"
-        try:
-            end = payload.index(terminator, cursor + 1)
-        except ValueError:
+        annotated = f"{terminator}From preburst class" if tag in _PREBURST_PERCENTILES else terminator
+        end = next((i for i in range(cursor + 1, len(payload)) if payload[i] in (terminator, annotated)), None)
+        if end is None:
             _error(f"Missing legacy section terminator {terminator}")
         sections[tag] = payload[cursor + 1 : end]
         cursor = end + 1

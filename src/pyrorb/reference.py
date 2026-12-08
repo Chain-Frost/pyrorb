@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import uuid4
 
-from .rorb_codec import serialize_cmd_par
-from .rorb_model import ParameterSet
+from .rorb_codec import bind_stm, parse_catg, serialize_cmd_par
+from .rorb_model import ParameterSet, RunModel
 from .rorb_readers.readers import read_rorb_table_file
 
 SCHEMA_VERSION = 1
@@ -342,21 +342,35 @@ def _new_root(parent: Path, case_id: str) -> Path:
     return root
 
 
-def _capture_parameters(spec: dict[str, Any], parameter_set: ParameterSet | None) -> Parameters | ParameterSet:
+def _typed_capture_profile(parameters: ParameterSet, catchment: Path, storm: Path) -> bool:
+    """Retain the two-area linear scope and the bounded three-gauge direct DESIGN profile."""
+    if parameters.num_isa == 2:
+        return all(value.m == Decimal(1) for value in parameters.routing)
+    if parameters.num_isa != 3:
+        return False
+    model = parse_catg(catchment.read_bytes()).model
+    run = RunModel(parameters, model, bind_stm(storm.read_bytes(), model).model)
+    return run.uses_distributed_direct_design
+
+
+def _capture_parameters(
+    spec: dict[str, Any], parameter_set: ParameterSet | None, catchment: Path, storm: Path
+) -> Parameters | ParameterSet:
     settings = spec["effective_settings"]
     if parameter_set is not None:
         if (
             spec.get("parameters") is not None
-            or parameter_set.num_isa != 2
             or parameter_set.lumped_kc
             or parameter_set.num_bursts != 1
             or parameter_set.loss_model != 1
             or parameter_set.verbosity != 3
-            or any(value.m != Decimal(1) for value in parameter_set.routing)
-            or settings.get("isa_mapping") != [1, 2]
+            or settings.get("isa_mapping") != list(range(1, parameter_set.num_isa + 1))
             or settings.get("burst_mapping") != [1]
+            or not _typed_capture_profile(parameter_set, catchment, storm)
         ):
-            message = "Typed capture parameters require the bounded two-area linear IL/CL profile"
+            message = (
+                "Typed capture parameters require the bounded two-area linear or three-gauge direct DESIGN profile"
+            )
             raise ValueError(message)
         return parameter_set
     params_raw = spec.get("parameters")
@@ -388,7 +402,7 @@ def capture_cmd(  # noqa: C901 -- single-case subprocess/evidence lifecycle, no 
     if catchment.suffix.lower() != ".catg" or storm.suffix.lower() != ".stm":
         message = "CMD writer requires .catg plus .stm"
         raise ValueError(message)
-    params = _capture_parameters(spec, parameter_set)
+    params = _capture_parameters(spec, parameter_set, catchment, storm)
     timeout = spec.get("timeout_seconds", 1800)
     if isinstance(timeout, bool) or not isinstance(timeout, (float, int)) or not math.isfinite(timeout) or timeout <= 0:
         message = "timeout_seconds must be a positive finite number"

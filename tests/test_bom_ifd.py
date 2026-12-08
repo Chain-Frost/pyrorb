@@ -186,6 +186,21 @@ def test_preamble_padding_does_not_relax_probability_or_matrix_width() -> None:
         parse_bom_ifd_csv(raw.replace(b"1 min,1,5.0,6.0,11.5\r\n", b"1 min,1,5.0,6.0,11.5,\r\n", 1))
 
 
+def test_exact_repeated_terminal_probability_is_explicit_and_preserves_source() -> None:
+    baseline = _csv()
+    repeated = baseline.replace(b"63.2%,50%,1%\r\n", b"63.2%,50%,1%,1%\r\n")
+    for spelling in (b"11.5", b"18.5", b"45.5"):
+        repeated = repeated.replace(spelling + b"\r\n", spelling + b"," + spelling + b"\r\n")
+    with pytest.raises(ARRFormatError, match="Duplicate"):
+        parse_bom_ifd_csv(repeated)
+    result = parse_bom_ifd_csv(repeated, allow_exact_terminal_repeat=True)
+    assert result.values == parse_bom_ifd_csv(baseline).values
+    assert result.raw_bytes == repeated
+    assert result.sha256 == hashlib.sha256(repeated).hexdigest()
+    with pytest.raises(ARRFormatError, match="Repeated terminal BoM probabilities differ"):
+        parse_bom_ifd_csv(repeated.replace(b"18.5,18.5", b"18.5,18.6"), allow_exact_terminal_repeat=True)
+
+
 def test_extended_duplicate_probability_rejected() -> None:
     raw = _csv(all_design=True).replace(b"0.5EY", b"12EY")
     with pytest.raises(ARRFormatError, match="Duplicate"):

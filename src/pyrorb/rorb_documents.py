@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal
 
-from .rorb_model import CatchmentModel, StormModel
+from .rorb_model import CatchmentModel, DirectDepthStorm, StormModel
 
 Status = Literal["parsed", "partial", "unsupported", "invalid"]
 Severity = Literal["warning", "error", "unsupported"]
@@ -37,7 +37,11 @@ class RorbSource:
 
     @classmethod
     def read(cls, path: Path) -> RorbSource:
-        data = path.read_bytes()
+        return cls.from_bytes(path, path.read_bytes())
+
+    @classmethod
+    def from_bytes(cls, path: Path, data: bytes) -> RorbSource:
+        """Decode the same source bytes as the consuming parser."""
         try:
             text = data.decode("utf-8-sig")
             encoding = "utf-8-sig"
@@ -87,6 +91,7 @@ class ParameterModel:
     num_bursts: int
     routing: tuple[RoutingParameter, ...]
     losses: tuple[LossParameter, ...]
+    saved_spatial_subareas: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,13 +125,23 @@ class Inspection:
     parameters: ParameterModel | None = None
     hydrographs: HydrographReport | None = None
     catchment: CatchmentModel | None = None
-    storm: StormModel | None = None
+    storm: StormModel | DirectDepthStorm | None = None
 
     def to_json(self) -> str:
         """Return deterministic machine-readable inspection diagnostics."""
         data = asdict(self)
+        if self.parameters is not None and self.parameters.saved_spatial_subareas is None:
+            del data["parameters"]["saved_spatial_subareas"]
         if self.catchment is not None and self.catchment.unprinted_outlet_node is None:
             del data["catchment"]["unprinted_outlet_node"]
+        if isinstance(self.storm, StormModel) and not self.storm.interval_depths_mm:
+            del data["storm"]["interval_depths_mm"]
+        if isinstance(self.storm, DirectDepthStorm):
+            data["storm"]["finish_increment"] = self.storm.finish_increment
+            if self.storm.mode == "DESIGN":
+                del data["storm"]["mode"]
+            if not self.storm.observations:
+                del data["storm"]["observations"]
         return json.dumps(data, indent=2, sort_keys=True, default=str)
 
 

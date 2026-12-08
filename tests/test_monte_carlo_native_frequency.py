@@ -79,6 +79,13 @@ def test_native_frequency_hand_control() -> None:
     assert [target.native_interval_warning for target in result.targets] == [False, True, True]
     assert result.reliability_bounds_m3_s == pytest.approx((flows[0], flows[-1]))
     assert native_frequency(replace(metadata, anchors=metadata.anchors[::-1]), peaks).targets == result.targets[::-1]
+    repeated = native_frequency(metadata, peaks, include_repeated_rare_anchor=True)
+    assert [row.aep for row in repeated.targets] == [0.20, 0.10, 0.02, 0.011]
+    assert repeated.targets[:-1] == result.targets
+    reversed_repeated = native_frequency(
+        replace(metadata, anchors=metadata.anchors[::-1]), peaks, include_repeated_rare_anchor=True
+    )
+    assert reversed_repeated.targets == repeated.targets[::-1]
 
 
 def test_native_frequency_uses_flow_coordinates_and_adjacent_repeated_scores() -> None:

@@ -23,6 +23,10 @@ python -m pyrorb.project_json run project.json result.json
 
 For new schema-2 projects the temporary default is `python-cmd/cmd-6.44`. Existing projects retain their stored engine/profile; use new output paths. See section 3 for explicit alternatives.
 
+## Run an original saved RORBwin PAR
+
+Use the [saved RORBwin project workflow](PAR_PROJECTS.md#run-an-original-saved-rorbwin-project) to choose the supplied-storm, ARR2016 ensemble or Monte Carlo entry point in the combined candidate.
+
 ## Export a printed RORB rainfall boundary for TUFLOW
 
 Use [the rainfall export guide](TUFLOW_RAINFALL_EXPORT.md) to select gross or excess rainfall
@@ -143,6 +147,17 @@ The `--snapshot` path authenticates a historical candidate snapshot, *not* a fre
 
 ## RORB_GE 6.52 graphical source profiling
 
+To inspect a local CATG, run the inspector without profile flags:
+
+```sh
+python repo-scripts/rorb_inspect.py "path/to/catchment.catg"
+```
+
+If typed import refuses a CATG with a recognisable graphical envelope, the JSON reports
+`partial`. It includes graphical sections, declared counts, original records and the
+ordered computational tail with source line numbers. The `catchment` is null and the
+import diagnostic explains the first blocker. This output contains local source text.
+
 For a **private** CATG that is not yet admitted, run the read-only, redacted
 structural profiler to identify its graphical version, known section counts
 and record shapes without copying or modifying the model:
@@ -152,7 +167,7 @@ python repo-scripts/rorb_inspect.py "path/to/catchment.catg" --ge-profile
 ```
 
 A successful profile **does not** imply typed 6.52 import, executable
-support or numerical equivalence. The default JSON excludes model names,
+support or numerical equivalence. The redacted profile JSON excludes model names,
 paths, coordinates, operands, raw lines and the source SHA. See
 [the exact qualification boundary](GE_652_SOURCE_PROFILE.md).
 
