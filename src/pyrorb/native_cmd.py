@@ -568,7 +568,9 @@ def _native_observed_pairs(
             message, status="incomplete_output", code="native_observed_binding", manifest=manifest
         )
     if model.uses_distributed_direct_design:
-        _check_distributed_parameters(model, document, tuple(gauge.label for gauge in model.storm.observations), manifest)
+        _check_distributed_parameters(
+            model, document, tuple(gauge.label for gauge in model.storm.observations), manifest
+        )
     elif _direct_observed(model):
         _check_lumped_observed_losses(model, document, manifest)
     return tuple(

@@ -368,7 +368,9 @@ def _capture_parameters(
             or settings.get("burst_mapping") != [1]
             or not _typed_capture_profile(parameter_set, catchment, storm)
         ):
-            message = "Typed capture parameters require the bounded two-area linear or three-gauge direct DESIGN profile"
+            message = (
+                "Typed capture parameters require the bounded two-area linear or three-gauge direct DESIGN profile"
+            )
             raise ValueError(message)
         return parameter_set
     params_raw = spec.get("parameters")

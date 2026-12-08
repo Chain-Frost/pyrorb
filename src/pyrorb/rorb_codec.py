@@ -2759,7 +2759,9 @@ def _stm_rainfall_annotations(model: StormModel, subarea_areas_km2: tuple[Decima
     filtered_dry = (
         prefix == 0
         and spatial
-        and matches_filtered_dry_burst(model.timestep_hours, model.preburst_bins, model.percentages[model.preburst_bins :])
+        and matches_filtered_dry_burst(
+            model.timestep_hours, model.preburst_bins, model.percentages[model.preburst_bins :]
+        )
     )
     if duration <= 0 or (preburst_depth <= 0 and not filtered_dry) or burst_depth <= 0:
         message = "Combined pre-burst annotation quantities must be positive"

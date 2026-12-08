@@ -369,7 +369,7 @@ def test_mocked_native_distributed_direct_design(
     )
     report = (direct / "native.out").read_bytes().replace(b"\r\n", b"\n")
     original = (
-        b" Parameters:  kc =     2.00    m = 0.80\n"
+        b" Parameters:  kc =     2.00    m = 0.80\n\n"
         b" Loss parameters     Initial loss (mm)   Cont. loss (mm/h)\n"
         b"   Interstation area above:\n"
         b"   Upper observation        2.00              1.00\n"
