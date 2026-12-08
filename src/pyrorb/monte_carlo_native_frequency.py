@@ -255,7 +255,10 @@ def _reliability_bounds(knots: tuple[NativeFrequencyKnot, ...]) -> tuple[float, 
 
 
 def native_frequency(
-    metadata: NativeFrequencyMetadata, peaks_by_division: Mapping[str, tuple[float, ...]]
+    metadata: NativeFrequencyMetadata,
+    peaks_by_division: Mapping[str, tuple[float, ...]],
+    *,
+    include_repeated_rare_anchor: bool = False,
 ) -> NativeFrequencyResult:
     """Evaluate verified finite nonnegative peaks with the admitted native result policy."""
     divisions = metadata.divisions
@@ -277,7 +280,11 @@ def native_frequency(
     scores = tuple(knot.normal_score for knot in knots)
     lower, upper = _reliability_bounds(knots)
     targets: list[NativeFrequencyTarget] = []
-    for anchor in metadata.anchors[1:-1]:
+    anchors = metadata.anchors[1:-1]
+    if include_repeated_rare_anchor:
+        # One copy of the repeated rare source column is an interior report target.
+        anchors = metadata.anchors[:-1] if metadata.anchors[0].aep < metadata.anchors[-1].aep else metadata.anchors[1:]
+    for anchor in anchors:
         flow = _interpolate_flow(_score(anchor.aep), scores, knots)
         targets.append(NativeFrequencyTarget(anchor.aep, anchor.source_label, flow, not lower <= flow <= upper))
     return NativeFrequencyResult(masses, knots, (lower, upper), tuple(targets))

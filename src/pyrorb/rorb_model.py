@@ -1478,11 +1478,20 @@ def _validate_interstation_profile(model: RunModel, boundaries: tuple[int, ...])
         or (storm.observed_hydrograph is not None and not observed)
         or catchment.raw_excess_subarea_ids
         or storm.start_increment != 0
-        or (not distributed_direct and storm.pattern_basis != PatternBasis.PERCENT_OF_DEPTH)
-    ):
-        message = (
-            "Code 7.2 requires distributed kc and IL/CL with positive m and one supplied DESIGN percentage pattern"
+        or (
+            not distributed_direct
+            and storm.pattern_basis != PatternBasis.PERCENT_OF_DEPTH
+            and not (storm.mode == "DESIGN" and storm.pattern_basis == PatternBasis.RELATIVE_WEIGHTS)
+            and not (
+                storm.pattern_basis == PatternBasis.COMBINED_PREBURST_PERCENT
+                and storm.timestep_hours == 1
+                and storm.preburst_bins == 21
+                and len(storm.percentages) == 45
+                and len(boundaries) == 1
+            )
         )
+    ):
+        message = "Code 7.2 requires distributed kc and IL/CL with positive m and one supported storm pattern"
         raise ValueError(message)
 
 

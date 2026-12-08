@@ -8,8 +8,11 @@
 preserving the previous 29. The reference `python-cmd/cmd-6.44` path matches 189 wet authored CMD
 ordinates for natural-reach DESIGN with an ordinary print and dummy gauge, and supplied TEST with three
 observed gauges. Both witnesses include one +2 code-8 translation and a pending branch at the middle
-gauge. Original observed-event equivalence, wider combinations and compiled support remain open.
+gauge. The compact compiled path also matches the authored dummy-gauge DESIGN
+witness and the previously reference-only saved Monte Carlo profiles with that
+translation. Original observed-event equivalence and wider combinations remain open.
 [Work record](work/2026-12-06-issue414-original-gauging-catg.md).
+[Compiled Monte Carlo comparison](work/2026-12-06-issue413-saved-monte-carlo-expanded.md#compiled-routing-for-the-translated-dummy-gauge).
 
 **#411/#420 direct-depth DESIGN candidate:** the reference `python-cmd`
 and file-backed `rorb-cmd` paths execute the bounded lumped natural IL/CL
@@ -115,6 +118,10 @@ The [interstation follow-up](work/2026-12-06-issue413-original-interstation-desi
 adds three original saved projects with three observed gauges, ordered local
 parameters and direct-depth DESIGN. Their 18 calculated and observed native
 hydrographs contribute another 828 printed ordinate matches.
+Distributed DESIGN also retains positive relative temporal weights from saved
+Monte Carlo preparation. The [matched CMD control](work/2026-12-06-issue413-saved-monte-carlo-expanded.md#distributed-design-with-rounded-temporal-weights)
+uses an original catchment and one previously rejected 99.94-total pattern. It
+matches all 603 printed discharge ordinates across three sites.
 The [direct FIT follow-up](work/2026-12-06-issue413-original-direct-fit.md)
 adds 206 matching RORBwin ordinates from an original terminal-gauge project
 using fixed saved IL/CL and a supplied direct-depth rainfall series.

@@ -7,20 +7,28 @@ import json
 import os
 import shutil
 import sys
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
+from pyrorb.arr_arf import PreparedARR2019ARF, legacy_datahub_coefficients
+from pyrorb.arr_import import parse_arr_txt
+from pyrorb.bom_ifd import parse_bom_ifd_csv
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome, EngineSelection
 from pyrorb.integration import prepare_model_gross_rainfall
+from pyrorb.monte_carlo_effective import MC_ARR_DECIMAL_CONTEXT
+from pyrorb.monte_carlo_plan import native_division_depth_bounds, native_ifd_from_bom, native_rainfall_divisions
 from pyrorb.native_cmd import NativeConfiguration
 from pyrorb.native_export import NativeCmdExportTarget, NativeExportError, export_cmd_package
+from pyrorb.project_batch import PreparedProjectEvents, ProjectBatchReport, ProjectEvent, iter_project_events
 from pyrorb.project_json import (
     LegacyRunFiles,
+    LoadedProject,
     ProjectError,
     import_rorb_project,
     load_project,
@@ -30,6 +38,8 @@ from pyrorb.project_json import (
 )
 from pyrorb.rorb_codec import (
     FormatProblem,
+    bind_stm,
+    parse_catg,
     parse_cmd_par,
     serialize_catg,
     serialize_cmd_par,
@@ -53,7 +63,18 @@ from pyrorb.rorb_model import (
     to_json,
 )
 from pyrorb.rorb_par import inspect_par_bytes, read_par_file
+from pyrorb.rorb_readers.parameter_reader import parse_saved_ensemble_settings
 from pyrorb.rorb_readers.readers import read_rorb_bytes
+from pyrorb.saved_ensemble import main as saved_ensemble_main
+from pyrorb.saved_ensemble import run_saved_ensemble
+
+# Exercise the effective rainfall bounds before they are passed to the router.
+from pyrorb.saved_monte_carlo import (
+    _iter_saved_monte_carlo,  # pyright: ignore[reportPrivateUsage]
+    _prepare_divisions,  # pyright: ignore[reportPrivateUsage]
+    iter_saved_monte_carlo,
+)
+from pyrorb.saved_monte_carlo import main as saved_mc_main
 
 
 def _inputs(
@@ -976,6 +997,223 @@ def test_saved_interstation_design_decodes_three_ordered_active_pairs() -> None:
     assert inspect_par_bytes(_saved_interstation_design_bytes(input_mode="3")).status == "unsupported"
 
 
+def test_active_saved_monte_carlo_selectors_and_dependencies() -> None:
+    raw = _saved_interstation_design_bytes(input_mode="3")
+    doc = read_rorb_bytes(raw)
+    assert doc.original_bytes == raw
+    assert doc.status == "partial"
+    assert doc.metadata["saved_mc_first_duration_row"] == 8
+    assert doc.metadata["saved_mc_last_duration_row"] == 12
+    assert doc.metadata["saved_mc_embedded_burst_filter"] is True
+    assert [r["role"] for r in doc.section("reference_candidates").rows if r["active"]] == [
+        "catchment",
+        "design_depths",
+        "data_hub",
+        "temporal_patterns",
+    ]
+    assert any(issue.code == "saved_mc_draw_settings_unavailable" for issue in doc.diagnostics)
+    invalid = read_rorb_bytes(raw.replace(b"0 0 8 12 1 200 0 0.00", b"0 0 12 8 1 200 0 0.00"))
+    assert any(issue.code == "saved_mc_controls_unverified" for issue in invalid.diagnostics)
+    assert not any(r["active"] for r in invalid.section("reference_candidates").rows)
+
+
+def _saved_mc_inputs(tmp_path: Path) -> tuple[Path, bytes, tuple[int, ...]]:
+    raw = _saved_design_bytes(
+        changes={
+            2: "3",
+            14: "0 0 3 7 1 200 1 120.00",
+            15: "ARR2016 MCARR16",
+            527: "F 8",
+            528: "95.00 105.00 100.00 100.00 100.00 100.00 100.00 100.00",
+            531: "depth.csv",
+            532: "data.txt",
+            533: "1 0",
+            534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
+            535: "patterns.csv",
+            536: "STANDARDAREA 2",
+            540: "1 0 1 1 1 1 0 0 0 -999",
+        },
+    )
+    par = tmp_path / "mc.par"
+    par.write_bytes(raw)
+    (tmp_path / "catchment.catg").write_bytes(_intermediate_direct_catg(8))
+    data = (Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt").read_bytes()
+    durations = (720, 1440, 2160, 2880, 4320)
+    rows = "".join(f"{duration} ({duration / 60:.1f}),0.0 (0.000),5.0 (0.050),\n" for duration in durations)
+    (tmp_path / "data.txt").write_bytes(data.replace(b"[PREBURST_META]", rows.encode() + b"[PREBURST_META]"))
+    (tmp_path / "depth.csv").write_text(
+        "IFD Design Rainfall Depth (mm)\nDuration,Duration in min,50%,1%\n"
+        + "\n".join(
+            f"{duration} min,{duration},{80 + 20 * i},{150 + 30 * i}"
+            for i, duration in enumerate((360, 540, *durations))
+        ),
+        encoding="ascii",
+    )
+    pattern_lines = ["EventID,Duration,TimeStep,Region,Area,Increments"]
+    for duration, step in zip(durations, (30, 60, 120, 120, 180), strict=True):
+        weights = ",".join(["10"] * 10 + ["0"] * (duration // step - 10))
+        pattern_lines.extend(
+            f"{duration * 100 + i},{duration},{step},Synthetic Areal Region,100,{weights}" for i in range(1, 11)
+        )
+    (tmp_path / "patterns.csv").write_text("\n".join(pattern_lines), encoding="ascii")
+
+    return par, raw, durations
+
+
+def test_saved_monte_carlo_embedded_limits_use_each_division_edge(tmp_path: Path) -> None:
+    par, _, _ = _saved_mc_inputs(tmp_path)
+    plan, _, _, _ = next(_iter_saved_monte_carlo(par, seed=47, samples_per_division=1, division_count=2))
+    ifd = parse_bom_ifd_csv((tmp_path / "depth.csv").read_bytes())
+    hub = parse_arr_txt((tmp_path / "data.txt").read_bytes(), legacy_profile="arr2016")
+    coefficients = legacy_datahub_coefficients(hub)
+    area = Decimal(120)
+    strata = native_rainfall_divisions(native_ifd_from_bom(ifd, 720), 2, 1, stored_percent_endpoints=True)
+
+    with localcontext(MC_ARR_DECIMAL_CONTEXT):
+        prepared = _prepare_divisions(plan, ifd, area, coefficients, 720, 30, filtering=True)
+        burst_arf = PreparedARR2019ARF(area, 720, coefficients, MC_ARR_DECIMAL_CONTEXT)
+        short_arf = PreparedARR2019ARF(area, 360, coefficients, MC_ARR_DECIMAL_CONTEXT)
+        for row in strata:
+            upper, lower = Decimal(str(row["aep_upper"])), Decimal(str(row["aep_lower"]))
+            ((frequent, rare),) = native_division_depth_bounds(ifd, 360, ((upper, lower),))
+            frequent_result = short_arf.calculate(upper * 100, allow_rare_aep_extension=True, division_boundary=True)
+            rare_result = short_arf.calculate(
+                max(lower * 100, Decimal("0.05")), allow_rare_aep_extension=True, division_boundary=True
+            )
+            burst_result = burst_arf.calculate(upper * 100, allow_rare_aep_extension=True, division_boundary=True)
+            division = prepared[str(row["id"])]
+            bounds = {bins: (left, right) for bins, left, right in division.limits}
+            assert bounds[12] == (frequent * frequent_result.factor, rare * rare_result.factor)
+            assert division.burst_factor == burst_result.factor
+
+
+def test_saved_monte_carlo_routes_new_seeded_draws_from_original_resources(tmp_path: Path) -> None:
+    par, raw, durations = _saved_mc_inputs(tmp_path)
+    outcomes = tuple(iter_saved_monte_carlo(par, seed=47, samples_per_division=1, division_count=2))
+    assert tuple(row.sample.duration_min for row in outcomes) == tuple(d for d in durations for _ in range(2))
+    assert len({row.outcome.event_id for row in outcomes}) == 10
+    assert {row.outcome.status for row in outcomes} == {"computed_unvalidated"}
+    assert all(row.outcome.hydrographs for row in outcomes)
+    assert any(row.preburst_mm > 0 for row in outcomes)
+    assert all(row.effective_initial_loss_mm <= row.sample.storm_initial_loss_mm for row in outcomes)
+    assert par.read_bytes() == raw
+
+
+def _saved_mc_frequency_arguments(tmp_path: Path) -> tuple[list[str], tuple[int, ...]]:
+    par, _, durations = _saved_mc_inputs(tmp_path)
+    ifd = tmp_path / "depth.csv"
+    header, columns, *rows = ifd.read_text(encoding="ascii").splitlines()
+    ifd.write_text(
+        "\n".join((header, f"{columns},1%", *(f"{row},{row.rsplit(',', 1)[-1]}" for row in rows))) + "\n",
+        encoding="ascii",
+    )
+    return [
+        str(par),
+        "--seed",
+        "47",
+        "--samples-per-division",
+        "1",
+        "--divisions",
+        "4",
+        "--frequency-summary",
+    ], durations
+
+
+def test_saved_mc_cli_frequency_preserves_repeated_rare_anchor_and_all_durations(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args, durations = _saved_mc_frequency_arguments(tmp_path)
+    assert saved_mc_main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["engine"] == "python-cmd"
+    assert report["native_parity_status"] == "not_assessed"
+    assert report["status"] == "computed_unvalidated"
+    assert [item["duration_min"] for item in report["durations"]] == list(durations)
+    for item in report["durations"]:
+        assert item["draw_status_counts"] == {"computed_unvalidated": 4}
+        assert item["repeated_terminal_ifd_label"] == "1%"
+        assert item["sampling_policy"]["version"] == "3"
+        assert len(item["sites"]) == 1
+        [target] = item["sites"][0]["targets"]
+        assert target["aep"] == 0.01
+    [critical] = report["critical_durations"]
+    assert critical["aep"] == 0.01
+    assert set(critical["critical_durations_min"]) <= set(durations)
+    assert critical["peak_m3_s"] == max(item["sites"][0]["targets"][0]["peak_m3_s"] for item in report["durations"])
+
+
+def test_saved_mc_cli_compiled_frequency_matches_reference(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    pytest.importorskip("numba")
+    args, _ = _saved_mc_frequency_arguments(tmp_path)
+    assert saved_mc_main(args) == 0
+    reference = json.loads(capsys.readouterr().out)
+    assert saved_mc_main([*args, "--cmd-implementation", "numba"]) == 0
+    compiled = json.loads(capsys.readouterr().out)
+    assert reference.pop("cmd_implementation") == "reference"
+    assert reference.pop("compiler_runtime") == {}
+    assert compiled.pop("cmd_implementation") == "numba"
+    assert compiled.pop("compiler_runtime")["cmd_numba_version"] != "unavailable"
+    assert compiled == reference
+
+
+@pytest.mark.parametrize("code", [6, 16])
+def test_saved_mc_frequency_respects_storage_print_order(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], code: int
+) -> None:
+    args, durations = _saved_mc_frequency_arguments(tmp_path)
+    (tmp_path / "catchment.catg").write_text(
+        "MC storage control\nC RORB_GE 002\nC #NODES\nC 0\nC #REACHES\nC 0\nC #STORAGES\nC 0\n"
+        "C #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n1\n1,2,-99\n"
+        + "2,2,-99\n" * 7
+        + f"7\nBefore storage\n{code}\nBasin\n0,0,4,1,-99\n0,-99\n7\nAfter storage\n0\n"
+        + "2," * 8
+        + "-99\n0,-99\n",
+        encoding="ascii",
+    )
+    assert saved_mc_main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    storage_sites = ("storage_1_outflow", "storage_1_inflow") if code == 16 else ()
+    expected = ("print_1", *storage_sites, "print_2")
+    assert [item["duration_min"] for item in report["durations"]] == list(durations)
+    assert tuple(critical["print_id"] for critical in report["critical_durations"]) == expected
+    for item in report["durations"]:
+        sites = {site["print_id"]: site["targets"] for site in item["sites"]}
+        assert tuple(sites) == expected
+        if code == 16:
+            assert sites["storage_1_outflow"] == sites["print_2"]
+            assert sites["storage_1_inflow"] == sites["print_1"]
+            assert sites["storage_1_outflow"] != sites["storage_1_inflow"]
+
+
+def test_saved_mc_frequency_keeps_failed_duration_out_of_critical_selection(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args, durations = _saved_mc_frequency_arguments(tmp_path)
+
+    original = PreparedProjectEvents.iter_events
+    failed = False
+
+    def fail_one(engine: PreparedProjectEvents, events: Iterable[object]) -> Iterator[EngineOutcome]:
+        nonlocal failed
+        for outcome in original(engine, events):
+            if not failed:
+                failed = True
+                yield replace(outcome, status="numerical_error", hydrographs=())
+            else:
+                yield outcome
+
+    monkeypatch.setattr(PreparedProjectEvents, "iter_events", fail_one)
+    assert saved_mc_main(args) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "incomplete"
+    assert report["critical_durations"] == []
+    assert report["durations"][0]["duration_min"] == durations[0]
+    assert report["durations"][0]["draw_status_counts"]["numerical_error"] == 1
+    assert report["durations"][0]["sites"][0]["status"] == "incomplete"
+    assert report["durations"][0]["sites"][0]["targets"] == []
+    assert all(item["sites"][0]["status"] == "computed_unvalidated" for item in report["durations"][1:])
+
+
 def test_saved_fit_selects_first_pair_over_retained_alternate_settings() -> None:
     spatial = " ".join(("100.00",) * 6)
     records = (
@@ -1012,6 +1250,683 @@ def test_saved_fit_selects_first_pair_over_retained_alternate_settings() -> None
     document = read_rorb_bytes(raw)
     assert document.original_bytes == raw
     assert document.metadata["arr2016_reference_record"] == 533
+
+
+@pytest.mark.parametrize("regional_losses", [False, True])
+def test_export_saved_spatial_preburst_ensemble(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], regional_losses: bool
+) -> None:
+    par = tmp_path / "model.par"
+    originals = _saved_spatial_design_bytes(
+        9,
+        changes={
+            2: "3",
+            11: "3",
+            14: f"2 7 {'3' if regional_losses else '4'} 4 1 200 1 120.00",
+            531: "ifd.csv",
+            532: "data.txt",
+            533: "1 1" if regional_losses else "1 0",
+            534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
+            535: "patterns.csv",
+        },
+    )
+    par.write_bytes(originals)
+    catg = _intermediate_direct_catg(9)
+    (tmp_path / "catchment.catg").write_bytes(catg)
+    source = (Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt").read_bytes()
+    preburst_rows = b"720 (12.0),0.0 (0.000),5.0 (0.050),\n1440 (24.0),0.0 (0.000),5.0 (0.050),"
+    data = source.replace(b"[PREBURST_META]", preburst_rows + b"\n[PREBURST_META]")
+    data_hub = tmp_path / "data.txt"
+    data_hub.write_bytes(
+        data.replace(b"Losses (mm),21.0", b"Losses (mm),35.0").replace(b"Losses (mm/h),2.00", b"Losses (mm/h),4.0")
+    )
+    (tmp_path / "ifd.csv").write_text(
+        "IFD Design Rainfall Depth (mm)\nDuration,Duration in min,63.20%,50%,20%,10%,5%,2%,1%\n"
+        + "\n".join(
+            f"{minute} min,{minute}," + ",".join((depth,) * 7)
+            for minute, depth in ((360, "49"), (540, "75"), (720, "85"), (1440, "100"))
+        ),
+        encoding="ascii",
+    )
+    weights = ",".join(("34", "20", "10", "6", "5", "4", "3", "2", *("1",) * 16))
+    burst_rows = [f"{i},1440,60,Synthetic Areal Region,100,{weights}" for i in range(1, 11)]
+    if regional_losses:
+        flattened = ",".join(("83", *("1",) * 17, *("0",) * 6))
+        burst_rows.extend(f"{100 + i},720,30,Synthetic Areal Region,100,{flattened}" for i in range(1, 11))
+    (tmp_path / "patterns.csv").write_text(
+        "EventID,Duration,TimeStep,Region,Area,Increments\n" + "\n".join(burst_rows), encoding="ascii"
+    )
+    directory = tmp_path / "storms"
+    assert saved_ensemble_main([str(par), str(directory), "--stm-only"]) == 0
+    assert len(tuple(directory.glob("*.stm"))) == (120 if regional_losses else 60)
+    model = parse_catg(catg).model
+    dry_prefix = bind_stm((directory / "aep50pct-1440min-tp1.stm").read_bytes(), model).model
+    assert dry_prefix.percentages[:21] == (Decimal(0),) * 21
+    combined = bind_stm((directory / "aep1pct-1440min-tp1.stm").read_bytes(), model).model
+    assert combined.preburst_bins == 21
+    assert max(combined.percentages[:21]) > 0
+    assert 2 < max(combined.percentages[21:]) < 34
+    assert combined.depths_mm[0] > combined.depths_mm[2] > combined.depths_mm[1]
+    if regional_losses:
+        wet = bind_stm((directory / "aep1pct-720min-tp1.stm").read_bytes(), model).model
+        assert wet.timestep_hours == Decimal("0.5")
+        assert wet.pattern_basis == "relative_weights"
+        assert wet.percentages[-24:] == (Decimal("5.56"),) * 24
+        data_hub.write_bytes(data)
+        with pytest.raises(SystemExit) as exc:
+            saved_ensemble_main([str(par), str(tmp_path / "mismatched"), "--stm-only"])
+        assert exc.value.code == 1
+        assert "Saved regional loss pair differs" in capsys.readouterr().err
+    assert par.read_bytes() == originals
+
+
+def test_saved_distributed_spatial_ensemble_keeps_active_area_pairs() -> None:
+    records = (
+        _saved_spatial_design_bytes(
+            10,
+            changes={
+                2: "3",
+                10: "F",
+                11: "3",
+                14: "3 3 4 4 1 200 1 350.85",
+                22: "16.000 1.500",
+                520: "3 1 3 0",
+                536: "STANDARDAREA 4",
+            },
+        )
+        .decode()
+        .splitlines()
+    )
+    for line in range(23, 516):
+        if (line - 21) % 5:
+            records[line - 1] = "0.000 0.000"
+    records[25:27] = ["24.500 0.800", "21.000 2.000"]
+    records[525:528] = [
+        records[525],
+        "F 26",
+        records[527],
+        " ".join(("95.00",) * 10),
+        " ".join(("105.00",) * 6),
+    ]
+    records[521:521] = ["0.0000E+00" * 2] * 3
+    spatial = records[530:533]
+    defaults = [" ".join(("100.00",) * width) for width in (10, 10, 6)]
+    records[547:576] = spatial * 10 + defaults * 19
+    assert len(records) == 818
+
+    settings = parse_saved_ensemble_settings(tuple(records))
+    assert settings.additional_areas == ((Decimal("24.500"), Decimal("0.800"), Decimal(21), Decimal(2)),)
+    assert settings.initial_loss_mm == Decimal(16)
+    assert settings.standard_area_bin == "500"
+    assert settings.subarea_count == 26
+    assert settings.spatial_factors_percent[10:] == (Decimal(95),) * 10 + (Decimal(105),) * 6
+    records[30] = "25.000 0.800"
+    with pytest.raises(NotImplementedError, match="record 31"):
+        parse_saved_ensemble_settings(tuple(records))
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_saved_filtered_spatial_ensemble_uses_original_selectors_and_first_loss(compact: bool) -> None:
+    count = 8 if compact else 9
+    uniform = " ".join(("100.00",) * count)
+    spatial = " ".join(("90.00", "110.00", *("100.00",) * (count - 2)))
+    records = (
+        _saved_design_bytes(
+            changes={
+                2: "3",
+                14: "7 12 3 7 1 400 1 120.00" if compact else "7 12 19 19 1 200 0 0.00",
+                15: "ARR2016 EnsARR16",
+                526: "100 50 10 3.1900 2.2600 1.7100 1.4000 1.2000 1.0000 0.8500 0.6800 0.5300 0.3900 0.1400",
+                527: f"F {count}",
+                528: spatial,
+                531: "depth.csv",
+                532: "data.txt",
+                533: "1 0",
+                535: "patterns.csv",
+                536: f"STANDARDAREA {2 if compact else 1}",
+                537: " ".join(("4" if compact else "1",) * 30),
+                540: f"1 0 1 1 1 1 0 0 0 {'1' if compact else '-999'}",
+                **dict.fromkeys(range(543, 572), uniform),
+                **dict.fromkeys(range(543, 553 if compact else 571), spatial),
+                **({755: "0 0 0 0 0 0 1 0 1 0 1 1 1 1 0 0 0 0 0 0"} if compact else {}),
+            }
+        )
+        .decode()
+        .splitlines()
+    )
+    for line in range(23, 516):
+        if (line - 21) % 5:
+            records[line - 1] = "35.000 4.000" if compact else "       NaN       NaN"
+    settings = parse_saved_ensemble_settings(tuple(records))
+    assert settings.subarea_count == count
+    assert settings.initial_loss_mm == Decimal("20.123")
+    assert settings.continuing_loss_mm_h == Decimal("2.456")
+    assert settings.additional_areas == ()
+    assert (settings.first_duration_row, settings.last_duration_row) == ((3, 7) if compact else (19, 19))
+    assert settings.spatial_factors_percent[:2] == (Decimal(90), Decimal(110))
+
+    records[526] = "F 11"
+    with pytest.raises(NotImplementedError, match="record 527"):
+        parse_saved_ensemble_settings(tuple(records))
+
+
+def test_saved_unfiltered_spatial_ensemble_uses_duration_rows_and_active_loss() -> None:
+    defaults = " ".join(("100.00",) * 6)
+    active = "110.00 90.00 100.00 100.00 100.00 100.00"
+    records = (
+        _saved_design_bytes(
+            changes={
+                2: "3",
+                10: "F",
+                14: "3 7 8 16 1 200 0 0.00",
+                15: "ARR2016 EnsARR16",
+                527: "F 6",
+                528: active,
+                531: "depth.csv",
+                532: "data.txt",
+                533: "1 0",
+                535: "patterns.csv",
+                540: "0 0 1 1 1 1 0 0 0-999",
+                **dict.fromkeys(range(543, 572), defaults),
+                550: active,
+            },
+        )
+        .decode()
+        .splitlines()
+    )
+    for line in range(23, 516):
+        if line not in (26, 27) and (line - 21) % 5:
+            records[line - 1] = f"{'20.000':>10}{'NaN':>10}"
+    records[25:27] = ["25.000 0.800", "30.000 4.000"]
+    del records[540]
+
+    settings = parse_saved_ensemble_settings(tuple(records))
+    assert settings.additional_areas == ()
+    assert settings.initial_loss_mm == Decimal("20.123")
+    assert settings.spatial_factors_by_duration[7][:2] == (Decimal(110), Decimal(90))
+    assert settings.spatial_factors_by_duration[15] == (Decimal(100),) * 6
+
+
+def test_saved_point_ensemble_applies_storm_area_override(tmp_path: Path) -> None:
+    par = tmp_path / "point.par"
+    uniform = " ".join(("100.00",) * 9)
+    original = _saved_spatial_design_bytes(
+        9,
+        changes={
+            2: "3",
+            11: "3",
+            14: "3 8 10 19 1 200 1 120.00",
+            527: "T 9",
+            528: uniform,
+            531: "ifd.csv",
+            532: "data.txt",
+            534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
+            535: "patterns.csv",
+            540: "0 0 0 0 1 1 0 0 0 -999",
+            **dict.fromkeys(range(543, 572), uniform),
+        },
+    )
+    par.write_bytes(original)
+    catg = _intermediate_direct_catg(9)
+    (tmp_path / "catchment.catg").write_bytes(catg)
+    source = Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt"
+    (tmp_path / "data.txt").write_bytes(source.read_bytes())
+    selections = (30, 45, 60, 90, 120, 180, 270, 360, 540, 720)
+    labels = "2EY,63.20%,50%,20%,10%,5%,2%,1%,1 in 200"
+    ifd = ["IFD Design Rainfall Depth (mm)", f"Duration,Duration in min,{labels}"]
+    ifd.extend(f"{minutes} min,{minutes}," + ",".join(("100",) * 9) for minutes in (*range(1, 10), *selections))
+    (tmp_path / "ifd.csv").write_text("\n".join(ifd), encoding="ascii")
+    rows = ["EventID,Duration,TimeStep,Region,AEP,Increments"]
+    for minutes in selections:
+        weights = ",".join(("100", *("0",) * (minutes // 5 - 1)))
+        for b, band in enumerate(("frequent", "intermediate", "rare")):
+            rows.extend(
+                f"{minutes * 100 + b * 10 + i},{minutes},5,Synthetic Point Region,{band},{weights}"
+                for i in range(1, 11)
+            )
+    (tmp_path / "patterns.csv").write_text("\n".join(rows), encoding="ascii")
+    directory = tmp_path / "stm"
+    assert saved_ensemble_main([str(par), str(directory), "--stm-only"]) == 0
+    assert len(tuple(directory.glob("*.stm"))) == 600
+    model = parse_catg(catg).model
+    storm = bind_stm((directory / "aep1pct-30min-tp21.stm").read_bytes(), model).model
+    assert storm.timestep_hours == Decimal("0.08333")
+    assert len(set(storm.depths_mm)) == 1
+    # An 18 kmÂ² CATG with the same point depth and no saved override would
+    # retain substantially more of the point rainfall at the shortest duration.
+    assert storm.depths_mm[0] == Decimal("70.62")
+    assert par.read_bytes() == original
+
+
+def test_export_wrapped_spatial_ensemble_preserves_trailing_subareas(tmp_path: Path) -> None:
+    base = (
+        _saved_spatial_design_bytes(
+            10,
+            changes={
+                2: "3",
+                11: "3",
+                14: "7 12 3 7 1 400 1 650.00",
+                527: "F 11",
+                531: "ifd.csv",
+                532: "data.txt",
+                534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
+                535: "patterns.csv",
+                536: "STANDARDAREA 4",
+            },
+        )
+        .decode()
+        .splitlines()
+    )
+    base.insert(528, "105.00")
+    base[527] = " ".join(("91.57", *base[527].split()[1:]))
+    spatial = [base[527], base[528]]
+    defaults = [" ".join(("100.00",) * 10), "100.00"]
+    base[543:572] = spatial * 10 + defaults * 19
+    assert len(base) == 785
+    par = tmp_path / "wrapped.par"
+    par.write_text("\n".join(base), encoding="ascii")
+    catg = _intermediate_direct_catg(19)
+    (tmp_path / "catchment.catg").write_bytes(catg)
+    source = (Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt").read_bytes()
+    prefix_rows = (
+        b"720 (12.0),0.0 (0.000),5.0 (0.050),\n1440 (24.0),0.0 (0.000),0.0 (0.000),\n"
+        b"2160 (36.0),0.0 (0.000),0.0 (0.000),\n2880 (48.0),0.0 (0.000),0.0 (0.000),\n"
+        b"4320 (72.0),0.0 (0.000),0.0 (0.000),\n"
+    )
+    (tmp_path / "data.txt").write_bytes(source.replace(b"[PREBURST_META]", prefix_rows + b"[PREBURST_META]"))
+    durations = (360, 540, 720, 1440, 2160, 2880, 4320)
+    labels = "12EY,6EY,4EY,3EY,2EY,63.20%,50%,20%,10%,5%,2%,1%"
+    ifd = ["IFD Design Rainfall Depth (mm)", f"Duration,Duration in min,{labels}"]
+    for duration, depth in zip(durations, (45, 65, 95, 125, 155, 190, 215), strict=True):
+        depths = [str(depth)] * 12
+        if duration == 2160:
+            depths[7] = "130.03"
+        ifd.append(f"{duration} min,{duration}," + ",".join(depths))
+    (tmp_path / "ifd.csv").write_text("\n".join(ifd), encoding="ascii")
+    pattern_rows = ["EventID,Duration,TimeStep,Region,Area,Increments"]
+    for duration, step in zip(durations[2:], (30, 60, 120, 120, 180), strict=True):
+        weights = ",".join((*("10",) * 10, *("0",) * (duration // step - 10)))
+        pattern_rows.extend(
+            f"{duration * 100 + ordinal},{duration},{step},Synthetic Areal Region,500,{weights}"
+            for ordinal in range(1, 11)
+        )
+    (tmp_path / "patterns.csv").write_text("\n".join(pattern_rows), encoding="ascii")
+    directory = tmp_path / "storms"
+    assert saved_ensemble_main([str(par), str(directory), "--stm-only"]) == 0
+    assert len(tuple(directory.glob("*.stm"))) == 300
+    model = parse_catg(catg).model
+    storm = bind_stm((directory / "aep1pct-720min-tp1.stm").read_bytes(), model).model
+    assert (storm.timestep_hours, storm.preburst_bins, storm.calculation_increments) == (Decimal("0.5"), 48, 400)
+    assert len(storm.depths_mm) == 19
+    assert storm.depths_mm[10] > storm.depths_mm[11]
+    assert len(set(storm.depths_mm[11:])) == 1
+    near_midpoint = bind_stm((directory / "aep20pct-2160min-tp1.stm").read_bytes(), model).model
+    assert near_midpoint.depths_mm[0] == Decimal("114.61")
+    final = bind_stm((directory / "aep50pct-4320min-tp10.stm").read_bytes(), model).model
+    assert final.timestep_hours == 3
+
+
+def test_saved_long_point_ensemble_routes_captured_storms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    uniform = " ".join(("100.00",) * 10)
+    records = (
+        _saved_spatial_design_bytes(
+            10,
+            changes={
+                2: "3",
+                14: "7 12 10 25 1 400 1 60.00",
+                527: "T 11",
+                528: uniform,
+                531: "ifd.csv",
+                532: "data.txt",
+                534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
+                535: "patterns.csv",
+                536: "STANDARDAREA 1",
+                540: "1 0 0 1 0 1 0 0 0 -999",
+                **dict.fromkeys((line for line in range(23, 516) if (line - 21) % 5), "NaN NaN"),
+            },
+        )
+        .decode()
+        .splitlines()
+    )
+    records.insert(528, "100.00")
+    records[543:572] = [uniform, "100.00"] * 29
+    par = tmp_path / "captured.par"
+    original = "\n".join(records).encode("ascii")
+    par.write_bytes(original)
+    catg = _intermediate_direct_catg(11)
+    (tmp_path / "catchment.catg").write_bytes(catg)
+    source = Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt"
+    (tmp_path / "data.txt").write_bytes(source.read_bytes())
+    grids = (
+        (30, 5, 0),
+        (45, 5, 0),
+        (60, 5, 171),
+        (90, 5, 0),
+        (120, 5, 324),
+        (180, 15, 59),
+        (270, 15, 0),
+        (360, 15, 204),
+        (540, 30, 102),
+        (720, 30, 104),
+        (1080, 30, 0),
+        (1440, 60, 162),
+        (1800, 60, 0),
+        (2160, 120, 56),
+        (2880, 120, 52),
+        (4320, 180, 49),
+    )
+    labels = "12EY,6EY,4EY,3EY,2EY,63.20%,50%,20%,10%,5%,2%,1%"
+    ifd = ["IFD Design Rainfall Depth (mm)", f"Duration,Duration in min,{labels}"]
+    minutes = (1, 2, 3, 4, 5, 10, 15, 20, 25, *(grid[0] for grid in grids))
+    ifd.extend(f"{duration} min,{duration}," + ",".join(("100",) * 12) for duration in minutes)
+    (tmp_path / "ifd.csv").write_text("\n".join(ifd), encoding="ascii")
+
+    storms = tmp_path / "captured"
+    storms.mkdir()
+    source_ids = tuple(item.identifier for item in parse_catg(catg).model.subareas)
+    patterns = ["EventID,Duration,TimeStep,Region,AEP,Increments"]
+    for duration, step, prefix in grids:
+        burst = (Decimal(100), *((Decimal(0),) * (duration // step - 1)))
+        captured = StormModel(
+            "Captured test storm",
+            (Decimal(step) / 60).quantize(Decimal("0.00001")),
+            400,
+            0,
+            (*((Decimal(0),) * prefix), *burst),
+            (Decimal(80),) * 11,
+            source_ids,
+        )
+        payload = serialize_design_stm(captured)
+        weights = ",".join(map(str, burst))
+        for first, band, aeps in ((1, "frequent", (50, 20)), (11, "intermediate", (10, 5)), (21, "rare", (2, 1))):
+            for ordinal in range(first, first + 10):
+                patterns.append(f"{duration * 100 + ordinal},{duration},{step},Synthetic Point Region,{band},{weights}")
+                for aep in aeps:
+                    (storms / f"native_aep{aep}_du{duration}mintp{ordinal}.stm").write_bytes(payload)
+    (tmp_path / "patterns.csv").write_text("\n".join(patterns), encoding="ascii")
+
+    def run_sample(
+        source: Path,
+        events: Iterable[ProjectEvent],
+        *,
+        _loaded_project: LoadedProject,
+        _detailed_cmd_diagnostics: bool,
+    ) -> Iterator[EngineOutcome]:
+        selected = tuple(events)
+        assert len(selected) == 960
+        assert selected[0].event_id == "aep50pct-30min-tp1"
+        assert selected[-1].event_id == "aep1pct-4320min-tp30"
+        assert not _detailed_cmd_diagnostics
+        return iter_project_events(
+            source, selected[:1], _loaded_project=_loaded_project, _detailed_cmd_diagnostics=False
+        )
+
+    archived = storms / "native_aep50_du1080mintp1.stm"
+    title, mode, body = archived.read_bytes().split(b"\n", 2)
+    native_comments = (
+        "C  Storm area (km\xb2)   : 60.00\n"
+        "C  Storm ARI (yr)     : 50%\n"
+        "C  Storm duration     : 18 hour\n"
+        "C  Temporal pattern   : ARR2016 pattern, 1 (point temporal patterns)\n"
+        "C  Spatial pattern    : Uniform\n"
+        "C  Burst depth (mm)   : 100.00\n"
+        "C  ARF*BurDepth(mm)   : 80.00\n"
+        "C  Pre-burst depth(mm): 0.00\n"
+    ).encode("cp1252")
+    native_storm = b"\n".join((title, mode, native_comments + body))
+    archived.write_bytes(native_storm)
+
+    monkeypatch.setattr("pyrorb.saved_ensemble.iter_project_events", run_sample)
+    with pytest.raises(NotImplementedError, match="requires --captured-storms"):
+        run_saved_ensemble(par)
+    report = run_saved_ensemble(par, captured_storms=storms)
+    assert report.succeeded
+    assert not report.outcomes[0].raw_rainfall_excess
+    assert len(dict(report.outcomes[0].source_file_hashes)["captured_storms"]) == 64
+    assert par.read_bytes() == original
+
+    for field, wrong_value, label in (
+        (b"50%", b"20%", "AEP"),
+        (b"18 hour", b"24 hour", "duration"),
+        (b"ARR2016 pattern, 1", b"ARR2016 pattern, 2", "pattern"),
+        (b"60.00", b"64.00", "storm area"),
+        (b": Uniform", b": Spatial", "spatial pattern"),
+        (b"100.00", b"101.00", "point rainfall depth"),
+        (b": 0.00", b": 0.01", "pre-burst depth"),
+        (b"80.00", b"81.00", "areal burst depth"),
+    ):
+        changed = b"\n".join((title, mode, native_comments.replace(field, wrong_value, 1) + body))
+        archived.write_bytes(changed)
+        with pytest.raises(ValueError, match=f"native {label} that differs from its saved event"):
+            run_saved_ensemble(par, captured_storms=storms)
+        assert archived.read_bytes() == changed
+    archived.write_bytes(native_storm)
+
+    (storms / "native_aep50_du30mintp1.stm").unlink()
+    regenerated = run_saved_ensemble(par, captured_storms=storms)
+    assert regenerated.succeeded
+    assert regenerated.outcomes[0].hydrographs != report.outcomes[0].hydrographs
+    assert regenerated.outcomes[0].source_file_hashes != report.outcomes[0].source_file_hashes
+
+    (storms / "native_aep50_du1080mintp1.stm").unlink()
+    with pytest.raises(ValueError, match="Missing captured DESIGN storm aep50pct-1080min-tp1"):
+        run_saved_ensemble(par, captured_storms=storms)
+
+
+def test_saved_filtered_point_ensemble_carries_preburst_depth_to_missing_duration(tmp_path: Path) -> None:
+    records = (
+        _saved_spatial_design_bytes(
+            10,
+            changes={
+                2: "3",
+                14: "3 8 4 6 1 200 1 64.50",
+                527: "F 11",
+                531: "depth.csv",
+                532: "data.txt",
+                534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
+                535: "patterns.csv",
+                536: "STANDARDAREA 1",
+            },
+        )
+        .decode()
+        .splitlines()
+    )
+    records.insert(528, "105.00")
+    spatial = records[527:529]
+    defaults = [" ".join(("100.00",) * 10), "100.00"]
+    records[543:572] = spatial * 17 + defaults * 12
+    par = tmp_path / "filtered-point.par"
+    par.write_text("\n".join(records), encoding="ascii")
+    catg = _intermediate_direct_catg(11)
+    (tmp_path / "catchment.catg").write_bytes(catg)
+    source = (Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt").read_bytes()
+    median = (
+        b"[PREBURST]\nmin (h)\\AEP(%),50,20,10,5,2,1,\n"
+        b"360 (6.0)," + b"5.0 (0.050)," * 6 + b"\n" + b"720 (12.0)," + b"4.0 (0.040)," * 6 + b"\n"
+    )
+    preamble, _, tail = source.partition(b"[PREBURST]")
+    (tmp_path / "data.txt").write_bytes(preamble + median + b"[PREBURST_META]" + tail.split(b"[PREBURST_META]", 1)[1])
+    axes = (60, 120, 180, 360, 540, 720)
+    labels = "2EY,63.20%,50%,20%,10%,5%,2%,1%"
+    ifd = ["IFD Design Rainfall Depth (mm)", f"Duration,Duration in min,{labels}"]
+    ifd.extend(
+        f"{minutes} min,{minutes}," + ",".join((str(depth),) * 8)
+        for minutes, depth in zip(axes, (70, 90, 100, 120, 150, 180), strict=True)
+    )
+    (tmp_path / "depth.csv").write_text("\n".join(ifd), encoding="ascii")
+    patterns = ["EventID,Duration,TimeStep,Region,AEP,Increments"]
+    for duration, step in ((360, 15), (540, 30), (720, 30)):
+        bins = duration // step
+        wet = {index * bins // 4 for index in range(4)}
+        weights = ",".join("25" if index in wet else "0" for index in range(bins))
+        for band_index, band in enumerate(("frequent", "intermediate", "rare")):
+            patterns.extend(
+                f"{duration * 100 + band_index * 10 + i},{duration},{step},Synthetic Point Region,{band},{weights}"
+                for i in range(1, 11)
+            )
+    (tmp_path / "patterns.csv").write_text("\n".join(patterns), encoding="ascii")
+    output = tmp_path / "storms"
+    assert saved_ensemble_main([str(par), str(output), "--stm-only"]) == 0
+    cat = parse_catg(catg).model
+    lower, middle = (
+        bind_stm((output / f"aep1pct-{duration}min-tp21.stm").read_bytes(), cat).model for duration in (360, 540)
+    )
+    assert (lower.preburst_bins, middle.preburst_bins) == (16, 8)
+    lower_depth, middle_depth = (
+        storm.depths_mm[0] * sum(storm.percentages[: storm.preburst_bins]) / sum(storm.percentages)
+        for storm in (lower, middle)
+    )
+    assert abs(lower_depth - middle_depth) < Decimal("0.07")
+    assert middle_depth > 1
+
+
+@pytest.mark.parametrize(
+    ("point", "multiple", "large_layout"),
+    [(False, False, False), (True, False, False), (True, True, False), (False, True, True)],
+)
+def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: bool, multiple: bool, large_layout: bool
+) -> None:
+    probability_selectors = "7 16" if large_layout else "9 16" if multiple else "7 7"
+    duration_selectors = "6 21" if point else "19 26"
+    records = (
+        _saved_design_bytes(
+            changes={
+                2: "3",
+                11: "1",
+                14: f"{probability_selectors} {duration_selectors} 1 200 0 0.00",
+                15: "ARR2016 EnsARR16",
+                527: "T 7",
+                528: " ".join(("100.00",) * 7),
+                531: "ifd.csv",
+                532: "data.txt",
+                533: "1 0",
+                534: "0.06 0.300 0.100 0.320 0.00012 0.65 0.0 0.0 -0.0003",
+                535: "increments.csv",
+                540: "0 0 0 0 1 1 0 0 0-999",
+                **dict.fromkeys(range(543, 572), " ".join(("100.00",) * 7)),
+            }
+        )
+        .decode()
+        .splitlines()
+    )
+    records.pop(540)
+    if large_layout:
+        records[526:529] = ["T 11", " ".join(("100.00",) * 10), "100.00", records[528]]
+        records[542:571] = [" ".join(("100.00",) * 10), "100.00"] * 29
+    for line in range(23, 516):
+        if (line - 21) % 5:
+            records[line - 1] = f"{'100.000':>10}{'NaN':>10}"
+    par = tmp_path / "ensemble.par"
+    original = ("\r\n".join(records) + "\r\n").encode()
+    par.write_bytes(original)
+    area = b"35.00000" if large_layout else b"18.00000"
+    catg = (
+        _intermediate_direct_catg(11 if large_layout else 7)
+        .replace(b"2.000000", area + b"0")
+        .replace(b"2.00000,", area + b",")
+    )
+    (tmp_path / "catchment.catg").write_bytes(catg)
+    arr_source = Path(__file__).parent / "fixtures" / "arr" / "2016-era-synthetic.txt"
+    (tmp_path / "data.txt").write_bytes(arr_source.read_bytes())
+    durations = (
+        (10, 15, 20, 25, 30, 45, 60, 90, 120, 180, 270, 360, 540, 720, 1080, 1440)
+        if point
+        else (720, 1080, 1440, 1800, 2160, 2880, 4320, 5760)
+    )
+    probabilities = "12EY,6EY,4EY,3EY,2EY,63.20%,50%"
+    if multiple:
+        probabilities += ",0.5EY,20%,0.2EY,10%,5%,2%,1%,1 in 200,1 in 500"
+    ifd = ["IFD Design Rainfall Depth (mm)", f"Duration,Duration in min,{probabilities}"]
+    ifd.extend(
+        f"{n} min,{n}," + ",".join(("80",) * (16 if multiple else 7))
+        for n in (*range(1, 6 if point else 19), *durations)
+    )
+    ifd_data = "\n".join(ifd).encode()
+    (tmp_path / "ifd.csv").write_bytes(ifd_data)
+    header = (
+        "EventID,Duration,TimeStep,Region,AEP,Increments"
+        if point
+        else "EventID,Duration,TimeStep,Region,Area,Increments"
+    )
+    bin_id = "500" if large_layout else "100"
+    pattern_fields = "Synthetic Point Region,frequent" if point else f"Synthetic Areal Region,{bin_id}"
+    increments = [header]
+    for duration in durations:
+        if duration != 1800:
+            step = (5 if duration <= 960 else 15) if point else 60
+            weights = ",".join(("100", *("0",) * (duration // step - 1)))
+            fields = (
+                (pattern_fields, "Synthetic Point Region,intermediate", "Synthetic Point Region,rare")
+                if multiple and point
+                else (pattern_fields,)
+            )
+            for group, fields_text in enumerate(fields):
+                increments.extend(
+                    f"{duration * 100 + group * 10 + i},{duration},{step},{fields_text},{weights}" for i in range(10)
+                )
+    pattern_data = "\n".join(increments).encode()
+    (tmp_path / "increments.csv").write_bytes(pattern_data)
+    if multiple:
+        events: list[str] = []
+
+        def capture_events(_project: Path, requests: Iterable[object], **_kwargs: object) -> ProjectBatchReport:
+            events.extend(request.event_id for request in requests if isinstance(request, ProjectEvent))
+            return ProjectBatchReport(())
+
+        monkeypatch.setattr("pyrorb.saved_ensemble.run_project_events", capture_events)
+        run_saved_ensemble(par)
+        first_by_probability = {
+            True: (
+                "aep50pct-720min-tp1",
+                "aep0p5ey-720min-tp1",
+                "aep20pct-720min-tp1",
+                "aep0p2ey-720min-tp1",
+                "aep10pct-720min-tp1",
+                "aep5pct-720min-tp1",
+                "aep2pct-720min-tp1",
+                "aep1pct-720min-tp1",
+                "aep1in200-720min-tp1",
+                "aep1in500-720min-tp1",
+            ),
+            False: (
+                "aep20pct-10min-tp1",
+                "aep0p2ey-10min-tp1",
+                "aep10pct-10min-tp11",
+                "aep5pct-10min-tp11",
+                "aep2pct-10min-tp21",
+                "aep1pct-10min-tp21",
+                "aep1in200-10min-tp21",
+                "aep1in500-10min-tp21",
+            ),
+        }[large_layout]
+        per_probability = 70 if large_layout else 160
+        assert len(events) == len(first_by_probability) * per_probability
+        assert tuple(events[::per_probability]) == first_by_probability
+        return
+    output_directory = tmp_path / "stm"
+    assert saved_ensemble_main([str(par), str(output_directory), "--stm-only"]) == 0
+    storm_files = tuple(output_directory.glob("*.stm"))
+    assert len(storm_files) == (160 if point else 70)
+    first = output_directory / f"aep50pct-{durations[0]}min-tp1.stm"
+    storm = bind_stm(first.read_bytes(), parse_catg(catg).model).model
+    assert storm.timestep_hours == (Decimal("0.08333") if point else Decimal("1.00000"))
+    assert storm.calculation_increments == 200
+    assert storm.percentages[0] == 100
+    assert len(set(storm.depths_mm)) == 1
+    with pytest.raises(SystemExit) as exc:
+        saved_ensemble_main([str(par), str(output_directory), "--stm-only"])
+    assert exc.value.code == 1
+    assert len(tuple(output_directory.glob("*.stm"))) == len(storm_files)
+
+    result = run_saved_ensemble(par)
+    assert result.succeeded
+    assert len(result.outcomes) == (160 if point else 70)
+    assert result.outcomes[0].event_id == f"aep50pct-{durations[0]}min-tp1"
+    assert result.outcomes[-1].event_id == f"aep50pct-{durations[-1]}min-tp10"
+    assert all(len(event.physical_time_hours) == 201 for event in result.outcomes)
+    assert max(result.outcomes[0].hydrographs[0].discharge_m3_s) > 0
+    assert par.read_bytes() == original
 
 
 @pytest.mark.parametrize(

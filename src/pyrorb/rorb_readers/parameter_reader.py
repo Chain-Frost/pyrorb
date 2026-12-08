@@ -7,6 +7,7 @@ command-line layout. Recognition never certifies executable feature support.
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from typing import Literal
 
 from .reader_types import RorbDocument, Section, exact_number, integer, number
 
@@ -289,6 +290,8 @@ def read_saved_settings(doc: RorbDocument) -> None:
             )
             records.source_tokens.append(tokens.copy())
     records.valid = len(records.rows) == len(labels)
+    if doc.lines[1].strip() == "3" and doc.lines[14].split() == ["ARR2016", "MCARR16"]:
+        _read_saved_monte_carlo_controls(doc, anchor, references)
     doc.issue(
         "saved_settings_partial",
         "Conditional flags, activity, loss-model interpretation and other positional records are unverified; raw records retained. Do not use candidate pairs as active model parameters.",
@@ -307,6 +310,142 @@ class SuppliedDesignSettings:
     continuing_loss_mm_h: Decimal
     spatial_subarea_count: int | None = None
     additional_areas: tuple[tuple[Decimal, Decimal, Decimal, Decimal], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SavedEnsembleSettings:
+    """Saved ARR2016 ensemble controls, before binding the input files."""
+
+    catchment_reference: str
+    ifd_reference: str
+    data_hub_reference: str
+    pattern_reference: str
+    pattern_kind: Literal["areal", "point"]
+    subarea_count: int
+    first_probability_column: int
+    last_probability_column: int
+    first_duration_row: int
+    last_duration_row: int
+    calculation_increments: int
+    kc: Decimal
+    m: Decimal
+    initial_loss_mm: Decimal
+    continuing_loss_mm_h: Decimal
+    arf_coefficients: tuple[Decimal, ...]
+    spatial_factors_percent: tuple[Decimal, ...] = ()
+    storm_area_km2: Decimal | None = None
+    regional_losses: bool = False
+    standard_area_bin: str | None = None
+    additional_areas: tuple[tuple[Decimal, Decimal, Decimal, Decimal], ...] = ()
+    spatial_factors_by_duration: tuple[tuple[Decimal, ...], ...] = ()
+    captured_storms_required: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class SavedMonteCarloSettings:
+    """Source-bound ARR2016 Monte Carlo inputs and witnessed saved selectors."""
+
+    catchment_reference: str
+    ifd_reference: str
+    data_hub_reference: str
+    pattern_reference: str
+    first_duration_row: int
+    last_duration_row: int
+    calculation_increments: int
+    storm_area_km2: Decimal | None
+    spatial_factors_percent: tuple[Decimal, ...]
+    standard_area_selector: int
+    embedded_burst_filter: bool
+    arf_coefficients: tuple[Decimal, ...]
+
+
+def parse_saved_monte_carlo_settings(lines: tuple[str, ...]) -> SavedMonteCarloSettings:
+    """Bind the active references and controls shared by the observed Monte Carlo saves."""
+    anchor = _arr2016_anchor(lines)
+    if anchor is None or lines[1].strip() != "3" or lines[14].split() != ["ARR2016", "MCARR16"]:
+        message = "Expected a characterised active ARR2016 Monte Carlo save"
+        raise NotImplementedError(message)
+    records = tuple(" ".join(line.split()) for line in lines)
+    for line, expected in {9: "3", 11: "3", 12: "3", 13: "1", 16: "T F", anchor + 3: "1 0"}.items():
+        _saved_profile_record(records, line, expected)
+    axes = _saved_numeric_record(records, 14, 8)
+    first, last, increments, override = axes[2:4] + axes[5:7]
+    area = axes[7]
+    if (
+        axes[:2] != (0, 0)
+        or axes[4] != 1
+        or increments not in (200, 400)
+        or any(value != value.to_integral_value() for value in (first, last))
+        or not 1 <= first <= last <= 29
+        or override not in (0, 1)
+        or (override == 1 and area <= 0)
+        or (override == 0 and area != 0)
+    ):
+        message = "Unsupported ARR2016 Monte Carlo duration, horizon or area selectors at record 14"
+        raise NotImplementedError(message)
+    _saved_ensemble_generation_records(lines, records, anchor - 530)
+    flags = re.fullmatch(r"([01]) 0 [01] 1 [01] 1 0 0 0\s*(-999|1)", records[anchor + 9])
+    standard = re.fullmatch(r"STANDARDAREA (\d+)", records[anchor + 5])
+    if flags is None or standard is None or not 1 <= int(standard[1]) <= 14:
+        message = "Unsupported ARR2016 Monte Carlo filter or standard-area controls"
+        raise NotImplementedError(message)
+    return SavedMonteCarloSettings(
+        lines[3].strip(),
+        lines[anchor].strip(),
+        lines[anchor + 1].strip(),
+        lines[anchor + 4].strip(),
+        int(first),
+        int(last),
+        int(increments),
+        area if override else None,
+        _saved_monte_carlo_spatial_factors(records, anchor),
+        int(standard[1]),
+        flags[1] == "1",
+        _saved_numeric_record(records, anchor + 4, 9),
+    )
+
+
+def _saved_monte_carlo_spatial_factors(records: tuple[str, ...], anchor: int) -> tuple[Decimal, ...]:
+    for row in range(anchor - 5, anchor - 1):
+        if (header := re.fullmatch(r"([TF]) (\d+)", records[row - 1])) is not None:
+            count = int(header[2])
+            widths = tuple(min(10, count - offset) for offset in range(0, count, 10))
+            if 1 <= count <= 30 and row + len(widths) == anchor - 2:
+                factors = tuple(
+                    factor
+                    for line, width in enumerate(widths, row + 1)
+                    for factor in _saved_numeric_record(records, line, width)
+                )
+                if all(factor > 0 for factor in factors) and (
+                    header[1] == "F" or all(factor == 100 for factor in factors)
+                ):
+                    return factors
+    message = "Unsupported ARR2016 Monte Carlo spatial factor record layout"
+    raise NotImplementedError(message)
+
+
+def _read_saved_monte_carlo_controls(doc: RorbDocument, anchor: int, references: Section) -> None:
+    try:
+        settings = parse_saved_monte_carlo_settings(doc.lines)
+    except (NotImplementedError, ValueError) as exc:
+        doc.issue("saved_mc_controls_unverified", str(exc))
+        return
+    roles = {"catchment", "design_depths", "data_hub", "temporal_patterns"}
+    for row in references.rows:
+        if row["role"] in roles:
+            row["active"] = True
+    doc.metadata.update(
+        saved_mc_first_duration_row=settings.first_duration_row,
+        saved_mc_last_duration_row=settings.last_duration_row,
+        saved_mc_calculation_increments=settings.calculation_increments,
+        saved_mc_standard_area_selector=settings.standard_area_selector,
+        saved_mc_embedded_burst_filter=settings.embedded_burst_filter,
+    )
+    doc.issue(
+        "saved_mc_draw_settings_unavailable",
+        "Monte Carlo sample count and seed require independent provenance.",
+        anchor,
+    )
 
 
 def resembles_supplied_design(lines: tuple[str, ...]) -> bool:
@@ -416,11 +555,11 @@ def _saved_mode_selectors(
         _saved_profile_record(records, 15, "ARR2016 EnsARR16" if ensemble else "ARR SinglARR87")
 
 
-def _saved_default_parameter_table(records: tuple[str, ...]) -> None:
+def _saved_default_parameter_table(records: tuple[str, ...], *, inactive_loss: str = "0.000 0.000") -> None:
     # Only the first routing/loss pair is admitted. Every unused record in
     # the witnessed table must retain its observed default state.
     for line in range(23, 516):
-        expected = "0.000 0.800" if (line - 21) % 5 == 0 else "0.000 0.000"
+        expected = "0.000 0.800" if (line - 21) % 5 == 0 else inactive_loss
         _saved_profile_record(records, line, expected)
 
 
@@ -495,10 +634,15 @@ def _saved_ensemble_generation_records(lines: tuple[str, ...], records: tuple[st
 
 
 def _saved_design_tables(
-    lines: tuple[str, ...], records: tuple[str, ...], *, ensemble: bool, spatial_subareas: int | None
+    lines: tuple[str, ...],
+    records: tuple[str, ...],
+    *,
+    ensemble: bool,
+    spatial_subareas: int | None,
+    generated: bool = False,
 ) -> None:
-    # Guards for the observed dormant settings, NOT a decoder of ARR
-    # generation, loss-factor or spatial tables.
+    # Match the observed saved generation controls before selecting active fields.
+    use_regional_losses = generated and records[532] == "1 1"
     for line, expected in {
         516: " ".join(("1.00",) * 20),
         517: " ".join(("1.00",) * 20),
@@ -512,10 +656,10 @@ def _saved_design_tables(
         525: "0.0000E+00" * 2,
         529: " ".join(("1.00",) * 30),
         530: "ARR2016",
-        533: "1 0" if spatial_subareas else "1 1",
+        533: "1 0" if spatial_subareas and not use_regional_losses else "1 1",
         536: "STANDARDAREA 2" if spatial_subareas else "STANDARDAREA 1",
         537: " ".join(("1",) * 30),
-        538: "1",
+        538: records[537] if generated and records[537] in {"0", "1"} else "1",
         539: "",
         540: "1 0 1 1 1 1 0 0 0 -999" if spatial_subareas else "0 0 0 0 1 1 0 0 0 -999",
         541: "0",
@@ -619,6 +763,664 @@ def _saved_inactive_depth_table(records: tuple[str, ...], start: int, stop: int)
         if any(value < 0 and value != -999 for value in _saved_numeric_record(records, line, 10)):
             message = f"Unsupported saved data/sentinel layout at record {line}"
             raise NotImplementedError(message)
+
+
+def _saved_spatial_ensemble_header(records: tuple[str, ...], *, distributed: bool = False) -> None:
+    for line, expected in {
+        2: "3",
+        3: "",
+        6: "",
+        7: "",
+        8: "",
+        9: "3",
+        10: "F" if distributed else "T",
+        11: "3",
+        12: "3",
+        13: "1",
+        15: "ARR2016 EnsARR16",
+        16: "T F",
+        18: "",
+        20: "1 11 1 1 11 12 12 5 1 4 2 2 1 1 100",
+    }.items():
+        _saved_profile_record(records, line, expected)
+
+
+def _parse_saved_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ...]) -> SavedEnsembleSettings:
+    """Bind the verified 100 km² filtered design profile."""
+    axes = records[13].split()
+    if len(axes) == 8 and axes[:7] in (
+        ["7", "12", "3", "7", "1", "400", "1"],
+        ["7", "12", "19", "19", "1", "200", "0"],
+    ):
+        return _parse_saved_filtered_spatial_ensemble(lines, records, compact_ifd=axes[2] == "3")
+    subareas = {"F 9": 9, "F 10": 10}.get(records[526])
+    if (
+        subareas is None
+        or tuple(axes[:2]) not in {("1", "7"), ("2", "7"), ("3", "8")}
+        or axes[2:4] not in (["3", "4"], ["4", "4"])
+        or axes[4:7] != ["1", "200", "1"]
+        or len(axes) != 8
+    ):
+        message = "Unsupported saved spatial ensemble selectors at record 14 or 527"
+        raise NotImplementedError(message)
+    _saved_spatial_ensemble_header(records)
+    _saved_design_tables(lines, records, ensemble=True, spatial_subareas=subareas, generated=True)
+    spatial_factors = _saved_numeric_record(records, 528, subareas)
+    for line in range(543, 553):
+        if _saved_numeric_record(records, line, subareas) != spatial_factors:
+            message = f"Saved spatial ensemble rainfall factors differ at record {line}"
+            raise NotImplementedError(message)
+    regional_losses = records[532] == "1 1"
+    dormant_loss = _saved_design_pair(lines, 23)
+    _saved_ensemble_parameter_table(records, dormant_loss)
+    kc, m, il, cl = saved_routing_and_loss_values(lines, loss_line=23 if regional_losses else 22)
+    area = exact_number(axes[7])
+    if not 75 <= area < 140:
+        message = "Saved 100 km² areal bin requires the characterised storm-area interval"
+        raise NotImplementedError(message)
+    return SavedEnsembleSettings(
+        lines[3].strip(),
+        lines[530].strip(),
+        lines[531].strip(),
+        lines[534].strip(),
+        "areal",
+        subareas,
+        int(axes[0]),
+        int(axes[1]),
+        int(axes[2]),
+        int(axes[3]),
+        200,
+        kc,
+        m,
+        il,
+        cl,
+        _saved_numeric_record(records, 534, 9),
+        spatial_factors,
+        area,
+        regional_losses,
+    )
+
+
+def _parse_saved_filtered_spatial_ensemble(
+    lines: tuple[str, ...], records: tuple[str, ...], *, compact_ifd: bool
+) -> SavedEnsembleSettings:
+    """Bind the saved filtered six-probability projects and their active first parameter pair."""
+    _saved_spatial_ensemble_header(records)
+    count, increments, first, last = (8, 400, 3, 7) if compact_ifd else (9, 200, 19, 19)
+    for line, expected in {
+        516: " ".join(("1.00",) * 20),
+        517: " ".join(("1.00",) * 20),
+        520: "0 0 0 0",
+        521: "1",
+        522: "0.0000E+00" * 4,
+        523: "0.0000E+00" * 3,
+        524: "0.0000E+00" * 2,
+        525: "0.0000E+00" * 2,
+        527: f"F {count}",
+        529: " ".join(("1.00",) * 30),
+        533: "1 0",
+        536: f"STANDARDAREA {2 if compact_ifd else 1}",
+        537: " ".join(("4" if compact_ifd else "1",) * 30),
+        538: "1",
+        539: "",
+        540: f"1 0 1 1 1 1 0 0 0 {'1' if compact_ifd else '-999'}",
+        541: "0",
+        542: "0.00 0.00 0.00 0.00",
+        755: "0 0 0 0 0 0 1 0 1 0 1 1 1 1 0 0 0 0 0 0" if compact_ifd else " ".join(("0",) * 20),
+    }.items():
+        _saved_profile_record(records, line, expected)
+    _saved_ensemble_generation_records(lines, records)
+    _saved_inactive_depth_table(records, 572, 755)
+    _saved_filtered_spatial_parameters(lines, records, compact_ifd=compact_ifd)
+    spatial = _saved_numeric_record(records, 528, count)
+    active_rows = 10 if compact_ifd else 28
+    for index, line in enumerate(range(543, 572)):
+        expected_factors = spatial if index < active_rows else (Decimal(100),) * count
+        if _saved_numeric_record(records, line, count) != expected_factors:
+            message = f"Unexpected retained filtered spatial factors at record {line}"
+            raise NotImplementedError(message)
+    if any(value <= 0 for value in spatial):
+        message = "Saved filtered spatial rainfall factors must be positive"
+        raise NotImplementedError(message)
+    area = exact_number(records[13].split()[-1])
+    if not (75 <= area < 140 if compact_ifd else area == 0):
+        message = "Unsupported filtered spatial storm area"
+        raise NotImplementedError(message)
+    kc, m, il, cl = saved_routing_and_loss_values(lines)
+    return SavedEnsembleSettings(
+        lines[3].strip(),
+        lines[530].strip(),
+        lines[531].strip(),
+        lines[534].strip(),
+        "areal",
+        count,
+        7,
+        12,
+        first,
+        last,
+        increments,
+        kc,
+        m,
+        il,
+        cl,
+        _saved_numeric_record(records, 534, 9),
+        spatial_factors_percent=spatial,
+        storm_area_km2=area or None,
+    )
+
+
+def _saved_filtered_spatial_parameters(lines: tuple[str, ...], records: tuple[str, ...], *, compact_ifd: bool) -> None:
+    if compact_ifd:
+        _saved_ensemble_parameter_table(records, _saved_design_pair(lines, 23))
+        return
+    for line in range(23, 516):
+        _saved_profile_record(records, line, "NaN NaN" if (line - 21) % 5 else "0.000 0.800")
+
+
+def _parse_saved_wrapped_spatial_ensemble(lines: tuple[str, ...], records: tuple[str, ...]) -> SavedEnsembleSettings:
+    """Bind areal and point ensembles whose spatial vectors wrap at ten fields."""
+    axes = records[13].split()
+    subareas = {f"F {count}": count for count in (11, 12, 15, 19, 20)}.get(records[526])
+    point = subareas == 11 and axes[:7] == ["3", "8", "4", "6", "1", "200", "1"]
+    if subareas is None or len(axes) != 8 or (not point and axes[:7] != ["7", "12", "3", "7", "1", "400", "1"]):
+        message = "Unsupported wrapped spatial ensemble selectors at record 14 or 527"
+        raise NotImplementedError(message)
+    _saved_spatial_ensemble_header(records)
+    bin_code = records[536]
+    if bin_code not in ({"STANDARDAREA 1"} if point else {"STANDARDAREA 1", "STANDARDAREA 4"}):
+        message = "Unsupported wrapped spatial ensemble area bin at record 537"
+        raise NotImplementedError(message)
+    for line, expected in {
+        516: " ".join(("1.00",) * 20),
+        517: " ".join(("1.00",) * 20),
+        520: "0 0 0 0",
+        521: "1",
+        522: "0.0000E+00" * 4,
+        523: "0.0000E+00" * 3,
+        524: "0.0000E+00" * 2,
+        525: "0.0000E+00" * 2,
+        526: "100 50 10 3.1900 2.2600 1.7100 1.4000 1.2000 1.0000 0.8500 0.6800 0.5300 0.3900 0.1400",
+        530: " ".join(("1.00",) * 30),
+        534: "1 0",
+        538: " ".join(("1",) * 30),
+        539: records[538] if point and records[538] in {"0", "1"} else "1",
+        540: "",
+        541: "1 0 1 1 1 1 0 0 0 -999",
+        542: "0",
+        543: "0.00 0.00 0.00 0.00",
+        785: " ".join(("0",) * 20),
+    }.items():
+        _saved_profile_record(records, line, expected)
+    _saved_ensemble_generation_records(lines, records, 1)
+    spatial = _saved_wrapped_spatial_factors(records, subareas, active_rows=17 if point else 10)
+    _saved_ensemble_parameter_table(records, _saved_design_pair(lines, 23))
+    _saved_inactive_depth_table(records, 602, 785)
+    area = exact_number(axes[7])
+    if not (0 < area <= 75 if point else 140 <= area <= 1000):
+        message = "Wrapped spatial ensembles require a storm area in the witnessed pattern range"
+        raise NotImplementedError(message)
+    kc, m, il, cl = saved_routing_and_loss_values(lines)
+    return SavedEnsembleSettings(
+        lines[3].strip(),
+        lines[531].strip(),
+        lines[532].strip(),
+        lines[535].strip(),
+        "point" if point else "areal",
+        subareas,
+        int(axes[0]),
+        int(axes[1]),
+        int(axes[2]),
+        int(axes[3]),
+        int(axes[5]),
+        kc,
+        m,
+        il,
+        cl,
+        _saved_numeric_record(records, 535, 9),
+        spatial_factors_percent=spatial,
+        storm_area_km2=area,
+        standard_area_bin="500" if bin_code == "STANDARDAREA 4" else None,
+    )
+
+
+def _saved_wrapped_spatial_factors(records: tuple[str, ...], count: int, *, active_rows: int) -> tuple[Decimal, ...]:
+    spatial = (*_saved_numeric_record(records, 528, 10), *_saved_numeric_record(records, 529, count - 10))
+    if any(value <= 0 for value in spatial):
+        message = "Wrapped spatial ensemble requires positive rainfall factors"
+        raise NotImplementedError(message)
+    defaults = (Decimal(100),) * count
+    for index, line in enumerate(range(544, 602, 2)):
+        saved = (*_saved_numeric_record(records, line, 10), *_saved_numeric_record(records, line + 1, count - 10))
+        if saved != (spatial if index < active_rows else defaults):
+            message = f"Unsupported wrapped spatial rainfall factors at record {line}"
+            raise NotImplementedError(message)
+    return spatial
+
+
+def _parse_saved_distributed_spatial_ensemble(
+    lines: tuple[str, ...], records: tuple[str, ...]
+) -> SavedEnsembleSettings:
+    """Bind the witnessed 26-subarea 24-hour spatial and interstation layout."""
+    axes = records[13].split()
+    if (
+        len(axes) != 8
+        or tuple(axes[:2]) not in {("3", "3"), ("4", "4"), ("5", "8"), ("7", "8")}
+        or axes[2:6] != ["4", "4", "1", "200"]
+        or axes[6] not in {"0", "1"}
+    ):
+        message = "Unsupported distributed spatial ensemble selectors at record 14"
+        raise NotImplementedError(message)
+    _saved_spatial_ensemble_header(records, distributed=True)
+    bins: dict[str, str | None] = {
+        "STANDARDAREA 1": None,
+        "STANDARDAREA 4": "500",
+        "STANDARDAREA 5": "1000",
+        "STANDARDAREA 7": "5000",
+    }
+    bin_code = records[540]
+    if bin_code not in bins:
+        message = "Unsupported distributed spatial ensemble bin at record 541"
+        raise NotImplementedError(message)
+    for line, expected in {
+        516: " ".join(("1.00",) * 20),
+        517: " ".join(("1.00",) * 20),
+        520: "3 1 3 0",
+        521: "1",
+        530: "F 26",
+        534: " ".join(("1.00",) * 30),
+        538: "1 0",
+        542: " ".join(("1",) * 30),
+        543: "1",
+        544: "",
+        545: "1 0 1 1 1 1 0 0 0 -999",
+        546: "0",
+        547: "0.00 0.00 0.00 0.00",
+        818: " ".join(("0",) * 20),
+    }.items():
+        _saved_profile_record(records, line, expected)
+    _saved_ensemble_generation_records(lines, records, 5)
+    spatial = _saved_distributed_factors(records)
+    _saved_inactive_depth_table(records, 635, 818)
+    for line in range(23, 516):
+        if line not in (26, 27):
+            expected = "0.000 0.800" if (line - 21) % 5 == 0 else "0.000 0.000"
+            _saved_profile_record(records, line, expected)
+    kc, m, il, cl = saved_routing_and_loss_values(lines)
+    next_kc, next_m = _saved_design_pair(lines, 26)
+    next_il, next_cl = _saved_design_pair(lines, 27)
+    if min(next_kc, next_m) <= 0 or min(next_il, next_cl) < 0:
+        message = "Saved second interstation routing and loss values are invalid"
+        raise ValueError(message)
+    area = exact_number(axes[7])
+    if (axes[6] == "1" and not 300 <= area <= 5200) or (axes[6] == "0" and (area or bins[bin_code])):
+        message = "Unsupported saved distributed spatial storm-area override"
+        raise NotImplementedError(message)
+    return SavedEnsembleSettings(
+        lines[3].strip(),
+        lines[535].strip(),
+        lines[536].strip(),
+        lines[539].strip(),
+        "areal",
+        26,
+        int(axes[0]),
+        int(axes[1]),
+        4,
+        4,
+        200,
+        kc,
+        m,
+        il,
+        cl,
+        _saved_numeric_record(records, 539, 9),
+        spatial_factors_percent=spatial,
+        storm_area_km2=area or None,
+        standard_area_bin=bins[bin_code],
+        additional_areas=((next_kc, next_m, next_il, next_cl),),
+    )
+
+
+def _saved_distributed_factors(records: tuple[str, ...]) -> tuple[Decimal, ...]:
+    widths = (10, 10, 6)
+    spatial = tuple(
+        value for line, width in enumerate(widths, 531) for value in _saved_numeric_record(records, line, width)
+    )
+    if any(value <= 0 for value in spatial):
+        message = "Distributed spatial ensemble requires positive rainfall factors"
+        raise NotImplementedError(message)
+    defaults = (Decimal(100),) * 26
+    for start in range(548, 635, 3):
+        saved = tuple(
+            value for line, width in enumerate(widths, start) for value in _saved_numeric_record(records, line, width)
+        )
+        if saved != (spatial if start < 578 else defaults):
+            message = f"Unsupported distributed spatial rainfall factors at record {start}"
+            raise NotImplementedError(message)
+    return spatial
+
+
+def _parse_saved_unfiltered_spatial(
+    lines: tuple[str, ...], records: tuple[str, ...], offset: int
+) -> SavedEnsembleSettings:
+    """Bind the witnessed duration-specific spatial table with filtering disabled."""
+    axes = records[13].split()
+    count = 11 if offset else 6
+    first_duration, last_duration = (8, 8) if offset else (8, 16)
+    regional_axes = {("2", "2"), ("3", "7"), ("5", "6"), ("6", "9")} if offset else {("2", "2"), ("3", "7")}
+    if (
+        len(axes) != 8
+        or tuple(axes[:2]) not in regional_axes
+        or axes[2:4] != [str(first_duration), str(last_duration)]
+        or axes[4:7] != ["1", "200", str(offset)]
+    ):
+        message = "Unsupported unfiltered saved spatial selectors at record 14"
+        raise NotImplementedError(message)
+    _saved_spatial_ensemble_header(records, distributed=True)
+    for line, expected in {
+        516: " ".join(("1.00",) * 20),
+        517: " ".join(("1.00",) * 20),
+        520: "0 0 0 0",
+        521: "1",
+        527: f"F {count}",
+        529 + offset: " ".join(("1.00",) * 30),
+        533 + offset: "1 0",
+        536 + offset: f"STANDARDAREA {2 if offset else 1}",
+        538 + offset: "1",
+        539 + offset: "",
+        540 + offset: "0 0 1 1 1 1 0 0 0-999",
+        541 + offset: "0.00 0.00 0.00 0.00",
+        len(records): " ".join(("0",) * 20),
+    }.items():
+        _saved_profile_record(records, line, expected)
+    inactive_ordinals = _saved_numeric_record(records, 537 + offset, 30)
+    if any(value != value.to_integral_value() or not 1 <= value <= 30 for value in inactive_ordinals):
+        message = "Invalid retained temporal-pattern ordinals in unfiltered spatial ensemble"
+        raise NotImplementedError(message)
+    _saved_ensemble_generation_records(lines, records, offset)
+    _saved_inactive_depth_table(records, 601 if offset else 571, len(records))
+    _saved_inactive_spatial_parameters(lines, records)
+    area = exact_number(axes[7])
+    if (offset and not 75 <= area < 140) or (not offset and area != 0):
+        message = "Unsupported unfiltered spatial storm area"
+        raise NotImplementedError(message)
+    spatial = _saved_unfiltered_spatial_factors(records, offset)
+    kc, m, il, cl = saved_routing_and_loss_values(lines)
+    return SavedEnsembleSettings(
+        lines[3].strip(),
+        lines[530 + offset].strip(),
+        lines[531 + offset].strip(),
+        lines[534 + offset].strip(),
+        "areal",
+        count,
+        int(axes[0]),
+        int(axes[1]),
+        first_duration,
+        last_duration,
+        200,
+        kc,
+        m,
+        il,
+        cl,
+        _saved_numeric_record(records, 534 + offset, 9),
+        spatial_factors_percent=spatial[0],
+        storm_area_km2=area or None,
+        standard_area_bin="100" if offset else None,
+        spatial_factors_by_duration=spatial,
+    )
+
+
+def _saved_inactive_spatial_parameters(lines: tuple[str, ...], records: tuple[str, ...]) -> None:
+    for line in range(23, 516):
+        if line in (26, 27):
+            _saved_design_pair(lines, line)
+        elif (line - 21) % 5 == 0:
+            _saved_profile_record(records, line, "0.000 0.800")
+        else:
+            raw = lines[line - 1]
+            if len(raw) != 20 or raw[10:].strip() != "NaN":
+                message = f"Expected an inactive fixed-width loss at record {line}"
+                raise NotImplementedError(message)
+            exact_number(raw[:10].strip())
+
+
+def _saved_unfiltered_spatial_factors(records: tuple[str, ...], offset: int) -> tuple[tuple[Decimal, ...], ...]:
+    widths = (10, 1) if offset else (6,)
+    rows = tuple(
+        tuple(
+            value for line, width in enumerate(widths, start) for value in _saved_numeric_record(records, line, width)
+        )
+        for start in (528, *range(542 + offset, 571 + 30 * offset, len(widths)))
+    )
+    if any(value <= 0 for row in rows for value in row):
+        message = "Saved unfiltered spatial rainfall factors must be positive"
+        raise NotImplementedError(message)
+    by_duration = rows[1:]
+    if offset:
+        # The witnessed wrapped, unfiltered save applies the last and first
+        # factors at the two ends of the computational subarea vector.
+        return tuple((row[-1], *((Decimal(0),) * 9), row[0]) for row in by_duration)
+    return by_duration
+
+
+def _parse_saved_point_override(lines: tuple[str, ...], records: tuple[str, ...], offset: int) -> SavedEnsembleSettings:
+    """Bind witnessed uniform point ensembles with a saved storm area."""
+    axes = records[13].split()
+    captured = offset == 1 and records[526] == "T 11" and axes[:7] == ["7", "12", "10", "25", "1", "400", "1"]
+    count = 11 if captured else {"T 9": 9, "T 10": 10, "T 12": 12}.get(records[526])
+    if count is None or (count >= 11) != bool(offset) or len(axes) != 8:
+        message = "Unsupported saved point catchment layout"
+        raise NotImplementedError(message)
+    limit = "400" if offset else "200"
+    if not captured and axes[:7] != ["3", "8", "10", "19", "1", limit, "1"]:
+        message = "Unsupported saved point probability, duration or storm-area selector"
+        raise NotImplementedError(message)
+    _saved_spatial_ensemble_header(records)
+    _saved_point_override_generation(lines, records, count, offset, captured=captured)
+    if captured:
+        _saved_default_parameter_table(records, inactive_loss="NaN NaN")
+    else:
+        _saved_ensemble_parameter_table(records, _saved_design_pair(lines, 23))
+    kc, m, il, cl = saved_routing_and_loss_values(lines)
+    area = exact_number(axes[7])
+    if not (0 < area <= 75 if captured else 75 <= area <= 1000):
+        message = "Saved point storm area is outside the witnessed interval for its controls"
+        raise NotImplementedError(message)
+    return SavedEnsembleSettings(
+        lines[3].strip(),
+        lines[530 + offset].strip(),
+        lines[531 + offset].strip(),
+        lines[534 + offset].strip(),
+        "point",
+        count,
+        int(axes[0]),
+        int(axes[1]),
+        int(axes[2]),
+        int(axes[3]),
+        int(limit),
+        kc,
+        m,
+        il,
+        cl,
+        _saved_numeric_record(records, 534 + offset, 9),
+        storm_area_km2=area,
+        captured_storms_required=captured,
+    )
+
+
+def _saved_point_override_generation(
+    lines: tuple[str, ...], records: tuple[str, ...], count: int, offset: int, *, captured: bool
+) -> None:
+    for line, expected in {
+        516: " ".join(("1.00",) * 20),
+        517: " ".join(("1.00",) * 20),
+        520: "0 0 0 0",
+        521: "1",
+        522: "0.0000E+00" * 4,
+        523: "0.0000E+00" * 3,
+        524: "0.0000E+00" * 2,
+        525: "0.0000E+00" * 2,
+    }.items():
+        _saved_profile_record(records, line, expected)
+    for line, expected in {
+        529: " ".join(("1.00",) * 30),
+        533: "1 0",
+        536: f"STANDARDAREA {1 if offset else 2}",
+        538: "1",
+        539: "",
+        540: "1 0 0 1 0 1 0 0 0 -999" if captured else "0 0 0 0 1 1 0 0 0 -999",
+        541: "0",
+        542: "0.00 0.00 0.00 0.00",
+    }.items():
+        _saved_profile_record(records, line + offset, expected)
+    inactive_ordinals = _saved_numeric_record(records, 537 + offset, 30)
+    if any(value != value.to_integral_value() or not 1 <= value <= 30 for value in inactive_ordinals):
+        message = "Invalid retained temporal-pattern ordinals in saved point ensemble"
+        raise NotImplementedError(message)
+    widths = (10, count - 10) if offset else (count,)
+    rows = tuple(" ".join(("100.00",) * width) for width in widths)
+    for start in (528, *range(543 + offset, 572 + 30 * offset, len(rows))):
+        for line, expected in enumerate(rows, start):
+            _saved_profile_record(records, line, expected)
+    _saved_ensemble_generation_records(lines, records, offset)
+    _saved_inactive_depth_table(records, 572 + 30 * offset, len(lines))
+    _saved_profile_record(records, len(lines), " ".join(("0",) * 20))
+
+
+def saved_routing_and_loss_values(
+    lines: tuple[str, ...], *, routing_line: int = 21, loss_line: int = 22
+) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+    """Read the profile-selected saved routing and active loss pairs."""
+    kc, m = _saved_design_pair(lines, routing_line)
+    il, cl = _saved_design_pair(lines, loss_line)
+    if kc <= 0 or m <= 0 or il < 0 or cl < 0:
+        message = "Saved routing must be positive and IL/CL nonnegative"
+        raise ValueError(message)
+    if not lines[3].strip().lower().endswith(".catg"):
+        message = "Saved ensemble requires an original graphical CATG reference"
+        raise NotImplementedError(message)
+    return kc, m, il, cl
+
+
+def parse_saved_ensemble_settings(lines: tuple[str, ...]) -> SavedEnsembleSettings:
+    """Bind the observed fixed-loss ARR2016 ensemble layouts."""
+    anchor = _arr2016_anchor(lines)
+    if anchor in (530, 531) and len(lines) in (754, 784) and lines[526].split()[:1] == ["F"]:
+        return _parse_saved_unfiltered_spatial(lines, tuple(" ".join(line.split()) for line in lines), anchor - 530)
+    if anchor == 535 and len(lines) == 818:
+        return _parse_saved_distributed_spatial_ensemble(lines, tuple(" ".join(line.split()) for line in lines))
+    if (anchor, len(lines)) in {(530, 755), (531, 785)} and lines[526].split()[:1] == ["T"]:
+        return _parse_saved_point_override(
+            lines, tuple(" ".join(line.split()) for line in lines), int(len(lines) == 785)
+        )
+    if anchor == 531 and len(lines) == 785:
+        return _parse_saved_wrapped_spatial_ensemble(lines, tuple(" ".join(line.split()) for line in lines))
+    if anchor == 530 and len(lines) == 755:
+        return _parse_saved_spatial_ensemble(lines, tuple(" ".join(line.split()) for line in lines))
+    if anchor not in (530, 531) or len(lines) not in (754, 784):
+        message = "Unsupported ARR2016 saved ensemble layout"
+        raise NotImplementedError(message)
+    records = tuple(" ".join(line.split()) for line in lines)
+    offset = anchor - 530
+    subarea_count = 11 if offset else 7
+    _saved_ensemble_controls(records, subarea_count)
+    _saved_ensemble_generation_records(lines, records, offset)
+    for line in range(23, 516):
+        if (line - 21) % 5 == 0:
+            _saved_profile_record(records, line, "0.000 0.800")
+        else:
+            raw = lines[line - 1]
+            if len(raw) != 20 or raw[10:].strip() != "NaN":
+                message = f"Expected an inactive fixed-width loss at record {line}"
+                raise NotImplementedError(message)
+            exact_number(raw[:10].strip())
+    _saved_inactive_depth_table(records, 601 if offset else 571, len(lines))
+    kc, m, il, cl = saved_routing_and_loss_values(lines)
+    catchment = lines[3].strip()
+    first_probability, last_probability, first, last, _, increments, _, _ = records[13].split()
+    return SavedEnsembleSettings(
+        catchment,
+        lines[530 + offset].strip(),
+        lines[531 + offset].strip(),
+        lines[534 + offset].strip(),
+        "point" if first == "6" else "areal",
+        subarea_count,
+        int(first_probability),
+        int(last_probability),
+        int(first),
+        int(last),
+        int(increments),
+        kc,
+        m,
+        il,
+        cl,
+        _saved_numeric_record(records, 534 + offset, 9),
+    )
+
+
+def _saved_ensemble_controls(records: tuple[str, ...], subarea_count: int) -> None:
+    large_layout = subarea_count == 11
+    probabilities = {("7", "7"), ("9", "16")}
+    if large_layout:
+        probabilities.update((("7", "16"), *((str(column), str(column)) for column in (9, 11, 12, 13, 14, 15, 16))))
+    else:
+        probabilities.add(("9", "14"))
+    axes = records[13].split()
+    if (
+        tuple(axes[:2]) not in probabilities
+        or axes[2:4] not in (["19", "26"], ["6", "21"])
+        or axes[4:] != ["1", "200", "0", "0.00"]
+    ):
+        message = "Unsupported saved ensemble selectors at record 14"
+        raise NotImplementedError(message)
+    for line, expected in {
+        2: "3",
+        3: "",
+        6: "",
+        7: "",
+        8: "",
+        9: "3",
+        10: "T",
+        11: "1",
+        12: "3",
+        13: "1",
+        15: "ARR2016 EnsARR16",
+        16: "T F",
+        18: "",
+        20: "1 11 1 1 11 12 12 5 1 4 2 2 1 1 100",
+        516: " ".join(("1.00",) * 20),
+        517: " ".join(("1.00",) * 20),
+        520: "0 0 0 0",
+        521: "1",
+        527: f"T {subarea_count}",
+        len(records): " ".join(("0",) * 20),
+    }.items():
+        _saved_profile_record(records, line, expected)
+    _saved_uniform_generation_controls(records, large_layout)
+
+
+def _saved_uniform_generation_controls(records: tuple[str, ...], large_layout: bool) -> None:
+    offset = int(large_layout)
+    for line, expected in {
+        529: " ".join(("1.00",) * 30),
+        533: "1 0",
+        536: "STANDARDAREA 1",
+        537: " ".join(("1",) * 30),
+        538: "1",
+        539: "",
+        540: "0 0 0 0 1 1 0 0 0-999",
+        541: "0.00 0.00 0.00 0.00",
+    }.items():
+        _saved_profile_record(records, line + offset, expected)
+    width = 10 if large_layout else 7
+    row = " ".join(("100.00",) * width)
+    _saved_profile_record(records, 528, row)
+    if large_layout:
+        _saved_profile_record(records, 529, "100.00")
+        for line in range(543, 601, 2):
+            _saved_profile_record(records, line, row)
+            _saved_profile_record(records, line + 1, "100.00")
+    else:
+        for line in range(542, 571):
+            _saved_profile_record(records, line, row)
 
 
 def _parse_supplied_fit(lines: tuple[str, ...], records: tuple[str, ...]) -> SuppliedDesignSettings:

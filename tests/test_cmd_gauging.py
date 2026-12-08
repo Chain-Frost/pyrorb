@@ -94,6 +94,27 @@ def test_observed_design_rejects_truncated_ordinates() -> None:
 DUMMY = OBSERVED.with_name("dummy-design")
 
 
+def test_dummy_design_routes_saved_24_hour_combined_preburst(tmp_path: Path) -> None:
+    run = parse_run_bytes(*((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
+    storm = replace(
+        run.storm,
+        timestep_hours=Decimal(1),
+        calculation_increments=200,
+        percentages=(Decimal("0.20"),) * 21 + (Decimal(4),) * 20 + (Decimal(5),) * 4,
+        pattern_basis="combined_preburst_percent",
+        preburst_bins=21,
+    )
+    combined = replace(run, storm=storm)
+    project = tmp_path / "combined.json"
+    write_project(project, Project("dummy-with-preburst", "explicit", EmbeddedRun(combined)))
+    result = run_engine_project(project)
+    assert result.status == "computed_unvalidated"
+    assert tuple(graph.print_id for graph in result.hydrographs) == ("print_1", "print_2")
+    assert len(result.physical_time_hours) == 201
+    with pytest.raises(ValueError, match=r"Code 7\.2 requires"):
+        replace(run, storm=replace(storm, timestep_hours=Decimal("0.5")))
+
+
 def test_dummy_design_partitions_losses_and_routes_across_boundary(tmp_path: Path) -> None:
     run = parse_run_bytes(*((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
     assert run.interstation_boundary == 2
@@ -521,6 +542,50 @@ def test_free_weir_interstation_intermediate_print_preserves_terminal_geometry(t
     assert areas[-1]["reach_ids"] == ("reach_3", "reach_4")
 
 
+def test_ordered_event_losses_retain_existing_interstation_identities(tmp_path: Path) -> None:
+    model = parse_run_bytes(*((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
+    path = tmp_path / "by-isa.json"
+    write_project(path, Project("isa-losses", "legacy-rorb", EmbeddedRun(model)))
+    losses = [{"isa": 1, "initial_loss_mm": "0"}, {"isa": 2, "initial_loss_mm": "100"}]
+    result = run_project_events(
+        path,
+        (
+            ProjectEvent("base"),
+            ProjectEvent("ordered", losses={"by_isa": losses}),
+            ProjectEvent("reordered", losses={"by_isa": losses[::-1]}),
+        ),
+    )
+    base, ordered, reordered = result.outcomes
+    assert ordered.status == base.status == "computed_unvalidated"
+    assert tuple(graph.print_id for graph in ordered.hydrographs) == tuple(graph.print_id for graph in base.hydrographs)
+    assert ordered.hydrographs != base.hydrographs
+    assert reordered.status == "invalid_input"
+    assert reordered.diagnostics[0].code == "loss_isa"
+    assert losses == [{"isa": 1, "initial_loss_mm": "0"}, {"isa": 2, "initial_loss_mm": "100"}]
+
+
+def test_distributed_design_routes_relative_weights_without_changing_the_pattern(tmp_path: Path) -> None:
+    model = parse_run_bytes(*((DUMMY / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))).model
+    path = tmp_path / "relative-isa.json"
+    write_project(path, Project("relative-isa", "legacy-rorb", EmbeddedRun(model)))
+    doubled = [str(2 * weight) for weight in model.storm.percentages]
+    report = run_project_events(
+        path,
+        (
+            ProjectEvent("original"),
+            ProjectEvent("relative", storm={"percentages": doubled, "pattern_basis": "relative_weights"}),
+            ProjectEvent("invalid-percent", storm={"percentages": doubled}),
+        ),
+    )
+    original, relative, invalid_percent = report.outcomes
+    assert relative.status == original.status == "computed_unvalidated"
+    assert relative.hydrographs == original.hydrographs
+    assert relative.physical_time_hours == original.physical_time_hours
+    assert relative.control_order == original.control_order
+    assert invalid_percent.status == "invalid_input"
+    assert "percentages must total 100" in invalid_percent.diagnostics[0].message
+
+
 @pytest.mark.parametrize("case", tuple(_ISA_CONTROLS))
 def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
     native = _ISA_CONTROLS[case]
@@ -559,13 +624,13 @@ def test_interstation_control_combinations(tmp_path: Path, case: str) -> None:
         "isa-terminal-storage",
         "isa-branch",
         "isa-cross-boundary-inflow",
+        "translated-branch-dummy",
     ],
 )
 def test_compiled_interstation_control_combinations(tmp_path: Path, case: str) -> None:
     pytest.importorskip("numba")
-    case_dir = DUMMY.with_name("isa-three")
-    if case == "isa-branch":
-        fixture = case_dir.with_name(case)
+    if case in ("isa-branch", "translated-branch-dummy"):
+        fixture = DUMMY.with_name(case)
         par, catchment, storm = ((fixture / name).read_bytes() for name in ("model.par", "model.catg", "event.stm"))
         run = parse_run_bytes(par, catchment, storm).model
     else:
@@ -579,6 +644,8 @@ def test_compiled_interstation_control_combinations(tmp_path: Path, case: str) -
     assert compiled.hydrographs == reference.hydrographs
     assert compiled.physical_time_hours == reference.physical_time_hours
     assert compiled.diagnostic_flows == reference.diagnostic_flows
+    if case == "translated-branch-dummy":
+        _assert_translated_branch_hydrographs(DUMMY.with_name(case), compiled.hydrographs, compiled.physical_time_hours)
 
 
 @pytest.mark.parametrize(

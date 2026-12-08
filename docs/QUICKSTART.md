@@ -23,6 +23,10 @@ python -m pyrorb.project_json run project.json result.json
 
 For new schema-2 projects the temporary default is `python-cmd/cmd-6.44`. Existing projects retain their stored engine/profile; use new output paths. See section 3 for explicit alternatives.
 
+## Run an original saved RORBwin PAR
+
+Use the [saved RORBwin project workflow](PAR_PROJECTS.md#run-an-original-saved-rorbwin-project) to choose the supplied-storm, ARR2016 ensemble or Monte Carlo entry point in the combined candidate.
+
 ## Export a printed RORB rainfall boundary for TUFLOW
 
 Use [the rainfall export guide](TUFLOW_RAINFALL_EXPORT.md) to select gross or excess rainfall

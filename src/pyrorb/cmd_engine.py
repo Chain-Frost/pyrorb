@@ -900,11 +900,18 @@ def _validate_cmd_implementation(event: Event, implementation: CmdImplementation
         raise CmdBoundaryError(_INVALID_INPUT, "cmd_implementation", "Unknown CMD implementation")
     if implementation == "numba":
         translations = tuple(control for control in event.controls if control.code in (8, 18))
-        if translations and (
-            not any(control.code in (6, 16) for control in event.controls)
-            or any(not control.translation_increments for control in translations)
+        if (
+            translations
+            and not event.has_two_area_forward_translation
+            and (
+                not any(control.code in (6, 16) for control in event.controls)
+                or any(not control.translation_increments for control in translations)
+            )
         ):
-            _unsupported("cmd_compiled_translation", "Compiled translation requires fixed storage and a nonzero shift")
+            _unsupported(
+                "cmd_compiled_translation",
+                "Compiled translation requires fixed storage with a nonzero shift or the supported two-area forward shift",
+            )
     if implementation == "numba" and detailed_diagnostics:
         raise CmdBoundaryError(
             _UNSUPPORTED_FEATURE, "cmd_compiled_diagnostics", "Compiled CMD requires compact diagnostics"
