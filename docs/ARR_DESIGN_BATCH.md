@@ -322,3 +322,96 @@ See [engineering result selection](ARR_DETERMINISTIC_RESULTS.md).
 New effective records and design CSV rows include the TP01–TP10 presentation
 alias and source-order/context fields. The stable internal event ID already
 contains its duration/AEP-axis/TP ordinal; retain it for exact replay and joins.
+
+
+### Explicit prepared ARR temporal patterns (Datapack #17)
+
+Install the optional `pyrorb[arr]` extra. The existing `temporal_patterns`
+configuration value (and `read_pattern_file` API) accepts an explicit JSON
+reference to verified installed Datapack resources, in addition to unchanged
+CSV/ZIP inputs. No original source CSV, ZIP, provider access, or mandatory
+PMP Toolkit dependency is needed. Use `Registry.file_resource` and
+`Registry.reference` from a compatible Toolkit installation with an
+independently pinned trusted index to obtain the paths, resource IDs, schema
+IDs, versions and digests. The consumer rehashes the actual bytes supplied
+to PyArrow; a caller-authored reference is not by itself proof of pack
+admission.
+
+For a practical reference, create the JSON file at the installed data root
+(or another directory containing the selected profile), using the exact
+resource identifiers and schema IDs supplied by the Datapack manifest:
+
+```python
+import json
+from pathlib import Path
+
+from pmp_toolkit.data.contract import TrustedIndex
+from pmp_toolkit.data.registry import Registry
+from pyrorb.arr_patterns import read_pattern_file
+
+root = Path("datapacks").absolute()
+registry = Registry(root, TrustedIndex(Path("trusted-index.json"), index_sha256))
+
+
+def pin(resource_id, schema_id):
+    ref = registry.reference(resource_id)
+    with registry.file_resource(resource_id, schema_id, "parquet") as (path, _):
+        return {
+            "path": path.relative_to(root).as_posix(),
+            "resource_id": ref.resource_id,
+            "resource_version": ref.resource_version,
+            "schema_id": ref.resource_schema,
+            "sha256": ref.sha256,
+        }
+
+
+reference = root / "rwest-point.json"
+with reference.open("x", encoding="utf-8") as stream:
+    json.dump(
+        {
+            "format": "pyrorb-arr-prepared-patterns-v1",
+            "family": "point",
+            "pack_version": registry.pack.pack_version,
+            "profile": registry.pack.profile,
+            "manifest_sha256": registry.pack.manifest_sha256,
+            "trusted_index_sha256": registry.trusted_index_sha256,
+            "archive_code": "Rwest",
+            "components": [{"increments": "Rwest_Increments.csv", "allstats": "Rwest_AllStats .csv"}],
+            "patterns": pin("arr.tp.point.patterns", "arr.tp.point.patterns-v1"),
+            "allstats": pin("arr.tp.point.allstats", "arr.tp.point.allstats-v1"),
+        },
+        stream,
+    )
+patterns = read_pattern_file(reference, kind="point")
+```
+
+The four verified local resource identities (version `1.0.0`) are
+`arr.tp.point.patterns`, `arr.tp.point.allstats`, `arr.tp.areal.patterns` and
+`arr.tp.areal.allstats`, each with its corresponding `-v1` schema.
+These are the actual manifest identifiers in the
+[installed transport receipt](https://github.com/Chain-Frost/pmp-toolkit/pull/80#issuecomment-7450192063).
+Set `index_sha256` to the independently obtained digest of the explicitly
+selected profile's index. The resource identifiers and schema versions do not
+depend on the pack envelope generation. Set `temporal_patterns` in the
+existing design JSON to the path of this reference; keep the explicit
+`pattern_kind`, `temporal_region`, area, duration and AEP axes. For a combined
+archive, explicitly list the selected component member pairs (including their
+original whitespace). Select the original region label, not the archive code.
+The loader preserves Parquet row order and original member/row identities,
+retains AllStats separately (including extra rows), and uses the existing
+numerical selector without changing bins or filling missing events.
+No implicit geographic assignment or latest-profile selection is provided.
+
+A prepared source's `source_sha256` and `raw_bytes` identify the reference JSON,
+not an original ZIP. Its two `members` identify the actual Parquet payloads.
+Its `prepared` provenance retains the pack, resource, archive and row identities;
+design reports include the reference selection. The same reference may be used
+where saved MC plans consume `read_pattern_file`; saved plans must bind the
+new reference's hash, and the effective request also binds both Parquet
+resource files independently. The descriptor and its contained data must remain
+available under the effective-request directory on replay. Do not reuse a
+previous CSV/ZIP-bound plan hash or reinterpret a source-bound RecIFD admission.
+Source precision follows the verified float64 Parquet conversion; Decimal
+values are reconstructed via their shortest round-trip string without rainfall
+normalisation. The 32-archive installed production comparison remains a
+separate acceptance gate.
