@@ -2756,7 +2756,12 @@ def _stm_rainfall_annotations(model: StormModel, subarea_areas_km2: tuple[Decima
     spatial = len(set(model.depths_mm)) != 1
     depth = _spatial_stm_reference_depth(model, subarea_areas_km2) if spatial else model.depths_mm[0]
     preburst_depth, burst_depth = depth * prefix / total, depth * suffix / total
-    if duration <= 0 or preburst_depth <= 0 or burst_depth <= 0:
+    filtered_dry = (
+        prefix == 0
+        and spatial
+        and matches_filtered_dry_burst(model.timestep_hours, model.preburst_bins, model.percentages[model.preburst_bins :])
+    )
+    if duration <= 0 or (preburst_depth <= 0 and not filtered_dry) or burst_depth <= 0:
         message = "Combined pre-burst annotation quantities must be positive"
         raise ValueError(message)
     annotations = [
@@ -2768,6 +2773,8 @@ def _stm_rainfall_annotations(model: StormModel, subarea_areas_km2: tuple[Decima
     if spatial:
         depth_marker += f" (areally weighted average depth = {depth} mm)"
         annotations.append("C Spatial pattern: Non-uniform")
+    if filtered_dry:
+        annotations.append("C Embedded burst filtering applied")
     return annotations, depth_marker
 
 

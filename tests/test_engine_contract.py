@@ -28,11 +28,13 @@ from pyrorb.project_json import (
     Project,
     ProjectError,
     SourceFile,
+    import_rorb_project,
     main,
     project_from_json,
     project_to_json,
     write_project,
 )
+from pyrorb.rorb_codec import parse_cmd_par
 from pyrorb.rorb_model import RoutingValue, RunModel, from_json
 
 
@@ -333,6 +335,86 @@ def test_mocked_cmd_is_checked_and_has_distinct_raw_clocks(tmp_path: Path, monke
     assert (tmp_path / "model.par").read_bytes() == before
     write_engine_result(tmp_path / "result.json", outcome)
     assert json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))["native_executable_sha256"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (b"", b""),
+        (b"8.00    0.90", b"9.00    0.90"),
+        (b"8.00    0.90", b"8.00    0.95"),
+        (b"12.00              4.00", b"13.00              4.00"),
+        (b"12.00              4.00", b"12.00              5.00"),
+    ],
+)
+def test_mocked_native_distributed_direct_design(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before: bytes, after: bytes
+) -> None:
+    # A manufactured report uses the retained six-column DESIGN output and the
+    # distributed report grammar. It tests software capture, not native equivalence.
+    fixtures = Path(__file__).parent / "fixtures/rorb/cmd644-gauging"
+    distributed = fixtures / "translated-branch-observed"
+    direct = fixtures / "translated-branch-direct-observed"
+    par = tmp_path / "model.par"
+    par.write_bytes((distributed / "model.par").read_bytes())
+    (tmp_path / "model.catg").write_bytes((distributed / "model.catg").read_bytes())
+    (tmp_path / "event.stm").write_bytes((direct / "event.stm").read_bytes())
+    target = tmp_path / "project.json"
+    project = import_rorb_project(target, identifier="distributed", rainfall_profile="legacy-rorb", parameters=par)
+    write_project(target, project)
+    parameters = parse_cmd_par(par.read_bytes()).model
+    config = replace(
+        _native_config(tmp_path),
+        print_columns=(("print_1", "Hyd001"), ("print_2", "Hyd003"), ("print_3", "Hyd005")),
+    )
+    report = (direct / "native.out").read_bytes().replace(b"\r\n", b"\n")
+    original = (
+        b" Parameters:  kc =     2.00    m = 0.80\n"
+        b" Loss parameters     Initial loss (mm)   Cont. loss (mm/h)\n"
+        b"   Interstation area above:\n"
+        b"   Upper observation        2.00              1.00\n"
+        b"   Lower observation        0.00              0.00\n"
+        b"   Outlet observation       0.00              0.00\n"
+    )
+    echoed = (
+        b" Model parameters             Kc       m      Initial loss (mm)   Cont. loss (mm/h)\n"
+        b"   Interstation area above:\n"
+        b"   Upper observation        2.00    0.80             2.00              1.00\n"
+        b"   Lower observation        8.00    0.90            12.00              4.00\n"
+        b"   Outlet observation      12.00    1.00             5.00              3.00\n"
+    )
+    assert original in report
+    if before:
+        assert before in echoed
+        echoed = echoed.replace(before, after)
+    report = report.replace(original, echoed)
+
+    def fake_run(*_args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        root = kwargs["cwd"]
+        assert isinstance(root, Path)
+        staged = parse_cmd_par((root / "reference.par").read_bytes()).model
+        assert staged == replace(parameters, catchment_reference="catchment.catg", storm_reference="storm.stm")
+        (root / "native.out").write_bytes(report)
+        return subprocess.CompletedProcess(["mock"], 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    outcome = run_engine_project(target, selection=EngineSelection.for_engine("rorb-cmd"), native_config=config)
+    if before:
+        assert outcome.status == "incomplete_output", outcome.diagnostics
+        assert outcome.diagnostics[0].code == "native_interstation_parameters"
+        assert outcome.hydrographs == ()
+    else:
+        assert outcome.status == "computed_unvalidated", outcome.diagnostics
+        assert tuple(graph.print_id for graph in outcome.hydrographs) == (
+            "print_1",
+            "print_1_actual",
+            "print_2",
+            "print_2_actual",
+            "print_3",
+            "print_3_actual",
+        )
+        assert tuple(Decimal(time) for time in outcome.physical_time_hours) == tuple(Decimal(i) / 2 for i in range(21))
+        assert outcome.native_raw_time_tokens[0] == "0.50"
 
 
 @pytest.mark.parametrize("invalid", ["missing", "short", "negative", "duplicate", "unmapped"])

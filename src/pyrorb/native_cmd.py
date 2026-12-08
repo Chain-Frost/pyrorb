@@ -452,7 +452,7 @@ def _inspect(  # noqa: C901 -- report verification deliberately checks each inde
             )
         outputs_by_site.append(EngineHydrograph(location.identifier, location.label, values, column, tokens))
     physical_clock = tuple(str(row.time_hours) for row in report.rows)
-    if loaded.run.interstation_boundary is not None:
+    if loaded.run.interstation_boundary is not None and not loaded.run.storm.observations:
         _check_interstation_report(loaded, source_report, config, manifest_path)
         physical_clock = tuple(str((row.increment - 1) * loaded.run.storm.timestep_hours) for row in report.rows)
     if loaded.run.storm.observed_hydrograph is not None:
@@ -506,6 +506,18 @@ def _check_interstation_report(
         mapping[gauge.identifier]: f"Calc. hyd. for ungauged interstation site at: {gauge.label}" for gauge in gauges
     }
     expected[mapping[outlet.identifier]] = f"Calculated hydrograph,  {outlet.label}"
+    if {item.column: item.description for item in columns} != expected:
+        message = "Native interstation areas or physical print locations do not match the source"
+        raise NativeBoundaryError(
+            message, status="incomplete_output", code="native_interstation_binding", manifest=manifest
+        )
+    _check_distributed_parameters(model, document, (*(gauge.label for gauge in gauges), "Catchment outlet"), manifest)
+
+
+def _check_distributed_parameters(
+    model: RunModel, document: RorbDocument, area_names: tuple[str, ...], manifest: Path
+) -> None:
+    """Verify the ordered distributed routing and loss rows for either gauge profile."""
     try:
         table = document.section("interstation_losses")
     except StopIteration as exc:
@@ -514,9 +526,8 @@ def _check_interstation_report(
             message, status="incomplete_output", code="native_interstation_binding", manifest=manifest
         ) from exc
     if (
-        {item.column: item.description for item in columns} != expected
-        or not table.valid
-        or tuple(row["area"] for row in table.rows) != (*(gauge.label for gauge in gauges), "Catchment outlet")
+        not table.valid
+        or tuple(row["area"] for row in table.rows) != area_names
         or not {"kc", "m", "IL", "CL"}.issubset(table.columns)
     ):
         message = "Native interstation areas or physical print locations do not match the source"
@@ -556,7 +567,9 @@ def _native_observed_pairs(
         raise NativeBoundaryError(
             message, status="incomplete_output", code="native_observed_binding", manifest=manifest
         )
-    if _direct_observed(model):
+    if model.uses_distributed_direct_design:
+        _check_distributed_parameters(model, document, tuple(gauge.label for gauge in model.storm.observations), manifest)
+    elif _direct_observed(model):
         _check_lumped_observed_losses(model, document, manifest)
     return tuple(
         hydrograph

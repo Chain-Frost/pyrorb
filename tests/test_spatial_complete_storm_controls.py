@@ -289,6 +289,20 @@ def _filtered_dry_stm() -> bytes:
     )
 
 
+def test_filtered_dry_prefix_round_trips_through_stm_writer() -> None:
+    storm = parse_design_stm(_filtered_dry_stm()).model
+    with pytest.raises(ValueError, match="requires ordered nonnegative subarea areas"):
+        serialize_design_stm(storm)
+    exported = serialize_design_stm(storm, subarea_areas_km2=(Decimal(1), Decimal(3)))
+    assert exported.count(b"C Embedded burst filtering applied") == 1
+    assert b"C Pre-burst depth(mm): 0" in exported
+    assert b"areally weighted average depth = 21 mm" in exported
+    reopened = parse_design_stm(exported).model
+    assert reopened == storm
+    assert reopened.preburst_bins == 48
+    assert reopened.percentages == (Decimal("0.00"),) * 48 + (Decimal("5.56"),) * 24
+
+
 def test_filtered_dry_prefix_is_preserved_through_file_backed_project(tmp_path: Path) -> None:
     raw = _filtered_dry_stm()
     (tmp_path / "authored.catg").write_bytes(CATG)
