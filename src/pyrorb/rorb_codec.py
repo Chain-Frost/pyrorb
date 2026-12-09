@@ -680,7 +680,7 @@ def _graphical_transfers(header: tuple[str, ...]) -> tuple[_GraphicalTransfer, .
         if raw.strip() not in ("", "C")
     ]
     if count not in (1, 2) or len(rows) != count * 3:
-        message = "GE 6.52 transfer count must match one or two complete three-record declarations"
+        message = "For the GE 6.52 #INFLOW/OUTFLOW feature, the transfer count must match one or two three-record declarations"
         raise _problem(message, marker + 2, unsupported=True)
     return tuple(_graphical_transfer(rows[i * 3 : i * 3 + 3], i + 1) for i in range(count))
 

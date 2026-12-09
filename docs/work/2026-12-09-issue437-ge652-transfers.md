@@ -31,16 +31,16 @@ their own scope.
 
 ## Software verification
 
-Windows CPython 3.14.6. The focused GE 6.52, CMD transfer, ordinary reach
-and reader regression selection passed **349 tests** from source and from
+Windows CPython 3.14.6. The focused GE 6.52, CMD transfer, ordinary reach,
+storage and reader regression selection passed **367 tests** from source and from
 the installed wheel, with nine skips for optional compiled dependencies,
 unavailable archived settings, and Windows symlink permissions.
 
 Wheel SHA-256
-`753e34b0e4ad9459fae6ce691c15c9c5818aa21b0ea68c9edc2d58fa3abed211`.
+`530a1f317dee2732875e2b3f84cd63a28966eac5d91c0f9a62640d78a354dcb7`.
 The installed package resolved outside the checkout. Its implementation
 revision is
-`package-code-v1-sha256:ec55b913b444423fb06bdee649e5f599275d063178b00448f66aa44da6945ec5`.
+`package-code-v1-sha256:b2e9e68c7e0ce70d47d2de8d661a75a4395d6090a19c1f6e76f54533229cfe27`.
 The ordinary public regression index verified all 254 files.
 The complete fresh 50-case source and installed-wheel reports matched
 byte-for-byte, with SHA-256
