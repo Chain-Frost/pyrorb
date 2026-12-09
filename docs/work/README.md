@@ -19,6 +19,7 @@
 - [Combined original CATG qualification (#197/#412/#414)](2026-12-06-original-catg-combined.md) records all 47 original dispositions and the public regression suite.
 - [Engineering-v1 original CATG execution (#197)](2026-12-06-original-catg-engineering.md) compares the 46 runnable original locators with the qualified Python CMD reference.
 - [#414 original graphical gauging controls](2026-12-06-issue414-original-gauging-catg.md) — 33/47 original admissions and bounded CMD branch-gauging qualification.
+- [GE 6.52 editor gauge and output selections](2026-12-09-issue414-ge652-editor-gauges.md) — admission of five exact synthetic editor saves under #414.
 - [PYR6-B — original engineering project admission](2026-12-06-pyr6-original-project-admission.md) — bounded opaque-background candidate with 29/47 original admissions, source/wheel equivalence and two retained wet diagnostics; independent review pending.
 
 - [GE 6.52 graphical storage binding (#412)](2026-12-06-issue412-graphical-storage.md) records the rise from 29/47 to 35/47 typed originals, the authored wet CMD comparison and the pipe-only refusal.
