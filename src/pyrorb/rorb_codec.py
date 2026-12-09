@@ -281,7 +281,9 @@ def _fixed_storage(
     if graphical and flag == 2 and _integer(fields[2], flag_line) == 0:
         message = "Graphical flag-2 storage with zero spillways has no typed pipe-only profile"
         raise _problem(message, flag_line, unsupported=True)
-    storage, stop, table_spans = _storage_discharge(records, start + 3, identifier, name, flag_line, flag, fields)
+    storage, stop, table_spans = _storage_discharge(
+        records, start + 3, identifier, name, flag_line, flag, fields, graphical=graphical
+    )
     relation, following, elevation_spans = _storage_elevation(records, stop, graphical=graphical)
     initial = _number(fields[1], flag_line)
     try:
@@ -362,6 +364,31 @@ def _read_pipe_group(
     return PipeOutlet(length, grade, invert, int(count), diameter, entrance, bend)
 
 
+def _combined_outlet_rows(
+    records: list[tuple[int, str]], start: int, count: int, *, graphical: bool
+) -> tuple[tuple[Decimal, ...], int, int, tuple[SourceSpan, ...]]:
+    line, raw = records[start]
+    fields = _storage_fields(raw, ge_annotation=graphical)
+    if len(fields) == 2 * count + 4:
+        dimensions = tuple(_number(token, line) for token in fields[:-1])
+        groups = _integer(fields[-1], line, minimum=1, maximum=MAX_FIXED_OUTLETS)
+        spans = tuple(SourceSpan("combined_outlet", line, token) for token in fields)
+        return dimensions, groups, start + 1, spans
+    if not graphical or start + count >= len(records):
+        message = "Combined storage needs weir dimensions, coefficient, pipe losses and a group count"
+        raise _problem(message, line)
+    rows = tuple(
+        (row_line, _storage_fields(raw, ge_annotation=True)) for row_line, raw in records[start : start + count + 1]
+    )
+    if tuple(len(tokens) for _, tokens in rows) != (2,) * count + (4,):
+        message = "Combined storage spillway rows and separate pipe header do not match the declared count"
+        raise _problem(message, line)
+    pipe_line, pipe_fields = rows[-1]
+    groups = _integer(pipe_fields[-1], pipe_line, minimum=1, maximum=MAX_FIXED_OUTLETS)
+    spans = tuple(SourceSpan("combined_outlet", row_line, token) for row_line, tokens in rows for token in tokens)
+    return tuple(_number(span.source_text, span.line) for span in spans[:-1]), groups, start + count + 1, spans
+
+
 def _combined_storage(
     records: list[tuple[int, str]],
     start: int,
@@ -369,31 +396,42 @@ def _combined_storage(
     name: str,
     line: int,
     weir_count: str,
+    *,
+    graphical: bool,
 ) -> tuple[Storage, int, tuple[SourceSpan, ...]]:
     count = _integer(weir_count, line, minimum=1, maximum=MAX_FIXED_OUTLETS)
-    outlet_line, raw = records[start]
-    outlet = _storage_fields(raw)
-    if len(outlet) != 2 * count + 4:
-        message = "Combined storage needs weir dimensions, coefficient, pipe losses and a group count"
-        raise _problem(message, outlet_line)
-    pipe_count = _integer(outlet[-1], outlet_line, minimum=1, maximum=MAX_FIXED_OUTLETS)
-    values, stop, spans = _terminated(records, start + 1, "pipe_group", storage_table=True, signed=True)
+    dimensions, pipe_count, pipe_start, outlet_spans = _combined_outlet_rows(records, start, count, graphical=graphical)
+    outlet_line = records[start][0]
+    values, stop, spans = _terminated(records, pipe_start, "pipe_group", storage_table=True, signed=True)
     if len(values) != 5 * pipe_count or stop >= len(records):
         message = "Pipe group data must match the declared group count and contain five operands per group"
         raise _problem(message, outlet_line)
-    dimensions = tuple(_number(token, outlet_line) for token in outlet[:-1])
+    if pipe_start > start + 1 and (
+        stop != pipe_start + pipe_count + 1
+        or any(len(_storage_fields(raw)) != 5 for _, raw in records[pipe_start : stop - 1])
+        or _storage_fields(records[stop - 1][1]) != ["-99"]
+    ):
+        message = "Native pipe group rows require five operands each and a separate -99 terminator"
+        raise _problem(message, outlet_line)
     coefficient, entrance, bend = dimensions[-3:]
     weirs = _free_weirs(dimensions[:-3], coefficient)
     pipes = tuple(_read_pipe_group(values[i : i + 5], entrance, bend, outlet_line) for i in range(0, len(values), 5))
     storage = Storage(
         identifier, "weir", name, weir=weirs[0], pipe=pipes[0], additional_weirs=weirs[1:], additional_pipes=pipes[1:]
     )
-    outlet_spans = tuple(SourceSpan("combined_outlet", outlet_line, token) for token in outlet)
     return storage, stop, (*outlet_spans, *spans)
 
 
 def _storage_discharge(
-    records: list[tuple[int, str]], start: int, identifier: str, name: str, line: int, flag: int, fields: list[str]
+    records: list[tuple[int, str]],
+    start: int,
+    identifier: str,
+    name: str,
+    line: int,
+    flag: int,
+    fields: list[str],
+    *,
+    graphical: bool,
 ) -> tuple[Storage, int, tuple[SourceSpan, ...]]:
     try:
         if flag == 0:
@@ -407,7 +445,7 @@ def _storage_discharge(
                 (SourceSpan("storage_ks", line, fields[2]), SourceSpan("storage_ms", line, fields[3])),
             )
         if flag == 2:
-            return _combined_storage(records, start, identifier, name, line, fields[2])
+            return _combined_storage(records, start, identifier, name, line, fields[2], graphical=graphical)
         if flag == 3:
             count = _integer(fields[2], line, minimum=1, maximum=MAX_FIXED_OUTLETS)
             values, stop, spans = _terminated(records, start, "free_weir", storage_table=True, signed=True)
@@ -546,7 +584,10 @@ def _graphical(lines: tuple[str, ...]) -> tuple[int, tuple[str, ...]]:
             message = f"Malformed graphical {section} count"
             raise _problem(message, markers[0] + 2)
         count = _integer(count_line[2:].strip(), markers[0] + 2, maximum=100_000)
-        if count > 0 and (section == "#INFLOW/OUTFLOW" or (section == "#STORAGES" and version != "6.52")):
+        if count > 0 and (
+            (section == "#INFLOW/OUTFLOW" and (version != "6.52" or _background_652_reference(header)))
+            or (section == "#STORAGES" and version != "6.52")
+        ):
             message = f"Graphical {section} feature is not characterised"
             raise _problem(message, markers[0] + 2, unsupported=True)
     if version in ("6.49", "6.52") or (version == "6.45" and _background_645(header)):
@@ -578,7 +619,11 @@ def _validate_empty_graphical_sections(header: tuple[str, ...], version: str) ->
     for index, (start, section) in enumerate(markers):
         if section not in empty:
             continue
-        if section == "#STORAGES" and version == "6.52" and _integer(header[start + 1].split()[1], start + 2):
+        if (
+            section in ("#STORAGES", "#INFLOW/OUTFLOW")
+            and version == "6.52"
+            and _integer(header[start + 1].split()[1], start + 2)
+        ):
             continue
         stop = markers[index + 1][0] if index + 1 < len(markers) else len(header) - 1
         if any(line.strip() not in ("", "C") for line in header[start + 2 : stop]):
@@ -586,18 +631,111 @@ def _validate_empty_graphical_sections(header: tuple[str, ...], version: str) ->
             raise _problem(message, start + 3, unsupported=True)
 
 
+_GRAPHICAL_TRANSFER_COLUMNS = (1, 8, 29, 35, 41, 44, 47, 53, 56, 65, 80, 95, 110, 125, 131, 134, 137)
+_GRAPHICAL_TRANSFER_CODES = {(0, 1, 0): 19, (0, 0, 0): 19, (1, 0, 2): 19, (1, 1, 2): 9}
+
+
+@dataclass(frozen=True, slots=True)
+class _GraphicalTransfer:
+    line: int
+    ordinal: str
+    label: str
+    upstream: int
+    downstream: int
+    print_flag: str
+    direction: int
+    count: int
+    code: int
+    formula: ChannelIOFormula | None
+    coordinates: tuple[Decimal, Decimal]
+    axes: tuple[tuple[int, str], tuple[int, str]]
+
+    @property
+    def node(self) -> int:
+        return self.upstream or self.downstream
+
+
+def _transfer_axis(row: tuple[int, str]) -> tuple[Decimal, Decimal, Decimal]:
+    line, raw = row
+    if len(raw) != 47 or not raw.startswith("C "):
+        message = "GE 6.52 transfer axis requires three drawing coordinates"
+        raise _problem(message, line, unsupported=True)
+    return _number(raw[2:17], line), _number(raw[17:32], line), _number(raw[32:47], line)
+
+
+def _graphical_transfer(rows: list[tuple[int, str]], ordinal: int) -> _GraphicalTransfer:
+    (line, header), x_axis, y_axis = rows
+    if len(header) != _GRAPHICAL_TRANSFER_COLUMNS[-1] or not header.startswith("C "):
+        message = "Uncharacterised GE 6.52 graphical transfer header width"
+        raise _problem(message, line, unsupported=True)
+    fields = [header[start:stop].strip() for start, stop in pairwise(_GRAPHICAL_TRANSFER_COLUMNS)]
+    identity, label = fields[:2]
+    upstream, downstream, printed, definition, count, direction, reuse = (
+        _integer(token, line) for token in fields[2:9]
+    )
+    formula_fields = tuple(_number(token, line) for token in fields[9:13])
+    code = _GRAPHICAL_TRANSFER_CODES.get((definition, direction, count))
+    point_order = (upstream, downstream) if direction else (downstream, upstream)
+    if (
+        identity != str(ordinal)
+        or not label
+        or code is None
+        or point_order[0] != 0
+        or point_order[1] == 0
+        or printed != (code == 19)
+        or reuse
+        or any(_integer(value, line) for value in fields[13:])
+        or (definition == 0 and any(formula_fields))
+    ):
+        message = "Uncharacterised GE 6.52 graphical transfer declaration, endpoint or diagnostic flag"
+        raise _problem(message, line, unsupported=True)
+    internal = 2 if direction else 0
+    coordinates = _transfer_axis(x_axis)[internal], _transfer_axis(y_axis)[internal]
+    return _GraphicalTransfer(
+        line,
+        identity,
+        label,
+        upstream,
+        downstream,
+        fields[4],
+        direction,
+        count,
+        code,
+        ChannelIOFormula(*formula_fields) if definition else None,
+        coordinates,
+        (x_axis, y_axis),
+    )
+
+
+def _graphical_transfers(header: tuple[str, ...]) -> tuple[_GraphicalTransfer, ...]:
+    marker = next(i for i, line in enumerate(header) if line.strip() == "C #INFLOW/OUTFLOW")
+    count = _integer(header[marker + 1].split()[1], marker + 2)
+    if not count:
+        return ()
+    rows = [
+        (i + 1, raw.rstrip())
+        for i, raw in enumerate(header[marker + 2 : -1], marker + 2)
+        if raw.strip() not in ("", "C")
+    ]
+    if count not in (1, 2) or len(rows) != count * 3:
+        message = "For the GE 6.52 #INFLOW/OUTFLOW feature, the transfer count must match one or two three-record declarations"
+        raise _problem(message, marker + 2, unsupported=True)
+    return tuple(_graphical_transfer(rows[i * 3 : i * 3 + 3], i + 1) for i in range(count))
+
+
 @dataclass(frozen=True, slots=True)
 class _GraphicalStorage:
     line: int
+    identifier: str
     name: str
     inlet_id: str
     outlet_id: str
     flag: int
     initial: Decimal
     code: Literal[6, 16]
-    spillways: tuple[tuple[Decimal, Decimal], ...]
-    coefficient: Decimal
-    elevation_pairs: tuple[tuple[Decimal, Decimal], ...]
+    native_width: bool
+    continuation: tuple[SourceSpan, ...]
+    relationships: _GraphicalStorageRelations
 
     @property
     def inlet(self) -> int:
@@ -608,66 +746,167 @@ class _GraphicalStorage:
         return int(decimal_number(self.outlet_id))
 
 
-def _graphical_storage(header: tuple[str, ...]) -> _GraphicalStorage | None:
+@dataclass(frozen=True, slots=True)
+class _GraphicalStorageRelations:
+    weirs: tuple[FreeWeir, ...]
+    pipes: tuple[PipeOutlet, ...]
+    ks_ms: tuple[Decimal, Decimal] | None
+    discharge_pairs: tuple[tuple[Decimal, Decimal], ...]
+    elevation: StorageElevationTable | StorageElevationFormula | None
+
+
+def _graphical_storage(header: tuple[str, ...]) -> tuple[_GraphicalStorage, ...]:
     marker = next(i for i, row in enumerate(header) if row.strip() == "C #STORAGES")
     count = _integer(header[marker + 1].split()[1], marker + 2)
     if count == 0:
-        return None
-    line = marker + 3
+        return ()
     end = next(i for i in range(marker + 2, len(header)) if header[i].strip() == "C #INFLOW/OUTFLOW")
-    rows = [
-        (i + 1, row.split()[1:])
-        for i, row in enumerate(header[marker + 2 : end], marker + 2)
-        if row.strip() != "C" and row.strip()
-    ]
+    rows = [(i + 1, row) for i, row in enumerate(header[marker + 2 : end], marker + 2) if row.strip() not in ("C", "")]
     message = "Uncharacterised GE 6.52 graphical storage declaration"
-    if count != 1 or not rows or len(rows[0][1]) < 14 or rows[0][1][0] != "1":
+    if count not in (1, 2) or not rows:
+        raise _problem(message, marker + 3, unsupported=True)
+    boundaries = [0]
+    if count == 2:
+        boundaries.extend(
+            i for i, (_, row) in enumerate(rows[1:], 1) if len(row.rstrip()) == 125 and row.split()[1] == "2"
+        )
+    if len(boundaries) != count:
+        raise _problem(message, marker + 3, unsupported=True)
+    stops = (*boundaries[1:], len(rows))
+    declarations = tuple(
+        _graphical_storage_declaration(rows[start:stop], str(index))
+        for index, (start, stop) in enumerate(zip(boundaries, stops, strict=True), 1)
+    )
+    if len({item.inlet for item in declarations}) != count:
+        message = "Graphical storage declarations require distinct inlets"
+        raise _problem(message, marker + 3, unsupported=True)
+    if count == 2 and (
+        {(item.flag, item.code) for item in declarations} != {(0, 16), (1, 6)}
+        or any(item.relationships.elevation is not None for item in declarations)
+    ):
+        message = "Uncharacterised GE 6.52 two-storage relationship or diagnostic layout"
+        raise _problem(message, marker + 3, unsupported=True)
+    return declarations
+
+
+def _graphical_storage_declaration(rows: list[tuple[int, str]], identity: str) -> _GraphicalStorage:
+    line, raw = rows[0]
+    fields = raw.split()[1:]
+    message = "Uncharacterised GE 6.52 graphical storage declaration"
+    if len(fields) < 14 or fields[0] != identity:
         raise _problem(message, line, unsupported=True)
-    fields = rows[0][1]
     name = " ".join(fields[1:-13])
     values = tuple(_number(token, line) for token in fields[-13:])
     inlet, outlet = (_integer(token, line, minimum=1) for token in fields[-13:-11])
-    flag = _integer(fields[-8], line)
+    flag = _integer(fields[-8], line, maximum=3)
     count_weirs = _integer(fields[-6], line, maximum=MAX_FIXED_OUTLETS)
+    native_width = len(raw.rstrip()) == 125
     if (
         inlet == outlet
         or values[-9] != 1
         or values[-5] not in (0, 1)
         or any(values[-4:])
-        or flag not in (2, 3)
-        or bool(count_weirs) != (flag == 3)
-        or bool(name) != (flag == 3)
+        or bool(count_weirs) != (flag == 3 or (flag == 2 and native_width))
+        or bool(name) != (flag != 2 or native_width)
+        or (not native_width and flag not in (2, 3))
     ):
         raise _problem(message, line, unsupported=True)
-    spillways, coefficient, pairs = _graphical_storage_rows(rows[1:], count_weirs, line)
+    continuation = tuple(SourceSpan("graphical_storage_record", row_line, row) for row_line, row in rows[1:])
+    data = tuple(tuple(_number(token, span.line) for token in span.source_text.split()[1:]) for span in continuation)
+    try:
+        if not native_width:
+            _validate_compact_graphical_storage(data, count_weirs, flag, line)
+        relationships = _graphical_storage_rows(data, count_weirs, flag, line)
+    except RorbFormatError:
+        raise
+    except ValueError as exc:
+        raise _problem(str(exc), line, unsupported=True) from exc
     return _GraphicalStorage(
-        line, name, fields[-13], fields[-12], flag, values[-7], 16 if values[-5] else 6, spillways, coefficient, pairs
+        line,
+        identity,
+        name,
+        fields[-13],
+        fields[-12],
+        flag,
+        values[-7],
+        16 if values[-5] else 6,
+        native_width,
+        continuation,
+        relationships,
     )
 
 
-def _graphical_storage_rows(
-    rows: list[tuple[int, list[str]]], count: int, line: int
-) -> tuple[tuple[tuple[Decimal, Decimal], ...], Decimal, tuple[tuple[Decimal, Decimal], ...]]:
-    values = [tuple(_number(token, row_line) for token in tokens) for row_line, tokens in rows]
+def _validate_compact_graphical_storage(
+    rows: tuple[tuple[Decimal, ...], ...], count: int, flag: int, line: int
+) -> None:
+    """Preserve the narrower previously recognised compact drawing layouts."""
     message = "Graphical storage continuation differs from its declared outlet and elevation layout"
-    if not count:
-        # The observed pipe-only declaration has one pipe group, no spillway or elevation pairs.
-        if tuple(map(len, values)) != (4, 5, 7, 1) or values[0] != (0, 0, 0, 1) or values[3] != (0,):
+    if flag == 2:
+        if tuple(map(len, rows)) != (4, 5, 7, 1) or rows[0] != (0, 0, 0, 1) or rows[3] != (0,):
             raise _problem(message, line, unsupported=True)
-        return (), Decimal(0), ()
-    if (
-        len(values) != count + 5
-        or any(len(row) != 2 for row in values[:count])
-        or len(values[count]) != 4
-        or any(values[count][1:])
-        or values[count + 1] != (0, 0, 1, 0, 0, 0, 0)
-        or len(values[count + 2]) != 1
-        or values[count + 2][0] < 2
-        or values[count + 2][0] != len(values[-2])
-        or len(values[-1]) != len(values[-2])
-    ):
+        return
+    if len(rows) != count + 5 or any(rows[count][1:]) or rows[count + 1] != (0, 0, 1, 0, 0, 0, 0):
         raise _problem(message, line, unsupported=True)
-    return tuple((row[0], row[1]) for row in values[:count]), values[count][0], tuple(zip(*values[-2:], strict=True))
+
+
+def _graphical_pair_rows(
+    rows: tuple[tuple[Decimal, ...], ...], count: Decimal, line: int
+) -> tuple[tuple[Decimal, Decimal], ...]:
+    if count < 2 or len(rows) != 2 or any(len(row) != count for row in rows):
+        message = "Graphical storage continuation differs from its declared relationship count"
+        raise _problem(message, line, unsupported=True)
+    first, second = rows
+    return tuple(zip(first, second, strict=True))
+
+
+def _graphical_storage_elevation(
+    relation: tuple[Decimal, ...], rows: tuple[tuple[Decimal, ...], ...], line: int
+) -> StorageElevationTable | StorageElevationFormula | None:
+    a, b, datum = relation[3:6]
+    selector = relation[2]
+    if not rows or len(rows[0]) != 1:
+        message = "Graphical storage continuation omits its elevation count"
+        raise _problem(message, line, unsupported=True)
+    count = rows[0][0]
+    if selector == 1:
+        return StorageElevationTable(_graphical_pair_rows(rows[1:], count, line))
+    if selector in (0, 2) and count == 0 and len(rows) == 1:
+        return StorageElevationFormula(a, b, datum) if selector == 2 else None
+    message = "Graphical storage continuation differs from its declared elevation layout"
+    raise _problem(message, line, unsupported=True)
+
+
+def _graphical_storage_rows(
+    rows: tuple[tuple[Decimal, ...], ...], count: int, flag: int, line: int
+) -> _GraphicalStorageRelations:
+    message = "Graphical storage continuation differs from its declared outlet and elevation layout"
+    if len(rows) < count + 3 or any(len(row) != 2 for row in rows[:count]) or len(rows[count]) != 4:
+        raise _problem(message, line, unsupported=True)
+    coefficient, entrance, bend, group_value = rows[count]
+    groups = _integer(str(group_value), line, maximum=MAX_FIXED_OUTLETS)
+    pipe_rows = rows[count + 1 : count + 1 + groups]
+    tail = rows[count + 1 + groups :]
+    if any(len(row) != 5 for row in pipe_rows) or len(pipe_rows) != groups or not tail or len(tail[0]) != 7:
+        raise _problem(message, line, unsupported=True)
+    weir_values = tuple(value for row in rows[:count] for value in row)
+    weirs = _free_weirs(weir_values, coefficient)
+    pipes = tuple(_read_pipe_group(row, entrance, bend, line) for row in pipe_rows) if flag == 2 else ()
+    if flag == 2 and not pipes:
+        raise _problem(message, line, unsupported=True)
+    relation = tail[0]
+    if flag == 2 and not count and rows[0] == (0, 0, 0, 1) and tail == ((0, 0, 1, 0, 0, 0, 0), (0,)):
+        # Retain the existing pipe-only source discriminator. The computational
+        # selector rejects zero-spillway flag 2 before a model can be constructed.
+        return _GraphicalStorageRelations((), pipes, None, (), None)
+    sq_count = relation[-1]
+    pairs = _graphical_pair_rows(tail[1:3], sq_count, line) if sq_count else ()
+    if flag == 1 and not pairs:
+        raise _problem(message, line, unsupported=True)
+    elevation = _graphical_storage_elevation(relation, tail[3:] if sq_count else tail[1:], line)
+    if flag in (2, 3) and elevation is None:
+        raise _problem(message, line, unsupported=True)
+    ks_ms = (relation[0], relation[1]) if flag == 0 else None
+    return _GraphicalStorageRelations(weirs, pipes, ks_ms, pairs if flag == 1 else (), elevation)
 
 
 def _check_graphical_storage_control(
@@ -688,16 +927,30 @@ def _check_graphical_storage_control(
         raise _problem(message, flag_line, unsupported=True)
 
 
+def _storage_declaration_for_control(
+    remaining: list[_GraphicalStorage], records: list[tuple[int, str]], cursor: int, code: int | str
+) -> _GraphicalStorage:
+    line = records[cursor][0]
+    if cursor + 3 >= len(records):
+        message = "Storage needs its name on the next physical record and a relationship definition"
+        raise _problem(message, line)
+    name = records[cursor + 1][1]
+    candidates = remaining if len(remaining) == 1 else [item for item in remaining if item.name == name]
+    if len(candidates) != 1:
+        message = "Computational storage does not identify a unique graphical declaration"
+        raise _problem(message, line, unsupported=True)
+    declaration = candidates[0]
+    _check_graphical_storage_control(declaration, records, cursor, code)
+    remaining.remove(declaration)
+    return declaration
+
+
 def _check_graphical_storage(declaration: _GraphicalStorage, storage: Storage, line: int) -> None:
-    relation = storage.elevation_storage
-    weirs = (storage.weir, *storage.additional_weirs)
-    if (
-        storage.pipe is not None
-        or any(weir is None or weir.coefficient != declaration.coefficient for weir in weirs)
-        or tuple((weir.crest_m, weir.length_m) for weir in weirs if weir is not None) != declaration.spillways
-        or not isinstance(relation, StorageElevationTable)
-        or relation.pairs != declaration.elevation_pairs
-    ):
+    weirs = () if storage.weir is None else (storage.weir, *storage.additional_weirs)
+    pipes = () if storage.pipe is None else (storage.pipe, *storage.additional_pipes)
+    ks_ms = None if storage.ks is None or storage.ms is None else (storage.ks, storage.ms)
+    actual = _GraphicalStorageRelations(weirs, pipes, ks_ms, storage.storage_discharge, storage.elevation_storage)
+    if actual != declaration.relationships:
         message = "Graphical and computational storage definitions disagree"
         raise _problem(message, line, unsupported=True)
 
@@ -1054,6 +1307,64 @@ def _graphical_connector_aliases(
     return aliases
 
 
+def _distributed_graphical_transfer_spans(
+    controls: tuple[ControlStep, ...], edges: dict[str, _GraphicalReach], transfer: _GraphicalTransfer, index: int
+) -> tuple[SourceSpan, ...]:
+    spans: list[SourceSpan] = []
+    node = transfer.node
+    for step in controls[index:]:
+        if step.channel_io_type is not None and not step.channel_io_reaches:
+            continue  # The reversed witness places its point transfer before the first route.
+        edge = edges.get(step.reach_id) if step.code == 5 and step.reach_id is not None else None
+        if edge is None or edge.start != node:
+            break
+        spans.append(SourceSpan(f"control_{index}_graphical_transfer_reach_id", edge.line, edge.identifier))
+        node = edge.finish
+        if len(spans) == transfer.count:
+            return tuple(spans)
+    message = "Distributed graphical transfer requires two directed downstream routing controls"
+    raise _problem(message, transfer.line, unsupported=True)
+
+
+def _bind_graphical_transfer(
+    model: CatchmentModel,
+    nodes: dict[int, tuple[int, tuple[str, ...]]],
+    edges: dict[str, _GraphicalReach],
+    remaining: list[_GraphicalTransfer],
+    running: int | None,
+    index: int,
+    step: ControlStep,
+) -> tuple[SourceSpan, ...]:
+    matching = [
+        row
+        for row in remaining
+        if row.node == running
+        and row.code == step.code
+        and row.direction == step.channel_io_type
+        and row.count == step.channel_io_reaches
+        and row.formula == step.channel_io_formula
+        and step.label == (row.label if row.formula is not None else "")
+    ]
+    if len(matching) != 1:
+        message = "Computational transfer has no unique matching graphical declaration at its running node"
+        raise _problem(message, unsupported=True)
+    transfer = matching[0]
+    line, tokens = nodes[transfer.node]
+    if transfer.coordinates != (_number(tokens[2], line), _number(tokens[3], line)):
+        message = "Graphical transfer coordinates disagree with its declared physical node"
+        raise _problem(message, transfer.line, unsupported=True)
+    remaining.remove(transfer)
+    key = f"control_{index}_graphical_transfer"
+    return (
+        SourceSpan(f"{key}_id", transfer.line, transfer.ordinal),
+        SourceSpan(f"{key}_node_id", transfer.line, tokens[1]),
+        SourceSpan(f"{key}_label", transfer.line, transfer.label),
+        SourceSpan(f"{key}_print_flag", transfer.line, transfer.print_flag),
+        *(SourceSpan(f"{key}_{axis}", row[0], row[1]) for axis, row in zip(("x", "y"), transfer.axes, strict=True)),
+        *(_distributed_graphical_transfer_spans(model.controls, edges, transfer, index) if transfer.count else ()),
+    )
+
+
 def _walk_graphical_prints(  # noqa: C901 -- ordered reach, stack, storage, translation and print controls
     model: CatchmentModel,
     nodes: dict[int, tuple[int, tuple[str, ...]]],
@@ -1062,17 +1373,20 @@ def _walk_graphical_prints(  # noqa: C901 -- ordered reach, stack, storage, tran
     outlet: int,
     *,
     code_one_starts_branch: bool = False,
-    storage: _GraphicalStorage | None = None,
+    storages: dict[str, _GraphicalStorage] | None = None,
+    transfers: tuple[_GraphicalTransfer, ...] = (),
     translations: dict[int, _GraphicalReach] | None = None,
     aliases: dict[int, int] | None = None,
 ) -> tuple[SourceSpan, ...]:
     aliases = {} if aliases is None else aliases
+    remaining_storages = {} if storages is None else storages.copy()
     source_nodes = {node for node, (line, tokens) in nodes.items() if _integer(tokens[5], line) == 1}
     prints = {point.identifier: point for point in model.print_locations}
     physical_points = {label: node for node, (_, label) in points.items()} if aliases else {}
     spans: list[SourceSpan] = []
     running: int | None = None
     stack: list[int] = []
+    remaining_transfers = list(transfers)
     for index, step in enumerate(model.controls, start=1):
         if step.reach_id is not None:
             if code_one_starts_branch and step.code == 1 and running is not None:
@@ -1099,25 +1413,30 @@ def _walk_graphical_prints(  # noqa: C901 -- ordered reach, stack, storage, tran
                 message = "Computational confluence does not meet at one graphical node"
                 raise _problem(message, unsupported=True)
         elif step.storage_id is not None:
+            storage = remaining_storages.pop(step.storage_id, None)
             if storage is None or running != storage.inlet:
                 message = "Computational storage does not follow the declared graphical inlet"
                 raise _problem(message, storage.line if storage is not None else None, unsupported=True)
             spans.extend(_graphical_storage_spans(storage, step.storage_id))
             running = storage.outlet
-            storage = None
         elif step.code == 8 and translations is not None:
             edge = _take_graphical_translation(running, translations, source_nodes, step)
             running = edge.finish
             spans.append(SourceSpan(f"control_{index}_graphical_translation_reach_id", edge.line, edge.identifier))
+        elif transfers and step.channel_io_type is not None:
+            spans.extend(_bind_graphical_transfer(model, nodes, edges, remaining_transfers, running, index, step))
         elif step.print_id is not None:
             point = prints[step.print_id]
             node = physical_points.get(point.label) if aliases else running
             if node is not None and aliases.get(node, node) != running:
                 node = None
             spans.append(_645_print_span(node, point, points, nodes, code=step.code))
-    if storage is not None:
+    if remaining_storages:
         message = "Graphical storage declaration has no remaining computational storage control"
-        raise _problem(message, storage.line, unsupported=True)
+        raise _problem(message, next(iter(remaining_storages.values())).line, unsupported=True)
+    if remaining_transfers:
+        message = "Graphical transfer declaration has no remaining computational control"
+        raise _problem(message, remaining_transfers[0].line, unsupported=True)
     if edges or points or translations or running != outlet:
         message = "Multiple graphical prints do not exhaust the drawing at the terminal outlet"
         raise _problem(message, unsupported=True)
@@ -1126,7 +1445,9 @@ def _walk_graphical_prints(  # noqa: C901 -- ordered reach, stack, storage, tran
 
 def _graphical_storage_spans(graphical: _GraphicalStorage, identifier: str) -> tuple[SourceSpan, ...]:
     return (
-        SourceSpan(f"{identifier}_graphical_id", graphical.line, "1"),
+        SourceSpan(f"{identifier}_graphical_id", graphical.line, graphical.identifier),
+        SourceSpan(f"{identifier}_graphical_discharge_flag", graphical.line, str(graphical.flag)),
+        *graphical.continuation,
         SourceSpan(f"{identifier}_graphical_inlet_node_id", graphical.line, graphical.inlet_id),
         SourceSpan(f"{identifier}_graphical_outlet_node_id", graphical.line, graphical.outlet_id),
         SourceSpan(f"{identifier}_graphical_print_flag", graphical.line, "1" if graphical.code == 16 else "0"),
@@ -1147,6 +1468,7 @@ def _validate_annotated_node(
     translation_645: bool,
     ge649: bool,
     gauging: bool,
+    source_fi: bool,
 ) -> None:
     """Validate the bounded annotated node record and preserve raw excess metadata."""
     widths = (13, 14)
@@ -1167,7 +1489,8 @@ def _validate_annotated_node(
     # Preserve the non-source field as metadata; never add it to the runoff area.
     area_valid = area > 0 if source else area >= 0 if background_645 else area == 0
     area_comment = _integer(tokens[-1], line)
-    if not area_valid or fi != 0 or area_comment not in ((0, 1) if ge649 and source else (0,)):
+    fi_valid = 0 <= fi <= 1 if source_fi and source else fi == 0
+    if not area_valid or not fi_valid or area_comment not in ((0, 1) if ge649 and source else (0,)):
         message = "Annotated graphical source area, impervious fraction or comment field is uncharacterised"
         raise _problem(message, line, unsupported=True)
     terminal_flags = (72,) if ge649 else (0,) if translation_645 else (70, 71) if gauging else (70,)
@@ -1188,9 +1511,30 @@ def _validate_annotated_node(
 
 
 _AnnotatedNodes = tuple[dict[int, tuple[int, tuple[str, ...]]], dict[int, tuple[int, str]], int, tuple[SourceSpan, ...]]
+_EditorPrintLayout = Literal["actual", "dummy", "raw", "unprinted"]
 
 
-def _annotated_gauging_layout(controls: list[ControlStep], *, background_645: bool, reference_652: bool) -> bool:
+def _ge652_editor_print_layout(controls: list[ControlStep], points: list[PrintLocation]) -> _EditorPrintLayout | None:
+    """Select the GE 6.52 T F populations evidenced by the editor saves."""
+    codes = tuple(step.code for step in controls)
+    if any(code not in (1, 2, 3, 4, 5, 7, "7.1", "7.2") for code in codes):
+        return None
+    prints = tuple(step.code for step in controls if step.print_id is not None)
+    if codes[-1:] == ("7.1",) and prints == ("7.1", "7.1", "7.1"):
+        return "actual"
+    if codes[-1:] == (7,) and prints == ("7.2", "7.2", 7):
+        return "dummy"
+    if all(not point.label for point in points):
+        if codes[-1:] == (7,) and prints == (7, 7):
+            return "raw"
+        if codes[-1:] in ((2,), (5,)) and prints == (7,):
+            return "unprinted"
+    return None
+
+
+def _annotated_gauging_layout(
+    controls: list[ControlStep], *, background_645: bool, reference_652: bool, editor_layout: _EditorPrintLayout | None
+) -> bool:
     """Recognise only the retained graphical gauging control populations.
 
     This is source admission. RunModel still checks the selected event's
@@ -1200,6 +1544,8 @@ def _annotated_gauging_layout(controls: list[ControlStep], *, background_645: bo
     prints = tuple(code for code in codes if code in (7, "7.1", "7.2"))
     if not any(code in _GAUGING_CONTROLS for code in prints):
         return False
+    if editor_layout in ("actual", "dummy"):
+        return True
     shifts = tuple(step.translation_increments for step in controls if step.code == 8)
     if reference_652:
         valid = prints == ("7.1",) and codes[-1] == "7.1" and not shifts
@@ -1227,12 +1573,17 @@ def _bind_annotated_graphical_point(
     *,
     raw_excess: bool,
     storage: bool,
+    allow_blank_terminal: bool,
+    allow_blank_ordinary: bool,
 ) -> None:
     following = header[line].strip() if line < len(header) else ""
-    unnamed_terminal = raw_excess and _integer(tokens[6], line) == 1 and following == "C"
+    unnamed_terminal = (raw_excess or allow_blank_terminal) and _integer(tokens[6], line) == 1 and following == "C"
     observed = _integer(tokens[-3], line) == 71
     attached = _is_node_text(following.split())
-    if (not storage and _integer(tokens[5], line) != 0) or not (attached or unnamed_terminal or observed):
+    blank_ordinary = allow_blank_ordinary and tokens[-3] == "70" and following == "C"
+    if (not storage and _integer(tokens[5], line) != 0) or not (
+        attached or unnamed_terminal or observed or blank_ordinary
+    ):
         message = "Annotated ordinary prints require an attached physical location on a non-source node"
         raise _problem(message, line, unsupported=True)
     label = following[1:].strip() if attached else ""
@@ -1247,18 +1598,21 @@ def _annotated_graphical_nodes(
     background_645: bool,
     reference_652: bool,
     storage: bool = False,
+    blank_storage_outlet: bool = False,
     translation_645: bool = False,
     ge649: bool = False,
     gauging: bool = False,
+    transfers: bool = False,
+    editor_layout: _EditorPrintLayout | None = None,
+    source_fi: bool = False,
 ) -> _AnnotatedNodes:
     rows = _graphic_entity_rows(header, "#NODES", columns=13, ge649=ge649)
     nodes: dict[int, tuple[int, tuple[str, ...]]] = {}
     points: dict[int, tuple[int, str]] = {}
     outlets: list[int] = []
     spans: list[SourceSpan] = []
-    raw_excess = not (background_645 or reference_652 or ge649) and any(
-        tokens[5] == "1" and tokens[-2] == "1" for _, tokens in rows
-    )
+    raw_sources = sum(tokens[5] == "1" and tokens[-2] == "1" for _, tokens in rows)
+    raw_excess = not (background_645 or reference_652 or ge649) and raw_sources > 0
     for line, tokens in rows:
         _validate_annotated_node(
             line,
@@ -1270,6 +1624,7 @@ def _annotated_graphical_nodes(
             translation_645=translation_645,
             ge649=ge649,
             gauging=gauging,
+            source_fi=source_fi,
         )
         node = _integer(tokens[1], line, minimum=1)
         nodes[node] = (line, tokens)
@@ -1282,31 +1637,80 @@ def _annotated_graphical_nodes(
             spans.append(SourceSpan("graphical_excess_flag", line, tokens[-2]))
         if _integer(tokens[-3], line) in (70, 71, 72):
             _bind_annotated_graphical_point(
-                header, points, spans, node, line, tokens, raw_excess=raw_excess, storage=storage
+                header,
+                points,
+                spans,
+                node,
+                line,
+                tokens,
+                raw_excess=raw_excess,
+                storage=storage,
+                allow_blank_terminal=blank_storage_outlet or transfers,
+                allow_blank_ordinary=editor_layout in ("raw", "unprinted"),
             )
     if len(outlets) != 1:
         message = "Annotated graphical profile requires exactly one physical terminal"
         raise _problem(message, unsupported=True)
-    terminal_printed = outlets[0] in points
+    outlet = outlets[0]
+    _validate_annotated_print_selection(
+        nodes,
+        points,
+        outlet,
+        raw_sources=raw_sources,
+        raw_excess=raw_excess,
+        background_645=background_645,
+        reference_652=reference_652,
+        storage=storage,
+        translation_645=translation_645,
+        ge649=ge649,
+        gauging=gauging,
+        editor_layout=editor_layout,
+        transfers=transfers,
+    )
+    return nodes, points, outlet, tuple(spans)
+
+
+def _validate_annotated_print_selection(
+    nodes: dict[int, tuple[int, tuple[str, ...]]],
+    points: dict[int, tuple[int, str]],
+    outlet: int,
+    *,
+    raw_sources: int,
+    raw_excess: bool,
+    background_645: bool,
+    reference_652: bool,
+    storage: bool,
+    translation_645: bool,
+    ge649: bool,
+    gauging: bool,
+    editor_layout: _EditorPrintLayout | None,
+    transfers: bool,
+) -> None:
+    terminal_printed = outlet in points
+    line, terminal = nodes[outlet]
+    if editor_layout is not None:
+        expected_raw = 2 if editor_layout == "raw" else 0
+        if raw_sources != expected_raw or terminal[-2] != "0" or terminal_printed != (editor_layout != "unprinted"):
+            message = "Graphical outlet or source excess flags disagree with the GE 6.52 editor print layout"
+            raise _problem(message, line, unsupported=True)
     if gauging:
         names = tuple(label for node, (_, label) in points.items() if nodes[node][1][-3] != "71")
         if not terminal_printed or len(set(names)) != len(names):
             message = "Annotated gauging layout requires a terminal and distinct ordinary or dummy print names"
             raise _problem(message, unsupported=True)
-        return nodes, points, outlets[0], tuple(spans)
-    allows_one_or_two = background_645 or raw_excess or (reference_652 and terminal_printed)
+        return
+    allows_one_or_two = background_645 or raw_excess or (reference_652 and terminal_printed) or transfers
     counts = (1, 2) if allows_one_or_two and not translation_645 else (2,) if terminal_printed else (1,)
-    line, terminal = nodes[outlets[0]]
-    if not (background_645 or raw_excess or reference_652 or storage or ge649) and terminal[-2] != "7":
+    if not (background_645 or raw_excess or reference_652 or storage or ge649 or editor_layout or transfers) and (
+        terminal[-2] != "7"
+    ):
         message = "Uncharacterised annotated graphical ordinary print or excess flag"
         raise _problem(message, line, unsupported=True)
     no_print = not points and terminal[-2] == "7" and not (background_645 or raw_excess or reference_652 or storage)
-    if (not no_print and (not points or (not (storage or ge649) and len(points) not in counts))) or len(
-        {label for _, label in points.values()}
-    ) != len(points):
+    distinct_names = editor_layout == "raw" or len({label for _, label in points.values()}) == len(points)
+    if not distinct_names or (not no_print and (not points or (not (storage or ge649) and len(points) not in counts))):
         message = "Annotated graphical profile requires one outlet and distinct named ordinary prints"
         raise _problem(message, unsupported=True)
-    return nodes, points, outlets[0], tuple(spans)
 
 
 def _annotated_graphical_reaches(
@@ -1316,7 +1720,7 @@ def _annotated_graphical_reaches(
     *,
     background_645: bool,
     reference_652: bool,
-    storage: _GraphicalStorage | None = None,
+    storages: tuple[_GraphicalStorage, ...] = (),
     allow_zero_terminal: bool = False,
     translation_645: bool = False,
     ge649: bool = False,
@@ -1369,7 +1773,7 @@ def _annotated_graphical_reaches(
             length,
         )
     excluded = {outlet}
-    if storage is not None:
+    for storage in storages:
         _check_graphical_storage_endpoints(storage, nodes, outlet)
         excluded.add(storage.inlet)
     if starts != set(nodes) - excluded:
@@ -1427,13 +1831,18 @@ def _bind_annotated_graphics(  # noqa: C901 -- bind each source and reach before
     *,
     background_645: bool,
     reference_652: bool,
-    storage: _GraphicalStorage | None = None,
+    storages: dict[str, _GraphicalStorage] | None = None,
+    transfers: tuple[_GraphicalTransfer, ...] = (),
     allow_zero_terminal: bool = False,
     translation_645: bool = False,
     ge649: bool = False,
+    source_fi: bool = False,
 ) -> tuple[SourceSpan, ...]:
     """Bind the unchanged computation vector by explicit IDs, not drawing order or unique lengths."""
     nodes, points, outlet, node_spans = node_binding
+    if transfers and (set(points) != {outlet} or any(tokens[-2] != "0" for _, tokens in nodes.values())):
+        message = "GE 6.52 graphical transfers require one ordinary outlet print and no raw excess"
+        raise _problem(message, nodes[outlet][0], unsupported=True)
     if len(model.print_locations) != len(points):
         message = "Ordinary print count differs from the annotated graphical selection"
         raise _problem(message, unsupported=True)
@@ -1443,7 +1852,7 @@ def _bind_annotated_graphics(  # noqa: C901 -- bind each source and reach before
         outlet,
         background_645=background_645,
         reference_652=reference_652,
-        storage=storage,
+        storages=tuple(storages.values()) if storages is not None else (),
         allow_zero_terminal=allow_zero_terminal,
         translation_645=translation_645,
         ge649=ge649,
@@ -1473,7 +1882,19 @@ def _bind_annotated_graphics(  # noqa: C901 -- bind each source and reach before
         edge = candidate[0]
         if step.subarea_id is not None:
             source_node = nodes[edge.start]
-            spans.append(_annotated_source_span(areas[step.subarea_id], edge, source_node, annotation))
+            area = areas[step.subarea_id]
+            spans.append(_annotated_source_span(area, edge, source_node, annotation))
+            if source_fi:
+                line, tokens = source_node
+                graphical_fi = _number(tokens[-4], line)
+                if (
+                    graphical_fi.as_tuple().exponent != -6
+                    or area.impervious_fraction.as_tuple().exponent != -5
+                    or abs(graphical_fi - area.impervious_fraction) > Decimal("0.0000055")
+                ):
+                    message = "Graphical and computational impervious fractions disagree at their written precision"
+                    raise _problem(message, line, unsupported=True)
+                spans.append(SourceSpan(f"{area.identifier}_graphical_impervious_fraction", line, tokens[-4]))
             if not background_645 and source_node[1][-2] == "1":
                 spans.append(SourceSpan(f"{step.subarea_id}_raw_excess_flag", source_node[0], "1"))
         elif annotation[2] is not None:
@@ -1491,12 +1912,181 @@ def _bind_annotated_graphics(  # noqa: C901 -- bind each source and reach before
             edges,
             outlet,
             code_one_starts_branch=True,
-            storage=storage,
+            storages=storages,
+            transfers=transfers,
             translations=translations or None,
             aliases=aliases,
         )
     )
     return tuple(spans)
+
+
+def _mixed_translated_nodes(
+    header: tuple[str, ...], area: SubArea, *, native: bool
+) -> tuple[dict[int, tuple[int, tuple[str, ...]]], tuple[int, ...], tuple[SourceSpan, ...]]:
+    rows = _graphic_entity_rows(header, "#NODES", columns=14)
+    if len(rows) != 5:
+        message = "The mixed translated-link profile requires five graphical nodes"
+        raise _problem(message, unsupported=True)
+    nodes: dict[int, tuple[int, tuple[str, ...]]] = {}
+    sources: list[int] = []
+    spans: list[SourceSpan] = []
+    for line, tokens in rows:
+        _validate_annotated_node(
+            line,
+            tokens,
+            len(rows),
+            background_645=False,
+            reference_652=False,
+            storage=False,
+            translation_645=False,
+            ge649=False,
+            gauging=False,
+            source_fi=False,
+        )
+        node = int(tokens[1])
+        nodes[node] = (line, tokens)
+        spans.append(SourceSpan("graphical_node_id", line, tokens[1]))
+        if tokens[5] == "1":
+            sources.append(node)
+    if len(sources) != 1 or area.impervious_fraction != 0:
+        message = "Mixed translated links require one pervious graphical source"
+        raise _problem(message, unsupported=True)
+    line, tokens = nodes[sources[0]]
+    if native:
+        spans.append(_annotated_source_area_span(area, line, tokens))
+    elif _number(tokens[-5], line) != area.area_km2:
+        message = "Graphical translated-link source and computational area disagree"
+        raise _problem(message, line, unsupported=True)
+    else:
+        spans.append(SourceSpan(f"{area.identifier}_graphical_node_id", line, tokens[1]))
+    order = [sources[0]]
+    for _ in range(len(nodes) - 1):
+        next_node = int(nodes[order[-1]][1][7])
+        if next_node == 0 or next_node in order:
+            message = "Mixed translated links require a single directed path from source to outlet"
+            raise _problem(message, unsupported=True)
+        order.append(next_node)
+    terminal = nodes[order[-1]][1]
+    if (
+        any(nodes[node][1][-3:-1] != ("0", "0") for node in order[:-1])
+        or terminal[-3:-1] != ("70", "0")
+        or terminal[6:8] != ("1", "0")
+    ):
+        message = "Mixed translated links require only one ordinary outlet print and no raw excess"
+        raise _problem(message, unsupported=True)
+    return nodes, tuple(order), tuple(spans)
+
+
+def _mixed_translated_edges(header: tuple[str, ...], order: tuple[int, ...]) -> tuple[tuple[int, tuple[str, ...]], ...]:
+    rows = _graphic_entity_rows(header, "#REACHES", columns=12)
+    if len(rows) != 4 or any(len(tokens) != 12 or tokens[-2:] != ("1", "0") for _, tokens in rows):
+        message = "Mixed translated links require four reach rows with one coordinate per axis"
+        raise _problem(message, unsupported=True)
+    by_start = {_integer(tokens[-9], line, minimum=1): (line, tokens) for line, tokens in rows}
+    if by_start.keys() != set(order[:-1]):
+        message = "Mixed translated reach starts do not match the directed graphical path"
+        raise _problem(message, unsupported=True)
+    boundary = next(i for i, raw in enumerate(header) if raw.strip() == "C #STORAGES")
+    stops = [line - 1 for line, _ in rows[1:]] + [boundary]
+    for (line, _), stop in zip(rows, stops, strict=True):
+        coordinates = [raw.split() for raw in header[line:stop] if raw.strip() not in ("", "C")]
+        if [len(row) for row in coordinates] != [2, 2]:
+            message = "Mixed translated reach requires a complete coordinate pair"
+            raise _problem(message, line, unsupported=True)
+    return tuple(by_start[node] for node in order[:-1])
+
+
+def _mixed_routed_span(
+    reach: Reach,
+    step: ControlStep,
+    edge: tuple[int, tuple[str, ...]],
+    source: tuple[int, tuple[str, ...]] | None,
+) -> SourceSpan:
+    line, tokens = edge
+    type_matches = _integer(tokens[-6], line) == reach.reach_type
+    slope = _number(tokens[-3], line)
+    if (
+        not type_matches
+        or reach.length_km <= 0
+        or _number(tokens[-4], line) != reach.length_km
+        or slope != (reach.slope_percent or 0)
+        or tokens[-7] != "0"
+        or tokens[-5] != "0"
+    ):
+        message = "Graphical routed reach type, length, slope or flags disagree with the computation"
+        raise _problem(message, line, unsupported=True)
+    if step.label:
+        annotation = _ANNOTATED_REACH_LABEL.match(step.label)
+        expected = (tokens[1], None, None) if source is None else (tokens[1], source[1][1], source[1][8])
+        if annotation is None or annotation.groups() != expected:
+            message = "Mixed graphical reach annotation disagrees with its directed edge or source"
+            raise _problem(message, line, unsupported=True)
+    return SourceSpan(f"{reach.identifier}_graphical_reach_id", line, tokens[1])
+
+
+def _mixed_translation_spans(step: ControlStep, edge: tuple[int, tuple[str, ...]]) -> tuple[SourceSpan, ...]:
+    line, tokens = edge
+    shift = _integer(tokens[-7], line, minimum=-MAX_TRANSLATION_INCREMENTS, maximum=MAX_TRANSLATION_INCREMENTS)
+    if (
+        shift != -2
+        or shift != step.translation_increments
+        or tokens[-5] != ("1" if step.code == 18 else "0")
+        or tokens[-6] != "2"
+        or _number(tokens[-4], line) <= 0
+        or _number(tokens[-3], line) <= 0
+    ):
+        message = "Translated graphical link disagrees with the signed shift, print flag or inactive reach layout"
+        raise _problem(message, line, unsupported=True)
+    fields = (
+        ("reach_id", tokens[1]),
+        ("upstream_node_id", tokens[-9]),
+        ("downstream_node_id", tokens[-8]),
+        ("shift", tokens[-7]),
+        ("inactive_reach_type", tokens[-6]),
+        ("print_flag", tokens[-5]),
+        ("inactive_length_km", tokens[-4]),
+        ("inactive_slope_percent", tokens[-3]),
+    )
+    return tuple(SourceSpan(f"control_2_graphical_translation_{name}", line, value) for name, value in fields)
+
+
+def _bind_mixed_translated_link(
+    header: tuple[str, ...], model: CatchmentModel, *, native: bool
+) -> tuple[SourceSpan, ...]:
+    codes = tuple(step.code for step in model.controls)
+    if (
+        codes not in ((1, 8, 5, 5, 7), (1, 18, 5, 5, 7))
+        or tuple(reach.reach_type for reach in model.reaches) != (ReachType.NATURAL, ReachType.LINED, ReachType.DROWNED)
+        or len(model.subareas) != 1
+        or len(model.print_locations) != 1
+        or tuple(bool(step.label) for step in model.controls[:4])
+        != ((True, False, True, True) if native else (False,) * 4)
+    ):
+        message = "Uncharacterised GE mixed translated-link computation vector"
+        raise _problem(message, unsupported=True)
+    nodes, order, node_spans = _mixed_translated_nodes(header, model.subareas[0], native=native)
+    edges = _mixed_translated_edges(header, order)
+    if tuple(_integer(tokens[-8], line) for line, tokens in edges) != order[1:]:
+        message = "Mixed translated reach endpoints disagree with the directed graphical path"
+        raise _problem(message, unsupported=True)
+    outlet = order[-1]
+    line, tokens = nodes[outlet]
+    following = header[line].strip()
+    if following != "C":
+        message = "Uncharacterised graphical outlet label record for a mixed translated link"
+        raise _problem(message, line, unsupported=True)
+    label = "" if native else "Outlet"
+    routed = tuple(
+        _mixed_routed_span(reach, model.controls[index], edges[index], nodes[order[0]] if index == 0 else None)
+        for reach, index in zip(model.reaches, (0, 2, 3), strict=True)
+    )
+    return (
+        *node_spans,
+        *routed,
+        *_mixed_translation_spans(model.controls[1], edges[1]),
+        _645_print_span(outlet, model.print_locations[0], {outlet: (line, label)}, {outlet: (line, tokens)}),
+    )
 
 
 _REACH_MODES = {
@@ -1590,8 +2180,18 @@ def _parse_channel_io_table(
     return table, after - 1, (SourceSpan("channel_io_pair_count", count_line, raw_count), *spans)
 
 
-def _parse_channel_io_formula(operand: tuple[int, str]) -> tuple[ChannelIOFormula, tuple[SourceSpan, ...]]:
+def _parse_channel_io_formula(
+    operand: tuple[int, str], *, annotated: bool = False
+) -> tuple[ChannelIOFormula, tuple[SourceSpan, ...]]:
     operand_line, operands = operand
+    annotation = ()
+    if annotated and len(parts := operands.split(",", maxsplit=5)) == 6:
+        suffix = parts[-1].strip()
+        if suffix != "I/O formula parameters: a,b,c,d ( ln D=a+c(Q-b)**d)":
+            message = "Uncharacterised GE 6.52 transfer formula annotation"
+            raise _problem(message, operand_line, unsupported=True)
+        operands = ",".join(parts[:5])
+        annotation = (SourceSpan("channel_io_formula_annotation", operand_line, suffix),)
     fields = _csv(operands, operand_line)
     if len(fields) != 5 or _number(fields[4], operand_line) != -99:
         message = "Discharge-formula I/O needs four parameters followed by -99"
@@ -1601,11 +2201,16 @@ def _parse_channel_io_formula(operand: tuple[int, str]) -> tuple[ChannelIOFormul
         message = "Signed or singular channel I/O formula transfers are uncharacterised"
         raise _problem(message, operand_line, unsupported=True)
     spans = tuple(SourceSpan("channel_io_formula", operand_line, token) for token in fields[:4])
-    return ChannelIOFormula(*values), spans
+    return ChannelIOFormula(*values), (*spans, *annotation)
 
 
 def _parse_channel_io(
-    code: Literal[9, 19], lines: tuple[str, ...], records: list[tuple[int, str]], cursor: int
+    code: Literal[9, 19],
+    lines: tuple[str, ...],
+    records: list[tuple[int, str]],
+    cursor: int,
+    *,
+    annotated: bool = False,
 ) -> tuple[ControlStep, int, tuple[SourceSpan, ...]]:
     line, raw = records[cursor]
     parts = raw.split(",", maxsplit=6)
@@ -1616,12 +2221,39 @@ def _parse_channel_io(
     if definition not in (0, 1, 2, 3) or reaches < -1 or io_type not in (-1, 0, 1):
         message = "Uncharacterised channel I/O definition, type or number of reaches"
         raise _problem(message, line, unsupported=True)
+    if annotated:
+        _validate_annotated_transfer_control(code, records, cursor, definition, io_type, reaches, reuse, len(parts))
     try:
-        return _parse_channel_io_definition(code, lines, records, cursor, (definition, io_type, reuse, reaches), parts)
+        return _parse_channel_io_definition(
+            code, lines, records, cursor, (definition, io_type, reuse, reaches), parts, annotated=annotated
+        )
     except ValueError as exc:
         if isinstance(exc, RorbFormatError):
             raise
         raise _problem(str(exc), line) from exc
+
+
+def _validate_annotated_transfer_control(
+    code: int,
+    records: list[tuple[int, str]],
+    cursor: int,
+    definition: int,
+    direction: int,
+    reaches: int,
+    reuse: int,
+    field_count: int,
+) -> None:
+    line = records[cursor][0]
+    if (
+        _GRAPHICAL_TRANSFER_CODES.get((definition, direction, reaches)) != code
+        or reuse
+        or field_count != (5 if definition else 6)
+    ):
+        message = "Uncharacterised GE 6.52 computational transfer operands"
+        raise _problem(message, line, unsupported=True)
+    if definition and tuple(location for location, _ in records[cursor + 1 : cursor + 3]) != (line + 1, line + 2):
+        message = "GE 6.52 transfer location and formula must immediately follow its control"
+        raise _problem(message, line, unsupported=True)
 
 
 def _parse_channel_io_definition(
@@ -1631,6 +2263,8 @@ def _parse_channel_io_definition(
     cursor: int,
     header: tuple[int, Literal[-1, 0, 1], int, int],
     parts: list[str],
+    *,
+    annotated: bool = False,
 ) -> tuple[ControlStep, int, tuple[SourceSpan, ...]]:
     definition, io_type, reuse, reaches = header
     line = records[cursor][0]
@@ -1665,7 +2299,7 @@ def _parse_channel_io_definition(
             channel_io_reaches=reaches,
         )
         return step, last_index, (SourceSpan("channel_io_location", line + 1, label), *table_spans)
-    formula, formula_spans = _parse_channel_io_formula(records[operand_index])
+    formula, formula_spans = _parse_channel_io_formula(records[operand_index], annotated=annotated)
     step = ControlStep(
         code,
         label=label,
@@ -1692,17 +2326,33 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     background_645 = graphical_645 and _background_645(graphics)
     reference_652 = graphical_652 and _background_652_reference(graphics)
     annotated_graphics = graphical_652 or background_645 or ge649
-    graphical_storage = _graphical_storage(graphics) if graphical_652 else None
-    graphical_spans, multiple_graphical_prints = (
-        _validate_645_print_flags(graphics) if graphical_645 and not background_645 else ((), False)
-    )
+    graphical_storage = _graphical_storage(graphics) if graphical_652 else ()
+    unbound_storages = list(graphical_storage)
+    storage_bindings: dict[str, _GraphicalStorage] = {}
+    transfers = _graphical_transfers(graphics) if graphical_652 else ()
+    if transfers and graphical_storage:
+        message = "Combined GE 6.52 graphical storage and transfers are uncharacterised"
+        raise _problem(message, unsupported=True)
     records = _raw_records(lines, end + 1)
     if not records:
         message = "Missing RORB_GE computation records"
         raise _problem(message)
     header_line, header = records[0]
     flag = header.split(",", maxsplit=1)[0].strip()
-    if graphical_652 and flag != "1":
+    translated_link = (
+        flag == "0"
+        and ((graphical_645 and not background_645) or (graphical_652 and not reference_652))
+        and not graphical_storage
+        and not transfers
+        and len(records) > 2
+        and records[2][1].partition(",")[0].strip() in ("8", "18")
+    )
+    graphical_spans, multiple_graphical_prints = (
+        _validate_645_print_flags(graphics)
+        if graphical_645 and not (background_645 or translated_link)
+        else ((), False)
+    )
+    if graphical_652 and flag != "1" and not translated_link:
         message = "RORB_GE 6.52 recognised but unqualified outside the implicit natural reach mode"
         status: Status = "unsupported"
         code = "ge_652_unqualified"
@@ -1743,10 +2393,14 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         allowed_codes = (*allowed_codes, "7.1", "7.2")
     elif reference_652:
         allowed_codes = (*allowed_codes, "7.1")
+    elif graphical_652:
+        allowed_codes = (*allowed_codes, "7.1", "7.2")
     if ge649:
         allowed_codes = (1, 3, 4, 5, 7, "7.2")
-    if graphical_storage is not None:
+    if graphical_storage:
         allowed_codes = (1, 2, 3, 4, 5, 6, 7, 16, "7.2")
+    if transfers:
+        allowed_codes = (1, 2, 3, 4, 5, 7, 9, 19)
     controls: list[ControlStep] = []
     reaches: list[Reach] = []
     names: list[str] = []
@@ -1790,18 +2444,20 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             else:
                 controls.append(ControlStep(cast("ControlCode", code), None, reach_id, None, label))
         elif code in (9, 19):
-            step, cursor, io_spans = _parse_channel_io(code, lines, records, cursor)
+            step, cursor, io_spans = _parse_channel_io(code, lines, records, cursor, annotated=bool(transfers))
             controls.append(step)
             spans.extend(io_spans)
         elif code in (6, 16):
             identifier = f"storage_{len(storages) + 1}"
-            if graphical_storage is not None and cursor + 3 < len(records):
-                _check_graphical_storage_control(graphical_storage, records, cursor, code)
-            storage, stop, storage_spans = _fixed_storage(
-                records, cursor, identifier, graphical=graphical_storage is not None
+            declaration = (
+                _storage_declaration_for_control(unbound_storages, records, cursor, code) if graphical_storage else None
             )
-            if graphical_storage is not None:
-                _check_graphical_storage(graphical_storage, storage, records[cursor + 2][0])
+            storage, stop, storage_spans = _fixed_storage(
+                records, cursor, identifier, graphical=bool(graphical_storage)
+            )
+            if declaration is not None:
+                _check_graphical_storage(declaration, storage, records[cursor + 2][0])
+                storage_bindings[identifier] = declaration
             storages.append(storage)
             spans.extend(storage_spans)
             controls.append(ControlStep(code, label=raw.partition(",")[2].strip(), storage_id=identifier))
@@ -1855,6 +2511,9 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 controls.append(ControlStep(cast("ControlCode", code), None, None, None, label))
         spans.append(SourceSpan("control", line_no, code_token))
         cursor += 1
+    if unbound_storages:
+        message = "Graphical storage declaration has no remaining computational storage control"
+        raise _problem(message, unbound_storages[0].line, unsupported=True)
     if end_index is None:
         message = "Missing zero control vector terminator"
         raise _problem(message)
@@ -1892,15 +2551,23 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     impervious_line, impervious = records[next_index]
     flag = _csv(impervious, impervious_line)
     zero_impervious_table = background_645 and flag == ["1"]
+    editor_layout = (
+        _ge652_editor_print_layout(controls, prints)
+        if graphical_652 and not reference_652 and not graphical_storage
+        else None
+    )
+    source_fi = editor_layout == "dummy" and flag == ["1"]
     if (
         annotated_graphics
-        and not zero_impervious_table
+        and not (zero_impervious_table or source_fi)
         and (len(flag) not in (2, 3) or (len(flag) == 3 and flag[2] != "No impervious areas in system"))
     ):
         message = "Annotated graphical impervious sentinel is uncharacterised"
         raise _problem(message, impervious_line, unsupported=True)
-    if zero_impervious_table or (
-        reach_mode == ReachMode.EXPLICIT_REACH_TYPES and len(flag) == 1 and _number(flag[0], impervious_line) == 1
+    if (
+        zero_impervious_table
+        or source_fi
+        or (reach_mode == ReachMode.EXPLICIT_REACH_TYPES and len(flag) == 1 and _number(flag[0], impervious_line) == 1)
     ):
         fractions, after_fractions, fraction_spans = _terminated(records, next_index + 1, "impervious_fraction")
         if len(fractions) != len(areas) or any(value > 1 for value in fractions):
@@ -1929,7 +2596,9 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     gauging = (
         annotated_graphics
         and not (ge649 or graphical_storage)
-        and _annotated_gauging_layout(controls, background_645=background_645, reference_652=reference_652)
+        and _annotated_gauging_layout(
+            controls, background_645=background_645, reference_652=reference_652, editor_layout=editor_layout
+        )
     )
     translation_645 = (
         background_645
@@ -1945,12 +2614,16 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             graphics,
             background_645=background_645 or implicit_645_prints,
             reference_652=reference_652,
-            storage=graphical_storage is not None,
+            storage=bool(graphical_storage),
+            blank_storage_outlet=any(item.native_width for item in graphical_storage),
             translation_645=translation_645,
             ge649=ge649,
             gauging=gauging,
+            transfers=bool(transfers),
+            editor_layout=editor_layout,
+            source_fi=source_fi,
         )
-        if annotated_graphics and not zero_impervious_table
+        if annotated_graphics and not (zero_impervious_table or translated_link)
         else None
     )
     unprinted_outlet = node_binding[2] if node_binding is not None and node_binding[2] not in node_binding[1] else None
@@ -1969,17 +2642,21 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         )
     except ValueError as exc:
         raise _problem(str(exc)) from exc
-    if node_binding is not None:
+    if translated_link:
+        graphical_spans = _bind_mixed_translated_link(graphics, model, native=graphical_652)
+    elif node_binding is not None:
         graphical_spans = _bind_annotated_graphics(
             graphics,
             model,
             node_binding,
             background_645=background_645,
             reference_652=reference_652,
-            storage=graphical_storage,
+            storages=storage_bindings or None,
+            transfers=transfers,
             allow_zero_terminal=implicit_645_prints,
             translation_645=translation_645 or (gauging and background_645),
             ge649=ge649,
+            source_fi=source_fi,
         )
         flag_fields = {span.field for span in graphical_spans}
         model = replace(

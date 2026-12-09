@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import runpy
 from collections.abc import Callable
 from dataclasses import replace
@@ -48,6 +49,115 @@ from pyrorb.rorb_inspect import inspect_file
 from pyrorb.rorb_model import ObservedHydrograph, RunModel, from_json, to_json
 from pyrorb.rorb_readers.readers import read_rorb_file
 from pyrorb.single_storm import ConservativeStormResult
+
+_TRANSFER_FIXTURES = Path(__file__).parent / "fixtures" / "rorb" / "ge652-graphical-transfers"
+_TRANSFER_HASHES = {
+    "point-in": "b674f18a35f529b162649dccfdf75dbb5f249e7e85e3cf465d6458279ef58f60",
+    "distributed": "cb669c8dbca71087eede724afe449afb87084353754596311477cfd3066ddf02",
+    "reversed": "0412ecc5c832dbb6e430904b6cad60e3d17ea07d90ffd48da58a5d8db94d2fea",
+    "mixed": "a08c92e07a87e0e27b0dc2caba5b6800a99bef1f8c74313874aa62b5ba1cef12",
+}
+
+
+def _transfer_bytes(case: str) -> bytes:
+    return (_TRANSFER_FIXTURES / f"{case}.catg").read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("point-in", ((2, "1", 19, 1, 0, "Point in J1"),)),
+        ("distributed", ((2, "1", 19, 1, 0, "Point in J1"), (3, "2", 19, 0, 2, "Lateral out J1"))),
+        ("reversed", ((2, "2", 9, 1, 2, "Lateral in J1"), (3, "1", 19, 0, 0, "Point out J1"))),
+    ],
+)
+def test_native_652_graphical_transfer_bindings(
+    case: str, expected: tuple[tuple[int, str, int, int, int, str], ...]
+) -> None:
+    data = _transfer_bytes(case)
+    parsed = parse_catg(data)
+    assert parsed.dialect == "rorb_ge_652"
+    assert parsed.source.sha256 == _TRANSFER_HASHES[case]
+    assert original_bytes(parsed) == data
+    model = parsed.model
+    assert from_json(to_json(model)) == model
+    assert tuple(step.code for step in model.controls) == (1, *(item[2] for item in expected), 5, 5, 7)
+    assert tuple(reach.length_km for reach in model.reaches) == (Decimal("1.25"), Decimal("2.5"), Decimal("4.75"))
+    assert tuple(area.area_km2 for area in model.subareas) == (2,)
+    assert tuple(site.label for site in model.print_locations) == ("",)
+    for index, ordinal, code, direction, count, label in expected:
+        step = model.controls[index - 1]
+        assert (step.channel_io_type, step.channel_io_reaches, step.channel_io_id) == (direction, count, 0)
+        assert not step.reuse_channel_io
+        assert step.label == (label if count else "")
+        key = f"control_{index}_graphical_transfer_"
+        bindings = [span for span in parsed.source_map if span.field.startswith(key)]
+        fields = {span.field.removeprefix(key): span.source_text for span in bindings}
+        assert (fields["id"], fields["node_id"], fields["label"], fields["print_flag"]) == (
+            ordinal,
+            "2",
+            label,
+            str(int(code == 19)),
+        )
+        for span in bindings:
+            if span.field in (f"{key}x", f"{key}y"):
+                assert span.source_text == parsed.source.lines[span.line - 1]
+        reached = tuple(span.source_text for span in bindings if span.field == f"{key}reach_id")
+        if count:
+            formula = step.channel_io_formula
+            assert formula is not None
+            assert (formula.a, formula.b, formula.c, formula.d) == tuple(
+                Decimal(token) for token in ("0.125", "0.250", "0.375", "1.000")
+            )
+            assert reached == ("2", "3")
+            assert any(span.field == "channel_io_formula_annotation" for span in parsed.source_map)
+        else:
+            assert step.requires_prescribed_hydrograph
+            assert reached == ()
+
+
+@pytest.mark.parametrize(
+    ("original", "changed", "message"),
+    [
+        (b"C #INFLOW/OUTFLOW\r\nC      2", b"C #INFLOW/OUTFLOW\r\nC      1", "transfer count must match"),
+        (
+            b"         28.196         28.971",
+            b"         28.196         28.970",
+            "disagree with its declared physical node",
+        ),
+        (b"31.091", b"   NaN", "Invalid numeric token"),
+        (b"0     2  1  0     0  1", b"0     3  1  0     0  1", "no unique matching graphical declaration"),
+        (b"     0  0  0\r\nC          31.091", b"     0  0  1\r\nC          31.091", "transfer declaration"),
+        (b"19, 0, 0, 1, 0,  -99", b"19, 0, 0, 1, 1,  -99", "computational transfer operands"),
+        (b"ln D=a+c", b"xy D=a+c", "formula annotation"),
+        (b".125, .250, .375,", b".125, .250, .376,", "no unique matching graphical declaration"),
+        (b"C  T  F", b"C  T  T C:\\map.wmf", "feature is not characterised"),
+    ],
+)
+def test_ge652_graphical_transfers_reject_contradictions(original: bytes, changed: bytes, message: str) -> None:
+    data = _transfer_bytes("distributed")
+    assert original in data
+    with pytest.raises(FormatProblem, match=message):
+        parse_catg(data.replace(original, changed, 1))
+
+
+def test_ge652_graphical_transfer_cannot_choose_between_matching_native_declarations() -> None:
+    records = _transfer_bytes("distributed").splitlines(keepends=True)
+    first = records.index(b"C #INFLOW/OUTFLOW\r\n") + 2
+    records[first + 3 : first + 6] = [
+        records[first].replace(b"C      1", b"C      2", 1),
+        *records[first + 1 : first + 3],
+    ]
+    with pytest.raises(FormatProblem, match="no unique matching graphical declaration"):
+        parse_catg(b"".join(records))
+
+
+def test_ge652_graphical_transfer_preserves_and_refuses_the_zeroed_native_attempt() -> None:
+    data = _transfer_bytes("mixed")
+    assert hashlib.sha256(data).hexdigest() == _TRANSFER_HASHES["mixed"]
+    with pytest.raises(FormatProblem, match="graphical transfer declaration"):
+        parse_catg(data)
+
 
 _ROOT = Path(__file__).resolve().parents[1]
 _FIXTURE = (
@@ -1252,3 +1362,115 @@ def test_raw_excess_selection_is_independent_and_preserves_computational_order(t
     assert run_batch_cli([str(selected_path), str(tmp_path / "blocked")]) == 2
     assert blocked.read_text(encoding="utf-8") == "existing"
     assert not (tmp_path / "blocked.json").exists()
+
+
+_EDITOR_FIXTURES = Path(__file__).parent / "fixtures" / "rorb" / "ge652-editor-gauges"
+_EDITOR_SAVES = {
+    "actual-three": "b4683d8d59ded17d651f293bf12f8f6007464abb68cc86ee50e9d85e3baf59f3",
+    "actual-to-design": "fcbec199879f7cd682c4da0fe798f050bbe8ebc1626cc635119740eafa267095",
+    "mixed-fi-stations": "75fb5e04f92090bd6af80b169f720deeeb4092d1d2dfbfcaf30c51f01c003707",
+    "raw-source-selection": "658d71b8d5730d3b7fe197f6deabb3f119515d1729d08e4aec3d5fb830eb3b67",
+    "unprinted-terminal": "d25d0eb112d7e4c66ac9cbe510542211b144f0935b40a8ecd0bf49e245b4bb31",
+}
+_EDITOR_DUMMY_NAMES = ("Lower Gauge", "Upper Gauge", "Outlet")
+
+
+def _native_bytes(case: str) -> bytes:
+    return (_EDITOR_FIXTURES / f"{case}-native.catg").read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("case", "gauge_codes", "labels", "nodes", "control_order"),
+    [
+        (
+            "actual-three",
+            ("7.1", "7.1", "7.1"),
+            ("", "", ""),
+            ("6", "5", "7"),
+            (1, 2, "7.1", 5, 3, 1, "7.1", 5, 4, 2, "7.1"),
+        ),
+        (
+            "actual-to-design",
+            ("7.2", "7.2", 7),
+            _EDITOR_DUMMY_NAMES,
+            ("6", "5", "7"),
+            (1, 2, "7.2", 5, 3, 1, "7.2", 5, 4, 2, 7),
+        ),
+        (
+            "mixed-fi-stations",
+            ("7.2", "7.2", 7),
+            _EDITOR_DUMMY_NAMES,
+            ("6", "5", "7"),
+            (1, 2, "7.2", 5, 3, 1, "7.2", 5, 4, 2, 7),
+        ),
+        ("raw-source-selection", (7, 7), ("", ""), ("5", "7"), (1, 2, 5, 3, 1, 7, 5, 4, 2, 7)),
+        ("unprinted-terminal", (7,), ("",), ("5",), (1, 2, 5, 3, 1, 7, 5, 4, 2)),
+    ],
+)
+def test_native_editor_saves(
+    case: str,
+    gauge_codes: tuple[int | str, ...],
+    labels: tuple[str, ...],
+    nodes: tuple[str, ...],
+    control_order: tuple[int | str, ...],
+) -> None:
+    data = _native_bytes(case)
+    parsed = parse_catg(data)
+    assert parsed.dialect == "rorb_ge_652"
+    assert parsed.source.sha256 == _EDITOR_SAVES[case]
+    assert parsed.source.data == data
+    model = parsed.model
+    assert from_json(to_json(model)) == model
+    assert tuple(step.code for step in model.controls) == control_order
+    assert tuple(step.code for step in model.controls if step.print_id is not None) == gauge_codes
+    assert tuple(site.label for site in model.print_locations) == labels
+    spans = {span.field: span.source_text for span in parsed.source_map}
+    assert tuple(spans[f"{site.identifier}_graphical_node_id"] for site in model.print_locations) == nodes
+    assert tuple(area.label for area in model.subareas) == ("B", "C", "A", "J")
+    assert tuple(area.area_km2 for area in model.subareas) == (5, 7, 3, 11)
+    assert tuple(spans[f"{area.identifier}_graphical_node_id"] for area in model.subareas) == ("2", "3", "1", "4")
+    assert tuple(spans[f"{reach.identifier}_graphical_reach_id"] for reach in model.reaches) == (
+        "3",
+        "4",
+        "5",
+        "1",
+        "2",
+        "6",
+    )
+    assert tuple(reach.length_km for reach in model.reaches) == (3, 4, 5, 2, 7, 6)
+    fractions = tuple(area.impervious_fraction for area in model.subareas)
+    if case == "mixed-fi-stations":
+        assert fractions == (Decimal("0.25"), Decimal("0.10"), 0, 0)
+        assert tuple(spans[f"{area.identifier}_graphical_impervious_fraction"] for area in model.subareas) == (
+            "0.250000",
+            "0.100000",
+            "0.000000",
+            "0.000000",
+        )
+    else:
+        assert fractions == (0, 0, 0, 0)
+    assert model.raw_excess_subarea_ids == (("area_2", "area_3") if case == "raw-source-selection" else ())
+    assert model.unprinted_outlet_node == (7 if case == "unprinted-terminal" else None)
+    assert spans["graphical_excess_flag"] == "0"
+
+
+@pytest.mark.parametrize(
+    ("case", "pattern", "replacement", "message"),
+    [
+        ("mixed-fi-stations", rb"0\.250000", b"0.260000", "impervious fractions disagree"),
+        ("actual-three", rb"71  0  0", b"70  0  0", "ordinary prints require an attached physical location"),
+        ("actual-to-design", rb"(7\.2[^\r]*\r\n)[ ]*Lower Gauge[^\r]*", rb"\1", "requires the dummy station name"),
+        ("raw-source-selection", rb"0  1  0\r\n", b"0  0  0\r\n", "source excess flags disagree"),
+        ("unprinted-terminal", rb"Reach 6 node 4", b"Reach 6 node 1", "does not identify the graphical reach start"),
+    ],
+)
+def test_editor_saves_reject_mismatched_graphical_or_computational_records(
+    case: str,
+    pattern: bytes,
+    replacement: bytes,
+    message: str,
+) -> None:
+    data, count = re.subn(pattern, replacement, _native_bytes(case), count=1)
+    assert count == 1
+    with pytest.raises(FormatProblem, match=f"(?i){message}"):
+        parse_catg(data)

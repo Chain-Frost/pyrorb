@@ -1,0 +1,4 @@
+*.catg -text -whitespace
+*.par -text -whitespace
+*.stm -text -whitespace
+*.csv -text -whitespace
