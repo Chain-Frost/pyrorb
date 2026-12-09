@@ -1763,6 +1763,174 @@ def _bind_annotated_graphics(  # noqa: C901 -- bind each source and reach before
     return tuple(spans)
 
 
+def _mixed_translated_nodes(
+    header: tuple[str, ...], area: SubArea, *, native: bool
+) -> tuple[dict[int, tuple[int, tuple[str, ...]]], tuple[int, ...], tuple[SourceSpan, ...]]:
+    rows = _graphic_entity_rows(header, "#NODES", columns=14)
+    if len(rows) != 5:
+        message = "The mixed translated-link profile requires five graphical nodes"
+        raise _problem(message, unsupported=True)
+    nodes: dict[int, tuple[int, tuple[str, ...]]] = {}
+    sources: list[int] = []
+    spans: list[SourceSpan] = []
+    for line, tokens in rows:
+        _validate_annotated_node(
+            line,
+            tokens,
+            len(rows),
+            background_645=False,
+            reference_652=False,
+            storage=False,
+            translation_645=False,
+            ge649=False,
+            gauging=False,
+            source_fi=False,
+        )
+        node = int(tokens[1])
+        nodes[node] = (line, tokens)
+        spans.append(SourceSpan("graphical_node_id", line, tokens[1]))
+        if tokens[5] == "1":
+            sources.append(node)
+    if len(sources) != 1 or area.impervious_fraction != 0:
+        message = "Mixed translated links require one pervious graphical source"
+        raise _problem(message, unsupported=True)
+    line, tokens = nodes[sources[0]]
+    if native:
+        spans.append(_annotated_source_area_span(area, line, tokens))
+    elif _number(tokens[-5], line) != area.area_km2:
+        message = "Graphical translated-link source and computational area disagree"
+        raise _problem(message, line, unsupported=True)
+    else:
+        spans.append(SourceSpan(f"{area.identifier}_graphical_node_id", line, tokens[1]))
+    order = [sources[0]]
+    for _ in range(len(nodes) - 1):
+        next_node = int(nodes[order[-1]][1][7])
+        if next_node == 0 or next_node in order:
+            message = "Mixed translated links require a single directed path from source to outlet"
+            raise _problem(message, unsupported=True)
+        order.append(next_node)
+    terminal = nodes[order[-1]][1]
+    if (
+        any(nodes[node][1][-3:-1] != ("0", "0") for node in order[:-1])
+        or terminal[-3:-1] != ("70", "0")
+        or terminal[6:8] != ("1", "0")
+    ):
+        message = "Mixed translated links require only one ordinary outlet print and no raw excess"
+        raise _problem(message, unsupported=True)
+    return nodes, tuple(order), tuple(spans)
+
+
+def _mixed_translated_edges(header: tuple[str, ...], order: tuple[int, ...]) -> tuple[tuple[int, tuple[str, ...]], ...]:
+    rows = _graphic_entity_rows(header, "#REACHES", columns=12)
+    if len(rows) != 4 or any(len(tokens) != 12 or tokens[-2:] != ("1", "0") for _, tokens in rows):
+        message = "Mixed translated links require four reach rows with one coordinate per axis"
+        raise _problem(message, unsupported=True)
+    by_start = {_integer(tokens[-9], line, minimum=1): (line, tokens) for line, tokens in rows}
+    if by_start.keys() != set(order[:-1]):
+        message = "Mixed translated reach starts do not match the directed graphical path"
+        raise _problem(message, unsupported=True)
+    boundary = next(i for i, raw in enumerate(header) if raw.strip() == "C #STORAGES")
+    stops = [line - 1 for line, _ in rows[1:]] + [boundary]
+    for (line, _), stop in zip(rows, stops, strict=True):
+        coordinates = [raw.split() for raw in header[line:stop] if raw.strip() not in ("", "C")]
+        if [len(row) for row in coordinates] != [2, 2]:
+            message = "Mixed translated reach requires a complete coordinate pair"
+            raise _problem(message, line, unsupported=True)
+    return tuple(by_start[node] for node in order[:-1])
+
+
+def _mixed_routed_span(
+    reach: Reach,
+    step: ControlStep,
+    edge: tuple[int, tuple[str, ...]],
+    source: tuple[int, tuple[str, ...]] | None,
+) -> SourceSpan:
+    line, tokens = edge
+    type_matches = _integer(tokens[-6], line) == reach.reach_type
+    slope = _number(tokens[-3], line)
+    if (
+        not type_matches
+        or reach.length_km <= 0
+        or _number(tokens[-4], line) != reach.length_km
+        or slope != (reach.slope_percent or 0)
+        or tokens[-7] != "0"
+        or tokens[-5] != "0"
+    ):
+        message = "Graphical routed reach type, length, slope or flags disagree with the computation"
+        raise _problem(message, line, unsupported=True)
+    if step.label:
+        annotation = _ANNOTATED_REACH_LABEL.match(step.label)
+        expected = (tokens[1], None, None) if source is None else (tokens[1], source[1][1], source[1][8])
+        if annotation is None or annotation.groups() != expected:
+            message = "Mixed graphical reach annotation disagrees with its directed edge or source"
+            raise _problem(message, line, unsupported=True)
+    return SourceSpan(f"{reach.identifier}_graphical_reach_id", line, tokens[1])
+
+
+def _mixed_translation_spans(step: ControlStep, edge: tuple[int, tuple[str, ...]]) -> tuple[SourceSpan, ...]:
+    line, tokens = edge
+    shift = _integer(tokens[-7], line, minimum=-MAX_TRANSLATION_INCREMENTS, maximum=MAX_TRANSLATION_INCREMENTS)
+    if (
+        shift != -2
+        or shift != step.translation_increments
+        or tokens[-5] != ("1" if step.code == 18 else "0")
+        or tokens[-6] != "2"
+        or _number(tokens[-4], line) <= 0
+        or _number(tokens[-3], line) <= 0
+    ):
+        message = "Translated graphical link disagrees with the signed shift, print flag or inactive reach layout"
+        raise _problem(message, line, unsupported=True)
+    fields = (
+        ("reach_id", tokens[1]),
+        ("upstream_node_id", tokens[-9]),
+        ("downstream_node_id", tokens[-8]),
+        ("shift", tokens[-7]),
+        ("inactive_reach_type", tokens[-6]),
+        ("print_flag", tokens[-5]),
+        ("inactive_length_km", tokens[-4]),
+        ("inactive_slope_percent", tokens[-3]),
+    )
+    return tuple(SourceSpan(f"control_2_graphical_translation_{name}", line, value) for name, value in fields)
+
+
+def _bind_mixed_translated_link(
+    header: tuple[str, ...], model: CatchmentModel, *, native: bool
+) -> tuple[SourceSpan, ...]:
+    codes = tuple(step.code for step in model.controls)
+    if (
+        codes not in ((1, 8, 5, 5, 7), (1, 18, 5, 5, 7))
+        or tuple(reach.reach_type for reach in model.reaches) != (ReachType.NATURAL, ReachType.LINED, ReachType.DROWNED)
+        or len(model.subareas) != 1
+        or len(model.print_locations) != 1
+        or tuple(bool(step.label) for step in model.controls[:4])
+        != ((True, False, True, True) if native else (False,) * 4)
+    ):
+        message = "Uncharacterised GE mixed translated-link computation vector"
+        raise _problem(message, unsupported=True)
+    nodes, order, node_spans = _mixed_translated_nodes(header, model.subareas[0], native=native)
+    edges = _mixed_translated_edges(header, order)
+    if tuple(_integer(tokens[-8], line) for line, tokens in edges) != order[1:]:
+        message = "Mixed translated reach endpoints disagree with the directed graphical path"
+        raise _problem(message, unsupported=True)
+    outlet = order[-1]
+    line, tokens = nodes[outlet]
+    following = header[line].strip()
+    if following != "C":
+        message = "Uncharacterised graphical outlet label record for a mixed translated link"
+        raise _problem(message, line, unsupported=True)
+    label = "" if native else "Outlet"
+    routed = tuple(
+        _mixed_routed_span(reach, model.controls[index], edges[index], nodes[order[0]] if index == 0 else None)
+        for reach, index in zip(model.reaches, (0, 2, 3), strict=True)
+    )
+    return (
+        *node_spans,
+        *routed,
+        *_mixed_translation_spans(model.controls[1], edges[1]),
+        _645_print_span(outlet, model.print_locations[0], {outlet: (line, label)}, {outlet: (line, tokens)}),
+    )
+
+
 _REACH_MODES = {
     "0": ReachMode.EXPLICIT_REACH_TYPES,
     "1": ReachMode.IMPLICIT_NATURAL,
@@ -2005,16 +2173,26 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
     if transfers and graphical_storage is not None:
         message = "Combined GE 6.52 graphical storage and transfers are uncharacterised"
         raise _problem(message, unsupported=True)
-    graphical_spans, multiple_graphical_prints = (
-        _validate_645_print_flags(graphics) if graphical_645 and not background_645 else ((), False)
-    )
     records = _raw_records(lines, end + 1)
     if not records:
         message = "Missing RORB_GE computation records"
         raise _problem(message)
     header_line, header = records[0]
     flag = header.split(",", maxsplit=1)[0].strip()
-    if graphical_652 and flag != "1":
+    translated_link = (
+        flag == "0"
+        and ((graphical_645 and not background_645) or (graphical_652 and not reference_652))
+        and graphical_storage is None
+        and not transfers
+        and len(records) > 2
+        and records[2][1].partition(",")[0].strip() in ("8", "18")
+    )
+    graphical_spans, multiple_graphical_prints = (
+        _validate_645_print_flags(graphics)
+        if graphical_645 and not (background_645 or translated_link)
+        else ((), False)
+    )
+    if graphical_652 and flag != "1" and not translated_link:
         message = "RORB_GE 6.52 recognised but unqualified outside the implicit natural reach mode"
         status: Status = "unsupported"
         code = "ge_652_unqualified"
@@ -2279,7 +2457,7 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
             editor_layout=editor_layout,
             source_fi=source_fi,
         )
-        if annotated_graphics and not zero_impervious_table
+        if annotated_graphics and not (zero_impervious_table or translated_link)
         else None
     )
     unprinted_outlet = node_binding[2] if node_binding is not None and node_binding[2] not in node_binding[1] else None
@@ -2298,7 +2476,9 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
         )
     except ValueError as exc:
         raise _problem(str(exc)) from exc
-    if node_binding is not None:
+    if translated_link:
+        graphical_spans = _bind_mixed_translated_link(graphics, model, native=graphical_652)
+    elif node_binding is not None:
         graphical_spans = _bind_annotated_graphics(
             graphics,
             model,
