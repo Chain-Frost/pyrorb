@@ -48,6 +48,7 @@
 - [K4 bounded numerical completion (#329)](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7447244187) — original adverse comparison and subsequently accepted recovered-state/seed-level numerical scope, not broader annual/site acceptance.
 
 - [Channel I/O, diversion and lateral transfers (#347)](2026-12-04-issue347-distributed-channel-io.md) links the five PYR4-F slices and their matched CMD 6.44 observations.
+- [GE 6.52 graphical transfer admission (#437)](2026-12-09-issue437-ge652-transfers.md) records the three native editor saves and their physical and computational bindings.
 
 - [Prescribed channel I/O (#343)](2026-12-04-issue343-prescribed-channel-io.md) records concentrated flag 0 and five matched wet CMD 6.44 discriminators.
 

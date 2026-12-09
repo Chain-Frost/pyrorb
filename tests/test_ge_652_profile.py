@@ -49,6 +49,115 @@ from pyrorb.rorb_model import ObservedHydrograph, RunModel, from_json, to_json
 from pyrorb.rorb_readers.readers import read_rorb_file
 from pyrorb.single_storm import ConservativeStormResult
 
+_TRANSFER_FIXTURES = Path(__file__).parent / "fixtures" / "rorb" / "ge652-graphical-transfers"
+_TRANSFER_HASHES = {
+    "point-in": "b674f18a35f529b162649dccfdf75dbb5f249e7e85e3cf465d6458279ef58f60",
+    "distributed": "cb669c8dbca71087eede724afe449afb87084353754596311477cfd3066ddf02",
+    "reversed": "0412ecc5c832dbb6e430904b6cad60e3d17ea07d90ffd48da58a5d8db94d2fea",
+    "mixed": "a08c92e07a87e0e27b0dc2caba5b6800a99bef1f8c74313874aa62b5ba1cef12",
+}
+
+
+def _transfer_bytes(case: str) -> bytes:
+    return (_TRANSFER_FIXTURES / f"{case}.catg").read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("point-in", ((2, "1", 19, 1, 0, "Point in J1"),)),
+        ("distributed", ((2, "1", 19, 1, 0, "Point in J1"), (3, "2", 19, 0, 2, "Lateral out J1"))),
+        ("reversed", ((2, "2", 9, 1, 2, "Lateral in J1"), (3, "1", 19, 0, 0, "Point out J1"))),
+    ],
+)
+def test_native_652_graphical_transfer_bindings(
+    case: str, expected: tuple[tuple[int, str, int, int, int, str], ...]
+) -> None:
+    data = _transfer_bytes(case)
+    parsed = parse_catg(data)
+    assert parsed.dialect == "rorb_ge_652"
+    assert parsed.source.sha256 == _TRANSFER_HASHES[case]
+    assert original_bytes(parsed) == data
+    model = parsed.model
+    assert from_json(to_json(model)) == model
+    assert tuple(step.code for step in model.controls) == (1, *(item[2] for item in expected), 5, 5, 7)
+    assert tuple(reach.length_km for reach in model.reaches) == (Decimal("1.25"), Decimal("2.5"), Decimal("4.75"))
+    assert tuple(area.area_km2 for area in model.subareas) == (2,)
+    assert tuple(site.label for site in model.print_locations) == ("",)
+    for index, ordinal, code, direction, count, label in expected:
+        step = model.controls[index - 1]
+        assert (step.channel_io_type, step.channel_io_reaches, step.channel_io_id) == (direction, count, 0)
+        assert not step.reuse_channel_io
+        assert step.label == (label if count else "")
+        key = f"control_{index}_graphical_transfer_"
+        bindings = [span for span in parsed.source_map if span.field.startswith(key)]
+        fields = {span.field.removeprefix(key): span.source_text for span in bindings}
+        assert (fields["id"], fields["node_id"], fields["label"], fields["print_flag"]) == (
+            ordinal,
+            "2",
+            label,
+            str(int(code == 19)),
+        )
+        for span in bindings:
+            if span.field in (f"{key}x", f"{key}y"):
+                assert span.source_text == parsed.source.lines[span.line - 1]
+        reached = tuple(span.source_text for span in bindings if span.field == f"{key}reach_id")
+        if count:
+            formula = step.channel_io_formula
+            assert formula is not None
+            assert (formula.a, formula.b, formula.c, formula.d) == tuple(
+                Decimal(token) for token in ("0.125", "0.250", "0.375", "1.000")
+            )
+            assert reached == ("2", "3")
+            assert any(span.field == "channel_io_formula_annotation" for span in parsed.source_map)
+        else:
+            assert step.requires_prescribed_hydrograph
+            assert reached == ()
+
+
+@pytest.mark.parametrize(
+    ("original", "changed", "message"),
+    [
+        (b"C #INFLOW/OUTFLOW\r\nC      2", b"C #INFLOW/OUTFLOW\r\nC      1", "transfer count must match"),
+        (
+            b"         28.196         28.971",
+            b"         28.196         28.970",
+            "disagree with its declared physical node",
+        ),
+        (b"31.091", b"   NaN", "Invalid numeric token"),
+        (b"0     2  1  0     0  1", b"0     3  1  0     0  1", "no unique matching graphical declaration"),
+        (b"     0  0  0\r\nC          31.091", b"     0  0  1\r\nC          31.091", "transfer declaration"),
+        (b"19, 0, 0, 1, 0,  -99", b"19, 0, 0, 1, 1,  -99", "computational transfer operands"),
+        (b"ln D=a+c", b"xy D=a+c", "formula annotation"),
+        (b".125, .250, .375,", b".125, .250, .376,", "no unique matching graphical declaration"),
+        (b"C  T  F", b"C  T  T C:\\map.wmf", "feature is not characterised"),
+    ],
+)
+def test_ge652_graphical_transfers_reject_contradictions(original: bytes, changed: bytes, message: str) -> None:
+    data = _transfer_bytes("distributed")
+    assert original in data
+    with pytest.raises(FormatProblem, match=message):
+        parse_catg(data.replace(original, changed, 1))
+
+
+def test_ge652_graphical_transfer_cannot_choose_between_matching_native_declarations() -> None:
+    records = _transfer_bytes("distributed").splitlines(keepends=True)
+    first = records.index(b"C #INFLOW/OUTFLOW\r\n") + 2
+    records[first + 3 : first + 6] = [
+        records[first].replace(b"C      1", b"C      2", 1),
+        *records[first + 1 : first + 3],
+    ]
+    with pytest.raises(FormatProblem, match="no unique matching graphical declaration"):
+        parse_catg(b"".join(records))
+
+
+def test_ge652_graphical_transfer_preserves_and_refuses_the_zeroed_native_attempt() -> None:
+    data = _transfer_bytes("mixed")
+    assert hashlib.sha256(data).hexdigest() == _TRANSFER_HASHES["mixed"]
+    with pytest.raises(FormatProblem, match="graphical transfer declaration"):
+        parse_catg(data)
+
+
 _ROOT = Path(__file__).resolve().parents[1]
 _FIXTURE = (
     _ROOT
