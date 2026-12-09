@@ -44,6 +44,6 @@ revision is
 The ordinary public regression index verified all 254 files.
 The complete fresh 50-case source and installed-wheel reports matched
 byte-for-byte, with SHA-256
-`9f34f0f1a01a87f6fb96318840c2d115baf10f9d73476b9926b75d35db4224fc`.
+`87fe227b020385924c95dbfb0b10f9ab048b993e25a291ca7737befe83aece49`.
 All 19,550 printed ordinates matched. There were 48 reporting passes and
 the two retained undefined zero-flow peak times.
