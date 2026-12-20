@@ -26,6 +26,7 @@ from .arr_design_batch import RECIFD_EFFECTIVE_FORMAT, RECIFD_METHOD_PROFILE
 from .arr_import import BASELINES
 from .arr_selection import temporal_pattern_label
 from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
+from .project_batch import physical_trapezoidal_volume_m3
 from .rorbwin_preburst import POLICY as RORBWIN_PREBURST_POLICY
 
 REPORT_FORMAT = "python-runoff-routing-arr2019-result-summary"
@@ -347,7 +348,58 @@ def _clock_matches_declared(times: list[Any], timestep: float) -> bool:
     return all(math.isclose(time, index * timestep, rel_tol=1e-10, abs_tol=1e-9) for index, time in enumerate(clock))
 
 
-def _metric(outcome: Mapping[str, Any], graph: Mapping[str, Any], volume: float | None) -> dict[str, Any]:
+def _matches_preparation(
+    member: Mapping[str, Any], selection: Mapping[str, Any], samples: int, timestep: float
+) -> bool:
+    """Cross-check routed elapsed hours against the prepared rainfall and dry tail in integer seconds."""
+    step = _int(member.get("timestep_min"), "timestep_min")
+    duration = _int(member.get("duration_min"), "duration_min")
+    prefix = _int(member.get("preburst_bins"), "preburst_bins")
+    burst = _int(member.get("burst_start_seconds"), "burst_start_seconds")
+    rain_end = _int(member.get("rainfall_end_seconds"), "rainfall_end_seconds")
+    end = _int(member.get("calculation_end_seconds"), "calculation_end_seconds")
+    tail = 60 * _int(selection.get("dry_tail_min"), "dry_tail_min")
+    horizon = selection.get("calculation_horizon_min")
+    expected_end = rain_end + tail if horizon is None else 60 * _int(horizon, "calculation_horizon_min")
+    edges = _array(member.get("time_edges_seconds"), "time_edges_seconds")
+    bins = _array(member.get("prepared_gross_increments_mm"), "prepared_gross_increments_mm")
+    storm = _object(member.get("effective_storm"), "effective_storm")
+    if member.get("preparation_profile") == FLOAT64_PREPARATION:
+        forcing = _array(storm.get("rainfall_mm"), "storm rainfall")
+        if _int(storm.get("timestep_min"), "storm timestep") != step:
+            return False
+    else:
+        forcing = _array(storm.get("percentages"), "storm percentages")
+        if (
+            _int(storm.get("start_increment"), "storm start") != 0
+            or _int(storm.get("preburst_bins", 0), "storm preburst bins") != prefix
+            or float(_text(storm.get("timestep_hours"), "storm timestep")) != timestep
+        ):
+            return False
+    step_seconds = 60 * step
+    return (
+        step > 0
+        and duration > 0
+        and prefix >= 0
+        and burst == prefix * step_seconds
+        and rain_end == burst + duration * 60 == len(bins) * step_seconds
+        and len(forcing) == len(bins)
+        and len(edges) == len(bins) + 1
+        and all(type(edge) is int and edge == i * step_seconds for i, edge in enumerate(edges))
+        and 0 <= tail <= end - rain_end
+        and end == expected_end == (samples - 1) * step_seconds
+        and _int(storm.get("calculation_increments"), "storm calculation increments") == samples - 1
+        and math.isclose(timestep * 60, step, rel_tol=1e-10)
+    )
+
+
+def _metric(
+    member: Mapping[str, Any],
+    selection: Mapping[str, Any],
+    outcome: Mapping[str, Any],
+    graph: Mapping[str, Any],
+    volume: float | None,
+) -> dict[str, Any]:
     """Accept only full declared-horizon series; retain audit counts for partial outcomes."""
     values = _array(graph.get("discharge_m3_s"), "discharge")
     times = _array(outcome.get("physical_time_hours"), "physical times")
@@ -360,10 +412,15 @@ def _metric(outcome: Mapping[str, Any], graph: Mapping[str, Any], volume: float 
         return {**audit, "metric_status": "incomplete_output", "metric_reason": "missing_physical_volume"}
     if not _clock_matches_declared(times, timestep):
         return {**audit, "metric_status": "incomplete_output", "metric_reason": "declared_time_grid_mismatch"}
+    if not _matches_preparation(member, selection, len(times), timestep):
+        return {**audit, "metric_status": "incomplete_output", "metric_reason": "prepared_horizon_mismatch"}
     if graph.get("units") != "m3/s":
         return {**audit, "metric_status": "incomplete_output", "metric_reason": "unsupported_discharge_units"}
 
-    discharge = [_finite(item, "discharge ordinate") for item in values]
+    discharge = tuple(_finite(item, "discharge ordinate") for item in values)
+    # The batch writer uses this same integral over the round-tripped clock and ordinates.
+    if volume < 0 or min(discharge) < 0 or physical_trapezoidal_volume_m3(tuple(times), discharge) != volume:
+        return {**audit, "metric_status": "incomplete_output", "metric_reason": "invalid_physical_volume"}
     peak = max(discharge)
     peak_indices = [index for index, item in enumerate(discharge) if item == peak]
     clock = json.dumps(times, ensure_ascii=False, separators=(",", ":"))
@@ -437,6 +494,7 @@ def _outcome_index(
 
 def _member_row(
     member: Mapping[str, Any],
+    selection: Mapping[str, Any],
     site: str | None,
     outcome: Mapping[str, Any] | None,
     volumes: Mapping[tuple[str, str], float | None],
@@ -479,7 +537,7 @@ def _member_row(
     graph = graphs[0]
     row["site_label"] = graph.get("label")
     row["native_column_id"] = graph.get("native_column_id")
-    row.update(_metric(outcome, graph, volumes.get((_text(identifier, "event ID"), site))))
+    row.update(_metric(member, selection, outcome, graph, volumes.get((_text(identifier, "event ID"), site))))
     return row
 
 
@@ -944,7 +1002,10 @@ def summarize_deterministic_results(
     for cell in cells:
         key = (cell["duration_min"], cell["aep_label"])
         for site in sites or (None,):
-            rows = [_member_row(member, site, _bound_outcome(member, outcomes), volumes) for member in members[key]]
+            rows = [
+                _member_row(member, selection, site, _bound_outcome(member, outcomes), volumes)
+                for member in members[key]
+            ]
             summaries.append(_site_summary(cell, site, rows, _int(cell["expected_count"], "expected count")))
     if is_recifd or selection.get("preparation_profile") == FLOAT64_PREPARATION:
         for site_summary in summaries:

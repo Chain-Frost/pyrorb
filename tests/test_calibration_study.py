@@ -10,6 +10,7 @@ from pyrorb.calibration import Target, Trial
 from pyrorb.calibration_study import score_study
 from pyrorb.multi_site import Candidate, IsaTrial, Report, search
 from pyrorb.project_json import import_rorb_project, load_project, save_project_as, write_project
+from pyrorb.rorb_model import PatternBasis
 
 _PAR = Path(__file__).parent / "fixtures/rorb/cmd644-gauging/dummy-design/model.par"
 
@@ -53,6 +54,8 @@ def test_two_storm_two_gauge_study(tmp_path: Path) -> None:
     assert losses[1] is not None
     with pytest.raises(ValueError, match="distinct"):
         compare(replace(second, storm_sha256=first.storm_sha256))
+    with pytest.raises(ValueError, match="Missing storm forcing identity"):
+        compare(replace(second, forcing_sha256=None))
     with pytest.raises(ValueError, match="Routing"):
         compare(
             replace(
@@ -77,4 +80,28 @@ def test_two_storm_two_gauge_study(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Repeated observation"):
         score_study(
             (observed(first), observed(second)), objective="rmse_m3_s", event_weights=events, site_weights=sites
+        )
+
+
+def test_study_rejects_identical_effective_rainfall(tmp_path: Path) -> None:
+    path = tmp_path / "one.json"
+    write_project(path, import_rorb_project(path, identifier="one", rainfall_profile="legacy-rorb", parameters=_PAR))
+    run = load_project(path).run
+    other = tmp_path / "two.json"
+    equivalent = replace(
+        run.storm,
+        pattern_basis=PatternBasis.RELATIVE_WEIGHTS,
+        percentages=tuple(v / 10 for v in run.storm.percentages),
+    )
+    save_project_as(path, other, effective_run=replace(run, storm=equivalent))
+    first = _report(path, "one", 2, reverse=False)
+    second = _report(other, "two", 5, reverse=True)
+    assert first.storm_sha256 != second.storm_sha256
+    assert first.forcing_sha256 == second.forcing_sha256
+    with pytest.raises(ValueError, match="distinct"):
+        score_study(
+            (first, second),
+            objective="peak_error_m3_s",
+            event_weights={"one": 1, "two": 1},
+            site_weights={"print_1": 1, "print_2": 1},
         )

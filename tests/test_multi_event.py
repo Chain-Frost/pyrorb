@@ -7,9 +7,18 @@ from pathlib import Path
 import pytest
 
 from pyrorb.calibration import Target
-from pyrorb.multi_event import Candidate, Event, EventLoss, normalise_weights, search, storm_identity, validate
+from pyrorb.multi_event import (
+    Candidate,
+    Event,
+    EventLoss,
+    forcing_identity,
+    normalise_weights,
+    search,
+    storm_identity,
+    validate,
+)
 from pyrorb.project_json import EmbeddedRun, Project, write_project
-from pyrorb.rorb_model import PatternBasis, RunModel, from_json
+from pyrorb.rorb_model import PatternBasis, PrescribedHydrograph, RunModel, from_json
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
 
@@ -164,3 +173,63 @@ def test_weight_domain(weights: tuple[float, ...]) -> None:
     with pytest.raises(ValueError, match=r"[Ww]eight"):
         normalise_weights(weights)
     assert normalise_weights((1e308, 1e308)) == (0.5, 0.5)
+
+
+def test_reencoded_forcing_cannot_be_used_for_calibration_or_validation(tmp_path: Path) -> None:
+    run = from_json(EXAMPLE.read_text(encoding="utf-8"))
+    assert isinstance(run, RunModel)
+    storm = run.storm
+    relative = replace(storm, pattern_basis=PatternBasis.RELATIVE_WEIGHTS, percentages=(Decimal(6), Decimal(4)))
+    direct = replace(
+        storm,
+        percentages=(),
+        depths_mm=(),
+        pattern_basis=PatternBasis.DIRECT_INTERVAL_DEPTH,
+        interval_depths_mm=(Decimal(12), Decimal(8), Decimal(0)),
+    )
+    base = _event(tmp_path, "a", 20, 1)
+    report = search((base,), (replace(TRUE, losses=(A,)),), objective="peak_error_m3_s", budget=1)
+    assert report.storm_sha256 == (storm_identity(storm),)
+    assert report.forcing_sha256 == (forcing_identity(storm),)
+    for i, alternate in enumerate((relative, direct)):
+        assert storm_identity(alternate) != storm_identity(storm)
+        path = tmp_path / f"alternate{i}.json"
+        write_project(path, Project("b", "explicit", EmbeddedRun(replace(run, storm=alternate))))
+        duplicate = Event(path, Target("b", "print_1", peak_m3_s=11), 1)
+        with pytest.raises(ValueError, match="Repeated storm"):
+            validate(report, "known", (duplicate,), (B,))
+        with pytest.raises(ValueError, match="Repeated storm"):
+            search((base, duplicate), (TRUE,), objective="peak_error_m3_s", budget=2)
+
+
+def test_effective_forcing_respects_the_clock_and_spatial_depths() -> None:
+    run = from_json(EXAMPLE.read_text(encoding="utf-8"))
+    assert isinstance(run, RunModel)
+    storm = run.storm
+    delayed = replace(storm, start_increment=1)
+    padded = replace(storm, percentages=(Decimal(0), *storm.percentages))
+    assert forcing_identity(delayed) == forcing_identity(padded) != forcing_identity(storm)
+    assert forcing_identity(storm) != forcing_identity(replace(storm, timestep_hours=Decimal(1)))
+    spatial = replace(storm, subarea_ids=("a", "b"), depths_mm=(Decimal(20), Decimal(21)))
+    assert forcing_identity(spatial) != forcing_identity(replace(spatial, depths_mm=spatial.depths_mm[::-1]))
+
+    inflow = PrescribedHydrograph("Inlet", 0, (Decimal(0), Decimal(1)))
+    assert forcing_identity(replace(storm, prescribed_hydrographs=(inflow,))) != forcing_identity(storm)
+
+
+@pytest.mark.parametrize(("depth", "status"), [("2e-38", "numerical_error"), ("1e-40", "unsupported_feature")])
+def test_unrepresentable_rainfall_keeps_failed_trial(tmp_path: Path, depth: str, status: str) -> None:
+    first = _event(tmp_path, "a", 20, 1)
+    report = search((first,), (replace(TRUE, losses=(A,)),), objective="peak_error_m3_s", budget=1)
+    run = from_json(EXAMPLE.read_text(encoding="utf-8"))
+    assert isinstance(run, RunModel)
+    storm = replace(run.storm, depths_mm=(Decimal(depth),))
+    path = tmp_path / "b.json"
+    write_project(path, Project("b", "explicit", EmbeddedRun(replace(run, storm=storm))))
+    event = Event(path, Target("b", "print_1", peak_m3_s=10), 1)
+    failed = validate(report, "known", (event,), (B,))
+    assert failed.forcing_sha256 == (None,)
+    assert failed.results[0].per_event[0].status == status
+    assert failed.results[0].objective_value is None
+    with pytest.raises(ValueError, match="Missing calibration forcing"):
+        validate(replace(report, forcing_sha256=(None,)), "known", (event,), (B,))

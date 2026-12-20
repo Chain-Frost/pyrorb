@@ -61,7 +61,7 @@ jobs:
           PYRORB_DESIGN_GRID_RECEIPT: ${{ runner.temp }}/pyrorb-source-design-grid.json
           PYRORB_AREA_FREE_CHANNEL_RECEIPT: ${{ runner.temp }}/pyrorb-source-area-free-channel.json
         run: python repo-scripts/check_local.py
-      - name: Verify fresh source CMD 36-case regression (fail-closed)
+      - name: Verify fresh source CMD regression across all 50 cases (fail-closed)
         run: |
           $receipt = Join-Path $env:RUNNER_TEMP 'pyrorb-source-cmd.json'
           python repo-scripts/cmd_public_probe.py > $receipt
@@ -246,7 +246,7 @@ jobs:
             throw "CMD failure gate failed to propagate the nonzero probe exit code: $($child.ExitCode)"
           }
           Write-Host 'CMD synthetic negative-control failure propagation passed'
-      - name: Verify fresh installed-wheel CMD 36-case regression (fail-closed)
+      - name: Verify fresh installed-wheel CMD regression across all 50 cases (fail-closed)
         shell: pwsh
         run: |
           $target = Join-Path $env:RUNNER_TEMP 'runoff-wheel-smoke'

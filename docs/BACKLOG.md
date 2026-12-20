@@ -1,6 +1,6 @@
 # Public backlog and ownership
 
-**20 December 2026.** [v26.12.20.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.20.1) includes [PYR7](work/2026-12-20-pyr7-integration.md) through #450 at `4ba15ad5`. [PYR8 calibration and release assessment](work/2026-12-20-pyr8-integration.md) covers the next review candidate.
+**20 December 2026.** [v26.12.20.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.20.1) includes [PYR7](work/2026-12-20-pyr7-integration.md) through #450 at `4ba15ad5`. [PYR8 calibration](work/2026-12-20-pyr8-integration.md) merged through [#457](https://github.com/Chain-Frost/pyrorb/pull/457) at `f110c32d`. That merge skipped publication. The [PYR9 review](work/2026-12-20-pyr9-integrity.md) covers deterministic reporting, holdout checks and physical site weights.
 
 ## Remaining work — existing owners and finite next actions
 

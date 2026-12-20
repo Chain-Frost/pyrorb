@@ -36,6 +36,8 @@ for row in report.ranked("peak_error_m3_s", weights={"print_1": 1, "print_2": 2}
     print(row.candidate.candidate_id, row.scores)
 ```
 
+Each successful result passed to `report.weighted_loss()` must come from that report's own `results` tuple. Scores follow the report's print order. Reusing a row from a second report can assign a weight to the wrong gauge, even when both reports have the same candidate IDs. For a full sweep, `report.weighted_losses(objective, weights=weights)` yields each result and its loss in input order, including `None` for an undefined loss. Use `ranked()` for the sorted, scored subset.
+
 To persist an explicit choice after review, call
 `report.save_selected(path, Path("chosen.json"), "separate")`.
 Replay with `python -m pyrorb.project_json run chosen.json result.json`.
