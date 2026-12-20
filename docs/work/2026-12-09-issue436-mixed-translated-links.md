@@ -69,3 +69,25 @@ zero-flow peak times.
 
 [editor]: https://github.com/Chain-Frost/pyromb/tree/76491d6b915107c6ae7f0d7d7f29089ed27eec0c/documentation/evidence/romb1-i-translated-links
 [cmd]: https://github.com/Chain-Frost/pyromb/blob/79181af51ecb7348e7d1377f0da5f16fbc0f446f/documentation/romb1-i-native-reaches.md
+
+## Integration review, 20 December 2026
+
+Review of [#443](https://github.com/Chain-Frost/pyrorb/pull/443) at
+`80c10cb13eb897881d0e5c8513dd470cb1cf4c64` reproduced a GE 6.45 regression
+against main `00ef176785b60cd5bcdb2add67c728959f9234d2`. An inserted
+shift immediately after the first route selected the replacement parser
+even when every graphical reach still had a route. The correction retains
+ordinary print and reach validation when the counts match. Tests cover
+inserted codes 8 and 18 in a four-reach branched drawing, including refusal
+of a conflicting graphical translation flag.
+
+Two input errors also escaped the reader's typed diagnostic contract.
+Noncanonical mixed-link node identifiers and negative graphical transfer
+coefficients a, c or d now yield line-specific unsupported format errors.
+The signed threshold b remains available under the existing contract.
+
+On Linux CPython 3.12.16, the 267 GE tests passed from source and from
+an isolated wheel installation outside the checkout. Ruff 0.16.6 and
+strict Pyright 1.1.414 passed on the four changed Python files.
+Wheel SHA-256 `7c5041cbbc2e27d4753dc6c85bf6997ff90507f76a71c4f58f323928eef157b9`.
+No fresh native process ran. The existing numerical scope is unchanged.

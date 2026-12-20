@@ -76,6 +76,20 @@ def test_multiple_prints_bind_exact_nodes_and_preserve_order_and_bytes() -> None
     }
 
 
+@pytest.mark.parametrize("code", [8, 18])
+def test_inserted_shift_preserves_all_routed_ge645_reaches(code: int) -> None:
+    raw = _source().replace("1,1,2,-99\n", f"1,1,2,-99\n{code},2,-99\n").encode()
+    parsed = parse_catg(raw)
+    baseline = parse_catg(_source().encode())
+    assert original_bytes(parsed) == raw
+    assert parsed.model.reaches == baseline.model.reaches
+    assert parsed.model.print_locations == baseline.model.print_locations
+    assert parsed.model.controls[1].code == code
+    assert parsed.model.controls[1].translation_increments == 2
+    with pytest.raises(FormatProblem, match="reach translations"):
+        parse_catg(raw.replace(b"First 1 2 0", b"First 1 2 2"))
+
+
 def test_one_unnamed_terminal_print_retains_drawing_only_upstream_selection() -> None:
     raw = _source().replace("7\nMidpoint\n", "").replace("7\nTerminal\n", "7\n\n").encode()
     parsed = parse_catg(raw)

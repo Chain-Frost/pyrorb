@@ -686,6 +686,7 @@ def _graphical_transfer(rows: list[tuple[int, str]], ordinal: int) -> _Graphical
         or reuse
         or any(_integer(value, line) for value in fields[13:])
         or (definition == 0 and any(formula_fields))
+        or min(formula_fields[0], formula_fields[2], formula_fields[3]) < 0
     ):
         message = "Uncharacterised GE 6.52 graphical transfer declaration, endpoint or diagnostic flag"
         raise _problem(message, line, unsupported=True)
@@ -1921,6 +1922,14 @@ def _bind_annotated_graphics(  # noqa: C901 -- bind each source and reach before
     return tuple(spans)
 
 
+def _mixed_node_id(token: str, line: int) -> int:
+    node = _integer(token, line)
+    if token != str(node):
+        message = "Mixed translated links require canonical graphical node identifiers"
+        raise _problem(message, line, unsupported=True)
+    return node
+
+
 def _mixed_translated_nodes(
     header: tuple[str, ...], area: SubArea, *, native: bool
 ) -> tuple[dict[int, tuple[int, tuple[str, ...]]], tuple[int, ...], tuple[SourceSpan, ...]]:
@@ -1944,7 +1953,7 @@ def _mixed_translated_nodes(
             gauging=False,
             source_fi=False,
         )
-        node = int(tokens[1])
+        node = _mixed_node_id(tokens[1], line)
         nodes[node] = (line, tokens)
         spans.append(SourceSpan("graphical_node_id", line, tokens[1]))
         if tokens[5] == "1":
@@ -1962,7 +1971,8 @@ def _mixed_translated_nodes(
         spans.append(SourceSpan(f"{area.identifier}_graphical_node_id", line, tokens[1]))
     order = [sources[0]]
     for _ in range(len(nodes) - 1):
-        next_node = int(nodes[order[-1]][1][7])
+        current_line, current_tokens = nodes[order[-1]]
+        next_node = _mixed_node_id(current_tokens[7], current_line)
         if next_node == 0 or next_node in order:
             message = "Mixed translated links require a single directed path from source to outlet"
             raise _problem(message, unsupported=True)
@@ -2511,6 +2521,15 @@ def parse_catg(data: bytes) -> ParsedDocument[CatchmentModel]:  # noqa: C901 -- 
                 controls.append(ControlStep(cast("ControlCode", code), None, None, None, label))
         spans.append(SourceSpan("control", line_no, code_token))
         cursor += 1
+    # An inserted 8/18 shift in an ordinary GE 6.45 vector leaves every
+    # graphical reach routed. Only a replacement removes a route.
+    if (
+        translated_link
+        and graphical_645
+        and len(reaches) == len(_graphic_entity_rows(graphics, "#REACHES", columns=11))
+    ):
+        graphical_spans, multiple_graphical_prints = _validate_645_print_flags(graphics)
+        translated_link = False
     if unbound_storages:
         message = "Graphical storage declaration has no remaining computational storage control"
         raise _problem(message, unbound_storages[0].line, unsupported=True)
