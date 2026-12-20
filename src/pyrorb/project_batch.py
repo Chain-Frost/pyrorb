@@ -1020,22 +1020,26 @@ def iter_project_events(
     yield from prepared.iter_events(events)
 
 
-def _trapezoidal_volume(outcome: EngineOutcome, values: tuple[float, ...]) -> float | None:
+def physical_trapezoidal_volume_m3(physical_time_hours: tuple[str, ...], values: tuple[float, ...]) -> float | None:
     """Derived physical-time integral only; never call it CMD reported volume."""
-    if len(values) < 2 or len(values) != len(outcome.physical_time_hours):
+    if len(values) < 2 or len(values) != len(physical_time_hours):
         return None
     try:
-        times = tuple(float(value) for value in outcome.physical_time_hours)
+        times = tuple(float(value) for value in physical_time_hours)
     except ValueError:
         return None
     if not all(math.isfinite(value) for value in (*times, *values)):
         return None
     if any(b <= a for a, b in pairwise(times)):
         return None
-    return 3600.0 * math.fsum(
-        0.5 * (a + b) * (end - start)
-        for a, b, start, end in zip(values[:-1], values[1:], times[:-1], times[1:], strict=True)
-    )
+    try:
+        volume = 3600.0 * math.fsum(
+            0.5 * (a + b) * (end - start)
+            for a, b, start, end in zip(values[:-1], values[1:], times[:-1], times[1:], strict=True)
+        )
+    except OverflowError:
+        return None
+    return volume if math.isfinite(volume) else None
 
 
 def _diagnostic_csv_rows(outcome: EngineOutcome) -> Iterator[tuple[object, ...]]:
@@ -1088,7 +1092,9 @@ class ProjectBatchReport:
                 {
                     "event_id": item.event_id,
                     "print_id": graph.print_id,
-                    "physical_trapezoidal_volume_m3": _trapezoidal_volume(item, graph.discharge_m3_s),
+                    "physical_trapezoidal_volume_m3": physical_trapezoidal_volume_m3(
+                        item.physical_time_hours, graph.discharge_m3_s
+                    ),
                     "native_inclusive_reported_volume_m3": None,
                 }
                 for item in self.outcomes
@@ -1128,7 +1134,7 @@ class ProjectBatchReport:
                 writer.writerow((*common, *("" for _ in range(len(_CSV_HEADER) - len(common))), *blank_extra))
                 continue
             for graph in outcome.hydrographs:
-                volume = _trapezoidal_volume(outcome, graph.discharge_m3_s)
+                volume = physical_trapezoidal_volume_m3(outcome.physical_time_hours, graph.discharge_m3_s)
                 for index, discharge in enumerate(graph.discharge_m3_s):
                     hour = outcome.physical_time_hours[index] if index < len(outcome.physical_time_hours) else ""
                     inc = (

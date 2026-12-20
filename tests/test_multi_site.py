@@ -74,6 +74,23 @@ def test_two_sites_replay_and_rank(tmp_path: Path) -> None:
         report.ranked("rmse_m3_s", weights={"print_1": 1})
 
 
+def test_weighted_loss_rejects_other_reports_even_with_identical_candidates(tmp_path: Path) -> None:
+    path = _project(tmp_path)
+    targets = (Target("storm", "print_1", peak_m3_s=15), Target("storm", "print_2", peak_m3_s=35))
+    candidates = (BASE, Candidate("slower", (IsaTrial(1, "upper", Trial(4, 2, 1, 1)), BASE.rows[1])))
+    report = search(path, targets, candidates, budget=2)
+    reversed_sites = search(path, targets[::-1], candidates, budget=2)
+    weights = {"print_1": 10.0, "print_2": 1.0}
+    assert reversed_sites.results[0].scores == report.results[0].scores[::-1]
+    for source in (report, reversed_sites):
+        ranked = source.ranked("peak_error_m3_s", weights=weights)
+        assert tuple(row.candidate for row in ranked) == candidates[::-1]
+    with pytest.raises(ValueError, match="this report"):
+        report.weighted_loss(reversed_sites.results[0], "peak_error_m3_s", weights=weights)
+    with pytest.raises(ValueError, match="this report"):
+        report.weighted_loss(replace(report.results[0]), "peak_error_m3_s", weights=weights)
+
+
 def test_undefined_scores_and_failed_clock(tmp_path: Path) -> None:
     path = _project(tmp_path)
     targets = (Target("storm", "print_1", peak_m3_s=0), Target("storm", "print_2", volume_m3=1))
@@ -123,4 +140,9 @@ def test_engine_refusal_does_not_mask_next_trial(tmp_path: Path) -> None:
     assert rejected.status == "unsupported_feature"
     assert "cmd_input_representation" in rejected.reason
     assert valid.status == "computed_unvalidated"
-    assert report.ranked("peak_error_m3_s", weights={"print_1": 1e308, "print_2": 1e308}) == (valid,)
+    weights = {"print_1": 1e308, "print_2": 1e308}
+    assert tuple(report.weighted_losses("peak_error_m3_s", weights=weights)) == (
+        (rejected, None),
+        (valid, report.weighted_loss(valid, "peak_error_m3_s", weights=weights)),
+    )
+    assert report.ranked("peak_error_m3_s", weights=weights) == (valid,)

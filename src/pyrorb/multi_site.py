@@ -4,13 +4,14 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 
 from .calibration import MAX_TRIALS, Objective, Scores, Target, Trial, score
 from .engine_types import EngineOutcome, EngineSelection
-from .multi_event import normalise_weights, storm_identity
+from .multi_event import forcing_identity, normalise_weights, storm_identity
 from .project_batch import ProjectEvent, prepare_project_events
 from .project_json import Project, save_project_as
 from .rorb_model import LossValue, RoutingValue, RunModel, edit_run_model, to_json
@@ -85,18 +86,39 @@ class Report:
     selection: EngineSelection
     targets: tuple[Target, ...]
     results: tuple[Result, ...]
+    forcing_sha256: str | None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True, allow_nan=False, indent=2)
 
-    def weighted_loss(self, row: Result, objective: Objective, *, weights: dict[str, float]) -> float | None:
-        """Weighted mean absolute error or one minus efficiency. Lower is better."""
+    def _fractions(self, objective: Objective, weights: dict[str, float]) -> tuple[float, ...]:
         ids = tuple(t.print_id for t in self.targets)
         if objective not in Scores.__annotations__ or set(weights) != set(ids):
             message = "Require a known objective and explicit weights for every target print"
             raise ValueError(message)
-        fractions = normalise_weights(tuple(weights[key] for key in ids))
-        if row.status != "computed_unvalidated" or len(row.scores) != len(ids):
+        return normalise_weights(tuple(weights[key] for key in ids))
+
+    def weighted_loss(self, row: Result, objective: Objective, *, weights: dict[str, float]) -> float | None:
+        """Score a result from this report. Use weighted_losses for a full candidate sweep."""
+        fractions = self._fractions(objective, weights)
+        # Scores are positional. Even identical candidate and model IDs can use a different print order.
+        if row.status == "computed_unvalidated" and not any(row is item for item in self.results):
+            message = "Expected a result from this report"
+            raise ValueError(message)
+        return self._loss(row, objective, fractions)
+
+    def weighted_losses(
+        self, objective: Objective, *, weights: dict[str, float]
+    ) -> Iterator[tuple[Result, float | None]]:
+        """Yield every result and its loss in input order, including undefined losses."""
+        fractions = self._fractions(objective, weights)
+        for row in self.results:
+            yield row, self._loss(row, objective, fractions)
+
+    @staticmethod
+    def _loss(row: Result, objective: Objective, fractions: tuple[float, ...]) -> float | None:
+        """Weighted mean absolute error or one minus efficiency. Lower is better."""
+        if row.status != "computed_unvalidated" or len(row.scores) != len(fractions):
             return None
         terms: list[float] = []
         for fraction, values in zip(fractions, row.scores, strict=True):
@@ -109,8 +131,7 @@ class Report:
     def ranked(self, objective: Objective, *, weights: dict[str, float]) -> tuple[Result, ...]:
         """Return complete trials in increasing weighted loss order, preserving ties."""
         ranked: list[tuple[float, Result]] = []
-        for row in self.results:
-            loss = self.weighted_loss(row, objective, weights=weights)
+        for row, loss in self.weighted_losses(objective, weights=weights):
             if loss is not None:
                 ranked.append((loss, row))
         return tuple(row for _, row in sorted(ranked, key=lambda item: item[0]))
@@ -192,4 +213,5 @@ def search(project: Path, targets: tuple[Target, ...], candidates: tuple[Candida
         prepared.effective,
         targets,
         tuple(results),
+        forcing_identity(prepared.loaded.run.storm),
     )

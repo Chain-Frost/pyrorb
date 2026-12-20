@@ -767,6 +767,39 @@ def test_common_horizon_and_nonmonotonic_source_labels(tmp_path: Path) -> None:
     assert all(record["tp_source_sha256"] == hashlib.sha256(patterns.read_bytes()).hexdigest() for record in records)
 
 
+@pytest.mark.parametrize("change", ["swap", "shorten", "rescale"])
+def test_inconsistent_persisted_results_cannot_select_a_critical_duration(tmp_path: Path, change: str) -> None:
+    config, _ = _config(tmp_path)
+    result = run_design_batch(config, calculation_horizon_min=300)
+    effective = _audit(result)
+    routed = json.loads(result.routed.to_json())
+    baseline = summarize_deterministic_results(effective, routed, engineering_representative="upper_middle")
+    assert all(row["critical_durations_min"] == [60] for row in baseline.data["engineering_selection"])
+    outcomes = routed["outcomes"]
+    if change == "swap":
+        # Exchange the 60 and 120 minute series without moving the event-bound volume records.
+        for left, right in zip(outcomes[:20], outcomes[20:], strict=True):
+            left["hydrographs"], right["hydrographs"] = right["hydrographs"], left["hydrographs"]
+        reason = "invalid_physical_volume"
+    else:
+        # The altered routed clocks and volumes agree internally and still cover the longest burst.
+        step, count = (0.5, 4) if change == "shorten" else (0.25, 10)
+        for outcome, volume in zip(outcomes, routed["volumes"], strict=True):
+            assert outcome["event_id"] == volume["event_id"]
+            outcome["effective_inputs"].update(timestep_hours=str(step), calculation_increments=count)
+            outcome["physical_time_hours"] = [str(i * step) for i in range(count + 1)]
+            graph = outcome["hydrographs"][0]
+            q = graph["discharge_m3_s"] = graph["discharge_m3_s"][: count + 1]
+            volume["physical_trapezoidal_volume_m3"] = 1800 * step * math.fsum(a + b for a, b in pairwise(q))
+        reason = "prepared_horizon_mismatch"
+
+    report = summarize_deterministic_results(effective, routed, engineering_representative="upper_middle")
+    assert not report.data["software_population_complete"]
+    assert report.data["cell_sites"][0]["members"][0]["metric_reason"] == reason
+    assert all(row["status"] == "ineligible_population" for row in report.data["engineering_selection"])
+    assert all(row["adopted_event_id"] is None for row in report.data["engineering_selection"])
+
+
 def _mixed_grid_patterns(path: Path) -> Path:
     """Author a separate synthetic control with 15- and 30-minute TP steps."""
     lines = PATTERNS.read_text(encoding="utf-8").splitlines()
@@ -1448,6 +1481,7 @@ def test_engineering_float64_design_version_replay_and_cmd_refusal(tmp_path: Pat
     assert replay == direct.routed
     summary = summarize_deterministic_results(direct.effective, json.loads(direct.routed.to_json()))
     assert summary.data["engine"] == "python"
+    assert summary.data["software_population_complete"]
     assert summary.data["preparation_profile"] == "float64/1"
     wrong = run_project_events(project, events)
     assert not wrong.succeeded
@@ -1523,6 +1557,7 @@ def test_engineering_float64_complete_storm(
     replay = run_project_events(Path(str(data["project"])), events, selection=EngineSelection.for_engine("python"))
     assert replay == direct.routed
     summary = summarize_deterministic_results(direct.effective, json.loads(direct.routed.to_json()))
+    assert summary.data["software_population_complete"]
     assert summary.data["preparation_profile"] == "float64/1"
     boundary = build_design_tuflow_rainfall(direct, first.event_id)
     assert boundary.time_edges_seconds == (0, 1800, 3600, 5400, 7200)

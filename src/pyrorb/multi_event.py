@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import struct
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from pathlib import Path
@@ -13,6 +14,7 @@ from typing import Literal
 from . import calibration
 from .calibration import MAX_TRIALS, Objective, Scores, SearchReport, Target, Trial, TrialResult
 from .calibration_pool import ordered_map
+from .cmd_engine import CmdBoundaryError, iter_cmd_rainfall
 from .engine_types import EngineOutcome
 from .project_batch import prepare_project_events
 from .rorb_model import StormModel, to_json
@@ -77,6 +79,7 @@ class MultiReport:
     reports: tuple[SearchReport, ...]
     results: tuple[CandidateResult, ...]
     calibration_sha256: str | None
+    forcing_sha256: tuple[str | None, ...]
 
     def ranked(self) -> tuple[CandidateResult, ...]:
         """Only calibration scores may be ranked. Retain ties in original order."""
@@ -182,20 +185,49 @@ def storm_identity(storm: StormModel) -> str:
     return _digest(json.dumps(key))
 
 
-def _preflight(events: tuple[Event, ...], previous: MultiReport | None) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+def forcing_identity(storm: StormModel) -> str | None:
+    """Hash physical gross rainfall before losses. Unrepresentable CMD inputs have no hash."""
+    header = (
+        _canonical_depth(storm.timestep_hours),
+        storm.subarea_ids,
+        tuple(
+            (h.start_increment, tuple(map(_canonical_depth, h.discharge_m3_s))) for h in storm.prescribed_hydrographs
+        ),
+    )
+    digest = hashlib.sha256(json.dumps(header).encode())
+    try:
+        for source, index, amount in iter_cmd_rainfall(storm):
+            digest.update(struct.pack(">IIf", source, index, amount))
+    except (CmdBoundaryError, ArithmeticError):
+        # Keep the engine's per-trial numerical/unsupported result for these inputs.
+        return None
+    return digest.hexdigest()
+
+
+def _preflight(
+    events: tuple[Event, ...], previous: MultiReport | None
+) -> tuple[str, tuple[str, ...], tuple[str | None, ...], tuple[str, ...]]:
     catchments: set[str] = set()
     sites: set[str] = set()
     seen: set[str] = set()
+    seen_forcing: set[str] = set()
     ids: set[str] = set()
     series: set[tuple[tuple[float, ...], tuple[float, ...]]] = set()
     if previous is not None:
         catchments.add(previous.catchment_sha256)
         seen.update(previous.storm_sha256)
+        _require(len(previous.forcing_sha256) == len(previous.reports), "Missing calibration forcing identities")
+        for identity in previous.forcing_sha256:
+            if not identity:
+                message = "Missing calibration forcing identity"
+                raise ValueError(message)
+            seen_forcing.add(identity)
         for report in previous.reports:
             ids.add(report.target.event_id)
             sites.add(report.target.print_id)
             series.add((report.target.hours, report.target.discharge_m3_s))
     storms: list[str] = []
+    forcings: list[str | None] = []
     bases: list[str] = []
     for event in events:
         target = event.target
@@ -209,12 +241,16 @@ def _preflight(events: tuple[Event, ...], previous: MultiReport | None) -> tuple
         run = prepared.loaded.run
         catchments.add(_digest(to_json(run.catchment)))
         storm = storm_identity(run.storm)
-        _require(storm not in seen, "Repeated storm forcing")
+        forcing = forcing_identity(run.storm)
+        _require(storm not in seen and forcing not in seen_forcing, "Repeated storm forcing")
+        if forcing is not None:
+            seen_forcing.add(forcing)
+        forcings.append(forcing)
         seen.add(storm)
         storms.append(storm)
         bases.append(prepared.attributed.model_sha256)
     _require(len(catchments) == len(sites) == 1, "Require identical catchment and print ID")
-    return catchments.pop(), tuple(storms), tuple(bases)
+    return catchments.pop(), tuple(storms), tuple(forcings), tuple(bases)
 
 
 def normalise_weights(weights: tuple[float, ...]) -> tuple[float, ...]:
@@ -263,12 +299,15 @@ def _evaluate(
     _require(len(set(matrix)) == len(matrix), "Duplicate candidate parameters")
     weights = tuple(e.weight for e in events)
     norm = normalise_weights(weights)
-    catchment, storms, bases = _preflight(events, previous)
+    catchment, storms, forcings, bases = _preflight(events, previous)
     jobs = tuple(
         _Job(event, tuple(dict.fromkeys(column)), base)
         for event, column, base in zip(events, zip(*matrix, strict=True), bases, strict=True)
     )
     reports = ordered_map(_run, jobs, workers=workers)
+    for identity, report in zip(forcings, reports, strict=True):
+        if identity is None:
+            _require(all(row.scores is None for row in report.results), "Missing storm forcing identity")
     lookup = tuple({r.trial: r for r in report.results} for report in reports)
     results: list[CandidateResult] = []
     for candidate, trials in zip(candidates, matrix, strict=True):
@@ -283,6 +322,7 @@ def _evaluate(
         reports,
         tuple(results),
         None if previous is None else _digest(previous.to_json()),
+        forcings,
     )
 
 

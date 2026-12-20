@@ -99,12 +99,22 @@ def _balance_area_loss(event: Event, prepared: Preparation, source_ids: tuple[in
     raise UnsupportedNumericPath(message)
 
 
+def rainfall_denominator(weights: tuple[NumberInput, ...]) -> float:
+    """Accumulate weights in source order using CMD stores."""
+    total = Fraction()
+    for weight in weights:
+        total = add53(total, fraction(weight.stored))
+    return store_rational(total)
+
+
+def weighted_depth(weight: float, denominator: float, depth: float) -> float:
+    """Gross rainfall in one bin before any per-source losses."""
+    return store_rational(mul53(div53(fraction(weight), fraction(denominator)), fraction(depth)))
+
+
 def prepare(event: Event) -> Preparation:
     """Apply C06-C10 with separately rounded p53 operations and source ownership."""
-    total = Fraction()
-    for weight in event.weights:
-        total = add53(total, fraction(weight.stored))
-    denominator = store_rational(total)
+    denominator = rainfall_denominator(event.weights)
     if denominator <= 0 and event.source_count and not event.interval_depths:
         message = "stored rainfall weight denominator nonpositive"
         raise UnsupportedNumericPath(message)
@@ -139,11 +149,7 @@ def prepare(event: Event) -> Preparation:
         excess: list[float] = []
         flow: list[float] = [0.0]
         for bin_index, value in enumerate(rainfall, 1):
-            amount = (
-                value.stored
-                if event.interval_depths
-                else store_rational(mul53(div53(fraction(value.stored), fraction(denominator)), fraction(depth)))
-            )
+            amount = value.stored if event.interval_depths else weighted_depth(value.stored, denominator, depth)
             rain.append(amount)
             if crossed:
                 after = amount

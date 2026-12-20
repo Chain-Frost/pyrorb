@@ -270,6 +270,70 @@ def test_reject_mixed_or_unbound_populations(sample: tuple[dict[str, Any], dict[
         summarize_deterministic_results(effective, routed)
 
 
+@pytest.mark.parametrize("volume", [-999.0, 1.0])
+def test_inconsistent_physical_volume_excludes_only_affected_print(
+    sample: tuple[dict[str, Any], dict[str, Any]], volume: float
+) -> None:
+    effective, routed = _copy(sample)
+    routed["volumes"][0]["physical_trapezoidal_volume_m3"] = volume
+    report = summarize_deterministic_results(effective, routed)
+    assert report.data["software_execution_success"]
+    assert not report.data["software_population_complete"]
+    first = report.data["cell_sites"][0]
+    assert first["members"][0]["metric_reason"] == "invalid_physical_volume"
+    assert first["completed_member_count"] == len(first["diagnostic_peak_ranking"]) == 9
+    assert all(cell["complete_comparable_population"] for cell in report.data["cell_sites"][1:])
+
+
+@pytest.mark.parametrize(
+    "field", ["rainfall_end_seconds", "calculation_end_seconds", "burst_start_seconds", "timestep_min"]
+)
+def test_routed_clock_must_agree_with_prepared_storm(sample: tuple[dict[str, Any], dict[str, Any]], field: str) -> None:
+    effective, routed = _copy(sample)
+    effective["members"][0][field] += 1
+    report = summarize_deterministic_results(effective, routed)
+    assert not report.data["software_population_complete"]
+    assert report.data["cell_sites"][0]["members"][0]["metric_reason"] == "prepared_horizon_mismatch"
+
+
+@pytest.mark.parametrize(("field", "value"), [("dry_tail_min", 90), ("calculation_horizon_min", 300)])
+def test_routed_horizon_must_agree_with_selection(
+    sample: tuple[dict[str, Any], dict[str, Any]], field: str, value: int
+) -> None:
+    effective, routed = _copy(sample)
+    effective["selection"][field] = value
+    report = summarize_deterministic_results(effective, routed)
+    assert not report.data["software_population_complete"]
+    assert all(cell["completed_member_count"] == 0 for cell in report.data["cell_sites"])
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("timestep_hours", "0.25"), ("start_increment", 1), ("calculation_increments", 2)]
+)
+def test_prepared_storm_clock_must_match_routed_event(
+    sample: tuple[dict[str, Any], dict[str, Any]], field: str, value: str | int
+) -> None:
+    effective, routed = _copy(sample)
+    effective["members"][0]["effective_storm"][field] = value
+    report = summarize_deterministic_results(effective, routed)
+    assert not report.data["software_population_complete"]
+    assert report.data["cell_sites"][0]["members"][0]["metric_reason"] == "prepared_horizon_mismatch"
+
+
+def test_reject_unrepresentable_integral_and_inconsistent_storm_length(
+    sample: tuple[dict[str, Any], dict[str, Any]],
+) -> None:
+    effective, routed = _copy(sample)
+    graph = routed["outcomes"][0]["hydrographs"][0]
+    graph["discharge_m3_s"] = [5e307] * len(graph["discharge_m3_s"])
+    effective["members"][1]["effective_storm"]["percentages"].pop()
+    report = summarize_deterministic_results(effective, routed)
+    first = report.data["cell_sites"][0]
+    assert first["members"][0]["metric_reason"] == "invalid_physical_volume"
+    assert first["members"][1]["metric_reason"] == "prepared_horizon_mismatch"
+    assert first["completed_member_count"] == 8
+
+
 def test_truncated_member_is_incomplete_but_other_observed_peaks_remain(
     sample: tuple[dict[str, Any], dict[str, Any]],
 ) -> None:
@@ -444,7 +508,8 @@ def test_engineering_selection_rejects_short_declared_common_horizon(
         for graph in outcome["hydrographs"]:
             graph["discharge_m3_s"] = graph["discharge_m3_s"][:2]
     report = summarize_deterministic_results(effective, routed, engineering_representative="upper_middle")
-    assert all(row["comparable_across_durations"] for row in report.data["critical_durations"])
+    assert not report.data["software_population_complete"]
+    assert all(not row["comparable_across_durations"] for row in report.data["critical_durations"])
     assert all(row["status"] == "ineligible_population" for row in report.data["engineering_selection"])
     assert all(row["adopted_event_id"] is None for row in report.data["engineering_selection"])
 

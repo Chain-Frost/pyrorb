@@ -18,6 +18,12 @@ The example minimises equally weighted hydrograph RMSE at `print_1` on two synth
 
 Each synthetic observation uses a separate linear reservoir calculation on the 2 km² catchment, with Kc equal to the half-hour timestep. The known candidate reproduces the holdout with RMSE below 0.000002 m³/s. The deliberately slower alternative gives a visibly different hydrograph and RMSE above 1 m³/s. These controls test parameter transfer only. In practice choose the candidate and holdout losses before inspecting the validation data. Reserve further events for independent assessment if validation influences a subsequent fit.
 
+## Check holdout independence
+
+Use a different physical storm for validation. The multi-event and combined multi-site checks retain the original storm identity and also compare gross rainfall at each subarea and interval before losses. For example, a uniform 20 mm storm split 60/40 and direct increments of 12 mm and 8 mm produce the same rainfall. Changing the input format, scaling relative weights or changing trial losses cannot turn that storm into a holdout.
+
+The reports retain `storm_sha256` and add `forcing_sha256` for the effective forcing. These checks catch exact duplicates under the CMD rainfall calculation. Independently check the source event dates, gauge records and loss estimates. Resampling or rounding can change the values while retaining the same underlying event.
+
 ## Read the outputs
 
 - `calibration.json` records all candidates, event weights, trials, scores and failures. `validation.json` binds the separate holdout to the calibration report. The validation method carries only the selected routing and uses the specified validation losses.

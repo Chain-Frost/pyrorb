@@ -46,11 +46,11 @@ def score_study(
         if len(rows) != len(report.results) or rows.keys() != routing.keys():
             message = "Mismatched or duplicate candidate IDs"
             raise ValueError(message)
-        for key, row in rows.items():
+        for row, loss in report.weighted_losses(objective, weights=site_weights):
+            key = row.candidate.candidate_id
             if _routing(row) != routing[key]:
                 message = "Routing parameters or groups changed between events"
                 raise ValueError(message)
-            loss = report.weighted_loss(row, objective, weights=site_weights)
             by_id[key].append((event, loss))
     scores: list[StudyScore] = []
     for key, values in by_id.items():
@@ -68,7 +68,16 @@ def _event_ids(reports: tuple[Report, ...], event_weights: dict[str, float]) -> 
     if len(set(ids)) != len(ids) or set(ids) != set(event_weights):
         message = "Require unique events and explicit weights for all events"
         raise ValueError(message)
-    if len({r.catchment_sha256 for r in reports}) != 1 or len({r.storm_sha256 for r in reports}) != len(ids):
+    for report in reports:
+        if not report.forcing_sha256 and any(row.status == "computed_unvalidated" for row in report.results):
+            message = "Missing storm forcing identity"
+            raise ValueError(message)
+    identities = [r.forcing_sha256 for r in reports if r.forcing_sha256]
+    if (
+        len({r.catchment_sha256 for r in reports}) != 1
+        or len({r.storm_sha256 for r in reports}) != len(ids)
+        or len(set(identities)) != len(identities)
+    ):
         message = "Require one catchment and distinct storm inputs"
         raise ValueError(message)
     observations = [(t.print_id, t.hours, t.discharge_m3_s) for report in reports for t in report.targets if t.hours]

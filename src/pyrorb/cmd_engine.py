@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from functools import lru_cache, partial
@@ -30,7 +30,7 @@ from ._cmd644.models import (
 from ._cmd644.native_diagnostics import DIAGNOSTIC_PROFILE, TargetOperands, target_diagnostic
 from ._cmd644.power import bounded_power
 from ._cmd644.precision import UnsupportedNumericPath, store
-from ._cmd644.preparation import fit_observed_losses
+from ._cmd644.preparation import fit_observed_losses, rainfall_denominator, weighted_depth
 from ._cmd644.reporting import CONTRACT_ID, CandidateResult, execute
 from ._cmd644.routing import (
     ChannelIOResult,
@@ -65,6 +65,7 @@ from .rorb_model import (
     Storage,
     StorageElevationFormula,
     StorageElevationTable,
+    StormModel,
     VolumeDrawdown,
     interstation_membership,
     storage_data,
@@ -175,6 +176,25 @@ def _stored_number(lexeme: str, widened: float) -> NumberInput:
 
 
 _cached_stored_number = lru_cache(maxsize=4096)(_stored_number)
+
+
+def iter_cmd_rainfall(storm: StormModel) -> Iterator[tuple[int, int, float]]:
+    """Yield nonzero gross mm by zero-based subarea and physical interval, without routing."""
+    if storm.interval_depths_mm:
+        direct = tuple(_number(value).stored for value in storm.interval_depths_mm)
+        for source in range(len(storm.subarea_ids)):
+            for index, amount in enumerate(direct, storm.start_increment):
+                if amount:
+                    yield source, index, amount
+        return
+    weights = tuple(_number(value) for value in storm.percentages)
+    denominator = rainfall_denominator(weights)
+    for source, value in enumerate(storm.depths_mm):
+        depth = _number(value).stored
+        for index, weight in enumerate(weights, storm.start_increment):
+            amount = weighted_depth(weight.stored, denominator, depth)
+            if amount:
+                yield source, index, amount
 
 
 def _check_code11_scope(loaded: LoadedProject) -> None:
