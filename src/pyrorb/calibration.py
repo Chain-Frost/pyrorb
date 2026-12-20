@@ -188,6 +188,14 @@ def _volume(hours: tuple[float, ...], q: tuple[float, ...]) -> float:
     return 1800 * math.fsum((b - a) * (x + y) for (a, b), (x, y) in zip(pairwise(hours), pairwise(q), strict=True))
 
 
+def physical_volume_m3(hours: tuple[float, ...], discharge_m3_s: tuple[float, ...]) -> float:
+    """Integrate an unshifted physical hydrograph using the same trapezoids as the trial scores."""
+    _series(hours, discharge_m3_s)
+    volume = _volume(hours, discharge_m3_s)
+    _require(math.isfinite(volume), "Non-finite physical volume")
+    return volume
+
+
 def _efficiencies(
     actual: tuple[float, ...], model: tuple[float, ...], ss_error: float
 ) -> tuple[float | None, float | None]:
