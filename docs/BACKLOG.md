@@ -1,6 +1,6 @@
 # Public backlog and ownership
 
-**20 December 2026.** [Roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) coordinates PYR7 against [published main](https://github.com/Chain-Frost/pyrorb/commit/00ef176785b60cd5bcdb2add67c728959f9234d2). See [status](STATUS.md) and the [workflow and issue reconciliation](work/2026-12-20-pyr7-integration.md).
+**20 December 2026.** [v26.12.20.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.20.1) includes [PYR7](work/2026-12-20-pyr7-integration.md) through #450 at `4ba15ad5`. [PYR8 calibration and release assessment](work/2026-12-20-pyr8-integration.md) covers the next review candidate.
 
 ## Remaining work — existing owners and finite next actions
 
@@ -8,7 +8,7 @@
 
 The initial [K4 bounded comparison](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7397314654) retained the adverse +49.2% 0.5 EY contrast and unavailable 50% target. [Subsequent independent acceptance and closure of #329](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7447244187) admits bounded recovered-state replay and the 24-hour areal seed-design comparison: all six joint mean-Q intervals within ±10%, CDF upper bound 0.03855, 0.5 EY mean difference +1.40% (joint interval −2.18% to +4.99%). Individual-cohort variability, original scope breach, excluded cohort, approximate observed-support bootstrap and runtime provenance limitations remain. No annual/site/calibration or general RNG acceptance. #150 parked; #9/#148/#228 remain distinct.
 
-**Current work.** Review the combined reader and workflows (#431–435, #414, #436–438), qualify the candidate under #10/#213, and retain the [single local handoff](work/2026-12-20-pyr7-local.md) for the authorised ARR donor (#407) and conditional native work. Historical #413 original PAR acceptance is complete. Preserve wider #144 and scientific limits.
+**Current work.** [Roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) tracks #435 calibration and the owner decision under #10/#213. #414, #431–434 and #436–438 are closed within their published scopes. Historical #413 original PAR acceptance is complete. Retain #144 and #197 for wider provenance and [#451](https://github.com/Chain-Frost/pyrorb/issues/451) for the single test-machine handoff, including #407.
 
 **Historical PYR3-E — original feature assessment (4 December 2026):** [PYR3-E source assessment](https://github.com/Chain-Frost/pyrorb/pull/332#issuecomment-7387757773) completed desk identification only; no new recognition, execution or numerical qualification and no native launch. The original deferred tickets covered reach types 2/3/4 (#333–#335), storage flags and initial states (#336–#340), design storage controls (#341), translation (#342), channel input/output flags (#343–#346), lateral inflow/outflow and losses (#347), additional output/control variants (#348–#350), channel/reservoir-only routing (#351), and RORBwin per-subarea raw excess flag (#353). Documented Version 6/RORBwin features are not proof of pinned CMD 6.44 applicability. Retain existing #115/#116/#91 and #5 evidence/qualification gates; #400 subsequently delivered the bounded #333–#351 dispositions; #353 remains open. The original assessment alone is not a capability claim.
 

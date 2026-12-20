@@ -112,3 +112,15 @@ def test_explicit_calibration(tmp_path: Path) -> None:
     near = cs.diagnose(("kc", "il"), rows, absolute_gap=0).near_optimal
     assert near[0].point == points[trials.index(report.ranked("peak_error_m3_s")[0].trial)]
     assert project.read_bytes() == before
+
+
+@pytest.mark.usefixtures("research")
+def test_unrepresentable_strata(monkeypatch: pytest.MonkeyPatch) -> None:
+    qmc = pytest.importorskip("scipy.stats.qmc")
+
+    def rounded(*_: object) -> list[list[float]]:
+        return [[1.0], [1.0000000000000004], [1.0000000000000007]]
+
+    monkeypatch.setattr(qmc, "scale", rounded)
+    with pytest.raises(ValueError, match="strata"):
+        cs.latin_hypercube({"kc": (1.0, 1.000000000000001)}, count=3, seed=0)

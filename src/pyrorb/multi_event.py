@@ -99,7 +99,7 @@ class MultiReport:
         for report, item in zip(self.reports, row.per_event, strict=True):
             _require(item in report.results, "Selected scores or status changed")
             item.event()
-        current = _aggregate(row.per_event, _normalise(self.weights), self.objective)
+        current = _aggregate(row.per_event, normalise_weights(self.weights), self.objective)
         _require(current == row.objective_value, "Selected objective changed")
         return row
 
@@ -156,6 +156,14 @@ def _canonical_depth(value: Decimal) -> str:
     return f"{sign}:{significant}:{int(exponent) + len(raw) - len(significant)}"
 
 
+def _active_bins(values: tuple[Decimal, ...], boundary: int = 0) -> tuple[str, ...]:
+    """Drop only dry padding after the active sequence, preserving leading and internal dry intervals."""
+    end = len(values)
+    while end > boundary and not values[end - 1]:
+        end -= 1
+    return tuple(map(_canonical_depth, values[:end]))
+
+
 def storm_identity(storm: StormModel) -> str:
     """Detect repeated forcing even after relabelling or changing the reporting horizon."""
     key = (
@@ -163,9 +171,9 @@ def storm_identity(storm: StormModel) -> str:
         storm.start_increment,
         storm.pattern_basis,
         storm.preburst_bins,
-        tuple(map(_canonical_depth, storm.percentages)),
+        _active_bins(storm.percentages, storm.preburst_bins),
         tuple(map(_canonical_depth, storm.depths_mm)),
-        tuple(map(_canonical_depth, storm.interval_depths_mm)),
+        _active_bins(storm.interval_depths_mm),
         storm.subarea_ids,
         tuple(
             (h.start_increment, tuple(map(_canonical_depth, h.discharge_m3_s))) for h in storm.prescribed_hydrographs
@@ -209,7 +217,12 @@ def _preflight(events: tuple[Event, ...], previous: MultiReport | None) -> tuple
     return catchments.pop(), tuple(storms), tuple(bases)
 
 
-def _normalise(weights: tuple[float, ...]) -> tuple[float, ...]:
+def normalise_weights(weights: tuple[float, ...]) -> tuple[float, ...]:
+    """Return unit-sum positive weights without overflowing their raw sum."""
+    _require(
+        bool(weights) and all(type(w) in (float, int) and w > 0 and math.isfinite(w) for w in weights),
+        "Expected nonempty positive finite weights",
+    )
     largest = max(weights)
     scaled = tuple(w / largest for w in weights)
     total = math.fsum(scaled)
@@ -249,7 +262,7 @@ def _evaluate(
     matrix = tuple(c.trials(event_ids) for c in candidates)
     _require(len(set(matrix)) == len(matrix), "Duplicate candidate parameters")
     weights = tuple(e.weight for e in events)
-    norm = _normalise(weights)
+    norm = normalise_weights(weights)
     catchment, storms, bases = _preflight(events, previous)
     jobs = tuple(
         _Job(event, tuple(dict.fromkeys(column)), base)

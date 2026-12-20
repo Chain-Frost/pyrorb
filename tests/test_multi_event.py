@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 
 from pyrorb.calibration import Target
-from pyrorb.multi_event import Candidate, Event, EventLoss, search, validate
+from pyrorb.multi_event import Candidate, Event, EventLoss, normalise_weights, search, storm_identity, validate
 from pyrorb.project_json import EmbeddedRun, Project, write_project
-from pyrorb.rorb_model import RunModel, from_json
+from pyrorb.rorb_model import PatternBasis, RunModel, from_json
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
 
@@ -125,3 +125,42 @@ def test_stale_scores_status_and_objective(tmp_path: Path) -> None:
             changed.selected("known")
     with pytest.raises(ValueError, match="objective changed"):
         replace(report, results=(replace(original, objective_value=10),)).selected("known")
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_scalar_holdout_rejects_padded_forcing(tmp_path: Path, *, direct: bool) -> None:
+    run = from_json(EXAMPLE.read_text(encoding="utf-8"))
+    assert isinstance(run, RunModel)
+    storm = run.storm
+    if direct:
+        storm = replace(
+            storm,
+            percentages=(),
+            depths_mm=(),
+            pattern_basis=PatternBasis.DIRECT_INTERVAL_DEPTH,
+            interval_depths_mm=(Decimal(12), Decimal(8)),
+        )
+        padded = replace(storm, interval_depths_mm=(*storm.interval_depths_mm, Decimal(0)))
+        assert storm_identity(storm) != storm_identity(
+            replace(storm, interval_depths_mm=(Decimal(0), *storm.interval_depths_mm))
+        )
+    else:
+        padded = replace(storm, percentages=(*storm.percentages, Decimal(0)))
+        assert storm_identity(storm) != storm_identity(replace(padded, start_increment=1))
+    paths = (tmp_path / "base.json", tmp_path / "padded.json")
+    for path, item in zip(paths, (storm, padded), strict=True):
+        write_project(path, Project(path.stem, "explicit", EmbeddedRun(replace(run, storm=item))))
+    base = Event(paths[0], Target("a", "print_1", peak_m3_s=10), 1)
+    holdout = Event(paths[1], Target("b", "print_1", peak_m3_s=11), 1)
+    report = search((base,), (replace(TRUE, losses=(A,)),), objective="peak_error_m3_s", budget=1)
+    with pytest.raises(ValueError, match="Repeated storm"):
+        validate(report, "known", (holdout,), (B,))
+
+
+@pytest.mark.parametrize(
+    "weights", [(), (True, 1), (0, 1), (-1, 2), (float("inf"), 1), (float("nan"), 1), (1e-300, 1e300)]
+)
+def test_weight_domain(weights: tuple[float, ...]) -> None:
+    with pytest.raises(ValueError, match=r"[Ww]eight"):
+        normalise_weights(weights)
+    assert normalise_weights((1e308, 1e308)) == (0.5, 0.5)

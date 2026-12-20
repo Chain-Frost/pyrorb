@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .calibration import MAX_TRIALS, Objective, Scores, Target, Trial, score
 from .engine_types import EngineOutcome, EngineSelection
-from .multi_event import storm_identity
+from .multi_event import normalise_weights, storm_identity
 from .project_batch import ProjectEvent, prepare_project_events
 from .project_json import Project, save_project_as
 from .rorb_model import LossValue, RoutingValue, RunModel, edit_run_model, to_json
@@ -92,27 +92,18 @@ class Report:
     def weighted_loss(self, row: Result, objective: Objective, *, weights: dict[str, float]) -> float | None:
         """Weighted mean absolute error or one minus efficiency. Lower is better."""
         ids = tuple(t.print_id for t in self.targets)
-        if (
-            objective not in Scores.__annotations__
-            or set(weights) != set(ids)
-            or any(isinstance(w, bool) or not math.isfinite(w) or w <= 0 for w in weights.values())
-        ):
-            message = "Require a known objective and positive finite weights for every target print"
+        if objective not in Scores.__annotations__ or set(weights) != set(ids):
+            message = "Require a known objective and explicit weights for every target print"
             raise ValueError(message)
-        scale = max(weights.values())
-        scaled = {key: value / scale for key, value in weights.items()}
-        total = math.fsum(scaled.values())
-        if min(scaled.values()) / total == 0:
-            message = "Site weight underflows when normalised"
-            raise ValueError(message)
+        fractions = normalise_weights(tuple(weights[key] for key in ids))
         if row.status != "computed_unvalidated" or len(row.scores) != len(ids):
             return None
         terms: list[float] = []
-        for key, values in zip(ids, row.scores, strict=True):
+        for fraction, values in zip(fractions, row.scores, strict=True):
             value: float | None = getattr(values, objective)
             if value is None:
                 return None
-            terms.append(scaled[key] / total * (1 - value if objective in ("nse", "kge") else abs(value)))
+            terms.append(fraction * (1 - value if objective in ("nse", "kge") else abs(value)))
         return math.fsum(terms)
 
     def ranked(self, objective: Objective, *, weights: dict[str, float]) -> tuple[Result, ...]:

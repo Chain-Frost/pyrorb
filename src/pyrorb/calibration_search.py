@@ -63,6 +63,8 @@ def latin_hypercube(bounds: Bounds, *, count: int, seed: int) -> tuple[Point, ..
     for i, (lo, hi) in enumerate(limits):
         column = {p[i] for p in points}
         _check(len(column) == count and min(column) >= lo and max(column) < hi, "Unrepresentable Latin hypercube")
+        strata = {int((value - lo) / (hi - lo) * count) for value in column}
+        _check(strata == set(range(count)), "Unrepresentable Latin hypercube strata")
     return points
 
 
