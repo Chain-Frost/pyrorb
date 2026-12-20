@@ -1,0 +1,114 @@
+"""Fixed routing, independent losses and held-out storm tests."""
+
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from pyrorb.calibration import Target
+from pyrorb.multi_event import Candidate, Event, EventLoss, search, validate
+from pyrorb.project_json import EmbeddedRun, Project, write_project
+from pyrorb.rorb_model import RunModel, from_json
+
+EXAMPLE = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
+
+
+def _event(root: Path, name: str, depth: int, il: int, weight: int = 1) -> Event:
+    run = from_json(EXAMPLE.read_text(encoding="utf-8"))
+    assert isinstance(run, RunModel)
+    storm = replace(run.storm, title=name, depths_mm=(Decimal(depth),))
+    path = root / f"{name}.json"
+    write_project(path, Project(name, "explicit", EmbeddedRun(replace(run, storm=storm))))
+    # Half-hour linear reservoir with Kc = dt, IL removed once, CL = 1 mm/h.
+    rain = (0.0, (depth * 0.6 - il - 0.5) * 2000 / 1800, (depth * 0.4 - 0.5) * 2000 / 1800, 0.0, 0.0, 0.0)
+    flows = [0.0]
+    for i in range(1, len(rain)):
+        flows.append((flows[-1] + rain[i - 1] + rain[i]) / 3)
+    return Event(path, Target(name, "print_1", (0.0, 0.5, 1.0, 1.5, 2.0, 2.5), tuple(flows)), weight)
+
+
+A = EventLoss("a", 1, 1)
+B = EventLoss("b", 3, 1)
+TRUE = Candidate("known", 0.5, 1, (B, A))
+OTHER = Candidate("other", 0.75, 1, (A, B))
+SHARED = Candidate("same_a", 0.5, 1, (A, replace(B, il_mm=1)))
+
+
+def test_order_weighting_deduplication_and_replay(tmp_path: Path) -> None:
+    events = (_event(tmp_path, "a", 20, 1), _event(tmp_path, "b", 32, 3, 3))
+    candidates = (SHARED, OTHER, TRUE)
+    report = search(events, candidates, objective="rmse_m3_s", budget=6)
+    parallel = search(events, candidates, objective="rmse_m3_s", budget=6, workers=2)
+    assert report.to_json() == parallel.to_json()
+    best = report.ranked()[0]
+    assert best.candidate == TRUE
+    assert best.objective_value is not None
+    assert best.objective_value < 2e-6
+    assert [len(r.results) for r in report.reports] == [2, 3]
+    a, b = report.results[0].per_event
+    assert a.scores is not None
+    assert b.scores is not None
+    assert a.scores.rmse_m3_s is not None
+    assert b.scores.rmse_m3_s is not None
+    assert report.results[0].objective_value == pytest.approx((a.scores.rmse_m3_s + 3 * b.scores.rmse_m3_s) / 4)
+    assert report.replay("known", "a", events[0].project).model_sha256 == best.per_event[0].model_sha256
+    with pytest.raises(ValueError, match="changed"):
+        report.replay("known", "a", events[1].project)
+
+
+def test_holdout_freezes_routing_and_refuses_leakage(tmp_path: Path) -> None:
+    events = (_event(tmp_path, "a", 20, 1), _event(tmp_path, "b", 32, 3))
+    report = search(events, (TRUE, OTHER), objective="nse", budget=4)
+    fresh = _event(tmp_path, "c", 48, 4)
+    losses = (EventLoss("c", 4, 1),)
+    held = validate(report, "known", (fresh,), losses)
+    assert held.role == "validation"
+    assert held.calibration_sha256
+    assert held.results[0].candidate == replace(TRUE, losses=losses)
+    assert held.results[0].objective_value == pytest.approx(0.0, abs=1e-12)
+    with pytest.raises(ValueError, match="cannot rank"):
+        held.ranked()
+    with pytest.raises(ValueError, match="Repeated event"):
+        validate(report, "known", events, (A, B))
+    repeated = _event(tmp_path, "alias", 20, 2)
+    with pytest.raises(ValueError, match="Repeated storm"):
+        validate(report, "known", (repeated,), (EventLoss("alias", 2, 1),))
+    with pytest.raises(ValueError, match="Repeated observation"):
+        validate(report, "known", (replace(fresh, target=replace(events[0].target, event_id="c")),), losses)
+    with pytest.raises(ValueError, match="loss pair"):
+        validate(report, "known", (fresh,), (A,))
+    tampered = replace(report, results=(replace(report.results[0], candidate=replace(TRUE, kc=0.3)),))
+    with pytest.raises(ValueError, match="changed"):
+        validate(tampered, "known", (fresh,), losses)
+
+
+def test_incomplete_scores_are_never_reweighted(tmp_path: Path) -> None:
+    events = (_event(tmp_path, "a", 20, 1), _event(tmp_path, "b", 32, 3))
+    bad = Candidate("refused", 0.5, 1, (A, replace(B, cl_mm_h=1e55)))
+    report = search(events, (TRUE, bad), objective="peak_error_pct", budget=4)
+    assert report.ranked() == (report.results[0],)
+    assert report.results[1].per_event[0].scores is not None
+    assert report.results[1].per_event[1].scores is None
+    with pytest.raises(ValueError, match="unscored"):
+        report.selected("refused")
+    dry = replace(events[0], target=Target("a", "print_1", peak_m3_s=0))
+    undefined = search((dry, events[1]), (TRUE,), objective="peak_error_pct", budget=2)
+    assert undefined.ranked() == ()
+
+
+def test_constraints(tmp_path: Path) -> None:
+    events = (_event(tmp_path, "a", 20, 1), _event(tmp_path, "b", 32, 3))
+    with pytest.raises(ValueError, match="weight"):
+        replace(events[0], weight=0)
+    with pytest.raises(ValueError, match="budget"):
+        search(events, (TRUE, OTHER), objective="nse", budget=3)
+    with pytest.raises(ValueError, match="Duplicate candidate parameters"):
+        search(events, (TRUE, replace(TRUE, candidate_id="alias", losses=(A, B))), objective="nse", budget=4)
+    with pytest.raises(ValueError, match="print ID"):
+        search(
+            (events[0], replace(events[1], target=replace(events[1].target, print_id="elsewhere"))),
+            (TRUE,),
+            objective="nse",
+            budget=2,
+        )
