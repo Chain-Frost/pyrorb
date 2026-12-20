@@ -652,6 +652,17 @@ def _check_channel_io_combination(run: RunModel) -> None:
         _unsupported("cmd_channel_io_combination", "These channel controls with explicit reach types are unqualified")
 
 
+def _supports_mixed_translation_witness(catchment: CatchmentModel) -> bool:
+    return (
+        tuple(step.code for step in catchment.controls) == (1, 8, 5, 7, 18, 7, 5, 5, 7)
+        and tuple(step.translation_increments for step in catchment.controls if step.code in (8, 18)) == (2, -2)
+        and tuple(reach.reach_type for reach in catchment.reaches)
+        == (ReachType.NATURAL, ReachType.UNLINED, ReachType.LINED, ReachType.DROWNED)
+        and len(catchment.subareas) == 1
+        and catchment.subareas[0].impervious_fraction == 0
+    )
+
+
 def adapt_event(loaded: LoadedProject) -> Event:
     """Convert the existing public typed model once; never parse a second grammar."""
 
@@ -662,6 +673,7 @@ def adapt_event(loaded: LoadedProject) -> Event:
         and not run.catchment.storages
         and any(step.code in (8, 18) for step in run.catchment.controls)
         and any(reach.reach_type != ReachType.NATURAL for reach in run.catchment.reaches)
+        and not _supports_mixed_translation_witness(run.catchment)
     ):
         _unsupported("cmd_translation_reach_type", "Translation with extended reach types is not yet characterised")
     _check_channel_io_combination(run)

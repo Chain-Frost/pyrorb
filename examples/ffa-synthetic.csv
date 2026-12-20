@@ -1,0 +1,4 @@
+source,site_id,units,probability,aep,peak,lower,upper,interval
+Synthetic gauge,print_1,m3/s,annual_flood_aep_fraction,0.01,8,6,12,90% pointwise credible
+Synthetic gauge,print_1,m3/s,annual_flood_aep_fraction,0.02,5,,,
+Synthetic gauge,print_1,m3/s,annual_flood_aep_fraction,0.05,,,,

@@ -1,6 +1,8 @@
 """Authored storage graph and selected-engine checks for GE 6.52."""
 
 from dataclasses import replace
+from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -9,7 +11,14 @@ from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineSelection
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg
-from pyrorb.rorb_model import RunModel, from_json, to_json
+from pyrorb.rorb_model import (
+    RunModel,
+    StorageElevationFormula,
+    StorageElevationTable,
+    VolumeDrawdown,
+    from_json,
+    to_json,
+)
 
 _HEADER = """Storage binding control
 C RORB_GE 6.52
@@ -230,3 +239,94 @@ Pipe basin
         parse_catg((header + body).encode())
     assert problem.value.status == "unsupported"
     assert problem.value.line == (header + body).splitlines().index("2,0,0,Spillway data") + 1
+
+
+_NATIVE_ROOT = Path(__file__).parent / "fixtures" / "rorb" / "ge652-native-storages"
+
+
+@pytest.mark.parametrize(
+    ("stem", "flags", "digest"),
+    [
+        ("branched", ((0, 0), (1, 0)), "b759cfa6094c3d0a66a07f538fdfe78fba225a7f789957af95edb7f59f2bf39d"),
+        ("combined-formula", ((2, 2),), "fac96736e7f2871d73ee33cc16a9f235326d8dcb849dd49a73ba452ea20c9ac8"),
+        ("combined-table", ((2, 1),), "fc46c8391e573026eca87da7ead99ff14c0be043514ac6f430325ff587448ebd"),
+        ("free-weir-hs-formula", ((3, 2),), "0464103861ed7d4e8eed1d10b28f9736f701e2ea61756966f8c30ea1071e6a6d"),
+        ("free-weir-hs-table", ((3, 1),), "15785e7767ae79d451bdea009d157ce6a49aa4a3e12b811c8adaf3710dd19f17"),
+        ("parametric-hs-formula", ((0, 2),), "93733ebf89f6ffde46e70f27de1df02185d84b83a5f06980b4bb788b47712651"),
+        ("parametric-hs-table", ((0, 1),), "a3b33560cd1fe960ffda054e539e8e0945a796c478f29a48b8039cf7f7a84a34"),
+        ("parametric", ((0, 0),), "7ffa2bc66c6e08cb9d41df8f2de5df8d778df79851c0676ad94ce755b1b7efc8"),
+        ("tabulated-hs-formula", ((1, 2),), "b3020b3181a1f50d19356d549dcbb22c372186b2a01bbe8ee3f8777b3605ca9c"),
+        ("tabulated-hs-table", ((1, 1),), "89296bb86a5fa565d19937bb36fe843380ba355dc078f7e52ba3deb654ad99cf"),
+        ("tabulated", ((1, 0),), "a10375840faed1952da455991bb0684756a5acbe2eef681c46bfb94951977e1d"),
+    ],
+)
+def test_native_storage_original(stem: str, flags: tuple[tuple[int, int], ...], digest: str) -> None:
+    data = (_NATIVE_ROOT / f"{stem}-native.catg").read_bytes()
+    assert sha256(data).hexdigest() == digest
+    document = parse_catg(data)
+    assert original_bytes(document) == data
+    assert from_json(to_json(document.model)) == document.model
+    spans = {span.field: span.source_text for span in document.source_map}
+    assert tuple(point.label for point in document.model.print_locations) == ("",)
+    assert len(document.model.storages) == len(flags)
+    for index, (storage, (discharge, elevation)) in enumerate(zip(document.model.storages, flags, strict=True)):
+        identifier = storage.identifier
+        assert spans[f"{identifier}_graphical_discharge_flag"] == str(discharge)
+        assert spans[f"{identifier}_graphical_inlet_node_id"] == str(index + 2)
+        assert spans[f"{identifier}_graphical_outlet_node_id"] == str(index + 3)
+        assert spans[f"{identifier}_graphical_print_flag"] in ("0", "1")
+        assert storage.kind == ("parametric", "tabulated", "weir", "weir")[discharge]
+        assert (storage.pipe is not None) == (discharge == 2)
+        assert (storage.weir is not None) == (discharge in (2, 3))
+        relation = (type(None), StorageElevationTable, StorageElevationFormula)[elevation]
+        assert isinstance(storage.elevation_storage, relation)
+    if stem == "tabulated-hs-formula":
+        assert document.model.storages[0].label == "Table power elevatio"
+    if stem == "parametric":
+        assert document.model.storages[0].drawdown == VolumeDrawdown(Decimal(99))
+
+
+def test_native_storage_bindings_follow_names_and_running_graph() -> None:
+    data = (_NATIVE_ROOT / "branched-native.catg").read_bytes()
+    first, tail = data.split(b"C      1 First basin", 1)
+    first_rows, tail = tail.split(b"C      2 Second basin", 1)
+    second_rows, end = tail.split(b"C \r\nC #INFLOW/OUTFLOW", 1)
+    swapped = (
+        first
+        + b"C      1 Second basin"
+        + second_rows
+        + b"C      2 First basin"
+        + first_rows
+        + b"C \r\nC #INFLOW/OUTFLOW"
+        + end
+    )
+    model = parse_catg(swapped)
+    assert tuple(step.code for step in model.model.controls) == (1, 16, 3, 1, 4, 6, 5, 7)
+    fields = {span.field: span.source_text for span in model.source_map}
+    assert fields["storage_1_graphical_id"] == "2"
+    assert fields["storage_2_graphical_id"] == "1"
+    assert fields["storage_1_graphical_print_flag"] == "1"
+    assert fields["storage_2_graphical_print_flag"] == "0"
+
+
+@pytest.mark.parametrize(
+    ("stem", "before", "after", "message"),
+    [
+        ("combined-table", b"2, 99.500, 2,", b"2, 99.500, 1,", "spillway rows"),
+        ("combined-table", b"1.700, .500, .200, 2,", b"1.700, .500, .300, 2,", "storage definitions disagree"),
+        ("parametric-hs-formula", b"3780.000, 2.300,", b"3780.000, 2.400,", "storage definitions disagree"),
+        (
+            "tabulated",
+            b"72000.000,             20.000",
+            b"72000.000,             21.000",
+            "storage definitions disagree",
+        ),
+    ],
+)
+def test_native_storage_rejects_operand_or_count_mismatches(
+    stem: str, before: bytes, after: bytes, message: str
+) -> None:
+    data = (_NATIVE_ROOT / f"{stem}-native.catg").read_bytes()
+    assert before in data
+    with pytest.raises(RorbFormatError, match=message):
+        parse_catg(data.replace(before, after, 1))

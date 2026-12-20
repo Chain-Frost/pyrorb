@@ -29,11 +29,19 @@ from .monte_carlo_native_frequency import (
 from .monte_carlo_native_sampling import NativeARFSelection, NativeMCPreburstRatios
 from .monte_carlo_plan import create_native_areal_sample_plan, iter_plan_samples, native_division_depth_bounds
 from .project_batch import ProjectEvent, prepare_project_events
-from .project_json import EmbeddedRun, LoadedProject, Project, project_to_json, read_bounded_source_bytes
+from .project_json import (
+    EmbeddedRun,
+    LoadedProject,
+    Project,
+    SavedGeneration,
+    project_to_json,
+    read_bounded_source_bytes,
+)
 from .rorb_codec import SourceDocument, parse_catg
 from .rorb_model import LossValue, ParameterSet, PatternBasis, RoutingValue, RunModel, StormModel
 from .rorb_readers.parameter_reader import parse_saved_monte_carlo_settings, saved_routing_and_loss_values
-from .saved_ensemble import filter_saved_rorbwin_burst, normalise_saved_region_label, read_saved_dependency
+from .saved_ensemble import filter_saved_rorbwin_burst, normalise_saved_region_label
+from .saved_project import apply_generated_edits, read_saved_dependency, reopen_generation, stage_generation
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -270,6 +278,95 @@ def _iter_saved_monte_carlo(
     data_hub: Path | None = None,
     patterns: Path | None = None,
 ) -> Iterator[tuple[SamplePlan, str | None, tuple[str, ...], SavedMonteCarloResult]]:
+    inputs = _prepare_saved_mc(
+        parameters,
+        seed=seed,
+        samples_per_division=samples_per_division,
+        division_count=division_count,
+        catchment=catchment,
+        ifd=ifd,
+        data_hub=data_hub,
+        patterns=patterns,
+    )
+    yield from _route_saved_mc(parameters, inputs, cmd_implementation)
+
+
+@dataclass(frozen=True, slots=True)
+class _SavedMCInputs:
+    loaded: LoadedProject
+    seed: int
+    samples_per_division: int
+    division_count: int
+    settings: SavedMonteCarloSettings
+    patterns: PatternSet
+    repeated_label: str | None
+    divisions: list[tuple[SamplePlan, dict[str, _Division], NativeMCPreburstRatios | None]]
+
+
+def import_saved_monte_carlo(
+    parameters: Path,
+    directory: Path,
+    *,
+    seed: int,
+    samples_per_division: int,
+    division_count: int,
+    catchment: Path | None = None,
+    ifd: Path | None = None,
+    data_hub: Path | None = None,
+    patterns: Path | None = None,
+) -> Path:
+    """Validate all duration plans and persist the recipe, never a draw or ledger."""
+    generation = SavedGeneration(
+        "monte_carlo", seed=seed, samples_per_division=samples_per_division, division_count=division_count
+    )
+    with stage_generation(
+        parameters, directory, "monte_carlo", catchment=catchment, ifd=ifd, data_hub=data_hub, patterns=patterns
+    ) as sources:
+        inputs = _prepare_saved_mc(
+            sources.parameters,
+            seed=seed,
+            samples_per_division=samples_per_division,
+            division_count=division_count,
+            **sources.dependencies,
+        )
+        return sources.save(inputs.loaded, generation)
+
+
+def _open_mc_project(path: Path) -> _SavedMCInputs:
+    edited, generation, sources = reopen_generation(path, "monte_carlo")
+    if generation.seed is None or generation.division_count is None or generation.samples_per_division is None:
+        message = "Missing project Monte Carlo draw settings"
+        raise ValueError(message)
+    return _prepare_saved_mc(
+        sources.parameters,
+        seed=generation.seed,
+        samples_per_division=generation.samples_per_division,
+        division_count=generation.division_count,
+        edited=edited,
+        **sources.dependencies,
+    )
+
+
+def iter_monte_carlo_project(
+    path: Path, *, cmd_implementation: CmdImplementation = "reference"
+) -> Iterator[SavedMonteCarloResult]:
+    """Run the persisted fresh-draw settings and source-bound model edits."""
+    for _, _, _, result in _route_saved_mc(path, _open_mc_project(path), cmd_implementation):
+        yield result
+
+
+def _prepare_saved_mc(
+    parameters: Path,
+    *,
+    seed: int,
+    samples_per_division: int,
+    division_count: int,
+    catchment: Path | None = None,
+    ifd: Path | None = None,
+    data_hub: Path | None = None,
+    patterns: Path | None = None,
+    edited: LoadedProject | None = None,
+) -> _SavedMCInputs:
     path = parameters.absolute()
     raw = read_bounded_source_bytes(path)
     lines = SourceDocument.from_bytes(raw).lines
@@ -351,12 +448,9 @@ def _iter_saved_monte_carlo(
     loaded = LoadedProject(
         project, run, project_to_json(project).encode(), hashes, catchment_source_dialect=cat.dialect
     )
-    engine = prepare_project_events(
-        path,
-        _loaded_project=loaded,
-        _detailed_cmd_diagnostics=False,
-        cmd_implementation=cmd_implementation,
-    )
+    if edited is not None:
+        loaded = apply_generated_edits(loaded, edited)
+        controls = loaded.run.parameters
     prepared: list[tuple[SamplePlan, dict[str, _Division], NativeMCPreburstRatios | None]] = []
     for duration in durations:
         pool_bin = str(pool_area) if pool_area else None
@@ -393,19 +487,41 @@ def _iter_saved_monte_carlo(
         )
         prepared.append((plan, division, ratios))
 
-    site_ids = _frequency_site_ids(cat.model)
-    for plan, division, preburst in prepared:
+    repeated_label = ifd_data.probabilities[-1].label if ifd_data.terminal_probability_repeated else None
+    return _SavedMCInputs(
+        loaded, seed, samples_per_division, division_count, settings, pattern_data, repeated_label, prepared
+    )
+
+
+def _route_saved_mc(
+    path: Path, inputs: _SavedMCInputs, cmd_implementation: CmdImplementation
+) -> Iterator[tuple[SamplePlan, str | None, tuple[str, ...], SavedMonteCarloResult]]:
+    loaded = inputs.loaded
+    engine = prepare_project_events(
+        path,
+        _loaded_project=loaded,
+        _detailed_cmd_diagnostics=False,
+        cmd_implementation=cmd_implementation,
+    )
+    controls = loaded.run.parameters
+    site_ids = _frequency_site_ids(loaded.run.catchment)
+    for plan, division, preburst in inputs.divisions:
         records, events = tee(
-            (sample, *_event_for_draw(sample, pattern_data, settings, division[sample.stratum_id], preburst, controls))
+            (
+                sample,
+                *_event_for_draw(
+                    sample, inputs.patterns, inputs.settings, division[sample.stratum_id], preburst, controls
+                ),
+            )
             for sample in iter_plan_samples(plan)
         )
         outcomes = engine.iter_events(event for _, event, _, _, _ in events)
         for (sample, _, depth, prefix, loss), outcome in zip(records, outcomes, strict=True):
             yield (
                 plan,
-                ifd_data.probabilities[-1].label if ifd_data.terminal_probability_repeated else None,
+                inputs.repeated_label,
                 site_ids,
-                SavedMonteCarloResult(seed, sample, depth, prefix, loss, outcome),
+                SavedMonteCarloResult(inputs.seed, sample, depth, prefix, loss, outcome),
             )
 
 
@@ -562,6 +678,16 @@ def summarize_saved_monte_carlo(
         data_hub=data_hub,
         patterns=patterns,
     )
+    return _summarize_draws(draws, seed, samples_per_division, division_count, cmd_implementation)
+
+
+def _summarize_draws(
+    draws: Iterator[tuple[SamplePlan, str | None, tuple[str, ...], SavedMonteCarloResult]],
+    seed: int,
+    samples_per_division: int,
+    division_count: int,
+    cmd_implementation: CmdImplementation,
+) -> dict[str, object]:
     durations: list[dict[str, object]] = []
     by_duration: dict[int, tuple[_FrequencySite, ...]] = {}
     source_hashes: tuple[tuple[str, str], ...] = ()
@@ -609,13 +735,39 @@ def summarize_saved_monte_carlo(
     }
 
 
+def _project_cli(path: Path, implementation: CmdImplementation, *, summary: bool) -> int:
+    inputs = _open_mc_project(path)
+    draws = _route_saved_mc(path, inputs, implementation)
+    if summary:
+        report = _summarize_draws(
+            draws, inputs.seed, inputs.samples_per_division, inputs.division_count, implementation
+        )
+        # A routing edit preserves the draw plan and all five external assets.
+        report["project_id"] = inputs.loaded.project.identifier
+        report["project_sha256"] = hashlib.sha256(inputs.loaded.original_json_bytes).hexdigest()
+        print(json.dumps(report, separators=(",", ":"), allow_nan=False))
+        return int(report["status"] != "computed_unvalidated")
+    return _write_draws(result for _, _, _, result in draws)
+
+
+def _write_draws(draws: Iterator[SavedMonteCarloResult]) -> int:
+    failed = False
+    for result in draws:
+        print(json.dumps(result.to_dict(), separators=(",", ":")))
+        failed |= result.outcome.status != "computed_unvalidated"
+    return int(failed)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Stream the new seeded draw records and Python-CMD outcomes to standard output."""
     parser = argparse.ArgumentParser(prog="python -m pyrorb.saved_monte_carlo")
     parser.add_argument("parameters", type=Path)
-    parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--samples-per-division", type=int, required=True)
-    parser.add_argument("--divisions", type=int, default=100)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--import-project", type=Path, help="new project directory for import without routing")
+    mode.add_argument("--project", action="store_true", help="use a generated project with persisted draw controls")
+    parser.add_argument("--seed", type=int)
+    parser.add_argument("--samples-per-division", type=int)
+    parser.add_argument("--divisions", type=int)
     parser.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
     parser.add_argument(
         "--frequency-summary", action="store_true", help="write a peak-frequency and critical-duration JSON report"
@@ -623,28 +775,69 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("catchment", "ifd", "data-hub", "patterns"):
         parser.add_argument(f"--{name}", type=Path)
     args = parser.parse_args(argv)
-    options = {
-        "seed": args.seed,
-        "samples_per_division": args.samples_per_division,
-        "division_count": args.divisions,
-        "cmd_implementation": args.cmd_implementation,
+    if args.project and any(
+        value is not None
+        for value in (
+            args.seed,
+            args.divisions,
+            args.samples_per_division,
+            args.catchment,
+            args.ifd,
+            args.data_hub,
+            args.patterns,
+        )
+    ):
+        parser.error("Generated projects use pinned sources and persisted draw controls")
+    if not args.project and (args.seed is None or args.samples_per_division is None):
+        parser.error("Original PAR requires --seed and --samples-per-division")
+    if args.import_project and (
+        args.divisions is None or args.frequency_summary or args.cmd_implementation != "reference"
+    ):
+        parser.error("Import requires explicit --divisions and cannot request execution options")
+    if args.divisions is None:
+        args.divisions = 100
+    dependencies = {
         "catchment": args.catchment,
         "ifd": args.ifd,
         "data_hub": args.data_hub,
         "patterns": args.patterns,
     }
-    failed = False
     try:
+        if args.project:
+            return _project_cli(args.parameters, args.cmd_implementation, summary=args.frequency_summary)
+        if args.import_project:
+            import_saved_monte_carlo(
+                args.parameters,
+                args.import_project,
+                seed=args.seed,
+                samples_per_division=args.samples_per_division,
+                division_count=args.divisions,
+                **dependencies,
+            )
+            return 0
         if args.frequency_summary:
-            summary = summarize_saved_monte_carlo(args.parameters, **options)
+            summary = summarize_saved_monte_carlo(
+                args.parameters,
+                seed=args.seed,
+                samples_per_division=args.samples_per_division,
+                division_count=args.divisions,
+                cmd_implementation=args.cmd_implementation,
+                **dependencies,
+            )
             print(json.dumps(summary, separators=(",", ":"), allow_nan=False))
             return int(summary["status"] != "computed_unvalidated")
-        for result in iter_saved_monte_carlo(args.parameters, **options):
-            print(json.dumps(result.to_dict(), separators=(",", ":")))
-            failed |= result.outcome.status != "computed_unvalidated"
+        return _write_draws(
+            iter_saved_monte_carlo(
+                args.parameters,
+                seed=args.seed,
+                samples_per_division=args.samples_per_division,
+                division_count=args.divisions,
+                cmd_implementation=args.cmd_implementation,
+                **dependencies,
+            )
+        )
     except (OSError, ValueError, NotImplementedError) as exc:
         parser.exit(1, f"Saved Monte Carlo failed: {exc}\n")
-    return int(failed)
 
 
 if __name__ == "__main__":

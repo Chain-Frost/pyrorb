@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [PYR7 integration, workflow guide and final MVP checklist](2026-12-20-pyr7-integration.md) · [Single test-machine handoff](2026-12-20-pyr7-local.md)
+
 - [Explicit Datapack ARR consumer (#407)](2026-12-06-issue407-datapack-arr-patterns.md) — prepared reference transport, source/wheel and actual-profile parity gates.
 
 **Combined integration:** [#400](https://github.com/Chain-Frost/pyrorb/pull/400) merged PYR4/PYR5. [PYR6-A exact-tree audit and branch dispositions](2026-12-06-pyr6-a-integration.md) records the verified combined software results and current coordination. Component results below remain revision-specific; scientific acceptance is separate.
@@ -30,6 +32,10 @@
 - [GE 6.49 drawing connectors and terminal dummy gauge (#197)](2026-12-06-issue197-ge649-gauges.md) adds one original admission and verifies all 50 original prints, including both gauges.
 - [GE 6.45 translated reach and unprinted outlet (#197)](2026-12-06-issue197-ge645-translation.md) adds one original admission and verifies both the sole original print and a separate terminal diagnostic.
 - [GE 6.45 explicit zero impervious table (#197)](2026-12-06-issue197-ge645-zero-impervious.md) adds one original admission and matches both named sites at all 42 ordinates of the wet native control.
+- [GE 6.52 editor gauge and output selections](2026-12-09-issue414-ge652-editor-gauges.md) — admission of five exact synthetic editor saves under #414.
+- [GE 6.52 graphical transfer admission (#437)](2026-12-09-issue437-ge652-transfers.md) records the three native editor saves and their physical and computational bindings.
+- [GE mixed translated links and the retained CMD case (#436)](2026-12-09-issue436-mixed-translated-links.md) ? bounded graphical readback and headless wet CMD verification.
+- [GE 6.52 graphical storage layouts (#438)](2026-12-09-issue438-ge-storage-layouts.md) ? eleven native original readbacks and split outlet record checks.
 - [Fixed-storage profiles](2026-12-05-pyr5-fixed-storage.md), [nonlinear elevation reporting](2026-12-05-pyr5-storage-elevation-power.md), [formula ratings/drawdown](2026-12-05-pyr5-formula-outlet-ratings.md) and [nonlinear substep audit](2026-12-05-pyr5-nonlinear-storage-continuity.md) — retain printed agreement and measured physical residuals separately.
 - [Area-free river/reservoir networks](2026-12-05-pyr5-river-reservoir.md), [mixed storage controls](2026-12-05-pyr5-mixed-storage-controls.md), [lateral flow/backward shift](2026-12-05-pyr5-storage-lateral-shift.md) and [compiled distributed controls](2026-12-05-pyr5-compiled-distributed-controls.md) — bounded combinations and explicit exclusions.
 - [Local ISA routing](2026-12-05-pyr5-interstation-areas.md), [mixed ISA controls](2026-12-05-pyr5-interstation-controls.md), [compiled ISA](2026-12-05-pyr5-compiled-interstation.md) and [coefficient rounding correction](2026-12-05-pyr5-isa-coefficient-rounding.md) — preserve earlier adverse findings alongside the corrected cases.

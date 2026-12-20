@@ -1,0 +1,32 @@
+Synthetic mixed reach witness
+C RORB_GE 002
+C #NODES
+C 0
+C #REACHES
+C 0
+C #STORAGES
+C 0
+C #INFLOW/OUTFLOW
+C 0
+C END RORB_GE
+C
+0
+1, 1, 1.700, -99, 
+8,2,-99
+5, 2, 2.100, 0.15, -99, 
+7
+Before shift
+18,-2,-99
+7
+After shift
+5, 3, 2.400, 0.1, -99, 
+5, 4, 4.200, -99, 
+7
+Outlet
+0
+C Sub Area Data
+C Areas, km**2, of subareas A,B...
+            2,
+-99
+C Impervious Fraction Data
+0, -99
