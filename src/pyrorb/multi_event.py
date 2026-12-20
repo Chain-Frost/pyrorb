@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 from dataclasses import asdict, dataclass, replace
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -14,7 +15,7 @@ from .calibration import MAX_TRIALS, Objective, Scores, SearchReport, Target, Tr
 from .calibration_pool import ordered_map
 from .engine_types import EngineOutcome
 from .project_batch import prepare_project_events
-from .rorb_model import to_json
+from .rorb_model import StormModel, to_json
 
 
 def _require(condition: bool, message: str) -> None:
@@ -95,6 +96,11 @@ class MultiReport:
             raise ValueError(message)
         trials = row.candidate.trials(tuple(r.target.event_id for r in self.reports))
         _require(trials == tuple(item.trial for item in row.per_event), "Selected candidate parameters changed")
+        for report, item in zip(self.reports, row.per_event, strict=True):
+            _require(item in report.results, "Selected scores or status changed")
+            item.event()
+        current = _aggregate(row.per_event, _normalise(self.weights), self.objective)
+        _require(current == row.objective_value, "Selected objective changed")
         return row
 
     def replay(self, candidate_id: str, event_id: str, project: Path) -> EngineOutcome:
@@ -139,6 +145,35 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def _canonical_depth(value: Decimal) -> str:
+    # Decimal.normalize() may round through the ambient context. Remove
+    # trailing zeroes only, without expanding large exponents.
+    if not value:
+        return "0"
+    sign, digits, exponent = value.as_tuple()
+    raw = "".join(map(str, digits))
+    significant = raw.rstrip("0")
+    return f"{sign}:{significant}:{int(exponent) + len(raw) - len(significant)}"
+
+
+def _storm_identity(storm: StormModel) -> str:
+    """Detect repeated forcing even after relabelling or changing the reporting horizon."""
+    key = (
+        _canonical_depth(storm.timestep_hours),
+        storm.start_increment,
+        storm.pattern_basis,
+        storm.preburst_bins,
+        tuple(map(_canonical_depth, storm.percentages)),
+        tuple(map(_canonical_depth, storm.depths_mm)),
+        tuple(map(_canonical_depth, storm.interval_depths_mm)),
+        storm.subarea_ids,
+        tuple(
+            (h.start_increment, tuple(map(_canonical_depth, h.discharge_m3_s))) for h in storm.prescribed_hydrographs
+        ),
+    )
+    return _digest(json.dumps(key))
+
+
 def _preflight(events: tuple[Event, ...], previous: MultiReport | None) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
     catchments: set[str] = set()
     sites: set[str] = set()
@@ -165,13 +200,22 @@ def _preflight(events: tuple[Event, ...], previous: MultiReport | None) -> tuple
         prepared = prepare_project_events(event.project)
         run = prepared.loaded.run
         catchments.add(_digest(to_json(run.catchment)))
-        storm = _digest(to_json(replace(run.storm, title="calibration")))
+        storm = _storm_identity(run.storm)
         _require(storm not in seen, "Repeated storm forcing")
         seen.add(storm)
         storms.append(storm)
         bases.append(prepared.attributed.model_sha256)
     _require(len(catchments) == len(sites) == 1, "Require identical catchment and print ID")
     return catchments.pop(), tuple(storms), tuple(bases)
+
+
+def _normalise(weights: tuple[float, ...]) -> tuple[float, ...]:
+    largest = max(weights)
+    scaled = tuple(w / largest for w in weights)
+    total = math.fsum(scaled)
+    norm = tuple(w / total for w in scaled)
+    _require(min(norm) > 0, "Weight underflow")
+    return norm
 
 
 def _aggregate(rows: tuple[TrialResult, ...], weights: tuple[float, ...], objective: Objective) -> float | None:
@@ -205,11 +249,7 @@ def _evaluate(
     matrix = tuple(c.trials(event_ids) for c in candidates)
     _require(len(set(matrix)) == len(matrix), "Duplicate candidate parameters")
     weights = tuple(e.weight for e in events)
-    largest = max(weights)
-    scaled = tuple(w / largest for w in weights)
-    total = math.fsum(scaled)
-    norm = tuple(w / total for w in scaled)
-    _require(min(norm) > 0, "Weight underflow")
+    norm = _normalise(weights)
     catchment, storms, bases = _preflight(events, previous)
     jobs = tuple(
         _Job(event, tuple(dict.fromkeys(column)), base)

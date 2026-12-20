@@ -14,10 +14,10 @@ from pyrorb.rorb_model import RunModel, from_json
 EXAMPLE = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
 
 
-def _event(root: Path, name: str, depth: int, il: int, weight: int = 1) -> Event:
+def _event(root: Path, name: str, depth: int | float, il: int, weight: int = 1) -> Event:
     run = from_json(EXAMPLE.read_text(encoding="utf-8"))
     assert isinstance(run, RunModel)
-    storm = replace(run.storm, title=name, depths_mm=(Decimal(depth),))
+    storm = replace(run.storm, title=name, depths_mm=(Decimal(str(depth)),))
     path = root / f"{name}.json"
     write_project(path, Project(name, "explicit", EmbeddedRun(replace(run, storm=storm))))
     # Half-hour linear reservoir with Kc = dt, IL removed once, CL = 1 mm/h.
@@ -71,7 +71,7 @@ def test_holdout_freezes_routing_and_refuses_leakage(tmp_path: Path) -> None:
         held.ranked()
     with pytest.raises(ValueError, match="Repeated event"):
         validate(report, "known", events, (A, B))
-    repeated = _event(tmp_path, "alias", 20, 2)
+    repeated = _event(tmp_path, "alias", 20.0, 2)
     with pytest.raises(ValueError, match="Repeated storm"):
         validate(report, "known", (repeated,), (EventLoss("alias", 2, 1),))
     with pytest.raises(ValueError, match="Repeated observation"):
@@ -112,3 +112,16 @@ def test_constraints(tmp_path: Path) -> None:
             objective="nse",
             budget=2,
         )
+
+
+def test_stale_scores_status_and_objective(tmp_path: Path) -> None:
+    events = (_event(tmp_path, "a", 20, 1), _event(tmp_path, "b", 32, 3))
+    report = search(events, (TRUE,), objective="nse", budget=2)
+    (original,) = report.results
+    first, second = original.per_event
+    for altered in (replace(first, scores=None), replace(first, status="failed"), replace(first, trial_id="other")):
+        changed = replace(report, results=(replace(original, per_event=(altered, second)),))
+        with pytest.raises(ValueError, match="changed"):
+            changed.selected("known")
+    with pytest.raises(ValueError, match="objective changed"):
+        replace(report, results=(replace(original, objective_value=10),)).selected("known")

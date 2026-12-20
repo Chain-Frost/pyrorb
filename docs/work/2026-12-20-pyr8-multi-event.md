@@ -54,7 +54,7 @@ Reserve validation storms before calibration. Freeze a candidate and
 estimate validation losses independently before examining the held-out
 discharges. Validation accepts one candidate, preserves the objective and
 records a hash of the calibration report. It cannot rank alternatives.
-Duplicate event IDs, identical typed storms ignoring title, and identical
+Duplicate event IDs, identical forcing ignoring labels, decimal padding and reporting horizon, and identical
 complete observed series on identical clocks are rejected. Equal scalar
 peaks may occur independently. These checks cannot establish statistical
 independence, detect all transformed duplicates or verify loss provenance.
