@@ -22,7 +22,18 @@ python examples/create_cmd_project.py
 python -m pyrorb.calibration cmd-example-project.json --event synthetic --site print_1 --peak 8.35 --trial 0.5 1 0.1 1 --trial 1 2 0.2 1 --budget 2
 ```
 
-The API also accepts complete hydrographs or a single physical volume.
+For a complete hydrograph, supply a UTF-8 CSV with the exact two-column
+header `physical_time_hours,discharge_m3_s` and one row per physical sample.
+The following command evaluates the Cartesian grid of specified levels.
+Use `--volume 20000` instead of `--hydrograph measured.csv` for an observed
+physical volume of 20,000 m³. Use `--sample 5 --seed 93` or
+`--one-at-a-time` with grid levels only.
+
+```sh
+python -m pyrorb.calibration cmd-example-project.json --event synthetic --site print_1 --hydrograph measured.csv --kc 0.5 1 --il 0 1 2 --cl 0.1 0.2 --m 1 --budget 12
+```
+
+The API accepts the same target types and can also generate ranges.
 Here a short synthetic hydrograph illustrates a 12-trial grid.
 
 ```python

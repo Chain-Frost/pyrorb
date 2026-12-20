@@ -152,3 +152,42 @@ def test_cli_joint_trials(project: Path, capsys: pytest.CaptureFixture[str]) -> 
     rows = json.loads(capsys.readouterr().out)["results"]
     assert len(rows) == 2
     assert rows[0]["trial_id"] == TRUE.event().event_id
+
+
+def test_cli_external_hydrograph_and_grid(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    csv_path = project.with_suffix(".csv")
+    lines = "physical_time_hours,discharge_m3_s\n0,0\n0.5,4\n1,8\n1.5,6\n2,2\n2.5,1\n"
+    csv_path.write_text(lines, encoding="utf-8")
+    args = [
+        str(project),
+        "--event",
+        "storm",
+        "--site",
+        "print_1",
+        "--budget",
+        "2",
+        "--kc",
+        ".5",
+        "1",
+        "--il",
+        "1",
+        "--cl",
+        ".1",
+        "--m",
+        "1",
+    ]
+    assert main([*args, "--hydrograph", str(csv_path)]) == 0
+    rows = json.loads(capsys.readouterr().out)["results"]
+    assert len(rows) == 2
+    assert rows[0]["scores"]["rmse_m3_s"] < 1
+    assert main([*args, "--volume", "20000", "--sample", "1", "--seed", "93"]) == 0
+    sampled = json.loads(capsys.readouterr().out)["results"]
+    assert len(sampled) == 1
+    assert sampled[0]["scores"]["volume_error_m3"] is not None
+    csv_path.write_text(lines.replace("0.5,4", "0.5,"), encoding="utf-8")
+    with pytest.raises(SystemExit) as bad:
+        main([*args, "--hydrograph", str(csv_path)])
+    assert bad.value.code == 2
+    with pytest.raises(SystemExit) as mixed:
+        main([*args, "--peak", "1", "--trial", "1", "0", "0", "1"])
+    assert mixed.value.code == 2
