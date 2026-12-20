@@ -156,7 +156,7 @@ def _canonical_depth(value: Decimal) -> str:
     return f"{sign}:{significant}:{int(exponent) + len(raw) - len(significant)}"
 
 
-def _storm_identity(storm: StormModel) -> str:
+def storm_identity(storm: StormModel) -> str:
     """Detect repeated forcing even after relabelling or changing the reporting horizon."""
     key = (
         _canonical_depth(storm.timestep_hours),
@@ -200,7 +200,7 @@ def _preflight(events: tuple[Event, ...], previous: MultiReport | None) -> tuple
         prepared = prepare_project_events(event.project)
         run = prepared.loaded.run
         catchments.add(_digest(to_json(run.catchment)))
-        storm = _storm_identity(run.storm)
+        storm = storm_identity(run.storm)
         _require(storm not in seen, "Repeated storm forcing")
         seen.add(storm)
         storms.append(storm)
