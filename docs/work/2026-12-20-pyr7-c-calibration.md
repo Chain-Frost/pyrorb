@@ -82,8 +82,8 @@ identities, parameters, statuses, reasons and scores are retained.
   No padding, lag search, interpolation or missing-value deletion is applied.
 - Errors use simulated minus observed values. Compare absolute magnitudes
   for peak, peak percentage, first peak time in hours and trapezoidal volume
-  in m³. Zero observed peaks have no percentage. Equal peaks use the first
-  sample. Physical volume is distinct from native inclusive reporting.
+  in m³. Zero observed peaks have no percentage. Equal positive peaks use the first
+  sample. Timing is undefined when either hydrograph has zero peak. Physical volume is distinct from native inclusive reporting.
 - RMSE weights samples equally. Higher NSE and original KGE (correlation,
   standard deviation ratio, mean ratio) rank first. Constant observations
   have neither efficiency. Constant predictions have no KGE. Undefined

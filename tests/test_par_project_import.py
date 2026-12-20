@@ -2135,6 +2135,28 @@ def test_generated_mc_project_roundtrip_and_seed(tmp_path: Path, capsys: pytest.
         tuple(iter_monte_carlo_project(edited))
 
 
+def test_generated_mc_summary_binds_routing_edits(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    par, _, _ = _saved_mc_inputs(tmp_path)
+    original = import_saved_monte_carlo(par, tmp_path / "baseline", seed=47, samples_per_division=1, division_count=2)
+    base = load_project(original)
+    params = base.run.parameters
+    routing = tuple(replace(row, kc=row.kc * Decimal("1.5")) for row in params.routing)
+    changed = tmp_path / "edited" / "project.json"
+    changed.parent.mkdir()
+    save_project_as(original, changed, effective_run=replace(base.run, parameters=replace(params, routing=routing)))
+    plans: list[list[str]] = []
+    for path in (original, changed):
+        result = saved_mc_main([str(path), "--project", "--frequency-summary"])
+        summary = json.loads(capsys.readouterr().out)
+        assert result == int(summary["status"] != "computed_unvalidated")
+        assert summary["project_id"] == base.project.identifier
+        assert summary["project_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+        plans.append([row["plan_sha256"] for row in summary["durations"]])
+    assert original.read_bytes() != changed.read_bytes()
+    assert len(plans[0]) == 5
+    assert plans[0] == plans[1]
+
+
 def test_generated_mc_unresolved_dependency_and_failed_import(tmp_path: Path) -> None:
     par, _, _ = _saved_mc_inputs(tmp_path)
     staged = tmp_path / "staged"

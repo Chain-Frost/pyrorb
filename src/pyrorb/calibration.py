@@ -23,6 +23,7 @@ from typing import Literal
 from .engine_types import EngineOutcome, EngineSelection
 from .project_batch import ProjectEvent, prepare_project_events, resolve_effective_model
 from .project_json import Project, save_project_as
+from .rorb_model import to_json as run_to_json
 
 MAX_TRIALS = 100_000
 
@@ -80,7 +81,10 @@ class Trial:
     def event(self) -> ProjectEvent:
         """Stable parameter identity within a project, independent of search order."""
         routing = {"kc": str(float(self.kc)), "m": str(float(self.m))}
-        losses = {"initial_loss_mm": str(float(self.il_mm)), "continuing_loss_mm_h": str(float(self.cl_mm_h))}
+        losses = {
+            "initial_loss_mm": str(float(self.il_mm) or 0.0),
+            "continuing_loss_mm_h": str(float(self.cl_mm_h) or 0.0),
+        }
         digest = hashlib.sha256(json.dumps([routing, losses], sort_keys=True).encode()).hexdigest()
         return ProjectEvent(f"trial-{digest}", losses=losses, routing=routing)
 
@@ -212,7 +216,8 @@ def score(target: Target, hours: tuple[float, ...], discharge_m3_s: tuple[float,
     if actual:
         _require(hours == target.hours, "Observation clock differs from the physical simulation clock")
         peak, volume = max(actual), _volume(hours, actual)
-        timing = hours[discharge_m3_s.index(predicted)] - hours[actual.index(peak)]
+        if predicted > 0 and peak > 0:
+            timing = hours[discharge_m3_s.index(predicted)] - hours[actual.index(peak)]
         ss_error = math.fsum((a - b) ** 2 for a, b in zip(discharge_m3_s, actual, strict=True))
         rmse = math.sqrt(ss_error / len(actual))
         nse, kge = _efficiencies(actual, discharge_m3_s, ss_error)
@@ -244,8 +249,12 @@ class TrialResult:
 
     def event(self) -> ProjectEvent:
         """Return a user-selected successful trial for explicit project batch replay."""
-        _require(self.scores is not None, "Cannot select an unsuccessful trial")
-        return self.trial.event()
+        _require(
+            self.status == "computed_unvalidated" and self.scores is not None, "Cannot select an unsuccessful trial"
+        )
+        event = self.trial.event()
+        _require(event.event_id == self.trial_id, "Calibration trial identity changed")
+        return event
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,6 +292,8 @@ class SearchReport:
             "Calibration project changed",
         )
         selected = resolve_effective_model(prepared.loaded.run, row.event())
+        digest = hashlib.sha256(run_to_json(selected.run).encode("utf-8")).hexdigest()
+        _require(digest == row.model_sha256, "Selected effective model changed")
         return save_project_as(project, destination, effective_run=selected.run)
 
     def to_json(self) -> str:

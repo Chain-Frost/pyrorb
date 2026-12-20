@@ -302,6 +302,11 @@ python -m pyrorb.saved_monte_carlo simulation/project.json --project > draws.jso
 python -m pyrorb.saved_monte_carlo simulation/project.json --project --frequency-summary > frequency.json
 ```
 
+Project frequency summaries include `project_id` and the SHA-256 of the
+loaded project JSON (`project_sha256`), even for incomplete populations.
+Use this hash to distinguish routing edits that share the same rainfall
+assets and draw plans. Direct PAR summaries retain their existing format.
+
 The generated branch of the existing JSON project contract uses schema 4.
 Schemas 1–3 keep their previous meanings. Keep the JSON and its five
 SHA-256-pinned assets together. Reopen checks the original PAR, CATG, IFD,

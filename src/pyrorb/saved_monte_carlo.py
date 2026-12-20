@@ -742,6 +742,9 @@ def _project_cli(path: Path, implementation: CmdImplementation, *, summary: bool
         report = _summarize_draws(
             draws, inputs.seed, inputs.samples_per_division, inputs.division_count, implementation
         )
+        # A routing edit preserves the draw plan and all five external assets.
+        report["project_id"] = inputs.loaded.project.identifier
+        report["project_sha256"] = hashlib.sha256(inputs.loaded.original_json_bytes).hexdigest()
         print(json.dumps(report, separators=(",", ":"), allow_nan=False))
         return int(report["status"] != "computed_unvalidated")
     return _write_draws(result for _, _, _, result in draws)

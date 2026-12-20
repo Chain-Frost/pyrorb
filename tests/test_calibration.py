@@ -84,7 +84,8 @@ def test_scores_signed_errors_first_tie_and_units() -> None:
     assert score(volume, hours, model) == Scores(None, None, None, None, -500, None, None)
     zero = replace(observed, discharge_m3_s=(0.0, 0.0, 0.0))
     dry = score(zero, hours, model)
-    assert dry.nse is dry.kge is dry.peak_error_pct is None
+    assert dry.nse is dry.kge is dry.peak_error_pct is dry.first_peak_error_h is None
+    assert score(observed, hours, (0.0, 0.0, 0.0)).first_peak_error_h is None
     assert score(observed, hours, (1.0, 1.0, 1.0)).kge is None
     with pytest.raises(ValueError, match="clock"):
         score(observed, (0.0, 0.4, 1.5), model)
@@ -103,6 +104,7 @@ def test_ties_refusals_and_conflicting_objectives(project: Path) -> None:
     tradeoff = search(project, target, (dry[0], TRUE), budget=2)
     assert tradeoff.ranked("peak_error_m3_s")[0].trial == TRUE
     assert tradeoff.ranked("rmse_m3_s")[0].trial == dry[0]
+    assert tradeoff.ranked("first_peak_error_h") == (tradeoff.results[1],)
     failed = search(project, replace(target, hours=axis(0, 5, count=6)), (TRUE,), budget=1)
     assert failed.results[0].status == "scoring_failed"
     assert failed.ranked("rmse_m3_s") == ()
@@ -191,3 +193,18 @@ def test_cli_external_hydrograph_and_grid(project: Path, capsys: pytest.CaptureF
     with pytest.raises(SystemExit) as mixed:
         main([*args, "--peak", "1", "--trial", "1", "0", "0", "1"])
     assert mixed.value.code == 2
+
+
+def test_stale_trial_cannot_be_adopted(project: Path) -> None:
+    assert Trial(1, -0.0, 0.0, 1).event() == Trial(1, 0.0, -0.0, 1).event()
+    report = search(project, PEAK, (TRUE,), budget=1)
+    (row,) = report.results
+    destination = project.with_name("stale.json")
+    for stale in (
+        replace(row, trial=replace(TRUE, kc=15)),
+        replace(row, model_sha256="0" * 64),
+        replace(row, status="scoring_failed"),
+    ):
+        with pytest.raises(ValueError, match=r"changed|unsuccessful"):
+            replace(report, results=(stale,)).save_selected(project, destination, row.trial_id)
+        assert not destination.exists()
