@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .calibration import MAX_TRIALS, Objective, Scores, Target, Trial, score
 from .engine_types import EngineOutcome, EngineSelection
+from .multi_event import storm_identity
 from .project_batch import ProjectEvent, prepare_project_events
 from .project_json import Project, save_project_as
 from .rorb_model import LossValue, RoutingValue, RunModel, edit_run_model, to_json
@@ -78,6 +79,8 @@ class Report:
 
     project_sha256: str
     base_model_sha256: str
+    catchment_sha256: str
+    storm_sha256: str
     source_file_hashes: tuple[tuple[str, str], ...]
     selection: EngineSelection
     targets: tuple[Target, ...]
@@ -86,8 +89,8 @@ class Report:
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True, allow_nan=False, indent=2)
 
-    def ranked(self, objective: Objective, *, weights: dict[str, float]) -> tuple[Result, ...]:
-        """Rank by a site-weighted mean of absolute errors or descending efficiencies."""
+    def weighted_loss(self, row: Result, objective: Objective, *, weights: dict[str, float]) -> float | None:
+        """Weighted mean absolute error or one minus efficiency. Lower is better."""
         ids = tuple(t.print_id for t in self.targets)
         if (
             objective not in Scores.__annotations__
@@ -102,24 +105,34 @@ class Report:
         if min(scaled.values()) / total == 0:
             message = "Site weight underflows when normalised"
             raise ValueError(message)
+        if row.status != "computed_unvalidated" or len(row.scores) != len(ids):
+            return None
+        terms: list[float] = []
+        for key, values in zip(ids, row.scores, strict=True):
+            value: float | None = getattr(values, objective)
+            if value is None:
+                return None
+            terms.append(scaled[key] / total * (1 - value if objective in ("nse", "kge") else abs(value)))
+        return math.fsum(terms)
+
+    def ranked(self, objective: Objective, *, weights: dict[str, float]) -> tuple[Result, ...]:
+        """Return complete trials in increasing weighted loss order, preserving ties."""
         ranked: list[tuple[float, Result]] = []
         for row in self.results:
-            if not row.scores:
-                continue
-            terms: list[float] = []
-            for key, values in zip(ids, row.scores, strict=True):
-                value: float | None = getattr(values, objective)
-                if value is None:
-                    break
-                terms.append(scaled[key] / total * (-value if objective in ("nse", "kge") else abs(value)))
-            else:
-                ranked.append((math.fsum(terms), row))
+            loss = self.weighted_loss(row, objective, weights=weights)
+            if loss is not None:
+                ranked.append((loss, row))
         return tuple(row for _, row in sorted(ranked, key=lambda item: item[0]))
 
     def save_selected(self, project: Path, destination: Path, candidate_id: str) -> Project:
         """Save only a successful selection against its unchanged source project."""
         row = next((r for r in self.results if r.candidate.candidate_id == candidate_id), None)
-        if row is None or not row.scores:
+        if (
+            row is None
+            or row.status != "computed_unvalidated"
+            or not row.scores
+            or len(row.scores) != len(self.targets)
+        ):
             message = "Unknown or unsuccessful candidate"
             raise ValueError(message)
         prepared = prepare_project_events(project)
@@ -180,5 +193,12 @@ def search(project: Path, targets: tuple[Target, ...], candidates: tuple[Candida
         if len(prepared.cmd_cache) >= 256:
             prepared.cmd_cache.clear()
     return Report(
-        base.project_sha256, base.model_sha256, base.source_file_hashes, prepared.effective, targets, tuple(results)
+        base.project_sha256,
+        base.model_sha256,
+        hashlib.sha256(to_json(prepared.loaded.run.catchment).encode()).hexdigest(),
+        storm_identity(prepared.loaded.run.storm),
+        base.source_file_hashes,
+        prepared.effective,
+        targets,
+        tuple(results),
     )

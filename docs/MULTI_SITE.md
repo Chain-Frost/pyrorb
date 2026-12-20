@@ -56,7 +56,9 @@ trials and occupied destinations are refused.
   at any site disqualifies the trial. No time shifts or missing-value deletions
   are applied. Zero reference peaks have undefined relative errors.
 - Supply finite positive weights for all selected prints. Ranking uses the
-  weighted mean of absolute errors or descending NSE or KGE. Undefined
+  weighted mean of absolute errors, 1 − NSE or 1 − KGE. Call
+  `report.weighted_loss(row, objective, weights=weights)` to obtain the
+  minimised value or `None` for an unsuccessful or undefined result. Undefined
   objectives at any site exclude that candidate from that ranking. Ties keep
   input order. Weights are a reporting choice, so record them with the objective.
 - Actual observed FIT/TEST loss balancing, inferred station conversion and

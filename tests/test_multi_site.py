@@ -2,14 +2,17 @@
 
 import json
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
 
 from pyrorb.calibration import Target, Trial
 from pyrorb.engine_execution import run_engine_project
+from pyrorb.multi_event import storm_identity
 from pyrorb.multi_site import Candidate, IsaTrial, search
 from pyrorb.project_json import import_rorb_project, load_project, write_project
+from pyrorb.rorb_model import to_json
 
 DATA = Path(__file__).parent / "fixtures/rorb/cmd644-gauging"
 A = Trial(2, 2, 1, 1)
@@ -38,7 +41,19 @@ def test_two_sites_replay_and_rank(tmp_path: Path) -> None:
         for g in reversed(result.hydrographs)
     )
     report = search(path, targets, (LINKED, BASE), budget=2)
+    assert report.catchment_sha256 == sha256(to_json(original.run.catchment).encode()).hexdigest()
+    assert report.storm_sha256 == storm_identity(replace(original.run.storm, title="renamed"))
     first, second = report.results
+    weights = {"print_1": 1.0, "print_2": 2.0}
+    assert report.weighted_loss(second, "nse", weights=weights) == 0
+    assert report.weighted_loss(second, "kge", weights=weights) == pytest.approx(0)
+    downstream = first.scores[0].nse
+    assert downstream is not None
+    assert report.weighted_loss(first, "nse", weights=weights) == pytest.approx(2 * (1 - downstream) / 3)
+    failed = replace(second, status="scoring_failed")
+    assert report.weighted_loss(failed, "nse", weights=weights) is None
+    with pytest.raises(ValueError, match="unsuccessful"):
+        replace(report, results=(failed,)).save_selected(path, tmp_path / "stale.json", "separate")
     assert second.model_sha256 == result.model_sha256
     assert first.scores[0].rmse_m3_s != 0
     assert first.scores[1].rmse_m3_s == 0
