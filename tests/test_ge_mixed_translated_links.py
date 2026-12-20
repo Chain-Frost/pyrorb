@@ -63,6 +63,8 @@ def test_mixed_ge_translation_replaces_routing(name: str, code: int, label: str,
 @pytest.mark.parametrize(
     ("before", "after", "message"),
     [
+        (b"C      1          2.500", b"C    1.0          2.500", "canonical graphical node"),
+        (b"     2 A", b"   2.0 A", "canonical graphical node"),
         (b"18, -2,  -99", b"18, -3,  -99", "signed shift"),
         (b"-2 2 1", b"-2 2 0", "signed shift"),
         (b"2     3             -2", b"2     4             -2", "endpoints disagree"),
