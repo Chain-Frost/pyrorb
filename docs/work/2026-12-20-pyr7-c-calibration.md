@@ -43,8 +43,7 @@ from pyrorb.project_batch import run_project_events
 
 project = Path("cmd-example-project.json")
 observed = Target("synthetic", "print_1", axis(0, 2.5, step=0.5), (0, 4, 8, 6, 2, 1))
-trials = grid(kc=axis(0.5, 1.0, count=2), il_mm=(0, 1, 2),
-              cl_mm_h=(0.1, 0.2), m=(1,), budget=12)
+trials = grid(kc=axis(0.5, 1.0, count=2), il_mm=(0, 1, 2), cl_mm_h=(0.1, 0.2), m=(1,), budget=12)
 print(len(trials))
 report = search(project, observed, trials, budget=12)
 print(report.to_csv())
