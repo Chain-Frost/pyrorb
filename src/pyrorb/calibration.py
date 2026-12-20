@@ -20,8 +20,10 @@ from itertools import pairwise, product
 from pathlib import Path
 from typing import Literal
 
+from .calibration_pool import ordered_map
+from .cmd_engine import CmdImplementation, cmd_implementation_identity
 from .engine_types import EngineOutcome, EngineSelection
-from .project_batch import ProjectEvent, prepare_project_events, resolve_effective_model
+from .project_batch import PreparedProjectEvents, ProjectEvent, prepare_project_events, resolve_effective_model
 from .project_json import Project, save_project_as
 from .rorb_model import to_json as run_to_json
 
@@ -266,6 +268,7 @@ class SearchReport:
     selection: EngineSelection
     target: Target
     results: tuple[TrialResult, ...]
+    cmd_implementation: CmdImplementation = "reference"
 
     def ranked(self, objective: Objective) -> tuple[TrialResult, ...]:
         """Return all defined scores by descending efficiency or increasing error magnitude. Equal values retain input order."""
@@ -297,7 +300,10 @@ class SearchReport:
         return save_project_as(project, destination, effective_run=selected.run)
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), sort_keys=True, allow_nan=False, indent=2)
+        data = asdict(self)
+        data.pop("cmd_implementation")
+        data.update(cmd_implementation_identity(self.cmd_implementation))
+        return json.dumps(data, sort_keys=True, allow_nan=False, indent=2)
 
     def to_csv(self) -> str:
         stream = io.StringIO()
@@ -343,12 +349,30 @@ def _evaluate(trial: Trial, target: Target, result: EngineOutcome) -> TrialResul
     return TrialResult(trial, result.event_id, result.status, result.model_sha256, scores, "")
 
 
-def search(project: Path, target: Target, trials: tuple[Trial, ...], *, budget: int) -> SearchReport:
-    """Stream one prepared project serially. Retain scores, identities and failures, never full simulation arrays."""
+def _score_chunk(job: tuple[PreparedProjectEvents, Target, tuple[Trial, ...]]) -> tuple[TrialResult, ...]:
+    prepared, target, chunk = job
+    outcomes = prepared.iter_events(t.event() for t in chunk)
+    try:
+        return tuple(_evaluate(t, target, outcome) for t, outcome in zip(chunk, outcomes, strict=True))
+    finally:
+        prepared.cmd_cache.clear()
+
+
+def search(
+    project: Path,
+    target: Target,
+    trials: tuple[Trial, ...],
+    *,
+    budget: int,
+    workers: int = 1,
+    cmd_implementation: CmdImplementation = "reference",
+) -> SearchReport:
+    """Score independent chunks of a single validated snapshot in deterministic input order."""
+    _require(cmd_implementation in ("reference", "numba"), "Unknown CMD implementation")
     _check_count(budget)
     _check_count(len(trials), budget)
     _require(len(set(trials)) == len(trials), "Duplicate trial")
-    prepared = prepare_project_events(project)
+    prepared = prepare_project_events(project, cmd_implementation=cmd_implementation, _detailed_cmd_diagnostics=False)
     run = prepared.loaded.run
     _require(prepared.effective == EngineSelection.for_engine("python-cmd"), "Requires saved python-cmd/cmd-6.44")
     _require(run.storm.mode == "DESIGN" and not run.storm.observations, "Requires DESIGN with independent targets")
@@ -359,12 +383,9 @@ def search(project: Path, target: Target, trials: tuple[Trial, ...], *, budget: 
     )
     base = prepared.attributed
     _require(target.print_id in base.requested_print_ids, "Unknown physical print ID")
-    results: list[TrialResult] = []
-    for start in range(0, len(trials), 256):
-        chunk = trials[start : start + 256]
-        outcomes = prepared.iter_events(t.event() for t in chunk)
-        results.extend(_evaluate(t, target, outcome) for t, outcome in zip(chunk, outcomes, strict=True))
-        prepared.cmd_cache.clear()  # Bound geometry retention even for a sweep of distinct Kc values.
+    chunk_size = 256
+    jobs = tuple((prepared, target, trials[start : start + chunk_size]) for start in range(0, len(trials), chunk_size))
+    batches = ordered_map(_score_chunk, jobs, workers=workers)
     return SearchReport(
         base.project_id,
         base.project_sha256,
@@ -372,7 +393,8 @@ def search(project: Path, target: Target, trials: tuple[Trial, ...], *, budget: 
         base.source_file_hashes,
         prepared.effective,
         target,
-        tuple(results),
+        tuple(row for batch in batches for row in batch),
+        cmd_implementation,
     )
 
 
@@ -431,9 +453,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int)
     parser.add_argument("--one-at-a-time", action="store_true")
     parser.add_argument("--budget", type=int, required=True)
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
     args = parser.parse_args(argv)
     try:
-        report = search(args.project, _target(args), _trials(args), budget=args.budget)
+        report = search(
+            args.project,
+            _target(args),
+            _trials(args),
+            budget=args.budget,
+            workers=args.workers,
+            cmd_implementation=args.cmd_implementation,
+        )
     except (OSError, ValueError, csv.Error) as exc:
         parser.error(str(exc))
     sys.stdout.write(report.to_json() + "\n")
