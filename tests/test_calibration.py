@@ -208,3 +208,29 @@ def test_stale_trial_cannot_be_adopted(project: Path) -> None:
         with pytest.raises(ValueError, match=r"changed|unsuccessful"):
             replace(report, results=(stale,)).save_selected(project, destination, row.trial_id)
         assert not destination.exists()
+
+
+def test_parallel_order_and_failures(project: Path) -> None:
+    trials = (*(Trial(1, i / 10, 0.1, 1) for i in range(256)), Trial(1, 1, 1e55, 1), TRUE)
+    baseline = search(project, PEAK, trials, budget=len(trials))
+    parallel = search(project, PEAK, trials, budget=len(trials), workers=2)
+    assert baseline.to_json() == parallel.to_json()
+    assert baseline.to_csv() == parallel.to_csv()
+    assert parallel.results[256].status == "unsupported_feature"
+    assert parallel.results[-1].scores is not None
+    assert parallel.ranked("peak_error_m3_s") == baseline.ranked("peak_error_m3_s")
+    for bad in (0, True, 62):
+        with pytest.raises(ValueError, match="workers"):
+            search(project, PEAK, (TRUE,), budget=1, workers=bad)
+
+
+def test_compiled_search(project: Path) -> None:
+    pytest.importorskip("numba")
+    trials = (TRUE, Trial(1, 21, 0, 1), Trial(0.6, 0.1, 0.3, 0.8))
+    target = Target("storm", "print_1", axis(0, 2.5, count=6), (0, 3, 4, 3, 2, 1))
+    baseline = search(project, target, trials, budget=3)
+    compiled = search(project, target, trials, budget=3, cmd_implementation="numba")
+    assert all(row.scores is not None for row in compiled.results)
+    assert compiled.results == baseline.results
+    assert json.loads(compiled.to_json())["cmd_implementation"] == "numba"
+    assert "cmd_implementation" not in json.loads(baseline.to_json())
