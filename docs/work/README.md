@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [PYR7 integration, workflow guide and final MVP checklist](2026-12-20-pyr7-integration.md) · [Single test-machine handoff](2026-12-20-pyr7-local.md)
+
 - [Explicit Datapack ARR consumer (#407)](2026-12-06-issue407-datapack-arr-patterns.md) — prepared reference transport, source/wheel and actual-profile parity gates.
 
 **Combined integration:** [#400](https://github.com/Chain-Frost/pyrorb/pull/400) merged PYR4/PYR5. [PYR6-A exact-tree audit and branch dispositions](2026-12-06-pyr6-a-integration.md) records the verified combined software results and current coordination. Component results below remain revision-specific; scientific acceptance is separate.
