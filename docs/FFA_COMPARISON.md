@@ -26,7 +26,11 @@ Use an installed wheel or a source installation. Run from the checkout or copy t
 from pathlib import Path
 from pyrorb.ffa_comparison import compare_mc
 from pyrorb.monte_carlo_frequency import (
-    CurvePopulation, FrequencyScope, PeakRecord, StratumWeight, build_frequency_curve,
+    CurvePopulation,
+    FrequencyScope,
+    PeakRecord,
+    StratumWeight,
+    build_frequency_curve,
 )
 
 reference = Path("examples/ffa-synthetic.csv")
@@ -55,8 +59,11 @@ from pyrorb.monte_carlo_execution import iter_verified_mc_results
 from pyrorb.monte_carlo_frequency_bridge import read_mc_representative_curve
 
 curve = read_mc_representative_curve(
-    Path("project.json"), Path("effective.jsonl"), Path("computed.jsonl"),
-    site_id="print_1", read_rows=iter_verified_mc_results,
+    Path("project.json"),
+    Path("effective.jsonl"),
+    Path("computed.jsonl"),
+    site_id="print_1",
+    read_rows=iter_verified_mc_results,
 )
 rows = compare_mc(Path("reference.csv"), {"base": curve})
 ```
@@ -69,10 +76,13 @@ For persisted deterministic ensembles use the original effective and routed JSON
 from pathlib import Path
 from pyrorb.ffa_comparison import compare_design
 
-rows = compare_design(Path("reference.csv"), {
-    "base": (Path("base.effective.json"), Path("base.json")),
-    "higher_loss": (Path("higher.effective.json"), Path("higher.json")),
-})
+rows = compare_design(
+    Path("reference.csv"),
+    {
+        "base": (Path("base.effective.json"), Path("base.json")),
+        "higher_loss": (Path("higher.effective.json"), Path("higher.json")),
+    },
+)
 ```
 
 A `design_median` difference is a diagnostic at the same nominal rainfall AEP. It uses only complete comparable ensembles, separately for each duration. An unmatched reference fraction returns `absent`. A partial ensemble returns `incomplete`. Neither produces a difference. The API never interpolates missing cells or chooses a critical duration.
