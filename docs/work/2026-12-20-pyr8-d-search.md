@@ -10,7 +10,11 @@ Prepare the [single DESIGN project](2026-12-20-pyr7-c-calibration.md) or run `py
 from pathlib import Path
 from pyrorb.calibration import Target, Trial, search
 from pyrorb.calibration_search import (
-    Evaluation, diagnose, differential_evolution, latin_hypercube, least_squares,
+    Evaluation,
+    diagnose,
+    differential_evolution,
+    latin_hypercube,
+    least_squares,
 )
 
 project = Path("cmd-example-project.json")
@@ -38,6 +42,7 @@ For a small illustrative search, keep the evaluation receipts, including failure
 ```python
 receipts = []
 
+
 def peak_residual(point):
     trial = Trial(point[0], point[1], 0.1, 1)
     current = search(project, target, (trial,), budget=1)
@@ -47,12 +52,12 @@ def peak_residual(point):
         raise ValueError(row.reason or "Undefined peak error")
     return row.scores.peak_error_m3_s
 
+
 trace = differential_evolution(bounds, lambda p: abs(peak_residual(p)), seed=74, budget=80)
 print(trace.best, trace.converged, trace.message)
 
 # With a single scalar observation, fix IL before fitting one unknown.
-fit = least_squares({"kc": bounds["kc"]}, lambda p: (peak_residual((p[0], 1.0)),),
-                    start=(0.5,), budget=30)
+fit = least_squares({"kc": bounds["kc"]}, lambda p: (peak_residual((p[0], 1.0)),), start=(0.5,), budget=30)
 print(fit.best, fit.converged, fit.message)
 ```
 
