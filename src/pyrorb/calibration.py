@@ -365,24 +365,65 @@ def search(project: Path, target: Target, trials: tuple[Trial, ...], *, budget: 
     )
 
 
+def _target(args: argparse.Namespace) -> Target:
+    if args.hydrograph is None:
+        return Target(args.event, args.site, peak_m3_s=args.peak, volume_m3=args.volume)
+    times: list[float] = []
+    flows: list[float] = []
+    with Path(args.hydrograph).open("r", newline="", encoding="utf-8-sig") as stream:
+        reader = csv.reader(stream, strict=True)
+        _require(
+            next(reader, None) == ["physical_time_hours", "discharge_m3_s"],
+            "Expected physical_time_hours,discharge_m3_s",
+        )
+        for time, flow in reader:
+            times.append(float(time))
+            flows.append(float(flow))
+    return Target(args.event, args.site, tuple(times), tuple(flows))
+
+
+def _trials(args: argparse.Namespace) -> tuple[Trial, ...]:
+    axes = (args.kc, args.il, args.cl, args.m)
+    if args.trial is not None:
+        _require(
+            all(a is None for a in (*axes, args.sample, args.seed)) and not args.one_at_a_time,
+            "Joint trials cannot be combined with grid options",
+        )
+        return tuple(Trial(*values) for values in args.trial)
+    _require(all(a is not None for a in axes), "Provide --trial or each of --kc --il --cl --m")
+    return grid(
+        kc=tuple(args.kc),
+        il_mm=tuple(args.il),
+        cl_mm_h=tuple(args.cl),
+        m=tuple(args.m),
+        budget=args.budget,
+        sample=args.sample,
+        seed=args.seed,
+        one_at_a_time=args.one_at_a_time,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Score a supplied peak against explicit joint tuples, writing an auditable JSON report to stdout."""
+    """Score joint tuples or grid levels, writing an auditable JSON report to stdout."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
     parser.add_argument("--event", required=True)
     parser.add_argument("--site", required=True)
-    parser.add_argument("--peak", type=float, required=True)
-    parser.add_argument("--trial", type=float, nargs=4, action="append", required=True, metavar=("KC", "IL", "CL", "M"))
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--peak", type=float, help="Observed peak in m³/s")
+    target.add_argument("--volume", type=float, help="Observed physical volume in m³")
+    target.add_argument("--hydrograph", type=Path, help="CSV with physical_time_hours,discharge_m3_s")
+    parser.add_argument("--trial", type=float, nargs=4, action="append", metavar=("KC", "IL", "CL", "M"))
+    for name in ("kc", "il", "cl", "m"):
+        parser.add_argument("--" + name, nargs="+", type=float, help="One or more discrete levels")
+    parser.add_argument("--sample", type=int)
+    parser.add_argument("--seed", type=int)
+    parser.add_argument("--one-at-a-time", action="store_true")
     parser.add_argument("--budget", type=int, required=True)
     args = parser.parse_args(argv)
     try:
-        report = search(
-            args.project,
-            Target(args.event, args.site, peak_m3_s=args.peak),
-            tuple(Trial(*values) for values in args.trial),
-            budget=args.budget,
-        )
-    except (OSError, ValueError) as exc:
+        report = search(args.project, _target(args), _trials(args), budget=args.budget)
+    except (OSError, ValueError, csv.Error) as exc:
         parser.error(str(exc))
     sys.stdout.write(report.to_json() + "\n")
     return 0 if all(row.scores is not None for row in report.results) else 2

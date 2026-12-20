@@ -23,6 +23,7 @@ from .rorb_model import RunModel, from_dict, to_dict, to_json
 
 PROJECT_VERSION = 2
 PROJECT_EDITED_VERSION = 3
+PROJECT_GENERATED_VERSION = 4
 PROJECT_FORMAT = "python-runoff-routing-project"
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
 _HASH = re.compile(r"[a-f0-9]{64}\Z")
@@ -162,6 +163,56 @@ class ExternalAsset:
 
 
 @dataclass(frozen=True, slots=True)
+class SavedGeneration:
+    """An explicit saved ensemble subset or a fresh, seeded MC design."""
+
+    mode: Literal["ensemble", "monte_carlo"]
+    event_ids: tuple[str, ...] = ()
+    seed: int | None = None
+    samples_per_division: int | None = None
+    division_count: int | None = None
+
+    def __post_init__(self) -> None:
+        draws = (self.seed, self.samples_per_division, self.division_count)
+        if self.mode == "ensemble":
+            if not self.event_ids or any(value is not None for value in draws):
+                message = "An ensemble requires event IDs and no Monte Carlo controls"
+                raise ProjectError(message)
+            for key in self.event_ids:
+                _identifier(key, "Generated event")
+            if len(set(self.event_ids)) != len(self.event_ids):
+                message = "Duplicate generated event IDs"
+                raise ProjectError(message)
+        elif (
+            self.mode != "monte_carlo"
+            or self.event_ids
+            or type(self.seed) is not int
+            or not 0 <= self.seed < 2**64
+            or type(self.samples_per_division) is not int
+            or self.samples_per_division < 1
+            or type(self.division_count) is not int
+            or self.division_count < 2
+        ):
+            message = "Monte Carlo requires a uint64 seed, positive sample count and at least two divisions"
+            raise ProjectError(message)
+
+
+def _generation(raw: object) -> SavedGeneration:
+    data = _object(raw, {"mode", "event_ids", "seed", "samples_per_division", "division_count"}, "generation")
+    ids = data["event_ids"]
+    if not isinstance(ids, list):
+        message = "Expected an array of generated event IDs"
+        raise ProjectError(message)
+    return SavedGeneration(
+        cast("Literal['ensemble','monte_carlo']", _string(data["mode"], "Generation mode")),
+        tuple(_string(item, "Event ID") for item in cast("list[object]", ids)),
+        cast("int | None", data["seed"]),
+        cast("int | None", data["samples_per_division"]),
+        cast("int | None", data["division_count"]),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class Project:
     """JSON-only boundary; method profile does not assert model equivalence."""
 
@@ -172,11 +223,20 @@ class Project:
     engine: EngineSelection = field(default_factory=EngineSelection)
     source_bindings: tuple[SourceBinding, ...] = ()
     effective_run: RunModel | None = None
+    generation: SavedGeneration | None = None
 
     def __post_init__(self) -> None:
         _identifier(self.identifier, "Project ID")
         if self.rainfall_profile not in {"explicit", "legacy-rorb", "arr-2026v1"}:
             message = "Unknown rainfall-method profile"
+            raise ProjectError(message)
+        if self.generation is not None and (
+            not isinstance(self.model_source, EmbeddedRun)
+            or self.rainfall_profile != "legacy-rorb"
+            or self.engine != EngineSelection()
+            or not any(asset.role == "temporal-pattern" for asset in self.assets)
+        ):
+            message = "Generated saved projects require the embedded legacy python-cmd model and pattern asset"
             raise ProjectError(message)
         ids = tuple(asset.identifier for asset in self.assets)
         if len(set(ids)) != len(ids):
@@ -342,6 +402,10 @@ def project_to_dict(project: Project) -> dict[str, Any]:
             for asset in project.assets
         ],
     }
+    if project.generation is not None:
+        result["schema_version"] = PROJECT_GENERATED_VERSION
+        result["generation"] = asdict(project.generation)
+        result["generation"]["event_ids"] = list(project.generation.event_ids)
     if edited:
         result["source_bindings"] = [
             {
@@ -426,7 +490,11 @@ def project_from_json(text: str) -> Project:
         raise ProjectError(message)
     header = cast("dict[str, object]", raw)
     version = header.get("schema_version")
-    if header.get("format") != PROJECT_FORMAT or type(version) is not int or version not in (1, 2, 3):
+    if (
+        header.get("format") != PROJECT_FORMAT
+        or type(version) is not int
+        or version not in (1, 2, 3, PROJECT_GENERATED_VERSION)
+    ):
         message = "Unsupported JSON project format or version"
         raise ProjectError(message)
     fields = {"format", "schema_version", "project_id", "rainfall_profile", "model_source", "external_assets"}
@@ -434,6 +502,8 @@ def project_from_json(text: str) -> Project:
         fields.add("engine")
     if version == 3:
         fields.update({"source_bindings", "effective_run"})
+    if version == PROJECT_GENERATED_VERSION:
+        fields.add("generation")
     data = _object(header, fields, "project")
     profile = _string(data["rainfall_profile"], "Rainfall profile")
     if profile not in {"explicit", "legacy-rorb", "arr-2026v1"}:
@@ -451,6 +521,7 @@ def project_from_json(text: str) -> Project:
         _read_engine(data, version),
         _v3_bindings(data, version),
         _decode_effective_run(data["effective_run"]) if version == 3 else None,
+        _generation(data["generation"]) if version == PROJECT_GENERATED_VERSION else None,
     )
 
 
@@ -740,6 +811,8 @@ def compare_project_files(left: Path, right: Path) -> ProjectComparison:
         item.source.path for item in b.project.assets
     )
     differences: list[str] = []
+    if a.project.generation != b.project.generation:
+        differences.append("generation")
     if not model_equal:
         _first_differences(to_dict(a.run), to_dict(b.run), "run", differences)
     if not profile_equal:
@@ -763,7 +836,11 @@ def compare_project_files(left: Path, right: Path) -> ProjectComparison:
         assets_equal,
         asset_paths_equal,
         engine_equal,
-        model_equal and profile_equal and assets_equal and engine_equal,
+        model_equal
+        and profile_equal
+        and assets_equal
+        and engine_equal
+        and a.project.generation == b.project.generation,
         tuple(differences[:MAX_DIFFERENCE_PATHS]),
     )
 
