@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [PYR8 calibration, published regression checks and PyRomb compatibility](2026-12-20-pyr8-integration.md)
+
 - [PYR7 integration, workflow guide and final MVP checklist](2026-12-20-pyr7-integration.md) · [Single test-machine handoff](2026-12-20-pyr7-local.md)
 
 - [Explicit Datapack ARR consumer (#407)](2026-12-06-issue407-datapack-arr-patterns.md) — prepared reference transport, source/wheel and actual-profile parity gates.

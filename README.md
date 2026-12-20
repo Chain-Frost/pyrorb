@@ -4,6 +4,8 @@
 
 The repository, distribution and sole Python import namespace are `pyrorb`. The import-package rename in #266 intentionally removes the former `runoff_routing` package; update imports and module commands when installing a release containing this change. Older published wheels retain their original layout. The owner accepts the breaking import change; downstream migration is not a PyRORB publication prerequisite. See the [naming policy](docs/NAMING.md) for stable file-format and provenance identifiers.
 
+For calibration, see the [published workflow guide](docs/work/2026-12-20-pyr7-integration.md) and the [multi-event example](docs/CALIBRATION_WORKFLOW.md). The latter requires a checkout containing [PYR8](docs/work/2026-12-20-pyr8-integration.md).
+
 ## Install and execute a supplied storm
 
 Python **3.11–3.14** on Linux or Windows is supported. Install the published package into the Python environment you intend to use:
