@@ -30,6 +30,7 @@ from pyrorb.project_json import (
     LegacyRunFiles,
     LoadedProject,
     ProjectError,
+    compare_project_files,
     import_rorb_project,
     load_project,
     main,
@@ -65,13 +66,15 @@ from pyrorb.rorb_model import (
 from pyrorb.rorb_par import inspect_par_bytes, read_par_file
 from pyrorb.rorb_readers.parameter_reader import parse_saved_ensemble_settings
 from pyrorb.rorb_readers.readers import read_rorb_bytes
+from pyrorb.saved_ensemble import import_saved_ensemble, run_ensemble_project, run_saved_ensemble
 from pyrorb.saved_ensemble import main as saved_ensemble_main
-from pyrorb.saved_ensemble import run_saved_ensemble
 
 # Exercise the effective rainfall bounds before they are passed to the router.
 from pyrorb.saved_monte_carlo import (
     _iter_saved_monte_carlo,  # pyright: ignore[reportPrivateUsage]
     _prepare_divisions,  # pyright: ignore[reportPrivateUsage]
+    import_saved_monte_carlo,
+    iter_monte_carlo_project,
     iter_saved_monte_carlo,
 )
 from pyrorb.saved_monte_carlo import main as saved_mc_main
@@ -1780,13 +1783,9 @@ def test_saved_filtered_point_ensemble_carries_preburst_depth_to_missing_duratio
     assert middle_depth > 1
 
 
-@pytest.mark.parametrize(
-    ("point", "multiple", "large_layout"),
-    [(False, False, False), (True, False, False), (True, True, False), (False, True, True)],
-)
-def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: bool, multiple: bool, large_layout: bool
-) -> None:
+def _ensemble_inputs(
+    tmp_path: Path, *, point: bool, multiple: bool, large_layout: bool
+) -> tuple[Path, bytes, tuple[int, ...], bytes]:
     probability_selectors = "7 16" if large_layout else "9 16" if multiple else "7 7"
     duration_selectors = "6 21" if point else "19 26"
     records = (
@@ -1867,6 +1866,19 @@ def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(
                 )
     pattern_data = "\n".join(increments).encode()
     (tmp_path / "increments.csv").write_bytes(pattern_data)
+    return par, original, durations, catg
+
+
+@pytest.mark.parametrize(
+    ("point", "multiple", "large_layout"),
+    [(False, False, False), (True, False, False), (True, True, False), (False, True, True)],
+)
+def test_saved_ensemble_rejoins_resources_and_runs_saved_axis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, point: bool, multiple: bool, large_layout: bool
+) -> None:
+    par, original, durations, catg = _ensemble_inputs(
+        tmp_path, point=point, multiple=multiple, large_layout=large_layout
+    )
     if multiple:
         events: list[str] = []
 
@@ -2017,3 +2029,120 @@ def test_saved_design_public_combined_preburst_matches_cmd_parameters(
     }
     with capsys.disabled():
         print("saved-par-public-projection: " + json.dumps(receipt, sort_keys=True))
+
+
+def test_generated_ensemble_roundtrip_edit_and_relocate(tmp_path: Path) -> None:
+    par, raw, _, _ = _ensemble_inputs(tmp_path, point=False, multiple=False, large_layout=False)
+    direct = run_saved_ensemble(par)
+    staged = tmp_path / "staged"
+    assert saved_ensemble_main([str(par), str(staged), "--import-project"]) == 0
+    source = staged / "project.json"
+    original = load_project(source)
+    assert original.project.generation is not None
+    assert (staged / "original.par").read_bytes() == raw == par.read_bytes()
+    with pytest.raises(FileExistsError):
+        import_saved_ensemble(par, staged)
+    par.unlink()
+    replay = run_ensemble_project(source)
+    assert len(replay.outcomes) == 70
+    for before, after in zip(direct.outcomes, replay.outcomes, strict=True):
+        assert replace(before, project_sha256=after.project_sha256) == after
+    edited = staged / "edited.json"
+    retained = original.project.generation.event_ids[:2]
+    write_project(
+        edited,
+        replace(
+            original.project, identifier="scenario", generation=replace(original.project.generation, event_ids=retained)
+        ),
+    )
+    assert not compare_project_files(source, edited).configuration_equal
+    location = tmp_path / "moved"
+    location.mkdir()
+    target = location / "scenario.json"
+    params = original.run.parameters
+    routing = (replace(params.routing[0], kc=Decimal("5.25")),)
+    save_project_as(edited, target, effective_run=replace(original.run, parameters=replace(params, routing=routing)))
+    shutil.rmtree(staged)
+    updated = run_ensemble_project(target)
+    assert updated.succeeded
+    assert tuple(item.event_id for item in updated.outcomes) == retained
+    assert updated.outcomes[0].hydrographs != direct.outcomes[0].hydrographs
+    assert run_ensemble_project(target) == updated
+    assert saved_ensemble_main([str(target), str(location / "results"), "--project"]) == 0
+    bad = location / "bad.json"
+    write_project(
+        bad, replace(original.project, generation=replace(original.project.generation, event_ids=("Unknown",)))
+    )
+    with pytest.raises(ValueError, match="subset"):
+        run_ensemble_project(bad)
+    changed = location / "changed.json"
+    save_project_as(
+        target,
+        changed,
+        effective_run=replace(original.run, storm=replace(original.run.storm, calculation_increments=400)),
+    )
+    with pytest.raises(ProjectError, match="Only routing"):
+        run_ensemble_project(changed)
+    (location / "patterns.csv").unlink()
+    with pytest.raises(ProjectError, match="Missing project source"):
+        run_ensemble_project(target)
+
+
+def test_generated_mc_project_roundtrip_and_seed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    par, raw, _ = _saved_mc_inputs(tmp_path)
+    direct = tuple(iter_saved_monte_carlo(par, seed=47, samples_per_division=1, division_count=2))
+    staged = tmp_path / "staged"
+    assert (
+        saved_mc_main(
+            [
+                str(par),
+                "--seed",
+                "47",
+                "--divisions",
+                "2",
+                "--samples-per-division",
+                "1",
+                "--import-project",
+                str(staged),
+            ]
+        )
+        == 0
+    )
+    path = staged / "project.json"
+    assert (staged / "original.par").read_bytes() == raw == par.read_bytes()
+    par.unlink()
+    rows = tuple(iter_monte_carlo_project(path))
+    assert len(rows) == 10
+    for before, after in zip(direct, rows, strict=True):
+        assert replace(before, outcome=replace(before.outcome, project_sha256=after.outcome.project_sha256)) == after
+    assert saved_mc_main([str(path), "--project"]) == 0
+    assert len(capsys.readouterr().out.splitlines()) == 10
+    project = load_project(path).project
+    assert project.generation is not None
+    edited = staged / "edited.json"
+    write_project(edited, replace(project, generation=replace(project.generation, seed=48)))
+    changed = tuple(iter_monte_carlo_project(edited))
+    assert changed == tuple(iter_monte_carlo_project(edited))
+    assert changed[0].sample != rows[0].sample
+    assert changed[0].outcome.source_file_hashes == rows[0].outcome.source_file_hashes
+    with pytest.raises(SystemExit) as exc:
+        saved_mc_main([str(edited), "--project", "--seed", "123"])
+    assert exc.value.code == 2
+    with pytest.raises(ProjectError, match="Monte Carlo"):
+        replace(project.generation, division_count=True)
+    (staged / "ifd.csv").write_bytes(b"tampered")
+    with pytest.raises(ProjectError, match="SHA-256 mismatch"):
+        tuple(iter_monte_carlo_project(edited))
+
+
+def test_generated_mc_unresolved_dependency_and_failed_import(tmp_path: Path) -> None:
+    par, _, _ = _saved_mc_inputs(tmp_path)
+    staged = tmp_path / "staged"
+    (tmp_path / "patterns.csv").unlink()
+    with pytest.raises(ProjectError, match="Cannot read project source"):
+        import_saved_monte_carlo(par, staged, seed=1, samples_per_division=1, division_count=2)
+    assert not staged.exists()
+    (tmp_path / "patterns.csv").write_bytes(b"invalid")
+    with pytest.raises(ValueError, match=r"(?i)pattern|header|csv"):
+        import_saved_monte_carlo(par, staged, seed=1, samples_per_division=1, division_count=2)
+    assert not staged.exists()

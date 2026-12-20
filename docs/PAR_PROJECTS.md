@@ -285,6 +285,89 @@ storms and routed results have
 separate validation receipts.
 See the [bounded native comparison](work/2026-12-06-issue413-original-generated-ensemble.md).
 
+## Save a generated ensemble or Monte Carlo scenario
+
+For supported ARR2016 saves that generate storms from their active resources,
+import once into a **new** directory. Specify the source paths at import with
+`--catchment`, `--ifd`, `--data-hub` and `--patterns` if the original PAR
+references cannot be used. Import prepares storms or validates all sampling
+plans without routing. The MC counts and seed are explicit fresh choices.
+The small counts below illustrate a software check only.
+
+```sh
+python -m pyrorb.saved_ensemble design.par design --import-project
+python -m pyrorb.saved_ensemble design/project.json results/design --project
+python -m pyrorb.saved_monte_carlo simulation.par --import-project simulation --seed 47 --divisions 2 --samples-per-division 1
+python -m pyrorb.saved_monte_carlo simulation/project.json --project > draws.jsonl
+python -m pyrorb.saved_monte_carlo simulation/project.json --project --frequency-summary > frequency.json
+```
+
+The generated branch of the existing JSON project contract uses schema 4.
+Schemas 1–3 keep their previous meanings. Keep the JSON and its five
+SHA-256-pinned assets together. Reopen checks the original PAR, CATG, IFD,
+Data Hub and temporal-pattern bytes. The saved reader resolves the active
+selectors afresh against the staged assets. Dormant references stay in the
+original PAR. The embedded model contains the first generated storm or a
+zero-rain MC seed. Use the generated commands to execute the scenario.
+The generic single-storm engine refuses unprocessed rainfall assets.
+
+The Python import equivalents are `pyrorb.saved_ensemble.import_saved_ensemble`
+and `pyrorb.saved_monte_carlo.import_saved_monte_carlo`. Each returns the new
+JSON path. The example changes the first routing Kc, selects the first ten
+events in source order, and keeps the original JSON and original inputs intact.
+
+```python
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+
+from pyrorb.project_json import EmbeddedRun, load_project, write_project
+from pyrorb.saved_ensemble import run_ensemble_project
+from pyrorb.saved_monte_carlo import iter_monte_carlo_project
+
+loaded = load_project(Path("design/project.json"))
+axis = loaded.project.generation
+assert axis is not None and axis.mode == "ensemble"
+parameters = loaded.run.parameters
+first, *others = parameters.routing
+routing = (replace(first, kc=Decimal("8.5")), *others)
+run = replace(loaded.run, parameters=replace(parameters, routing=routing))
+scenario = replace(
+    loaded.project,
+    identifier="kc-8p5",
+    model_source=EmbeddedRun(run),
+    generation=replace(axis, event_ids=axis.event_ids[:10]),
+)
+destination = Path("design/kc-8p5.json")
+write_project(destination, scenario)
+result = run_ensemble_project(destination)
+
+mc = load_project(Path("simulation/project.json")).project
+assert mc.generation is not None and mc.generation.mode == "monte_carlo"
+trial = replace(mc, identifier="seed-48", generation=replace(mc.generation, seed=48))
+trial_path = Path("simulation/seed-48.json")
+write_project(trial_path, trial)
+for draw in iter_monte_carlo_project(trial_path):
+    print(draw.outcome.event_id, draw.outcome.status)
+```
+
+Use `save_project_as(source, destination)` to copy the verified closure to an
+existing empty directory. Give each variant a distinct project ID. The JSON
+hash identifies the exact scenario. Source hashes and original event IDs
+remain available for pairing. Changing routing alone preserves the MC draw
+domain. Changing a sampling input can change plan and draw identities.
+
+Editable controls include Kc, m, IL and CL on the existing ISA rows, a
+nonempty ordered subset of generated event IDs, and the MC seed, division
+count and samples per division. MC losses must remain shared across ISAs.
+Unknown or reordered events, changes to the seed storm, catchment or
+structural controls, and CLI input overrides on reopen are rejected.
+The saved PAR remains authoritative for the storm-area override, axes,
+spatial factors, pattern pool, horizon, filtering, ARF and preburst method.
+To change these fixed selectors, import another supported source. Captured
+long-duration point storms still require the separate replay command above.
+Fresh MC runs make no claim of native sample identity or scientific acceptance.
+
 ## Read-only ARR2016 candidate inspection
 
 For other observed 754/755/758/784/785/818-record saved ARR2016 ensemble

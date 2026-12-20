@@ -24,7 +24,6 @@ from .arr_import import parse_arr_txt
 from .arr_patterns import Pattern, PatternSet, parse_pattern_csv
 from .arr_selection import arr2019_area_bin, select_arr2019_ensemble
 from .bom_ifd import BoMIFD, BoMProbability, parse_bom_ifd_csv
-from .par_project_import import resolve_par_reference_path
 from .project_batch import (
     ProjectBatchReport,
     ProjectEvent,
@@ -32,7 +31,14 @@ from .project_batch import (
     run_project_events,
     write_batch_results,
 )
-from .project_json import EmbeddedRun, LoadedProject, Project, project_to_json, read_bounded_source_bytes
+from .project_json import (
+    EmbeddedRun,
+    LoadedProject,
+    Project,
+    SavedGeneration,
+    project_to_json,
+    read_bounded_source_bytes,
+)
 from .rorb_codec import SourceDocument, bind_stm, parse_catg, serialize_design_stm
 from .rorb_documents import decimal_number
 from .rorb_model import (
@@ -47,16 +53,7 @@ from .rorb_model import (
 )
 from .rorb_readers.parameter_reader import SavedEnsembleSettings, parse_saved_ensemble_settings
 from .rorbwin_preburst import select_rorbwin_preburst_pattern
-
-
-def read_saved_dependency(par: Path, reference: str, override: Path | None, role: str) -> bytes:
-    """Read an active saved reference or its explicit relocation override."""
-    path = (
-        override.absolute()
-        if override is not None
-        else resolve_par_reference_path(reference, role=role, base=par.parent, override_flag=f"--{role}")
-    )
-    return read_bounded_source_bytes(path)
+from .saved_project import apply_generated_edits, read_saved_dependency, reopen_generation, stage_generation
 
 
 def normalise_saved_region_label(region: str) -> str:
@@ -915,6 +912,42 @@ def run_saved_ensemble(
     loaded, prepared = _load_saved_ensemble(
         par, catchment=catchment, ifd=ifd, data_hub=data_hub, patterns=patterns, captured_storms=captured_storms
     )
+    return _route_ensemble(par, loaded, prepared, captured=captured_storms is not None)
+
+
+def import_saved_ensemble(
+    parameters: Path,
+    directory: Path,
+    *,
+    catchment: Path | None = None,
+    ifd: Path | None = None,
+    data_hub: Path | None = None,
+    patterns: Path | None = None,
+) -> Path:
+    """Stage an existing generated ensemble into a fresh portable project directory."""
+    with stage_generation(
+        parameters, directory, "ensemble", catchment=catchment, ifd=ifd, data_hub=data_hub, patterns=patterns
+    ) as sources:
+        baseline, events = _load_saved_ensemble(sources.parameters, **sources.dependencies)
+        return sources.save(baseline, SavedGeneration("ensemble", tuple(key for key, _ in events)))
+
+
+def run_ensemble_project(path: Path) -> ProjectBatchReport:
+    """Regenerate the saved axis before applying a validated ordered subset and model edits."""
+    edited, generation, sources = reopen_generation(path, "ensemble")
+    baseline, events = _load_saved_ensemble(sources.parameters, **sources.dependencies)
+    loaded = apply_generated_edits(baseline, edited)
+    keys = set(generation.event_ids)
+    selected = tuple((key, storm) for key, storm in events if key in keys)
+    if tuple(key for key, _ in selected) != generation.event_ids:
+        message = "Requested ensemble event IDs must be a subset in original generated order"
+        raise ValueError(message)
+    return _route_ensemble(path, loaded, selected, captured=False)
+
+
+def _route_ensemble(
+    par: Path, loaded: LoadedProject, prepared: tuple[tuple[str, StormModel], ...], *, captured: bool
+) -> ProjectBatchReport:
     requests = (
         ProjectEvent(
             key,
@@ -929,7 +962,7 @@ def run_saved_ensemble(
         )
         for key, storm in prepared
     )
-    if captured_storms is not None:
+    if captured:
         outcomes = iter_project_events(par, requests, _loaded_project=loaded, _detailed_cmd_diagnostics=False)
         return ProjectBatchReport(tuple(outcomes))
     return run_project_events(par, requests, _loaded_project=loaded)
@@ -974,14 +1007,29 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m pyrorb.saved_ensemble")
     parser.add_argument("parameters", type=Path)
     parser.add_argument("output", type=Path, help="new result prefix, or new directory with --stm-only")
-    parser.add_argument("--stm-only", action="store_true", help="write DESIGN storm files without running an engine")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--import-project", action="store_true", help="import into a new directory without routing")
+    mode.add_argument("--project", action="store_true", help="run a saved generated JSON project")
+    mode.add_argument("--stm-only", action="store_true", help="write DESIGN storm files without running an engine")
     parser.add_argument("--captured-storms", type=Path, help="directory with the complete captured DESIGN STM ensemble")
     for name in ("catchment", "ifd", "data-hub", "patterns"):
         parser.add_argument(f"--{name}", type=Path)
     args = parser.parse_args(argv)
-    if args.stm_only and args.captured_storms is not None:
-        parser.error("--captured-storms is for routing and cannot be combined with --stm-only")
+    if (args.stm_only or args.project or args.import_project) and args.captured_storms is not None:
+        parser.error("--captured-storms is for routing an original PAR only")
+    if args.project and any((args.catchment, args.ifd, args.data_hub, args.patterns)):
+        parser.error("Generated projects use only pinned source assets")
     try:
+        if args.import_project:
+            import_saved_ensemble(
+                args.parameters,
+                args.output,
+                catchment=args.catchment,
+                ifd=args.ifd,
+                data_hub=args.data_hub,
+                patterns=args.patterns,
+            )
+            return 0
         if args.stm_only:
             export_saved_ensemble_stms(
                 args.parameters,
@@ -992,13 +1040,17 @@ def main(argv: list[str] | None = None) -> int:
                 patterns=args.patterns,
             )
             return 0
-        result = run_saved_ensemble(
-            args.parameters,
-            catchment=args.catchment,
-            ifd=args.ifd,
-            data_hub=args.data_hub,
-            patterns=args.patterns,
-            captured_storms=args.captured_storms,
+        result = (
+            run_ensemble_project(args.parameters)
+            if args.project
+            else run_saved_ensemble(
+                args.parameters,
+                catchment=args.catchment,
+                ifd=args.ifd,
+                data_hub=args.data_hub,
+                patterns=args.patterns,
+                captured_storms=args.captured_storms,
+            )
         )
         write_batch_results(args.output, result)
     except (OSError, ValueError, NotImplementedError) as exc:
