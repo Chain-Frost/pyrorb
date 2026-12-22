@@ -20,21 +20,62 @@ It reports 242 Windows/QGIS/OGR tests passed; its writer and traversal blobs are
 unchanged from upstream main, so these results alone do not certify native
 RORB file acceptance.
 
-Ordinary parsing, routing and unchanged-source export require no PyRomb.
-Edited CATG rendering uses the exact separately installed [PyRomb fork PR #3](https://github.com/phantom-branch/pyromb/pull/3)
-commit `ecd5caa45e5c9204233d9a793e4cae9656bbe778`. It remains PR-only by owner decision; do not substitute the older public PyRomb release or require a further upstream merge.
+## Editing an existing CATG
+
+Keep the parsed document when changing physical reach lengths or the title.
+The computational model alone cannot reconstruct the original drawing.
+The source-backed path requires only PyRORB.
+
+```python
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+
+from pyrorb.rorb_codec import parse_catg, serialize_catg, write_new
+
+source = parse_catg(Path("original.catg").read_bytes())
+first, *others = source.model.reaches
+updated = replace(first, length_km=first.length_km + Decimal("0.001"))
+model = replace(source.model, reaches=(updated, *others))
+data = serialize_catg(model, source=source)
+assert parse_catg(data).model == model
+write_new(Path("edited.catg"), data)
+```
+
+An unchanged model returns the original bytes. A length edit updates the
+computational operand and its bound drawing record together. Coordinates,
+comments, gauge names, print selections, outlet identity, encoding and
+line endings remain in place. A replacement title must be printable ASCII,
+at most 80 characters and distinct from graphical headers.
+
+The writer checks the source against its bytes and reparses the result.
+It rejects changes to other fields, unverified graphical bindings, populated
+GE 002 drawings for length changes, and lengths that cannot be represented
+exactly in the graphical three-decimal field. Ordinary single-print GE 6.45
+drawings without explicit bindings require unique lengths and consistent
+directed edges. The source path never falls back to model-only rendering.
+See the [offline checks](work/2026-12-22-catg-source-edits.md).
+Native package export retains its separate profile and drawing requirements.
+
+## Optional canonical writer
+
+Parsing, routing and unchanged-source export require no PyRomb.
+Model-only rendering uses [PyRomb fork PR #46](https://github.com/Chain-Frost/pyromb/pull/46)
+at `704180abd4a4b10f746f413ad4b6f74db2f964d8`. This version preserves commas inside
+legacy route annotations after the -99 terminator. Canonical rendering
+still refuses any loss of typed names, controls or physical lengths.
 
 From a PyRORB checkout, install the optional writer in the same environment:
 
 ```sh
 python -m pip install -r requirements-catg.txt
-````
+```
 
 For an installed distribution without a checkout, use the equivalent explicit source requirement:
 
 ```sh
-python -m pip install "pyromb @ git+https://github.com/phantom-branch/pyromb.git@ecd5caa45e5c9204233d9a793e4cae9656bbe778"
-````
+python -m pip install "pyromb @ git+https://github.com/Chain-Frost/pyromb.git@704180abd4a4b10f746f413ad4b6f74db2f964d8"
+```
 
 PyPI distribution metadata intentionally contains no PyRomb source URL or `catg` extra. The writer's dependencies resolve only when the user explicitly installs it. GDAL/OGR is loaded when calling the optional `drawing_from_layers` GIS boundary under QGIS/OSGeo4W. No QGIS or GDAL packages are downloaded or installed automatically.
 

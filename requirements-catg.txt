@@ -1,4 +1,3 @@
-# Optional edited-CATG writer, intentionally outside PyPI distribution metadata.
-# Reviewed PR-only Python 3.11-compatible source; do not replace with PyPI pyromb 0.3.0.
-# https://github.com/phantom-branch/pyromb/pull/3
-pyromb @ git+https://github.com/phantom-branch/pyromb.git@ecd5caa45e5c9204233d9a793e4cae9656bbe778
+# Optional canonical CATG writer, outside PyPI distribution metadata.
+# Fork PR #46 preserves legacy route annotations after the -99 terminator.
+pyromb @ git+https://github.com/Chain-Frost/pyromb.git@704180abd4a4b10f746f413ad4b6f74db2f964d8

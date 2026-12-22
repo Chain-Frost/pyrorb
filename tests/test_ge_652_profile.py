@@ -40,6 +40,7 @@ from pyrorb.rorb_codec import (
     parse_catg,
     parse_direct_design_stm,
     render_catg_with_graphics,
+    serialize_catg,
     serialize_cmd_par,
     serialize_design_stm,
     serialize_direct_design_stm,
@@ -1477,3 +1478,21 @@ def test_editor_saves_reject_mismatched_graphical_or_computational_records(
     assert count == 1
     with pytest.raises(FormatProblem, match=f"(?i){message}"):
         parse_catg(data)
+
+
+@pytest.mark.parametrize("text", [_intermediate_652(), _mixed_gauging_645(True), _mixed_gauging_645(False)])
+def test_edit_lengths_preserves_station_and_terminal_bindings(text: str) -> None:
+    source = parse_catg(text.encode())
+    reaches = list(source.model.reaches)
+    reaches[0] = replace(reaches[0], length_km=Decimal("2.125"))
+    reaches[-1] = replace(reaches[-1], length_km=Decimal("3.625"))
+    changed = replace(source.model, reaches=tuple(reaches))
+    output = serialize_catg(changed, source=source)
+    restored = parse_catg(output)
+    assert restored.model == changed
+    assert restored.model.print_locations == source.model.print_locations
+    assert restored.model.unprinted_outlet_node == source.model.unprinted_outlet_node
+    assert sum(a != b for a, b in zip(source.source.lines, restored.source.lines, strict=True)) == 4
+    assert serialize_catg(changed, source=restored) == output
+    with pytest.raises(CatgWriterLossError):
+        serialize_catg(changed)
