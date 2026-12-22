@@ -36,8 +36,15 @@ from pyrorb.arr_import import read_arr_file
 from pyrorb.arr_losses import select_legacy_preburst_loss
 from pyrorb.arr_patterns import Pattern, PatternSet, read_pattern_file
 from pyrorb.arr_result_summary import (
+    CriticalRanking,
+    EngineeringCriticalRanking,
+    EngineeringRepresentative,
+    EngineeringStatistic,
+    PeakStatistic,
+    RepresentativePolicy,
     ResultSummaryError,
     read_deterministic_results,
+    select_engineering_design,
     summarize_deterministic_results,
     write_summary,
 )
@@ -887,6 +894,122 @@ def test_engineering_median_brackets_do_not_relabel_by_rank(
             assert row["adopted_event_id"] == row["duration_populations"][1]["upper_middle"][0]["event_id"]
         else:
             assert row["adopted_event_id"] is None
+
+
+def _design_peak_control(
+    tmp_path: Path, duration_peaks: dict[int, tuple[float, ...]]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    config, _ = _config(tmp_path)
+    result = run_design_batch(config, calculation_horizon_min=300)
+    effective = _audit(result)
+    routed: dict[str, Any] = json.loads(result.routed.to_json())
+    members = {row["event_id"]: row for row in effective["members"]}
+    volumes = {row["event_id"]: row for row in routed["volumes"]}
+    for outcome in routed["outcomes"]:
+        event_id = outcome["event_id"]
+        member = members[event_id]
+        ordinal = cast("int", member["ensemble_order"])
+        peak = duration_peaks[member["duration_min"]][ordinal - 1]
+        outcome["hydrographs"][0]["discharge_m3_s"] = [peak] * len(outcome["physical_time_hours"])
+        volumes[event_id]["physical_trapezoidal_volume_m3"] = peak * 18000
+    return effective, routed
+
+
+def test_independent_engineering_statistic_representative_and_ranking(tmp_path: Path) -> None:
+    effective, routed = _design_peak_control(
+        tmp_path,
+        {
+            60: (11, 2, 100, 4, 10, 0, 13, 1, 3, 12),
+            120: (10, 2, 11, 6, 7, 0, 9, 1, 6, 8),
+        },
+    )
+    diagnostic = summarize_deterministic_results(effective, routed)
+    assert "engineering_selection" not in diagnostic.data
+    statistics: dict[EngineeringStatistic, tuple[float, float]] = {
+        "mean": (15.6, 6),
+        "median": (7, 6.5),
+        "median_lower": (4, 6),
+        "median_upper": (10, 7),
+    }
+    policies: tuple[EngineeringRepresentative, ...] = (
+        "none",
+        "nearest_lower",
+        "nearest_upper",
+        "at_or_below",
+        "at_or_above",
+        "lower_middle",
+        "upper_middle",
+    )
+    expected_representatives = {
+        "mean": ((None, None), (13, 6), (13, 6), (13, 6), (100, 6), (4, 6), (10, 7)),
+        "median": ((None, None), (4, 6), (10, 7), (4, 6), (10, 7), (4, 6), (10, 7)),
+        "median_lower": ((None, None), (4, 6), (4, 6), (4, 6), (4, 6), (4, 6), (10, 7)),
+        "median_upper": ((None, None), (10, 7), (10, 7), (10, 7), (10, 7), (4, 6), (10, 7)),
+    }
+    for statistic, values in statistics.items():
+        for policy, representative_peaks in zip(policies, expected_representatives[statistic], strict=True):
+            rankings: tuple[EngineeringCriticalRanking, ...] = (
+                ("statistic",) if policy == "none" else ("statistic", "representative")
+            )
+            for ranking in rankings:
+                expected_ranking = values if ranking == "statistic" else representative_peaks
+                maximum = max(peak for peak in expected_ranking if peak is not None)
+                critical = (60, 120)[expected_ranking.index(maximum)]
+                record = select_engineering_design(
+                    diagnostic, statistic=statistic, representative=policy, critical_ranking=ranking
+                )[0]
+                populations = record["duration_populations"]
+                assert tuple(row["statistic_peak_m3_s"] for row in populations) == values
+                assert tuple(row["representative_peak_m3_s"] for row in populations) == representative_peaks
+                assert tuple(row["critical_ranking_peak_m3_s"] for row in populations) == expected_ranking
+                assert record["critical_durations_min"] == [critical]
+                assert record["critical_ranking_peak_m3_s"] == maximum
+                assert record["native_selection_status"] == "unverified"
+                candidates = populations[expected_ranking.index(maximum)]["representative_candidates"]
+                if len(candidates) == 1:
+                    assert record["status"] == "selected_engineering_only"
+                    assert record["adopted_event_id"] == candidates[0]["event_id"]
+                else:
+                    assert record["adopted_event_id"] is None
+                    assert record["status"] == (
+                        "tied_representative_candidates" if candidates else "selected_duration_only"
+                    )
+                    assert [candidate["tp_label"] for candidate in candidates] in ([], ["TP04", "TP09"])
+    with pytest.raises(ResultSummaryError, match="requires a representative policy"):
+        select_engineering_design(diagnostic, representative="none", critical_ranking="representative")
+
+
+def test_reference_peaks_reverse_critical_duration_with_representative_ranking(tmp_path: Path) -> None:
+    effective, routed = _design_peak_control(tmp_path, {60: (0, 1, 2, 3, 4, 8, 9, 10, 11, 32), 120: (5,) * 10})
+    diagnostic = summarize_deterministic_results(effective, routed)
+    expected: dict[EngineeringStatistic, float] = {"mean": 8, "median": 6, "median_lower": 4, "median_upper": 8}
+    for statistic, value in expected.items():
+        selections = select_engineering_design(diagnostic, statistic=statistic)
+        assert all(row["duration_populations"][0]["statistic_peak_m3_s"] == value for row in selections)
+    by_statistic = select_engineering_design(diagnostic, statistic="median", representative="nearest_lower")[0]
+    by_representative = select_engineering_design(
+        diagnostic,
+        statistic=PeakStatistic.MEDIAN,
+        representative=RepresentativePolicy.NEAREST_LOWER,
+        critical_ranking=CriticalRanking.REPRESENTATIVE,
+    )[0]
+    assert by_statistic["critical_durations_min"] == [60]
+    assert by_statistic["adopted_tp_label"] == "TP05"
+    assert by_representative["critical_durations_min"] == [120]
+    assert by_representative["status"] == "tied_representative_candidates"
+    assert by_representative["adopted_event_id"] is None
+    assert len(by_representative["duration_populations"][1]["representative_candidates"]) == 10
+
+
+def test_representative_nearest_uses_rounded_median_as_tie(tmp_path: Path) -> None:
+    effective, routed = _design_peak_control(
+        tmp_path, {60: (0.0, 0.1, 0.2, 1.0, 1.1, 1.2, 1.3, 2.0, 3.0, 4.0), 120: (0.0,) * 10}
+    )
+    diagnostic = summarize_deterministic_results(effective, routed)
+    lower = select_engineering_design(diagnostic, representative="nearest_lower")
+    upper = select_engineering_design(diagnostic, representative="nearest_upper")
+    assert all(row["adopted_tp_label"] == "TP05" for row in lower)
+    assert all(row["adopted_tp_label"] == "TP06" for row in upper)
 
 
 def test_public_design_recipe_and_relocated_input_identity(tmp_path: Path) -> None:

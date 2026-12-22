@@ -16,6 +16,7 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from enum import StrEnum
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
@@ -721,13 +722,20 @@ class DeterministicSummary:
                 for member in cell["members"]
                 if member["tp_label"] is not None
             )
-        lines.extend(
-            f"Engineering selection {record['aep_label']} / {record['site_id']}: "
-            f"{record['status']}; durations={record['critical_durations_min']}; "
-            f"median peak={record['critical_median_peak_m3_s']}; "
-            f"adopted TP={record['adopted_tp_label']}; event ID={record['adopted_event_id']}"
-            for record in self.data.get("engineering_selection", [])
-        )
+        for record in self.data.get("engineering_selection", []):
+            lines.append(
+                f"Engineering selection {record['aep_label']} / {record['site_id']}: "
+                f"{record['status']}; durations={record['critical_durations_min']}; "
+                f"statistic={record['statistic']}; representative={record['representative_policy']}; "
+                f"ranking={record['critical_ranking']}; critical ranking peak={record['critical_ranking_peak_m3_s']}; "
+                f"adopted TP={record['adopted_tp_label']}; event ID={record['adopted_event_id']}"
+            )
+            lines.extend(
+                f"  {row['duration_min']} min: statistic peak={row['statistic_peak_m3_s']}; "
+                f"representative peak={row['representative_peak_m3_s']}; "
+                f"ranking peak={row['critical_ranking_peak_m3_s']} m3/s"
+                for row in record["duration_populations"]
+            )
         return "\n".join(lines) + "\n"
 
 
@@ -853,11 +861,93 @@ def _critical_duration_records(
     return critical
 
 
-EngineeringRepresentative = Literal["lower_middle", "upper_middle"]
+class PeakStatistic(StrEnum):
+    """Scalar statistic of the ten simulated member peaks."""
+
+    MEAN = "mean"
+    MEDIAN = "median"
+    MEDIAN_LOWER = "median_lower"
+    MEDIAN_UPPER = "median_upper"
 
 
-def _engineering_brackets(cell: Mapping[str, Any]) -> dict[str, Any]:
-    """Use only the existing complete ten-member metric population."""
+class RepresentativePolicy(StrEnum):
+    """Policy for mapping an ensemble to an observed member peak."""
+
+    NONE = "none"
+    NEAREST_LOWER = "nearest_lower"
+    NEAREST_UPPER = "nearest_upper"
+    AT_OR_BELOW = "at_or_below"
+    AT_OR_ABOVE = "at_or_above"
+    LOWER_MIDDLE = "lower_middle"
+    UPPER_MIDDLE = "upper_middle"
+
+
+class CriticalRanking(StrEnum):
+    """Duration score used for engineering critical-duration ranking."""
+
+    STATISTIC = "statistic"
+    REPRESENTATIVE = "representative"
+
+
+EngineeringStatistic = PeakStatistic | Literal["mean", "median", "median_lower", "median_upper"]
+EngineeringRepresentative = (
+    RepresentativePolicy
+    | Literal["none", "nearest_lower", "nearest_upper", "at_or_below", "at_or_above", "lower_middle", "upper_middle"]
+)
+EngineeringCriticalRanking = CriticalRanking | Literal["statistic", "representative"]
+
+
+@dataclass(frozen=True, slots=True)
+class _EngineeringPolicy:
+    statistic: EngineeringStatistic
+    representative: EngineeringRepresentative
+    critical_ranking: EngineeringCriticalRanking
+
+    def __post_init__(self) -> None:
+        if self.statistic not in tuple(PeakStatistic):
+            _fail("Unknown engineering statistic")
+        if self.representative not in tuple(RepresentativePolicy):
+            _fail("Unknown engineering representative policy")
+        if self.critical_ranking not in tuple(CriticalRanking):
+            _fail("Unknown critical-duration ranking policy")
+        if self.critical_ranking == "representative" and self.representative == "none":
+            _fail("Critical-duration ranking by representative requires a representative policy other than none")
+
+    @property
+    def ranking_field(self) -> str:
+        return "statistic_peak_m3_s" if self.critical_ranking == "statistic" else "representative_peak_m3_s"
+
+
+def _representative_peak(
+    peaks: list[float], statistic: float, representative: EngineeringRepresentative
+) -> float | None:
+    """Choose a peak value, leaving ties between events at that peak unresolved."""
+    if representative == "none":
+        return None
+    if representative == "lower_middle":
+        return peaks[5]
+    if representative == "upper_middle":
+        return peaks[4]
+    lower = next((peak for peak in peaks if peak <= statistic), None)
+    upper = next((peak for peak in reversed(peaks) if peak >= statistic), None)
+    if representative == "at_or_below":
+        return lower
+    if representative == "at_or_above":
+        return upper
+    if upper is None or upper == lower:
+        return lower
+    if lower is None:
+        return upper
+    # Compare to the rounded midpoint directly, so that a median at that
+    # midpoint does not acquire an accidental preference from subtraction.
+    midpoint = median((lower, upper))
+    if statistic == midpoint:
+        return lower if representative == "nearest_lower" else upper
+    return lower if statistic < midpoint else upper
+
+
+def _engineering_duration(cell: Mapping[str, Any], policy: _EngineeringPolicy) -> dict[str, Any]:
+    """Describe the selected statistic and representative for a qualified duration."""
     record: dict[str, Any] = {
         "duration_min": cell["duration_min"],
         "expected_member_count": cell["expected_member_count"],
@@ -865,18 +955,34 @@ def _engineering_brackets(cell: Mapping[str, Any]) -> dict[str, Any]:
         "median_peak_m3_s": None,
         "lower_middle": [],
         "upper_middle": [],
+        "statistic_peak_m3_s": None,
+        "representative_peak_m3_s": None,
+        "representative_candidates": [],
+        "critical_ranking_peak_m3_s": None,
     }
     if not cell["complete_comparable_population"] or cell["expected_member_count"] != 10:
         return record
-    ranked = cell["diagnostic_peak_ranking"]
+    ranked = _array(cell["diagnostic_peak_ranking"], "diagnostic peak ranking")
+    peaks = [_finite(row["peak_m3_s"], "duration member peak") for row in ranked]
     # Ranking is descending: the fifth is the upper middle, sixth the lower.
-    upper = _finite(ranked[4]["peak_m3_s"], "upper-middle peak")
-    lower = _finite(ranked[5]["peak_m3_s"], "lower-middle peak")
+    upper, lower = peaks[4:6]
+    middle = median((lower, upper))
+    statistics = {"median": middle, "median_lower": lower, "median_upper": upper}
+    statistic = (
+        min(peaks[0], max(peaks[-1], _finite(cell["observed_peak_mean_m3_s"], "duration mean")))
+        if policy.statistic == "mean"
+        else statistics[policy.statistic]
+    )
+    representative = _representative_peak(peaks, statistic, policy.representative)
     record.update(
-        median_peak_m3_s=median((lower, upper)),
+        median_peak_m3_s=middle,
         lower_middle=[row for row in ranked if row["peak_m3_s"] == lower],
         upper_middle=[row for row in ranked if row["peak_m3_s"] == upper],
+        statistic_peak_m3_s=statistic,
+        representative_peak_m3_s=representative,
+        representative_candidates=[row for row in ranked if row["peak_m3_s"] == representative],
     )
+    record["critical_ranking_peak_m3_s"] = record[policy.ranking_field]
     return record
 
 
@@ -901,46 +1007,59 @@ def _common_engineering_horizon(cells: list[dict[str, Any]]) -> bool:
 
 
 def _engineering_record(
-    critical: Mapping[str, Any], cells: list[dict[str, Any]], representative: EngineeringRepresentative
+    critical: Mapping[str, Any], cells: list[dict[str, Any]], policy: _EngineeringPolicy
 ) -> dict[str, Any]:
-    durations = [_engineering_brackets(cell) for cell in cells]
+    durations = [_engineering_duration(cell, policy) for cell in cells]
+    clock = "grid" if critical["comparable_across_durations"] else "horizon"
+    ranking_rule = policy.statistic if policy.critical_ranking == "statistic" else "representative"
+    median_ranking = ranking_rule == "median"
     record: dict[str, Any] = {
         "aep_label": critical["aep_label"],
         "site_id": critical["site_id"],
-        "rule": (
-            "maximum_complete_common_grid_ten_member_median_peak"
-            if critical["comparable_across_durations"]
-            else "maximum_complete_common_horizon_ten_member_median_peak"
-        ),
-        "representative_policy": representative,
+        "rule": f"maximum_complete_common_{clock}_ten_member_{ranking_rule}_peak",
+        "statistic": str(policy.statistic),
+        "representative_policy": str(policy.representative),
+        "critical_ranking": str(policy.critical_ranking),
         "native_selection_status": "unverified",
         "duration_populations": durations,
         "status": "ineligible_population",
         "critical_durations_min": [],
         "critical_median_peak_m3_s": None,
+        "critical_ranking_peak_m3_s": None,
         "adopted_event_id": None,
         "adopted_tp_label": None,
     }
     site_labels = {member.get("site_label") for cell in cells for member in cell["members"]}
     if (
         len(site_labels) != 1
-        or any(row["median_peak_m3_s"] is None for row in durations)
+        or any(row["critical_ranking_peak_m3_s"] is None for row in durations)
         or not _common_engineering_horizon(cells)
     ):
         return record
-    maximum = max(_finite(row["median_peak_m3_s"], "duration median") for row in durations)
-    winners = [row for row in durations if row["median_peak_m3_s"] == maximum]
-    record["critical_median_peak_m3_s"] = maximum
+    maximum = max(_finite(row["critical_ranking_peak_m3_s"], "duration ranking peak") for row in durations)
+    winners = [row for row in durations if row["critical_ranking_peak_m3_s"] == maximum]
+    record["critical_ranking_peak_m3_s"] = maximum
+    if median_ranking:
+        record["critical_median_peak_m3_s"] = maximum
     if maximum <= 0:
-        record["status"] = "no_positive_median"
+        record["status"] = "no_positive_median" if median_ranking else "no_positive_ranking_peak"
         return record
     record["critical_durations_min"] = [row["duration_min"] for row in winners]
     if len(winners) != 1:
         record["status"] = "tied_critical_durations"
         return record
-    candidates = winners[0][representative]
+    record["critical_median_peak_m3_s"] = winners[0]["median_peak_m3_s"]
+    return _adopt_engineering_event(record, winners[0]["representative_candidates"], policy.representative)
+
+
+def _adopt_engineering_event(
+    record: dict[str, Any], candidates: list[dict[str, Any]], representative: EngineeringRepresentative
+) -> dict[str, Any]:
+    if representative == "none":
+        record["status"] = "selected_duration_only"
+        return record
     if len(candidates) != 1:
-        record["status"] = "tied_representative_candidates"
+        record["status"] = "tied_representative_candidates" if candidates else "no_representative_candidate"
         return record
     record["adopted_event_id"] = candidates[0]["event_id"]
     record["adopted_tp_label"] = candidates[0]["tp_label"]
@@ -949,7 +1068,11 @@ def _engineering_record(
 
 
 def select_engineering_design(
-    summary: DeterministicSummary, *, representative: EngineeringRepresentative
+    summary: DeterministicSummary,
+    *,
+    statistic: EngineeringStatistic = "median",
+    representative: EngineeringRepresentative = "none",
+    critical_ranking: EngineeringCriticalRanking = "statistic",
 ) -> list[dict[str, Any]]:
     """Declare an engineering rule on canonical summary metrics, not a native selection rule.
 
@@ -957,8 +1080,7 @@ def select_engineering_design(
     not a shared cross-duration timestep. Retain every bracket/tie; never select
     an arbitrary tie winner or construct an interpolated hydrograph.
     """
-    if representative not in ("lower_middle", "upper_middle"):
-        _fail("Unknown engineering representative policy")
+    policy = _EngineeringPolicy(statistic, representative, critical_ranking)
     return [
         _engineering_record(
             critical,
@@ -967,7 +1089,7 @@ def select_engineering_design(
                 for cell in summary.data["cell_sites"]
                 if cell["aep_label"] == critical["aep_label"] and cell["site_id"] == critical["site_id"]
             ],
-            representative,
+            policy,
         )
         for critical in summary.data["critical_durations"]
     ]
@@ -984,8 +1106,11 @@ def summarize_deterministic_results(
     routed: Mapping[str, Any],
     *,
     engineering_representative: EngineeringRepresentative | None = None,
+    statistic: EngineeringStatistic | None = None,
+    representative: EngineeringRepresentative | None = None,
+    critical_ranking: EngineeringCriticalRanking | None = None,
 ) -> DeterministicSummary:
-    """Summarise existing #136/#119 persisted structures without re-execution or native claims."""
+    """Summarise persisted results with optional, independent engineering selection policies."""
     _format_check(effective, routed)
     selection = _object(effective.get("selection"), "selection")
     durations = _array(selection.get("duration_axis_min"), "duration axis")
@@ -1059,9 +1184,15 @@ def summarize_deterministic_results(
             "original_full_hydrographs_preserved_in": "input routed JSON; this report is non-destructive",
         }
     )
-    if engineering_representative is not None:
+    if engineering_representative is not None and representative is not None:
+        _fail("Specify either engineering_representative or representative")
+    representative = representative if representative is not None else engineering_representative
+    if any(option is not None for option in (statistic, representative, critical_ranking)):
         summary.data["engineering_selection"] = select_engineering_design(
-            summary, representative=engineering_representative
+            summary,
+            statistic="median" if statistic is None else statistic,
+            representative="none" if representative is None else representative,
+            critical_ranking="statistic" if critical_ranking is None else critical_ranking,
         )
     return summary
 
@@ -1071,10 +1202,18 @@ def read_deterministic_results(
     routed_path: Path,
     *,
     engineering_representative: EngineeringRepresentative | None = None,
+    statistic: EngineeringStatistic | None = None,
+    representative: EngineeringRepresentative | None = None,
+    critical_ranking: EngineeringCriticalRanking | None = None,
 ) -> DeterministicSummary:
     """Read exactly the two current persisted output contracts, never source project files."""
     return summarize_deterministic_results(
-        _read_json(effective_path), _read_json(routed_path), engineering_representative=engineering_representative
+        _read_json(effective_path),
+        _read_json(routed_path),
+        engineering_representative=engineering_representative,
+        statistic=statistic,
+        representative=representative,
+        critical_ranking=critical_ranking,
     )
 
 
@@ -1103,14 +1242,35 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("effective", type=Path)
     parser.add_argument("routed", type=Path)
     parser.add_argument("output_prefix", type=Path)
-    parser.add_argument("--engineering-representative", choices=("lower_middle", "upper_middle"))
+    parser.add_argument(
+        "--statistic",
+        choices=tuple(PeakStatistic),
+        help="Calculate a peak for each duration. Median averages the middle pair, while median_lower and median_upper use the fifth and sixth peaks of ten.",
+    )
+    representatives = parser.add_mutually_exclusive_group()
+    representatives.add_argument(
+        "--representative",
+        choices=tuple(RepresentativePolicy),
+        help="Choose a run relative to the calculated peak or by ascending rank. Use none to leave the event unselected.",
+    )
+    representatives.add_argument("--engineering-representative", choices=("lower_middle", "upper_middle"))
+    parser.add_argument(
+        "--critical-ranking",
+        choices=tuple(CriticalRanking),
+        help="Choose the duration with the highest calculated peak or highest selected run peak. The latter requires a representative.",
+    )
     try:
         options = parser.parse_args(argv)
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
     try:
         summary = read_deterministic_results(
-            options.effective, options.routed, engineering_representative=options.engineering_representative
+            options.effective,
+            options.routed,
+            engineering_representative=options.engineering_representative,
+            statistic=options.statistic,
+            representative=options.representative,
+            critical_ranking=options.critical_ranking,
         )
         write_summary(options.output_prefix, summary)
     except (ResultSummaryError, OSError, ValueError, TypeError, KeyError) as exc:

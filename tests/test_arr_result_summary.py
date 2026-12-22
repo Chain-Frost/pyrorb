@@ -100,20 +100,32 @@ def test_complete_population_and_distinct_source_native_internal_identities(
     assert report.to_csv() == summarize_deterministic_results(effective, routed).to_csv()
 
 
+@pytest.mark.parametrize("engineering", [False, True])
 def test_api_file_and_real_cli_agree_and_do_not_modify_hydrographs(
-    tmp_path: Path, sample: tuple[dict[str, Any], dict[str, Any]]
+    tmp_path: Path, sample: tuple[dict[str, Any], dict[str, Any]], engineering: bool
 ) -> None:
     effective, routed = _copy(sample)
     inputs = (tmp_path / "design.effective.json", tmp_path / "design.json")
     for path, data in zip(inputs, (effective, routed), strict=True):
         path.write_text(json.dumps(data), encoding="utf-8")
     before = tuple(path.read_bytes() for path in inputs)
-    api = read_deterministic_results(*inputs)
+    flags = ["--statistic", "mean", "--representative", "at_or_above", "--critical-ranking", "representative"]
+    api = (
+        read_deterministic_results(
+            *inputs, statistic="mean", representative="at_or_above", critical_ranking="representative"
+        )
+        if engineering
+        else read_deterministic_results(*inputs)
+    )
+    if engineering:
+        assert all(row["statistic"] == "mean" for row in api.data["engineering_selection"])
+    else:
+        flags = []
     api_paths = write_summary(tmp_path / "api", api)
-    assert main([str(inputs[0]), str(inputs[1]), str(tmp_path / "direct")]) == 0
+    assert main([*map(str, inputs), str(tmp_path / "direct"), *flags]) == 0
     # Fixed interpreter and repository module; arguments are local test paths, not shell commands.
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-m", "pyrorb.arr_result_summary", *map(str, inputs), str(tmp_path / "cli")],
+        [sys.executable, "-m", "pyrorb.arr_result_summary", *map(str, inputs), str(tmp_path / "cli"), *flags],
         cwd=tmp_path,
         text=True,
         capture_output=True,
@@ -124,6 +136,20 @@ def test_api_file_and_real_cli_agree_and_do_not_modify_hydrographs(
     for suffix, path in zip((".analysis.json", ".analysis.csv", ".analysis.txt"), api_paths, strict=True):
         assert path.read_bytes() == Path(f"{tmp_path / 'direct'}{suffix}").read_bytes()
         assert path.read_bytes() == Path(f"{tmp_path / 'cli'}{suffix}").read_bytes()
+    assert (
+        main(
+            [
+                *map(str, inputs),
+                str(tmp_path / "invalid"),
+                "--representative",
+                "none",
+                "--critical-ranking",
+                "representative",
+            ]
+        )
+        == 2
+    )
+    assert not list(tmp_path.glob("invalid.analysis.*"))
     assert before == tuple(path.read_bytes() for path in inputs)
     with pytest.raises(ResultSummaryError, match="already exists"):
         write_summary(tmp_path / "api", api)
