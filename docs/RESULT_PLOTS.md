@@ -32,9 +32,7 @@ from pyrorb.result_plots import critical_hydrograph, duration_boxplots
 summary = summarize_deterministic_results(effective, routed)
 boxes = duration_boxplots(summary, site, "1%")
 boxes.figure().savefig("duration.pdf")
-critical = critical_hydrograph(
-    effective, routed, site, "1%", representative="upper_middle"
-)
+critical = critical_hydrograph(effective, routed, site, "1%", representative="upper_middle")
 critical.figure().savefig("critical.png", dpi=300)
 ```
 
