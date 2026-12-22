@@ -55,6 +55,7 @@ from pyrorb.engine_types import EngineDiagnostic, EngineDiagnosticFlow, EngineSe
 from pyrorb.monte_carlo_effective import MCPreburstCell, PreparedARRMaterialiser
 from pyrorb.project_batch import PreparedProjectEvent, load_event_request, run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, write_project
+from pyrorb.result_plots import critical_hydrograph, duration_boxplots
 from pyrorb.rorb_model import RunModel, from_json
 from pyrorb.rorbwin_preburst import select_rorbwin_preburst_pattern
 
@@ -2063,3 +2064,21 @@ def test_rorbwin_default_rejects_incomplete_prefix_grid() -> None:
     burst = (Decimal(0),) * 8 + (Decimal(100),)
     with pytest.raises(ARRFormatError, match=r"No admitted .* grid"):
         selected.written_storm(2160, Decimal(100), Decimal("0.054"), burst)
+
+
+def test_plot_engineering_selection_and_full_duration_members(tmp_path: Path) -> None:
+    effective, routed = _design_peak_control(tmp_path, {60: tuple(range(10)), 120: tuple(range(10, 20))})
+    summary = summarize_deterministic_results(effective, routed)
+    first = summary.data["cell_sites"][0]
+    site, aep = first["site_id"], first["aep_label"]
+    boxes = duration_boxplots(summary, site, aep)
+    assert boxes.series[1].y == tuple(range(10, 20))
+    assert boxes.series[0].members == tuple(m["event_id"] for m in first["members"])
+    selected = critical_hydrograph(effective, routed, site, aep, representative="upper_middle")
+    assert set(selected.series[0].y) == {15}
+    assert "120 min" in selected.title
+    with pytest.raises(ValueError, match="No unique"):
+        critical_hydrograph(effective, routed, site, aep, representative="none")
+    first["complete_comparable_population"] = False
+    with pytest.raises(ValueError, match="Incomplete"):
+        duration_boxplots(summary, site, aep)
