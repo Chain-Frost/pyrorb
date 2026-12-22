@@ -68,6 +68,12 @@ def test_storage_and_residuals(event: EngineOutcome) -> None:
     stored = replace(event, physical_time_hours=("0", "1"), python_diagnostics={"fixed_storages": (state,)})
     assert storage(stored, "S").series[1].y == (0, 1)
     assert storage(stored, "S", "volume").series[0].y == (1, 3)
+    engineering = replace(
+        stored,
+        effective_selection=EngineSelection.for_engine("python"),
+        python_diagnostics={"fixed_storages": ({"storage_id": "S", "storage_m3": (2, 4)},)},
+    )
+    assert storage(engineering, "S", "volume").series == (Series("storage_m3", (0, 1), (2, 4)),)
     with pytest.raises(ValueError, match="incomplete"):
         storage(stored, "S", "level")
     with pytest.raises(ValueError, match="Missing"):

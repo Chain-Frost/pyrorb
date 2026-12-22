@@ -160,9 +160,10 @@ def storage(
     matches = [s for s in states if s["storage_id"] == storage_id]
     _require(len(matches) == 1, f"Missing or ambiguous storage {storage_id}")
     state = matches[0]
+    volume_field = "volume_m3" if "volume_m3" in state else "storage_m3"
     ylabel, fields = {
         "flow": (_FLOW, ("inflow_m3_s", "outflow_m3_s")),
-        "volume": ("Volume (m³)", ("volume_m3",)),
+        "volume": ("Volume (m³)", (volume_field,)),
         "level": ("Elevation (m)", ("elevation_m",)),
     }[quantity]
     for field in fields:
