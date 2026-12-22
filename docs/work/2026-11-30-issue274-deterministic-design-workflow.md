@@ -160,5 +160,6 @@ and full index preflight verified 254 files. The wheel SHA-256 was
 `63b74b10ccd85adfcbc7b59996b7ea1caa311547f1c4959f4d044600f53d33e8`
 and package-code SHA-256 was
 `6c96c815cdb83192724b5274b6925a4e6547808038d948380f61540e0f4af0ef`.
-The integration owner will publish the candidate and record CI against the
-resulting revision.
+See [PR #460](https://github.com/Chain-Frost/pyrorb/pull/460) for the tested revisions.
+The reporting guide now includes a four-duration worked example and a single-pass
+comparison of all four statistics from persisted results.

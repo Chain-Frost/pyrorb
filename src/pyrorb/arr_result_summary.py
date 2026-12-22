@@ -1242,11 +1242,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("effective", type=Path)
     parser.add_argument("routed", type=Path)
     parser.add_argument("output_prefix", type=Path)
-    parser.add_argument("--statistic", choices=tuple(PeakStatistic))
+    parser.add_argument(
+        "--statistic",
+        choices=tuple(PeakStatistic),
+        help="Calculate a peak for each duration. Median averages the middle pair, while median_lower and median_upper use the fifth and sixth peaks of ten.",
+    )
     representatives = parser.add_mutually_exclusive_group()
-    representatives.add_argument("--representative", choices=tuple(RepresentativePolicy))
+    representatives.add_argument(
+        "--representative",
+        choices=tuple(RepresentativePolicy),
+        help="Choose a run relative to the calculated peak or by ascending rank. Use none to leave the event unselected.",
+    )
     representatives.add_argument("--engineering-representative", choices=("lower_middle", "upper_middle"))
-    parser.add_argument("--critical-ranking", choices=tuple(CriticalRanking))
+    parser.add_argument(
+        "--critical-ranking",
+        choices=tuple(CriticalRanking),
+        help="Choose the duration with the highest calculated peak or highest selected run peak. The latter requires a representative.",
+    )
     try:
         options = parser.parse_args(argv)
     except SystemExit as exc:

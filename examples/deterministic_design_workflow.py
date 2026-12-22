@@ -136,9 +136,24 @@ def main() -> int:
     parser.add_argument("output", type=Path, help="new output directory")
     parser.add_argument("--initial-loss-mm", required=True, type=Decimal)
     parser.add_argument("--continuing-loss-mm-per-hour", required=True, type=Decimal)
-    parser.add_argument("--statistic", choices=tuple(PeakStatistic), default=PeakStatistic.MEDIAN)
-    parser.add_argument("--representative", required=True, choices=tuple(RepresentativePolicy))
-    parser.add_argument("--critical-ranking", choices=tuple(CriticalRanking), default=CriticalRanking.STATISTIC)
+    parser.add_argument(
+        "--statistic",
+        choices=tuple(PeakStatistic),
+        default=PeakStatistic.MEDIAN,
+        help="Calculate a peak for each duration. Median averages the middle pair, while median_lower and median_upper use the fifth and sixth peaks of ten.",
+    )
+    parser.add_argument(
+        "--representative",
+        required=True,
+        choices=tuple(RepresentativePolicy),
+        help="Choose a run relative to the calculated peak or by ascending rank. Use none to leave the event unselected.",
+    )
+    parser.add_argument(
+        "--critical-ranking",
+        choices=tuple(CriticalRanking),
+        default=CriticalRanking.STATISTIC,
+        help="Choose the duration with the highest calculated peak or highest selected run peak. The latter requires a representative.",
+    )
     parser.add_argument(
         "--loss-mode", choices=("legacy_complete_storm", "project_il_cl"), default="legacy_complete_storm"
     )

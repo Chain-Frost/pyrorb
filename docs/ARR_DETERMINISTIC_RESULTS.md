@@ -9,11 +9,11 @@ From the public checkout with the package installed, create the existing synthet
 ~~~sh
 python examples/create_cmd_project.py
 mkdir -p .local
-python -m pyrorb.arr_design_batch examples/arr-design-config.json .local/demo
+python -m pyrorb.arr_design_batch examples/arr-design-config.json .local/demo --calculation-horizon-min 300
 python -m pyrorb.arr_result_summary .local/demo.effective.json .local/demo.json .local/summary
 ~~~
 
-Create the .local directory first. Use new prefixes when rerunning: output files are **exclusive create** and never overwrite existing files. The first command writes cmd-example-project.json in the current directory. Input examples are authored synthetic control data, not original native rainfall or a hydrological design. Source preparation writes the six original #136 artifacts; this reporting step writes three non-destructive files:
+The 300-minute horizon makes the synthetic durations comparable for the engineering example below. Choose a suitable common horizon when preparing a real project. Use new prefixes when rerunning: output files are **exclusive create** and never overwrite existing files. The first command writes cmd-example-project.json in the current directory. Input examples are authored synthetic control data, not original native rainfall or a hydrological design. Source preparation writes the six original #136 artifacts; this reporting step writes three non-destructive files:
 
 | Output | Scope |
 | --- | --- |
@@ -118,12 +118,121 @@ The legacy `engineering_representative="lower_middle"` and
 `--engineering-representative` flag retain median statistic ranking unless
 a different statistic or ranking is explicitly requested.
 
-For example, the ten peaks `[0, 1, 2, 3, 4, 8, 9, 10, 11, 32]` m³/s
-give a mean of 8, median of 6, lower median of 4 and upper median of 8.
-Consider a second duration with ten peaks of 5 m³/s. With the median and
-`nearest_lower`, the first duration wins when ranked by statistic (6 versus
-5). The second wins when ranked by representative peak (5 versus 4), with
-all ten tied members retained and adoption left empty.
+### Worked example — from ten peaks to one critical duration
+
+Use one location, one frequency and comparable model runs. Each temporal pattern
+(TP) supplies one peak discharge. The columns below are sorted by discharge,
+so TP03 is the lowest response even though its pattern number is three.
+
+| Ascending rank | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TP | 03 | 07 | 01 | 09 | 04 | 08 | 02 | 10 | 05 | 06 |
+| 60-minute peak (m³/s) | 0 | 1 | 2 | 3 | **4** | **8** | 9 | 10 | 11 | 32 |
+
+**1. What is the calculated response for this duration?** Choose `statistic`.
+The zero contributes to the mean. The high peak of 32 pulls the mean above
+the conventional median.
+
+| Statistic | Calculation | Peak (m³/s) |
+| --- | --- | ---: |
+| `mean` | Sum of 80 divided by 10 | 8 |
+| `median` | Average of the fifth and sixth peaks, (4 + 8) / 2 | 6 |
+| `median_lower` | Fifth peak | 4 |
+| `median_upper` | Sixth peak | 8 |
+
+**2. Which actual run should supply the associated results?** Choose
+`representative`. No run produced the median of 6 m³/s. The choices below
+use that target. Selecting a run leaves the calculated median at 6.
+
+| Representative | How the run is chosen | Observed peak (m³/s) | TP |
+| --- | --- | ---: | --- |
+| `none` | Report only the calculated response | — | — |
+| `nearest_lower` | Closest, breaking equal distances down | 4 | TP04 |
+| `nearest_upper` | Closest, breaking equal distances up | 8 | TP08 |
+| `at_or_below` | Highest peak no greater than the target | 4 | TP04 |
+| `at_or_above` | Lowest peak no less than the target | 8 | TP08 |
+| `lower_middle` | Fifth in ascending order, regardless of target | 4 | TP04 |
+| `upper_middle` | Sixth in ascending order, regardless of target | 8 | TP08 |
+
+For a **different mean of 6.5 m³/s**, with the same neighbouring peaks of
+4 and 8, both nearest rules choose 8. It is 1.5 away, while 4 is 2.5 away.
+`at_or_below` still chooses 4 and `at_or_above` chooses 8. Use a directional
+rule if the selected response must stay on one side of the target.
+
+For example, selecting TP08 by discharge identifies the hydrograph to inspect.
+When reporting adopted culvert velocity and upstream and downstream levels,
+take them from TP08 too. Independently calculated field statistics can come
+from different runs. A response above the target discharge does not guarantee
+a higher velocity or water level.
+
+**3. Which storm duration governs?** Choose `critical_ranking`. Repeat
+the calculation for each duration using `median` and `nearest_lower`.
+The other three duration summaries below are illustrative.
+
+| Duration (min) | Calculated median (m³/s) | Adopted peak (m³/s) |
+| ---: | ---: | ---: |
+| 30 | 4.5 | 4.2 |
+| 60 | **6.0** | 4.0 |
+| 90 | 5.8 | **5.7** |
+| 120 | 5.0 | 4.8 |
+
+- `statistic` selects **60 minutes** because 6.0 is the highest median.
+  Its adopted run produced 4.0 m³/s.
+- `representative` selects **90 minutes** because 5.7 is the highest
+  adopted peak. Its calculated median is 5.8 m³/s.
+
+Use statistic ranking when the calculated response should determine the
+critical duration independently of the spacing between observed peaks. Use
+representative ranking when the actual selected event should govern. It
+requires a representative. Record both values and the rule used.
+
+### Example combinations
+
+| Purpose | Statistic | Representative | Critical ranking |
+| --- | --- | --- | --- |
+| Conventional median and upper tie break | `median` | `nearest_upper` | `statistic` |
+| Traditional sixth of ten | `median_upper` | `upper_middle` | `statistic` |
+| Mean with a run at or above it | `mean` | `at_or_above` | `statistic` |
+| Mean only, without a run | `mean` | `none` | `statistic` |
+
+### Compare all four statistics from one routed batch
+
+Each CLI invocation accepts one selection. For comparison, read the persisted
+files from the runnable example once and reuse the validated summary. This
+writes one JSON file containing all four analyses, including eligibility,
+tied candidates and duration scores. It does not route any storms again.
+Use a fresh filename on repeat runs.
+
+```python
+import json
+from pathlib import Path
+
+from pyrorb.arr_result_summary import (
+    PeakStatistic,
+    read_deterministic_results,
+    select_engineering_design,
+)
+
+report = read_deterministic_results(
+    Path(".local/demo.effective.json"), Path(".local/demo.json")
+)
+comparison = {
+    stat.value: select_engineering_design(
+        report, statistic=stat, representative="nearest_lower",
+        critical_ranking="statistic",
+    )
+    for stat in PeakStatistic
+}
+with Path(".local/peak-comparison.json").open("x", encoding="utf-8") as output:
+    json.dump(comparison, output, indent=2, allow_nan=False)
+```
+
+For example, ten peaks of 5 m³/s can win against an adopted peak of 4 m³/s.
+All ten members then tie for adoption. Read each record's `status` before using a duration or event ID. An ineligible
+population remains ineligible in the comparison. When multiple runs share a
+chosen peak, PyRORB keeps all candidate IDs and leaves adoption unresolved.
+
+### Eligibility and outputs
 
 Every requested duration must contain ten complete comparable member
 hydrographs on its own original grid, at the same physical site and label,
