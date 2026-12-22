@@ -19,6 +19,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal, Never, cast
 
+from ._output import write_new_directory
 from .cmd_engine import CmdImplementation
 from .engine_types import EngineSelection
 from .monte_carlo_effective import (
@@ -306,20 +307,7 @@ def _member_artifacts(
 
 def _write_new(directory: Path, payloads: dict[str, str]) -> tuple[Path, ...]:
     encoded = {name: content.encode("utf-8") for name, content in payloads.items()}
-    directory.mkdir()
-    created: list[Path] = []
-    try:
-        for name, content in encoded.items():
-            path = directory / name
-            with path.open("xb") as stream:
-                created.append(path)
-                stream.write(content)
-    except OSError:
-        for path in created:
-            path.unlink(missing_ok=True)
-        directory.rmdir()
-        raise
-    return tuple(created)
+    return write_new_directory(directory, ((directory / name, content) for name, content in encoded.items()))
 
 
 def write_mc_representative(

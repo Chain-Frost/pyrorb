@@ -12,6 +12,9 @@ from collections import Counter
 from pathlib import Path
 from typing import Never, cast
 
+from ._json import decode_json
+from ._json import require_list as _list
+from ._json import require_object as _object
 from .arr_design_batch import DESIGN_VERSION, EFFECTIVE_FORMAT
 from .arr_result_summary import REPORT_FORMAT as ARR_SUMMARY_FORMAT
 from .arr_result_summary import REPORT_VERSION as ARR_SUMMARY_VERSION
@@ -28,12 +31,6 @@ def _fail(message: str) -> Never:
     raise ValueError(message)
 
 
-def _object(value: object, label: str) -> dict[str, object]:
-    if not isinstance(value, dict):
-        _fail(f"{label} must be a JSON object")
-    return cast("dict[str, object]", value)
-
-
 def _string(value: object, label: str) -> str:
     if not isinstance(value, str) or not value:
         _fail(f"{label} must be a nonempty string")
@@ -46,25 +43,6 @@ def _int(value: object, label: str) -> int:
     return value
 
 
-def _list(value: object, label: str) -> list[object]:
-    if not isinstance(value, list):
-        _fail(f"{label} must be a JSON array")
-    return cast("list[object]", value)
-
-
-def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for name, value in pairs:
-        if name in result:
-            _fail("Duplicate result JSON key")  # Do not echo unbounded, caller-controlled keys.
-        result[name] = value
-    return result
-
-
-def _constant(value: str) -> Never:
-    _fail(f"Nonstandard JSON constant: {value}")
-
-
 def _read(path: Path) -> tuple[dict[str, object], str, int]:
     if path.suffix.lower() != ".json":
         _fail("MCP result inspection accepts only .json files")
@@ -75,7 +53,7 @@ def _read(path: Path) -> tuple[dict[str, object], str, int]:
     if not data or len(data) > MAX_RESULT_BYTES:
         _fail("Result file is empty, changed or oversized")
     try:
-        value: object = json.loads(data.decode("utf-8-sig"), object_pairs_hook=_pairs, parse_constant=_constant)
+        value: object = decode_json(data.decode("utf-8-sig"), ValueError, "Duplicate result JSON key")
     except (UnicodeError, TypeError, ValueError) as exc:
         message = f"Malformed result JSON: {exc}"
         raise ValueError(message) from exc

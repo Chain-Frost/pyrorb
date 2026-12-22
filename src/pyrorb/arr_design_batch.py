@@ -7,9 +7,7 @@ native acceptance, representative event, critical-duration inference or GUI.
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
-import io
 import json
 import math
 import sys
@@ -21,6 +19,10 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Literal, Never, cast
 
+from ._arr_design_preparation import DesignMember, calculation_steps, clock_fields
+from ._arr_design_reporting import design_csv, summary_text
+from ._json import decode_json, require_object
+from ._output import write_new_files
 from .arr_arf import (
     ARF_POLICY_VERSION,
     AreaAdjustedHyetograph,
@@ -46,7 +48,7 @@ from .arr_losses import (
 )
 from .arr_patterns import Pattern, PatternSet, read_pattern_file
 from .arr_preparation import PreparedFloat64ARF, prepare_float64_result
-from .arr_selection import TemporalPatternSelection, select_arr2019_ensemble, temporal_pattern_label
+from .arr_selection import TemporalPatternSelection, select_arr2019_ensemble
 from .arr_storm import storm_from_bom
 from .bom_ifd import BoMIFD, read_bom_ifd_csv
 from .engine_types import EngineSelection
@@ -202,23 +204,8 @@ def _fail(message: str) -> Never:
     raise DesignConfigError(message)
 
 
-def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            _fail(f"Duplicate config key: {key}")
-        result[key] = value
-    return result
-
-
-def _nonfinite(value: str) -> Never:
-    _fail(f"Nonstandard JSON constant: {value}")
-
-
 def _object(value: object, label: str) -> dict[str, object]:
-    if not isinstance(value, dict):
-        _fail(f"{label} must be a JSON object")
-    return cast("dict[str, object]", value)
+    return require_object(value, label, DesignConfigError)
 
 
 def _string(value: object, label: str) -> str:
@@ -378,7 +365,7 @@ def _read_design_document(path: Path) -> tuple[dict[str, object], str]:
     if not raw or len(raw) > MAX_CONFIG_BYTES:
         _fail("Design configuration is empty, changed or oversized")
     try:
-        data: object = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_pairs, parse_constant=_nonfinite)
+        data: object = decode_json(raw.decode("utf-8-sig"), DesignConfigError, "Duplicate config key: {}")
     except (UnicodeError, ValueError, TypeError) as exc:
         raise DesignConfigError(str(exc)) from exc
     return _object(data, "Design configuration"), hashlib.sha256(raw).hexdigest()
@@ -908,14 +895,12 @@ def _prepared_event_storm(
     with localcontext(Context(prec=100)):
         represented_total = sum(represented, Decimal(0))
         total_difference = represented_total - total
-    step_seconds = pattern.timestep_min * 60
-    dry_tail_min = config.dry_tail_min
-    if config.calculation_horizon_min is not None:
-        dry_tail_min = config.calculation_horizon_min - len(weights) * pattern.timestep_min
-        if not config.dry_tail_min <= dry_tail_min <= 10080 or dry_tail_min % pattern.timestep_min:
-            message = "Common calculation horizon cannot retain the minimum dry tail on the selected timestep"
-            raise ARRFormatError(message)
-    calculation_increments = len(weights) + dry_tail_min // pattern.timestep_min
+    calculation_increments = calculation_steps(
+        len(weights), pattern.timestep_min, config.dry_tail_min, config.calculation_horizon_min
+    )
+    if calculation_increments is None:
+        message = "Common calculation horizon cannot retain the minimum dry tail on the selected timestep"
+        raise ARRFormatError(message)
     override: dict[str, object] = {
         "title": title,
         "timestep_hours": str(Decimal(pattern.timestep_min) / Decimal(60)),
@@ -935,11 +920,7 @@ def _prepared_event_storm(
             str(prepared - source) for prepared, source in zip(represented, intended, strict=True)
         ],
         "prepared_gross_basis": "decimal_total_times_weight_over_sum_weights_before_engine_storage",
-        "time_edges_seconds": list(range(0, (len(weights) + 1) * step_seconds, step_seconds)),
-        "preburst_bins": preburst_bins,
-        "burst_start_seconds": preburst_bins * step_seconds,
-        "rainfall_end_seconds": len(weights) * step_seconds,
-        "calculation_end_seconds": calculation_increments * step_seconds,
+        **clock_fields(pattern.timestep_min, len(weights), preburst_bins, calculation_increments),
     }
     if native_audit:
         audit["rorbwin_default_preburst"] = native_audit
@@ -1019,15 +1000,10 @@ def _event(
     patterns: PatternSet,
     loaded: LoadedProject,
     legacy: ARRDocument | None,
-    *,
-    selection: TemporalPatternSelection,
+    member: DesignMember,
     factor_for_cell: Callable[[], ARFResult],
-    pattern: Pattern,
-    ordinal: int,
-    aep_label: str,
-    aep_index: int,
-    source_ordinal: int,
 ) -> tuple[ProjectEvent, dict[str, object]]:
+    pattern, selection, aep_label = member.pattern, member.selection, member.aep_label
     published = _source_rainfall(config, ifd, patterns, pattern, factor_for_cell, aep_label)
     gross = published.gross
     factor = published.arf
@@ -1044,7 +1020,7 @@ def _event(
         areal,
         loaded,
     )
-    event_id = f"arr-d{selection.duration_min}-a{aep_index:02d}-tp{ordinal:02d}"
+    event_id = member.event_id
     family = "ARR2019" if isinstance(ifd, BoMIFD) else "ARR2026 explicit RecIFD"
     override, rainfall_audit, written_preburst_depth = _prepared_event_storm(
         config,
@@ -1065,20 +1041,10 @@ def _event(
     record: dict[str, object] = {
         "event_id": event_id,
         "status": "ready",
-        "duration_min": selection.duration_min,
+        **member.source_fields(),
+        **member.ensemble_fields(),
         "aep_label": aep_label,
-        "aep_percent": str(selection.aep_percent),
-        "original_tp_id": pattern.event_id,
-        "source_order": source_ordinal,
-        "ensemble_order": ordinal,
-        "tp_label": temporal_pattern_label(ordinal),
-        "tp_source_sha256": patterns.source_sha256,
-        "pattern_kind": selection.source_kind,
-        "tp_region": pattern.region,
-        "tp_aep_band": pattern.aep_band,
-        "tp_area_bin": pattern.area_bin,
         "timestep_min": pattern.timestep_min,
-        "raw_pattern_percent": [str(value) for value in pattern.increments_percent],
         "raw_gross_total_mm": str(gross.total_mm),
         "raw_gross_increments_mm": [str(value) for value in gross.increments_mm],
         "areal_total_mm": str(areal.total_mm),
@@ -1281,18 +1247,12 @@ def _float64_design_cell(
 
 def _float64_design_event(
     config: DesignConfig,
-    patterns: PatternSet,
     loaded: LoadedProject,
     cell: _Float64DesignCell,
-    *,
-    selection: TemporalPatternSelection,
-    pattern: Pattern,
-    ordinal: int,
-    aep_label: str,
-    aep_index: int,
-    source_ordinal: int,
+    member: DesignMember,
 ) -> tuple[PreparedProjectEvent, dict[str, object]]:
     """Reuse a fixed source cell; route actual binary64 gross bins."""
+    pattern, selection = member.pattern, member.selection
     if (
         pattern.duration_min != selection.duration_min
         or sum((Fraction(value) for value in pattern.increments_percent), Fraction(0)) != 100
@@ -1339,22 +1299,15 @@ def _float64_design_event(
                     "NO_ARF_ON_PREBURST",
                 ],
             )
-    tail = config.dry_tail_min
-    if config.calculation_horizon_min is not None:
-        tail = config.calculation_horizon_min - len(complete_bins) * step
-    if not config.dry_tail_min <= tail <= 10080 or tail % step:
+    increments = calculation_steps(len(complete_bins), step, config.dry_tail_min, config.calculation_horizon_min)
+    if increments is None:
         _fail("Calculation horizon must preserve the original timestep and minimum dry tail")
-    event_id = f"arr-d{selection.duration_min}-a{aep_index:02d}-tp{ordinal:02d}"
+    event_id = member.event_id
     source: dict[str, object] = {
         "design_config_sha256": config.source_sha256,
         "ifd_source_sha256": cell.ifd_sha256,
-        "tp_source_sha256": patterns.source_sha256,
-        "original_tp_id": pattern.event_id,
-        "source_order": source_ordinal,
+        **member.source_fields(),
         "source_ifd_depth_mm": str(cell.depth),
-        "raw_pattern_percent": [str(value) for value in pattern.increments_percent],
-        "aep_percent": str(selection.aep_percent),
-        "duration_min": selection.duration_min,
         "arf_coefficient_region": config.arf_region,
         "arf_coefficient_source": cell.coefficient_origin,
         "arf_coefficient_values": list(cell.coefficient_tokens),
@@ -1369,7 +1322,7 @@ def _float64_design_event(
         cell.source_model_sha256,
         source_sha,
         step,
-        len(complete_bins) + tail // step,
+        increments,
         len(loaded.run.storm.subarea_ids),
         complete_bins,
         cell.initial_loss,
@@ -1382,13 +1335,8 @@ def _float64_design_event(
         **source,
         "event_id": event_id,
         "status": "ready",
-        "aep_label": aep_label,
-        "ensemble_order": ordinal,
-        "tp_label": temporal_pattern_label(ordinal),
-        "pattern_kind": selection.source_kind,
-        "tp_region": pattern.region,
-        "tp_aep_band": pattern.aep_band,
-        "tp_area_bin": pattern.area_bin,
+        "aep_label": member.aep_label,
+        **member.ensemble_fields(),
         "timestep_min": step,
         "raw_gross_total_mm": repr(math.fsum(rainfall.gross_burst_increments_mm)),
         "raw_gross_increments_mm": gross,
@@ -1411,11 +1359,7 @@ def _float64_design_event(
         "prepared_total_minus_declared_depth_mm": "0.0",
         "prepared_minus_intended_increments_mm": ["0.0"] * len(complete),
         "prepared_gross_basis": DIRECT_RAINFALL_REPRESENTATION,
-        "time_edges_seconds": list(range(0, (len(complete) + 1) * step * 60, step * 60)),
-        "preburst_bins": prefix_count,
-        "burst_start_seconds": prefix_count * step * 60,
-        "rainfall_end_seconds": len(complete) * step * 60,
-        "calculation_end_seconds": event.calculation_increments * step * 60,
+        **clock_fields(step, len(complete), prefix_count, event.calculation_increments),
         "engine_loss_application": "once_by_selected_engine",
         "effective_storm": event.to_dict(),
         "effective_losses": (
@@ -1451,42 +1395,19 @@ def _prepare_cell(
         ensemble = _select_design_ensemble(config, ifd, patterns, duration, aep_label)
         local: list[ProjectEvent | PreparedProjectEvent] = []
         records: list[dict[str, object]] = []
-        if config.preparation_profile == FLOAT64_PREPARATION:
-            float_cell = _float64_design_cell(config, ifd, loaded, legacy, ensemble, aep_label)
-            for i, pattern in enumerate(ensemble.patterns, start=1):
-                prepared, audit = _float64_design_event(
-                    config,
-                    patterns,
-                    loaded,
-                    float_cell,
-                    selection=ensemble,
-                    pattern=pattern,
-                    ordinal=i,
-                    aep_label=aep_label,
-                    aep_index=aep_index,
-                    source_ordinal=source_orders[pattern],
-                )
-                local.append(prepared)
-                records.append(audit)
-        else:
-            factor_for_cell = _cell_arf_evaluator(config, ensemble)
-            for i, pattern in enumerate(ensemble.patterns, start=1):
-                event, audit = _event(
-                    config,
-                    ifd,
-                    patterns,
-                    loaded,
-                    legacy,
-                    selection=ensemble,
-                    factor_for_cell=factor_for_cell,
-                    pattern=pattern,
-                    ordinal=i,
-                    aep_label=aep_label,
-                    aep_index=aep_index,
-                    source_ordinal=source_orders[pattern],
-                )
-                local.append(event)
-                records.append(audit)
+        preparation = (
+            _float64_design_cell(config, ifd, loaded, legacy, ensemble, aep_label)
+            if config.preparation_profile == FLOAT64_PREPARATION
+            else _cell_arf_evaluator(config, ensemble)
+        )
+        for ordinal, pattern in enumerate(ensemble.patterns, start=1):
+            member = DesignMember(ensemble, pattern, aep_label, aep_index, ordinal, source_orders[pattern])
+            if isinstance(preparation, _Float64DesignCell):
+                event, audit = _float64_design_event(config, loaded, preparation, member)
+            else:
+                event, audit = _event(config, ifd, patterns, loaded, legacy, member, preparation)
+            local.append(event)
+            records.append(audit)
     except (ARRFormatError, ValueError, ArithmeticError) as exc:
         stage = "ensemble_selection" if ensemble is None else "effective_event_preparation"
         cell, rejected = _cell_failure(duration, aep_label, stage, exc, ensemble.patterns if ensemble else ())
@@ -1504,15 +1425,11 @@ def _prepare_cell(
             rejected[0]["unqualified_source_candidate_ids"] = cell["unqualified_source_candidate_ids"]
         else:
             for ordinal, (record, pattern) in enumerate(zip(rejected, ensemble.patterns, strict=True), start=1):
+                member = DesignMember(ensemble, pattern, aep_label, aep_index, ordinal, source_orders[pattern])
                 record.update(
-                    source_order=source_orders[pattern],
-                    ensemble_order=ordinal,
-                    tp_label=temporal_pattern_label(ordinal),
+                    source_order=member.source_ordinal,
                     tp_source_sha256=patterns.source_sha256,
-                    pattern_kind=ensemble.source_kind,
-                    tp_region=pattern.region,
-                    tp_aep_band=pattern.aep_band,
-                    tp_area_bin=pattern.area_bin,
+                    **member.ensemble_fields(),
                 )
         return cell, [], rejected
     cell: dict[str, object] = {
@@ -1853,145 +1770,35 @@ def _json_text(data: dict[str, object]) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n"
 
 
-def _loss_summary(record: dict[str, object]) -> str:
-    loss = cast("dict[str, object]", record["loss"])
-    selected = loss.get("preburst_percentile")
-    default = " (default)" if loss.get("preburst_percentile_defaulted") else ""
-    return (
-        f"{record['tp_label']} (ARR event {record['original_tp_id']}; {record['event_id']}): "
-        f"{loss['method']}; preburst percentile={selected}{default}; "
-        f"PB={loss['preburst_applied_depth_mm']} mm ({loss['preburst_depth_basis']}); "
-        f"source PB={loss['preburst_source_depth_mm']} mm; ratio={loss['preburst_ratio']}; "
-        f"loss source={loss['storm_loss_source']}; basis={loss['loss_basis']}; "
-        f"storm IL={loss['storm_initial_loss_mm']} mm; burst IL={loss['burst_initial_loss_mm']}; "
-        f"CL={loss['continuing_loss_mm_per_hour']} mm/h; excess={loss['preburst_excess_handling']}; "
-        f"burst start={record['burst_start_seconds']} s; "
-        f"source={loss.get('source_profile')}/{loss.get('policy_version')}/{loss['source_sha256']}; "
-        f"source versions PB/loss={loss.get('source_preburst_version')}/{loss.get('source_loss_version')}; "
-        f"profile={json.dumps(loss.get('preburst_profile'), ensure_ascii=False, sort_keys=True)}"
-    )
-
-
 def design_summary(result: DesignBatchResult) -> str:
     """Short overall status; full generated-input and routed evidence live in separate files."""
-    effective = result.effective
-    lines = [
-        (
-            "ARR2026 explicit RecIFD design rainfall (caller-declared point depth / published ARF)"
-            if effective["format"] == RECIFD_EFFECTIVE_FORMAT
-            else "ARR2019 deterministic design rainfall (BoM / published ARF)"
-        ),
-        f"Method: {effective['method_profile']}",
-        f"Input: {effective['prepared_population']}/{effective['expected_population']} events prepared",
-        f"Input population complete: {effective['input_population_complete']}",
-        f"Routed events: {len(result.routed.outcomes)}",
-        f"Routed statuses: {effective['routing_status_counts']}",
-        f"Overall: {'computed_unvalidated' if result.succeeded else 'incomplete'}",
-        "Generated-input reference acceptance: not assessed",
-        "Routed original-native parity: not assessed",
-        "Critical duration/representative event: not selected (rule unverified)",
-    ]
-    lines.extend(
-        f"FAILED {cell['duration_min']} min / {cell['aep_label']}: {cell['error']}"
-        for cell in cast("list[dict[str, object]]", effective["cells"])
-        if cell["status"] != "ready"
+    return summary_text(
+        result.effective,
+        recifd=result.effective["format"] == RECIFD_EFFECTIVE_FORMAT,
+        routed_count=len(result.routed.outcomes),
+        succeeded=result.succeeded,
     )
-    lines.extend(
-        _loss_summary(record)
-        for record in cast("list[dict[str, object]]", effective["members"])
-        if record["status"] == "ready"
-    )
-    return "\n".join(lines) + "\n"
 
 
 def _design_csv(result: DesignBatchResult) -> str:
-    """Append producer loss provenance without changing the common routed CSV contract."""
-    records = cast("list[dict[str, object]]", result.effective["members"])
-    members = {str(record["event_id"]): record for record in records if record["status"] == "ready"}
-    tp_fields = (
-        "tp_label",
-        "original_tp_id",
-        "source_order",
-        "ensemble_order",
-        "duration_min",
-        "aep_label",
-        "pattern_kind",
-        "tp_region",
-        "tp_aep_band",
-        "tp_area_bin",
-        "tp_source_sha256",
-    )
-    source = csv.DictReader(io.StringIO(result.routed.to_csv()))
-    fields = (
-        "method",
-        "preburst_percentile",
-        "preburst_percentile_defaulted",
-        "preburst_applied_depth_mm",
-        "preburst_source_depth_mm",
-        "preburst_ratio",
-        "preburst_depth_basis",
-        "storm_loss_source",
-        "loss_basis",
-        "storm_initial_loss_mm",
-        "burst_initial_loss_mm",
-        "continuing_loss_mm_per_hour",
-        "preburst_excess_handling",
-        "source_sha256",
-        "source_profile",
-        "policy_version",
-        "source_preburst_version",
-        "source_loss_version",
-    )
-    output = io.StringIO(newline="")
-    writer = csv.DictWriter(
-        output,
-        fieldnames=(
-            *(source.fieldnames or ()),
-            *tp_fields,
-            *(f"design_{field}" for field in fields),
-            "design_preburst_profile_id",
-        ),
-        lineterminator="\n",
-    )
-    writer.writeheader()
-    for row in source:
-        member = members.get(row["event_id"], {})
-        loss = cast("dict[str, object]", member.get("loss", {}))
-        profile = cast("dict[str, object]", loss.get("preburst_profile") or {})
-        writer.writerow(
-            {
-                **row,
-                **{field: member.get(field) for field in tp_fields},
-                **{f"design_{field}": loss.get(field) for field in fields},
-                "design_preburst_profile_id": profile.get("id"),
-            }
-        )
-    return output.getvalue()
+    return design_csv(result.routed, cast("list[dict[str, object]]", result.effective["members"]))
 
 
 def write_design_outputs(prefix: Path, result: DesignBatchResult) -> tuple[Path, ...]:
     """Write six text artifacts with exclusive create; roll back only our own files."""
+    summary = design_summary(result)
     contents = (
         (".effective.json", _json_text(result.effective)),
         (".events.json", _json_text(result.event_request)),
         (".json", result.routed.to_json()),
         (".csv", _design_csv(result)),
-        (".txt", result.routed.to_text() + "\n" + design_summary(result)),
-        (".summary.txt", design_summary(result)),
+        (".txt", result.routed.to_text() + "\n" + summary),
+        (".summary.txt", summary),
     )
     paths = tuple(Path(f"{prefix}{suffix}") for suffix, _ in contents)
     if any(path.exists() or path.is_symlink() for path in paths):
         _fail("One or more output destinations already exist; no files overwritten")
-    created: list[Path] = []
-    try:
-        for (_, text), path in zip(contents, paths, strict=True):
-            with path.open("xb") as stream:
-                created.append(path)
-                stream.write(text.encode("utf-8"))
-    except OSError:
-        for path in created:
-            path.unlink(missing_ok=True)
-        raise
+    write_new_files((path, text) for path, (_, text) in zip(paths, contents, strict=True))
     return paths
 
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
-from pyrorb.arr_data import ARRFormatError
+from pyrorb.arr_data import ARRFormatError, is_design_duration
 from pyrorb.arr_patterns import Pattern, PatternSet
 
 TP_SELECTION_POLICY = "ARR2019_BOOK2_5_9_REGIONAL_V1"
@@ -80,11 +80,6 @@ def arr2019_area_bin(area_km2: Decimal) -> str | None:
     return next(bin_label for lower, bin_label in reversed(_AREAL_BINS) if area_km2 >= lower)
 
 
-def _is_design_duration(value: object) -> bool:
-    """Validate runtime integer minutes without a bool/float coercion."""
-    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 10080
-
-
 def _has_ten_members(value: object) -> bool:
     """The ten-member published ensemble count is not caller-selectable."""
     return isinstance(value, int) and not isinstance(value, bool) and value == 10
@@ -113,7 +108,7 @@ def select_arr2019_ensemble(
     if not region or not region.strip():
         msg = "Temporal-pattern region must be explicitly supplied"
         raise ARRFormatError(msg)
-    if not _is_design_duration(duration_min):
+    if not is_design_duration(duration_min):
         msg = "Design duration must be a positive integer in 1..10080 minutes"
         raise ARRFormatError(msg)
     if not aep_percent.is_finite():

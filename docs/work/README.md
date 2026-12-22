@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [PYR10 maintenance and verification](2026-12-22-pyr10-maintenance.md)
+
 - [PYR9 deterministic reporting and calibration safeguards](2026-12-20-pyr9-integrity.md)
 
 - [PYR8 calibration, published regression checks and PyRomb compatibility](2026-12-20-pyr8-integration.md)

@@ -18,6 +18,10 @@ from pyrorb.integration import parse_run_bytes
 from pyrorb.project_json import import_rorb_project, load_project, write_project
 from pyrorb.rorb_codec import (
     FormatProblem,
+    ParsedDocument,
+    RorbFormatError,
+    SourceDocument,
+    SourceSpan,
     original_bytes,
     parse_bytes,
     parse_catg,
@@ -97,6 +101,22 @@ def _params() -> ParameterSet:
 
 def _run() -> RunModel:
     return RunModel(_params(), parse_catg(_catg().encode()).model, parse_design_stm(_stm().encode()).model)
+
+
+@pytest.mark.parametrize(
+    ("suffix", "raw"),
+    [(".catg", _catg().encode()), (".stm", _stm().encode()), (".par", serialize_cmd_par(_params()))],
+)
+def test_codec_dispatch_preserves_public_source_types_and_bytes(suffix: str, raw: bytes) -> None:
+    parsed = parse_bytes(raw, suffix)
+    assert type(parsed) is ParsedDocument
+    assert type(parsed.source) is SourceDocument
+    assert parsed.source_map
+    assert all(type(span) is SourceSpan for span in parsed.source_map)
+    assert original_bytes(parsed) == raw
+    with pytest.raises(RorbFormatError) as failure:
+        parse_bytes(b"", suffix)
+    assert type(failure.value) is FormatProblem
 
 
 def test_catchment_unchanged_source_preserves_crlf_comments_and_sha256() -> None:

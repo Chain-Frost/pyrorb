@@ -34,6 +34,8 @@ from pyrorb.monte_carlo_native_sampling import (
     native_aep,
 )
 
+from ._json import decode_json, require_list
+
 PLAN_FORMAT = "python-runoff-routing-mc-sample-plan"
 SCHEMA_VERSION = 1
 RNG_ALGORITHM = "hmac-sha256-53-v1"
@@ -100,9 +102,7 @@ def _obj(value: object, label: str) -> dict[str, object]:
 
 
 def _list(value: object, label: str) -> list[object]:
-    if not isinstance(value, list):
-        _fail(f"{label} must be a JSON array")
-    return cast("list[object]", value)
+    return require_list(value, label, SamplePlanError)
 
 
 def _keys(obj: dict[str, object], required: set[str], label: str, optional: set[str] | None = None) -> None:
@@ -162,22 +162,9 @@ def _sha(value: object) -> str:
     return hashlib.sha256(_json(value).encode("utf-8")).hexdigest()
 
 
-def _no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    values: dict[str, object] = {}
-    for key, value in pairs:
-        if key in values:
-            _fail(f"Duplicate JSON key: {key}")
-        values[key] = value
-    return values
-
-
-def _reject_constant(value: str) -> Never:
-    _fail(f"Nonstandard JSON constant: {value}")
-
-
 def _decode(content: str) -> object:
     try:
-        return json.loads(content, object_pairs_hook=_no_duplicates, parse_constant=_reject_constant)
+        return decode_json(content, SamplePlanError)
     except (ValueError, TypeError):
         _fail("Invalid sample plan JSON")
 

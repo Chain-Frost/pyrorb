@@ -173,6 +173,7 @@ def test_s0_manifest_and_raw_cmd_output_are_reviewed_without_claiming_parity(tmp
     assert result.printed.numerical_acceptance == "unassessed"
     assert result.numerical_acceptance == "unassessed"
     report = json.loads(result.to_json())
+    assert report["printed"] == json.loads(result.printed.to_json())
     assert report["review_status"] == "source_verified_diagnostic"
     assert report["printed"]["native_reporting"]["raw_native_time_tokens"][0] == "0.50"
     assert report["native_output_sha256"] == hashlib.sha256((manifest.parent / "historic.out").read_bytes()).hexdigest()

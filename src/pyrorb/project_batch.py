@@ -21,10 +21,11 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
-from itertools import pairwise
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
+from ._hydrograph import physical_trapezoidal_volume_m3
+from ._output import write_new_files
 from .cmd_engine import (
     CmdBoundaryError,
     CmdImplementation,
@@ -1020,28 +1021,6 @@ def iter_project_events(
     yield from prepared.iter_events(events)
 
 
-def physical_trapezoidal_volume_m3(physical_time_hours: tuple[str, ...], values: tuple[float, ...]) -> float | None:
-    """Derived physical-time integral only; never call it CMD reported volume."""
-    if len(values) < 2 or len(values) != len(physical_time_hours):
-        return None
-    try:
-        times = tuple(float(value) for value in physical_time_hours)
-    except ValueError:
-        return None
-    if not all(math.isfinite(value) for value in (*times, *values)):
-        return None
-    if any(b <= a for a, b in pairwise(times)):
-        return None
-    try:
-        volume = 3600.0 * math.fsum(
-            0.5 * (a + b) * (end - start)
-            for a, b, start, end in zip(values[:-1], values[1:], times[:-1], times[1:], strict=True)
-        )
-    except OverflowError:
-        return None
-    return volume if math.isfinite(volume) else None
-
-
 def _diagnostic_csv_rows(outcome: EngineOutcome) -> Iterator[tuple[object, ...]]:
     """Diagnostic rows never occupy ordinary print or native reported volume fields."""
     for series in outcome.diagnostic_flows:
@@ -1106,9 +1085,20 @@ class ProjectBatchReport:
     def to_csv(self) -> str:
         buffer = io.StringIO(newline="")
         writer = csv.writer(buffer, lineterminator="\n")
-        extra_header = _DIAGNOSTIC_CSV_HEADER if any(item.diagnostic_flows for item in self.outcomes) else ()
-        blank_extra = ("",) * len(extra_header)
-        writer.writerow((*_CSV_HEADER, *extra_header))
+        writer.writerow(self.csv_header)
+        writer.writerows(self.iter_csv_rows())
+        return buffer.getvalue()
+
+    @property
+    def csv_header(self) -> tuple[str, ...]:
+        """Include diagnostic fields when any event has a diagnostic series."""
+        if any(item.diagnostic_flows for item in self.outcomes):
+            return (*_CSV_HEADER, *_DIAGNOSTIC_CSV_HEADER)
+        return _CSV_HEADER
+
+    def iter_csv_rows(self) -> Iterator[tuple[object, ...]]:
+        """Yield typed cells in csv_header order, without encoding intermediate CSV."""
+        blank_extra = ("",) * (len(self.csv_header) - len(_CSV_HEADER))
         for ordinal, outcome in enumerate(self.outcomes, start=1):
             error_code = outcome.diagnostics[0].code if outcome.diagnostics else ""
             error_message = outcome.diagnostics[0].message if outcome.diagnostics else ""
@@ -1131,7 +1121,7 @@ class ProjectBatchReport:
                 outcome.effective_inputs["calculation_increments"],
             )
             if not outcome.hydrographs:
-                writer.writerow((*common, *("" for _ in range(len(_CSV_HEADER) - len(common))), *blank_extra))
+                yield (*common, *(("",) * (len(_CSV_HEADER) - len(common))), *blank_extra)
                 continue
             for graph in outcome.hydrographs:
                 volume = physical_trapezoidal_volume_m3(outcome.physical_time_hours, graph.discharge_m3_s)
@@ -1145,27 +1135,25 @@ class ProjectBatchReport:
                     raw_time = (
                         outcome.native_raw_time_tokens[index] if index < len(outcome.native_raw_time_tokens) else ""
                     )
-                    writer.writerow(
-                        (
-                            *common,
-                            graph.print_id,
-                            graph.label,
-                            graph.native_column_id or "",
-                            index,
-                            hour,
-                            inc,
-                            raw_time,
-                            discharge,
-                            volume if index == 0 else "",
-                            "",
-                            graph.units,
-                            "m3",
-                            outcome.native_clock_convention or "model_elapsed_from_zero",
-                            *blank_extra,
-                        )
+                    yield (
+                        *common,
+                        graph.print_id,
+                        graph.label,
+                        graph.native_column_id or "",
+                        index,
+                        hour,
+                        inc,
+                        raw_time,
+                        discharge,
+                        volume if index == 0 else "",
+                        "",
+                        graph.units,
+                        "m3",
+                        outcome.native_clock_convention or "model_elapsed_from_zero",
+                        *blank_extra,
                     )
-            writer.writerows((*common, *row) for row in _diagnostic_csv_rows(outcome))
-        return buffer.getvalue()
+            for row in _diagnostic_csv_rows(outcome):
+                yield (*common, *row)
 
     def to_raw_excess_csv(self, event_ordinal: int) -> str:
         """Render one event's selected source fluxes in the observed RORBwin excess CSV layout."""
@@ -1270,16 +1258,7 @@ def write_batch_results(prefix: Path, report: ProjectBatchReport) -> tuple[Path,
         message = "One or more batch result destinations already exist"
         raise BatchConfigError(message)
     contents = (report.to_json(), report.to_csv(), report.to_text(), *(report.to_raw_excess_csv(i) for i in selected))
-    created: list[Path] = []
-    try:
-        for path, content in zip(all_paths, contents, strict=True):
-            with path.open("xb") as stream:
-                created.append(path)
-                stream.write(content.encode("utf-8"))
-    except OSError:
-        for path in created:
-            path.unlink(missing_ok=True)
-        raise
+    write_new_files(zip(all_paths, contents, strict=True))
     return paths
 
 

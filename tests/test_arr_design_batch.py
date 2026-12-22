@@ -51,7 +51,7 @@ from pyrorb.arr_result_summary import (
 from pyrorb.arr_selection import TemporalPatternSelection
 from pyrorb.arr_storm import RawHyetograph
 from pyrorb.bom_ifd import BoMIFD, BoMProbability
-from pyrorb.engine_types import EngineSelection
+from pyrorb.engine_types import EngineDiagnostic, EngineDiagnosticFlow, EngineSelection
 from pyrorb.monte_carlo_effective import MCPreburstCell, PreparedARRMaterialiser
 from pyrorb.project_batch import PreparedProjectEvent, load_event_request, run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, write_project
@@ -593,6 +593,31 @@ def test_complete_duration_aep_tp_population_replays_through_common_api(tmp_path
     assert before == tuple(path.read_bytes() for path in paths)
 
 
+def test_design_csv_extends_project_rows_without_reparsing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config, _ = _config(tmp_path)
+    result = run_design_batch(config)
+    first, second = result.routed.outcomes[:2]
+    flow = EngineDiagnosticFlow("diagnostic", "rainfall_excess_flow", 1, "area", None, (0.0, 0.25))
+    diagnostic = replace(first, diagnostic_flows=(flow,))
+    failure = replace(
+        second, status="invalid_input", diagnostics=(EngineDiagnostic("test", 'quoted, "line"\nnext'),), hydrographs=()
+    )
+    report = replace(result.routed, outcomes=(diagnostic, failure))
+    standard = list(csv.reader(io.StringIO(report.to_csv())))
+
+    def unexpected_csv(*_args: object) -> str:
+        pytest.fail("ARR must consume rows directly")
+
+    monkeypatch.setattr(type(report), "to_csv", unexpected_csv)
+    write_design_outputs(tmp_path / "mixed", replace(result, routed=report))
+    with (tmp_path / "mixed.csv").open(encoding="utf-8", newline="") as stream:
+        extended = list(csv.reader(stream))
+    width = len(standard[0])
+    assert [row[:width] for row in extended] == standard
+    assert extended[-3][width] == extended[-2][width] == "TP01"
+    assert extended[-1][width] == "TP02"
+
+
 def test_missing_tenth_tp_is_incomplete_without_substitution(tmp_path: Path) -> None:
     source = tmp_path / "missing.csv"
     rows = PATTERNS.read_text(encoding="utf-8").splitlines()
@@ -757,6 +782,37 @@ def test_missing_arf_or_time_grid_is_explicit_failure(tmp_path: Path) -> None:
     assert _audit(result)["prepared_population"] == 0
     assert all(cell["status"] == "input_error" for cell in _audit(result)["cells"])
     assert all("dry tail" in cell["error"] for cell in _audit(result)["cells"])
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_shared_design_clock_and_member_identity(tmp_path: Path, version: int) -> None:
+    config, data = _config(tmp_path)
+    data.update(durations_min=[60], aep_labels=["1%"])
+    if version == 2:
+        data.update(schema_version=2, engine="python", numerical_profile="engineering-v1")
+    _write_config(config, data)
+    # Two 30-minute increments plus exactly the configured two-hour dry tail.
+    result = run_design_batch(config, calculation_horizon_min=180)
+    assert result.succeeded
+    accepted = _audit(result)["members"]
+    assert len(accepted) == 10
+    for index, member in enumerate(accepted, start=1):
+        assert member["event_id"] == f"arr-d60-a01-tp{index:02d}"
+        assert member["original_tp_id"] == f"{index:04d}"
+        assert member["tp_label"] == f"TP{index:02d}"
+        assert member["time_edges_seconds"] == [0, 1800, 3600]
+        assert member["rainfall_end_seconds"] == 3600
+        assert member["calculation_end_seconds"] == 10800
+    # A short tail, an off-grid endpoint and a tail longer than seven days all fail.
+    for horizon in (150, 181, 10170):
+        refused = run_design_batch(config, calculation_horizon_min=horizon)
+        assert not refused.succeeded
+        assert not refused.routed.outcomes
+        for rejected, original in zip(_audit(refused)["members"], accepted, strict=True):
+            assert rejected["event_id"] is None
+            assert rejected["status"] == "input_error"
+            for key in ("original_tp_id", "source_order", "ensemble_order", "tp_label", "tp_source_sha256"):
+                assert rejected[key] == original[key]
 
 
 def test_common_horizon_and_nonmonotonic_source_labels(tmp_path: Path) -> None:

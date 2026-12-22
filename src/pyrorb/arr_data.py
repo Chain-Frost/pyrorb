@@ -81,6 +81,11 @@ class IFDDataset:
             raise ARRFormatError(msg)
 
 
+def is_design_duration(value: object) -> bool:
+    """Require whole minutes up to seven days without coercing booleans or floats."""
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 10080
+
+
 def _is_positive_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 

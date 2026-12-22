@@ -22,6 +22,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Literal, Never, cast
 
+from ._json import decode_json
 from .arr_arf import (
     ARF_POLICY_VERSION,
     CMD_DIVISION_ARF_POLICY,
@@ -258,24 +259,11 @@ def _obj(value: object, keys: set[str], label: str) -> dict[str, object]:
     return data
 
 
-def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            _fail(f"Duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-
-def _constant(value: str) -> Never:
-    _fail(f"Nonstandard JSON constant: {value}")
-
-
 def parse_jsonl_line(raw: bytes) -> object:
     if not raw.endswith(b"\n") or not 1 <= len(raw) <= MAX_LINE_BYTES:
         _fail("Every effective-event JSONL record must end with newline and fit in 64 KiB")
     try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_constant)
+        return decode_json(raw.decode("utf-8"), MCInputError)
     except (UnicodeError, ValueError, TypeError) as exc:
         message = "Malformed effective-event JSONL record"
         raise MCInputError(message) from exc

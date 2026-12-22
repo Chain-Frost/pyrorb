@@ -23,6 +23,8 @@ from pathlib import Path
 from statistics import fmean, median
 from typing import Any, Literal, Never, cast
 
+from ._json import decode_json
+from ._output import write_new_files
 from .arr_design_batch import RECIFD_EFFECTIVE_FORMAT, RECIFD_METHOD_PROFILE
 from .arr_import import BASELINES
 from .arr_selection import temporal_pattern_label
@@ -77,19 +79,6 @@ def _finite(value: object, label: str) -> float:
     return float(value)
 
 
-def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for name, value in pairs:
-        if name in result:
-            _fail(f"Duplicate JSON field: {name}")
-        result[name] = value
-    return result
-
-
-def _constant(value: str) -> Never:
-    _fail(f"Nonstandard JSON constant: {value}")
-
-
 def _read_json(path: Path) -> dict[str, Any]:
     if path.stat().st_size > MAX_FILE_BYTES:
         _fail(f"Oversized results file: {path}")
@@ -97,7 +86,7 @@ def _read_json(path: Path) -> dict[str, Any]:
     if not data or len(data) > MAX_FILE_BYTES:
         _fail(f"Empty or changed results file: {path}")
     try:
-        parsed: object = json.loads(data.decode("utf-8-sig"), object_pairs_hook=_pairs, parse_constant=_constant)
+        parsed: object = decode_json(data.decode("utf-8-sig"), ResultSummaryError, "Duplicate JSON field: {}")
     except (UnicodeError, ValueError, TypeError) as exc:
         message = f"Invalid JSON in {path}: {exc}"
         raise ResultSummaryError(message) from exc
@@ -1223,16 +1212,7 @@ def write_summary(prefix: Path, summary: DeterministicSummary) -> tuple[Path, Pa
     if any(path.exists() or path.is_symlink() for path in paths):
         _fail("Summary destination already exists; no files overwritten")
     contents = (summary.to_json(), summary.to_csv(), summary.to_text())
-    created: list[Path] = []
-    try:
-        for path, content in zip(paths, contents, strict=True):
-            with path.open("xb") as handle:
-                created.append(path)
-                handle.write(content.encode("utf-8"))
-    except OSError:
-        for path in created:
-            path.unlink(missing_ok=True)
-        raise
+    write_new_files(zip(paths, contents, strict=True))
     return cast("tuple[Path, Path, Path]", paths)
 
 
