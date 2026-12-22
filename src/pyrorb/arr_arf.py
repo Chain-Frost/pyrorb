@@ -11,7 +11,7 @@ from dataclasses import InitVar, dataclass, field
 from decimal import Context, Decimal, InvalidOperation, localcontext
 from typing import Literal
 
-from pyrorb.arr_data import ARRDocument, ARRFormatError, IFDDataset
+from pyrorb.arr_data import ARRDocument, ARRFormatError, IFDDataset, is_design_duration
 from pyrorb.arr_patterns import Pattern, PatternSet
 from pyrorb.arr_storm import RawHyetograph, storm_from_arr_2026
 
@@ -36,11 +36,6 @@ SHORT_ARF_COEFFICIENTS = (
     Decimal("0.213"),
     Decimal("-0.021"),
 )
-
-
-def _valid_integer_duration(value: object) -> bool:
-    """Guard runtime minute inputs without treating bool/float as an integer."""
-    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 10080
 
 
 # Published ARR2019 Book 2 v4.1 table 2.4.2, retaining its displayed precision.
@@ -248,7 +243,7 @@ def validate_arr2019_arf_inputs(
     if not area.is_finite() or not 0 < area <= 30000:
         msg = "ARR ARF catchment area must be in (0, 30000] km2"
         raise ARRFormatError(msg)
-    if not _valid_integer_duration(duration_min):
+    if not is_design_duration(duration_min):
         msg = "ARR ARF duration must be 1..10080 whole minutes"
         raise ARRFormatError(msg)
     if division_boundary and (not aep_percent.is_finite() or not 0 < aep_percent < 100):

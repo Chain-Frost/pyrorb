@@ -17,6 +17,7 @@ from typing import Never, cast
 
 import pytest
 
+from pyrorb import _mc_run
 from pyrorb import monte_carlo_execution as mc_execution
 from pyrorb._cmd644.native_diagnostics import TargetOperands
 from pyrorb.arr_patterns import PatternSet, parse_pattern_csv, read_pattern_file
@@ -226,8 +227,8 @@ def test_native_frequency_verified_checkpoint_and_in_memory(tmp_path: Path, monk
     def authored_stream(*_args: object, **_kwargs: object) -> tuple[MCRequestHeader, Iterator[EffectiveMCEvent]]:
         return header, iter(prepared)
 
-    monkeypatch.setattr(mc_execution, "read_plan_spec", unused_spec)
-    monkeypatch.setattr(mc_execution, "prepare_mc_stream", authored_stream)
+    monkeypatch.setattr(_mc_run, "read_plan_spec", unused_spec)
+    monkeypatch.setattr(_mc_run, "prepare_mc_stream", authored_stream)
     direct = mc_execution.simulate_mc(
         project,
         original,
@@ -576,7 +577,7 @@ def test_dispatch_binds_consumed_request_bytes(tmp_path: Path, monkeypatch: pyte
         finally:
             path.write_bytes(original)
 
-    monkeypatch.setattr("pyrorb.monte_carlo_execution.iter_effective_events", changed_stream)
+    monkeypatch.setattr("pyrorb._mc_run.iter_effective_events", changed_stream)
     with pytest.raises(MCRunError, match="request changed during execution"):
         execute_mc_request(project, request, ledger)
     assert request.read_bytes() == original
@@ -592,7 +593,7 @@ def test_fresh_summary_detects_persisted_ledger_mismatch(tmp_path: Path, monkeyp
             path.write_bytes(path.read_bytes() + b"\n")
         return original_sha(path.read_bytes()).hexdigest()
 
-    monkeypatch.setattr("pyrorb.monte_carlo_execution.sha256_file", corrupted_ledger_digest)
+    monkeypatch.setattr("pyrorb._mc_run.sha256_file", corrupted_ledger_digest)
     with pytest.raises(MCRunError, match="persisted ledger differs"):
         execute_mc_request(project, request, ledger)
 
@@ -782,7 +783,7 @@ def test_checkpoint_refuses_changed_package_code_identity(tmp_path: Path, monkey
     digest = hashlib.sha256(identity.revision.encode("utf-8")).hexdigest()
     other = replace(identity, revision=f"package-code-v1-sha256:{digest}")
     assert other.revision != identity.revision
-    monkeypatch.setattr("pyrorb.monte_carlo_execution.identify_implementation", lambda: other)
+    monkeypatch.setattr("pyrorb._mc_ledger.identify_implementation", lambda: other)
     with pytest.raises(MCRunError, match="different plan/policy/source/engine/code revision"):
         execute_mc_request(project, request, ledger, resume=True)
     assert ledger.read_bytes() == original
@@ -1305,7 +1306,7 @@ def test_threaded_compiled_worker_initialisation_failure_is_resumable(
         raise MCRunError(message)
 
     with monkeypatch.context() as patch:
-        patch.setattr("pyrorb.monte_carlo_execution._prepare_mc_worker", fail_worker)
+        patch.setattr("pyrorb._mc_workers._prepare_mc_worker", fail_worker)
         with pytest.raises(MCRunError, match="worker terminated"):
             execute_mc_request(project, request, ledger, workers=2, cmd_implementation="numba", worker_mode="thread")
     assert len(_rows(ledger)) == 1  # Only the verified header is durable.

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from ._cmd644.precision import store
+from ._output import write_new_directory
 from .arr_arf import (
     ARFCoefficients,
     PreparedARR2019ARF,
@@ -987,19 +988,7 @@ def export_saved_ensemble_stms(
         for key, storm in prepared
     )
 
-    output_directory.mkdir()
-    created: list[Path] = []
-    try:
-        for path, payload in payloads:
-            with path.open("xb") as stream:
-                created.append(path)
-                stream.write(payload)
-    except OSError:
-        for path in created:
-            path.unlink(missing_ok=True)
-        output_directory.rmdir()
-        raise
-    return tuple(created)
+    return write_new_directory(output_directory, payloads)
 
 
 def main(argv: list[str] | None = None) -> int:

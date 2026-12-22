@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal, cast
 
-from .integration_reporting import RecordedPrintReview, review_recorded_print
+from .integration_reporting import RecordedPrintReview, json_decimal, review_recorded_print
 from .project_execution import execute_loaded_project
 from .project_json import LegacyRunFiles, ProjectError, load_project
 from .reference import verify_manifest
@@ -49,9 +49,7 @@ class NativeProjectReview:
 
     def to_json(self) -> str:
         """Retain original printed tokens and Decimal statistics exactly."""
-        result = asdict(self)
-        result["printed"] = json.loads(self.printed.to_json())
-        return json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        return json.dumps(asdict(self), default=json_decimal, indent=2, sort_keys=True, allow_nan=False) + "\n"
 
 
 def _record(raw: object, label: str) -> dict[str, object]:

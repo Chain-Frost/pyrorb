@@ -13,7 +13,7 @@ from pyrorb.parity_metrics import PrintedParity
 from pyrorb.reporting_conventions import VolumeConventionAudit, audit_volume_conventions
 
 
-def _json_decimal(value: object) -> str:
+def json_decimal(value: object) -> str:
     if isinstance(value, Decimal):
         return str(value)
     message = f"Unexpected non-JSON audit value: {type(value).__name__}"
@@ -34,7 +34,7 @@ class RecordedPrintReview:
 
     def to_json(self) -> str:
         """Serialize Decimal results as exact strings; preserve original native labels."""
-        return json.dumps(asdict(self), default=_json_decimal, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        return json.dumps(asdict(self), default=json_decimal, indent=2, sort_keys=True, allow_nan=False) + "\n"
 
 
 def review_recorded_print(

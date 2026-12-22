@@ -13,7 +13,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -24,7 +24,7 @@ from typing import Any, cast
 
 import pytest
 
-from pyrorb import arr_design_batch, native_cmd
+from pyrorb import _mc_extension, _mc_run, arr_design_batch, native_cmd
 from pyrorb import monte_carlo_execution as mc_execution
 from pyrorb.arr_arf import (
     CMD_DIVISION_ARF_POLICY,
@@ -308,7 +308,7 @@ def test_routes_validated_model_snapshot_when_project_changes_at_checkpoint(
     baseline = tmp_path / "snapshot-baseline.jsonl"
     assert execute_mc_request(project, request, baseline).complete
 
-    original_new_ledger = cast("Callable[[Path, dict[str, object]], str]", vars(mc_execution)["_new_ledger"])
+    original_new_ledger = _mc_run.new_ledger
 
     def mutate_after_identity_check(path: Path, header: dict[str, object]) -> str:
         previous = original_new_ledger(path, header)
@@ -321,7 +321,7 @@ def test_routes_validated_model_snapshot_when_project_changes_at_checkpoint(
 
     raced = tmp_path / "snapshot-raced.jsonl"
     with monkeypatch.context() as patch:
-        patch.setattr(mc_execution, "_new_ledger", mutate_after_identity_check)
+        patch.setattr(_mc_run, "new_ledger", mutate_after_identity_check)
         assert execute_mc_request(project, request, raced).complete
     # Every routed event came from the originally validated source snapshot,
     # not the changed project file reopened by the common event runner.
@@ -765,8 +765,8 @@ def test_public_engineering_campaign_publication_and_relocation(
         msg = "Persisted-only report invoked routing"
         raise AssertionError(msg)
 
-    monkeypatch.setattr(mc_execution, "iter_project_events", no_routing)
-    monkeypatch.setattr(mc_execution, "run_project_events", no_routing)
+    monkeypatch.setattr(_mc_extension, "iter_project_events", no_routing)
+    monkeypatch.setattr(_mc_run, "run_project_events", no_routing)
     monkeypatch.setattr(arr_design_batch, "run_project_events", no_routing)
     _check_relocated_campaign(relocated, index, tmp_path)
     assert (relocated / "publication-index.json").read_bytes() == original_index
@@ -1209,7 +1209,7 @@ def test_simulate_matches_saved_workflow_without_intermediate_files(
         computed.extend(rows)
         return frequency(header, sites, iter(computed), aeps, native_metadata=native_metadata, selection=selection)
 
-    monkeypatch.setattr(mc_execution, "frequency_from_rows", capture)
+    monkeypatch.setattr(_mc_run, "frequency_from_rows", capture)
     direct = mc_execution.simulate_mc(
         project,
         spec,
@@ -1224,7 +1224,7 @@ def test_simulate_matches_saved_workflow_without_intermediate_files(
     )
     assert set(tmp_path.iterdir()) == initial
     assert cast("dict[str, object]", direct["preparation"])["schema_version"] == (5 if engine == "python" else 3)
-    monkeypatch.setattr(mc_execution, "frequency_from_rows", frequency)
+    monkeypatch.setattr(_mc_run, "frequency_from_rows", frequency)
     assert direct["status_counts"] == {"computed_unvalidated": 2}
     plan, samples = mc_execution.create_saved_sample_plan(spec, tmp_path / "saved")
     request = tmp_path / "effective.jsonl"
@@ -1300,7 +1300,7 @@ def test_streamed_storm_writer_overlaps_routing_and_propagates_failure(
         routed.set()
         return event_for_routing(event)
 
-    monkeypatch.setattr(mc_execution, "write_effective_request", blocked_write)
+    monkeypatch.setattr(_mc_run, "write_effective_request", blocked_write)
     monkeypatch.setattr(EffectiveMCEvent, "project_event", observe_route)
     retained = tmp_path / "debug.jsonl"
 
@@ -1323,7 +1323,7 @@ def test_streamed_storm_writer_overlaps_routing_and_propagates_failure(
         message = "injected writer failure"
         raise OSError(message)
 
-    monkeypatch.setattr(mc_execution, "write_effective_request", failed_write)
+    monkeypatch.setattr(_mc_run, "write_effective_request", failed_write)
     with pytest.raises(OSError, match="injected writer failure"):
         run()
 

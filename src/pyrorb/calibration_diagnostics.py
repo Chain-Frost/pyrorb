@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
+from ._hydrograph import first_peak_index
 from .calibration import SearchReport, TrialResult, physical_volume_m3, score
 from .engine_types import EngineOutcome, EngineSelection
 from .multi_event import CandidateResult, MultiReport
@@ -104,7 +105,7 @@ def replay(report: MultiReport, candidate_id: str, projects: Mapping[str, Path])
 
 def _first_peak(q: tuple[float, ...]) -> int | None:
     peak = max(q, default=0)
-    return q.index(peak) if peak else None
+    return first_peak_index(q, peak)
 
 
 def _diagnostics(

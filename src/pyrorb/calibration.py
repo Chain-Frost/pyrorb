@@ -20,6 +20,8 @@ from itertools import pairwise, product
 from pathlib import Path
 from typing import Literal
 
+from ._hydrograph import first_peak_index
+from ._hydrograph import trapezoids_m3 as _volume
 from .calibration_pool import ordered_map
 from .cmd_engine import CmdImplementation, cmd_implementation_identity
 from .engine_types import EngineOutcome, EngineSelection
@@ -184,10 +186,6 @@ class Scores:
         _require(all(math.isfinite(v) for v in asdict(self).values() if v is not None), "Non-finite score")
 
 
-def _volume(hours: tuple[float, ...], q: tuple[float, ...]) -> float:
-    return 1800 * math.fsum((b - a) * (x + y) for (a, b), (x, y) in zip(pairwise(hours), pairwise(q), strict=True))
-
-
 def physical_volume_m3(hours: tuple[float, ...], discharge_m3_s: tuple[float, ...]) -> float:
     """Integrate an unshifted physical hydrograph using the same trapezoids as the trial scores."""
     _series(hours, discharge_m3_s)
@@ -226,8 +224,10 @@ def score(target: Target, hours: tuple[float, ...], discharge_m3_s: tuple[float,
     if actual:
         _require(hours == target.hours, "Observation clock differs from the physical simulation clock")
         peak, volume = max(actual), _volume(hours, actual)
-        if predicted > 0 and peak > 0:
-            timing = hours[discharge_m3_s.index(predicted)] - hours[actual.index(peak)]
+        model_index = first_peak_index(discharge_m3_s, predicted)
+        observed_index = first_peak_index(actual, peak)
+        if model_index is not None and observed_index is not None:
+            timing = hours[model_index] - hours[observed_index]
         ss_error = math.fsum((a - b) ** 2 for a, b in zip(discharge_m3_s, actual, strict=True))
         rmse = math.sqrt(ss_error / len(actual))
         nse, kge = _efficiencies(actual, discharge_m3_s, ss_error)
