@@ -213,12 +213,12 @@ from pyrorb.arr_result_summary import (
     select_engineering_design,
 )
 
-report = read_deterministic_results(
-    Path(".local/demo.effective.json"), Path(".local/demo.json")
-)
+report = read_deterministic_results(Path(".local/demo.effective.json"), Path(".local/demo.json"))
 comparison = {
     stat.value: select_engineering_design(
-        report, statistic=stat, representative="nearest_lower",
+        report,
+        statistic=stat,
+        representative="nearest_lower",
         critical_ranking="statistic",
     )
     for stat in PeakStatistic
