@@ -687,9 +687,14 @@ def _645_multiple_print_nodes(
     return points
 
 
-def _645_multiple_print_reaches(
-    header: tuple[str, ...], nodes: dict[int, tuple[int, tuple[str, ...]]], outlet: int
-) -> dict[Decimal, GraphicalReach]:
+def ordinary_645_edges(
+    header: tuple[str, ...],
+    nodes: dict[int, tuple[int, tuple[str, ...]]],
+    outlet: int,
+    model: CatchmentModel,
+    *,
+    natural_only: bool = True,
+) -> dict[str, GraphicalReach]:
     """Use exact, unique reach lengths plus endpoints, not graphical record order."""
     reaches: dict[Decimal, GraphicalReach] = {}
     starts: set[int] = set()
@@ -698,7 +703,7 @@ def _645_multiple_print_reaches(
         finish = parse_integer(tokens[-8], line, minimum=1, maximum=len(nodes))
         node_line, node_tokens = nodes[start]
         if (
-            parse_integer(tokens[-6], line) != 1
+            (natural_only and parse_integer(tokens[-6], line) != 1)
             or start == finish
             or parse_integer(node_tokens[7], node_line) != finish
         ):
@@ -713,7 +718,17 @@ def _645_multiple_print_reaches(
     if starts != set(nodes) - {outlet}:
         message = "Multiple graphical prints require one downstream reach per non-outlet node"
         raise problem(message, unsupported=True)
-    return reaches
+    edges: dict[str, GraphicalReach] = {}
+    for reach in model.reaches:
+        edge = reaches.pop(reach.length_km, None)
+        if edge is None:
+            message = "Computational reach has no unique exact graphical length match"
+            raise problem(message, unsupported=True)
+        edges[reach.identifier] = edge
+    if reaches:
+        message = "Multiple graphical prints do not exhaust the drawing at the terminal outlet"
+        raise problem(message, unsupported=True)
+    return edges
 
 
 def ge645_print_span(
@@ -770,17 +785,7 @@ def bind_645_multiple_prints(
     if len(points) != len(model.print_locations):
         message = "Graphical print count differs from the ordinary code-7 vector"
         raise problem(message, unsupported=True)
-    by_length = _645_multiple_print_reaches(header, nodes, outlet)
-    edges: dict[str, GraphicalReach] = {}
-    for reach in model.reaches:
-        edge = by_length.pop(reach.length_km, None)
-        if edge is None:
-            message = "Computational reach has no unique exact graphical length match"
-            raise problem(message, unsupported=True)
-        edges[reach.identifier] = edge
-    if by_length:
-        message = "Multiple graphical prints do not exhaust the drawing at the terminal outlet"
-        raise problem(message, unsupported=True)
+    edges = ordinary_645_edges(header, nodes, outlet, model)
     source_spans = _645_source_area_spans(model, nodes, edges) if bind_source_areas else ()
     return (*source_spans, *walk_graphical_prints(model, nodes, points, edges, outlet))
 

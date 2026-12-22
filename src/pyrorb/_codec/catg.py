@@ -30,6 +30,7 @@ from .annotations import (
     bind_mixed_translated_link,
     ge652_editor_print_layout,
 )
+from .graphical_edits import graphical_length_edits
 from .graphics import (
     AREA_NAME,
     GRAPHICAL_TRANSFER_CODES,
@@ -763,10 +764,98 @@ def render_catg_with_graphics(
     return output
 
 
-def serialize_catg(model: CatchmentModel) -> bytes:
-    """Emit a checked CATG through PyRomb; use original_bytes() for unchanged sources.
+def _edited_lengths(original: CatchmentModel, target: CatchmentModel) -> dict[str, Decimal]:
+    """Require identical topology, operands, labels, station and output selections."""
+    if len(original.reaches) != len(target.reaches):
+        message = "Source edits cannot change the reach count"
+        raise CatgWriterLossError(message)
+    lengths: dict[str, Decimal] = {}
+    for old, new in zip(original.reaches, target.reaches, strict=True):
+        if old != replace(new, length_km=old.length_km):
+            message = "Source edits cannot change reach identities, order, types, labels or slopes"
+            raise CatgWriterLossError(message)
+        if old.length_km != new.length_km:
+            lengths[old.identifier] = new.length_km
+    if replace(target, reaches=original.reaches, title=original.title) != original:
+        message = "Only title and physical reach length edits are supported with a CATG source"
+        raise CatgWriterLossError(message)
+    return lengths
 
-    Explicit-reach RORB_GE 6.45 needs validated graphical data supplied through
-    serialize_catg_with_drawing(). No local CATG formatter or fallback exists.
+
+def _computational_length_edits(source: ParsedDocument[CatchmentModel], lengths: dict[str, Decimal]) -> dict[int, str]:
+    column = 2 if source.model.reach_mode == ReachMode.EXPLICIT_REACH_TYPES else 1
+    edits: dict[int, str] = {}
+    for span in source.source_map:
+        if span.field not in lengths:
+            continue
+        fields = source.source.lines[span.line - 1].split(",")
+        if span.line in edits or fields[column].strip() != span.source_text:
+            message = "Ambiguous CATG reach length source location"
+            raise CatgWriterLossError(message)
+        fields[column] = fields[column].replace(span.source_text, str(lengths[span.field]), 1)
+        edits[span.line] = ",".join(fields)
+    if len(edits) != len(lengths):
+        message = "Missing or repeated CATG reach length source location"
+        raise CatgWriterLossError(message)
+    return edits
+
+
+def _patch_source(source: SourceDocument, edits: dict[int, str]) -> bytes:
+    """Preserve any BOM and each individual line terminator, including a missing final one."""
+    encoding = "utf-8" if source.encoding == "utf-8-sig" else source.encoding
+    lines = source.data.decode(source.encoding).splitlines(keepends=True)
+    for number, replacement in edits.items():
+        index = number - 1
+        lines[index] = replacement + lines[index][len(source.lines[index]) :]
+    prefix = b"\xef\xbb\xbf" if source.data.startswith(b"\xef\xbb\xbf") and encoding == "utf-8" else b""
+    return prefix + "".join(lines).encode(encoding)
+
+
+def _source_catg(model: CatchmentModel, source: ParsedDocument[CatchmentModel]) -> bytes:
+    if parse_catg(source.source.data) != source:
+        message = "CATG source model or bindings disagree with the original bytes"
+        raise CatgWriterLossError(message)
+    lengths = _edited_lengths(source.model, model)
+    edits = _computational_length_edits(source, lengths)
+    if model.title != source.model.title:
+        if (
+            not model.title.isascii()
+            or not model.title.isprintable()
+            or len(model.title) > 80
+            or model.title.startswith(("#", "C #", "RORB_GE", "END RORB_GE", "C RORB_GE", "C END RORB_GE"))
+        ):
+            message = "Edited CATG title must be printable ASCII, at most 80 characters and not a reserved header"
+            raise CatgWriterLossError(message)
+        edits[1] = source.source.lines[0].replace(source.model.title, model.title, 1)
+    if not edits:
+        return source.source.data
+    graphics = graphical_length_edits(source, lengths) if lengths else {}
+    output = _patch_source(source.source, edits | graphics)
+    restored = parse_catg(output)
+    if restored.model != model or restored.dialect != source.dialect:
+        message = "CATG source edit changed the model or source dialect"
+        raise CatgWriterLossError(message)
+    before = tuple(span for span in source.source_map if span.field not in lengths)
+    after = tuple(span for span in restored.source_map if span.field not in lengths)
+    if before != after or (lengths and graphical_length_edits(restored, lengths) != graphics):
+        message = "CATG edit would change graphical or computational bindings"
+        raise CatgWriterLossError(message)
+    return output
+
+
+def serialize_catg(model: CatchmentModel, *, source: ParsedDocument[CatchmentModel] | None = None) -> bytes:
+    """Write a canonical model with PyRomb or edit a verified parse_catg source.
+
+    Supply source for edits limited to title and physical reach lengths. This
+    preserves the original drawing, comments, stations and output selections.
+    Without source, explicit GE 6.45 needs serialize_catg_with_drawing().
     """
-    return render_catg_with_graphics(model)
+    if source is None:
+        return render_catg_with_graphics(model)
+    try:
+        return _source_catg(model, source)
+    except CatgWriterLossError:
+        raise
+    except ValueError as exc:
+        message = f"Cannot safely edit CATG source: {exc}"
+        raise CatgWriterLossError(message) from exc
