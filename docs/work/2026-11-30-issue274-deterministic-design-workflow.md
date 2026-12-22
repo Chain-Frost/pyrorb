@@ -137,3 +137,27 @@ plan API supplies source-order aliases for individual draws. End-to-end MC
 representative hydrograph, report and legend integration remains open under
 #274. Native selection remains open under #152 with the evidence gaps above.
 The next action is PY-A review and integration coordination for the draft.
+
+## 22 December 2026 engineering selection extension
+
+The candidate extends the deterministic [summary API and CLI](../ARR_DETERMINISTIC_RESULTS.md#explicit-engineering-selection)
+on base `58014c71fe483dce8f8e2b4318b2a171abcbbd7c`. It allows independent
+choices for the peak statistic, observed representative and critical-duration
+ranking. The synthetic reference test reverses the critical duration when
+ranking switches from median to representative peak, while retaining every
+member tied at the representative peak. Native evidence and the #152 native
+selection disposition remain as recorded above.
+
+Focused source and isolated-wheel tests each passed 160 cases on Linux x64,
+CPython 3.12.16. The synthetic recipe using the mean, `at_or_above` and
+representative ranking produced 19 matching artifacts after accounting for
+the 12 source paths relative to the distinct run directories. It selected
+60 minutes and TP07. The 50-case public CMD probe produced byte-identical
+source and installed reports with SHA-256
+`2e9bfbf31e033472d856b10af1d6f5882006b7939d50cc0d0c9a67f8b81e8746`
+and full index preflight verified 254 files. The wheel SHA-256 was
+`63b74b10ccd85adfcbc7b59996b7ea1caa311547f1c4959f4d044600f53d33e8`
+and package-code SHA-256 was
+`6c96c815cdb83192724b5274b6925a4e6547808038d948380f61540e0f4af0ef`.
+The integration owner will publish the candidate and record CI against the
+resulting revision.

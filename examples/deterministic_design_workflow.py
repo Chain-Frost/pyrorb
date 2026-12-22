@@ -21,7 +21,16 @@ from pyrorb.arr_design_batch import (
     run_design_batch,
     write_design_outputs,
 )
-from pyrorb.arr_result_summary import EngineeringRepresentative, read_deterministic_results, write_summary
+from pyrorb.arr_result_summary import (
+    CriticalRanking,
+    EngineeringCriticalRanking,
+    EngineeringRepresentative,
+    EngineeringStatistic,
+    PeakStatistic,
+    RepresentativePolicy,
+    read_deterministic_results,
+    write_summary,
+)
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.rorb_model import RunModel, from_json
 
@@ -85,11 +94,12 @@ def _export(directory: Path, result: DesignBatchResult, selection: list[dict[str
     outcomes = {row["event_id"]: row for row in routed["outcomes"]}
     members = {row["event_id"]: row for row in cast("list[dict[str, Any]]", result.effective["members"])}
     index: list[dict[str, Any]] = []
+    roles = ("lower_middle", "upper_middle", "representative_candidates")
     for site_index, record in enumerate(selection, start=1):
         for cell in record["duration_populations"]:
             if cell["duration_min"] not in record["critical_durations_min"]:
                 continue
-            candidates = {row["event_id"]: row for role in ("lower_middle", "upper_middle") for row in cell[role]}
+            candidates = {row["event_id"]: row for role in roles for row in cell[role]}
             for event_id, row in candidates.items():
                 stem = f"site{site_index:02d}-d{cell['duration_min']}-aep1pct-{row['tp_label']}"
                 hydrograph, rainfall = _write_member(directory, result, outcomes[event_id], record["site_id"], stem)
@@ -100,12 +110,15 @@ def _export(directory: Path, result: DesignBatchResult, selection: list[dict[str
                         "duration_min": cell["duration_min"],
                         "aep_label": record["aep_label"],
                         "roles": [
-                            role
-                            for role in ("lower_middle", "upper_middle")
-                            if event_id in {candidate["event_id"] for candidate in cell[role]}
+                            role for role in roles if event_id in {candidate["event_id"] for candidate in cell[role]}
                         ],
                         "adopted": event_id == record["adopted_event_id"],
                         "median_peak_m3_s": cell["median_peak_m3_s"],
+                        "statistic": record["statistic"],
+                        "statistic_peak_m3_s": cell["statistic_peak_m3_s"],
+                        "representative_policy": record["representative_policy"],
+                        "critical_ranking": record["critical_ranking"],
+                        "critical_ranking_peak_m3_s": cell["critical_ranking_peak_m3_s"],
                         "hydrograph_csv": hydrograph,
                         "gross_rainfall_csv": rainfall,
                         "plot_legend": row["tp_label"],
@@ -123,11 +136,15 @@ def main() -> int:
     parser.add_argument("output", type=Path, help="new output directory")
     parser.add_argument("--initial-loss-mm", required=True, type=Decimal)
     parser.add_argument("--continuing-loss-mm-per-hour", required=True, type=Decimal)
-    parser.add_argument("--representative", required=True, choices=("lower_middle", "upper_middle"))
+    parser.add_argument("--statistic", choices=tuple(PeakStatistic), default=PeakStatistic.MEDIAN)
+    parser.add_argument("--representative", required=True, choices=tuple(RepresentativePolicy))
+    parser.add_argument("--critical-ranking", choices=tuple(CriticalRanking), default=CriticalRanking.STATISTIC)
     parser.add_argument(
         "--loss-mode", choices=("legacy_complete_storm", "project_il_cl"), default="legacy_complete_storm"
     )
     args = parser.parse_args()
+    if args.critical_ranking == "representative" and args.representative == "none":
+        parser.error("--critical-ranking representative requires a representative policy other than none")
     args.output.mkdir(parents=True, exist_ok=False)
     config = _prepare(args.output, args.initial_loss_mm, args.continuing_loss_mm_per_hour, args.loss_mode)
     result = run_design_batch(config, calculation_horizon_min=300)
@@ -136,13 +153,16 @@ def main() -> int:
     report = read_deterministic_results(
         args.output / "design.effective.json",
         args.output / "design.json",
-        engineering_representative=cast("EngineeringRepresentative", args.representative),
+        statistic=cast("EngineeringStatistic", args.statistic),
+        representative=cast("EngineeringRepresentative", args.representative),
+        critical_ranking=cast("EngineeringCriticalRanking", args.critical_ranking),
     )
     write_summary(args.output / "summary", report)
     selections = report.data["engineering_selection"]
     _write_json(args.output / "export-index.json", _export(args.output, result, selections))
     print(report.to_text(), end="")
-    return 0 if result.succeeded and all(row["status"] == "selected_engineering_only" for row in selections) else 2
+    eligible = {"selected_engineering_only", "selected_duration_only"}
+    return 0 if result.succeeded and all(row["status"] in eligible for row in selections) else 2
 
 
 if __name__ == "__main__":

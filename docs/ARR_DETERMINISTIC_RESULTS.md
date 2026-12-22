@@ -73,32 +73,80 @@ Run python -m pytest tests/test_arr_result_summary.py and the standard [developm
 
 ## Explicit engineering design selection (#241/#274)
 
-The existing reporter accepts `engineering_representative="lower_middle"` or
-`"upper_middle"` (CLI: `--engineering-representative upper_middle`).
-This is not a native rule. Every requested duration must contain ten complete
-comparable member hydrographs on its own original grid, at the same physical
-site and label, using the same engine, numerical and loss profiles. The
+Supply any of `statistic`, `representative` or `critical_ranking` to
+`read_deterministic_results` or `summarize_deterministic_results` to evaluate
+an engineering selection. Without options those functions produce the default
+diagnostic report. To evaluate an existing summary directly, call
+`select_engineering_design(summary, ...)`. Python callers can use the option
+strings below or the `PeakStatistic`, `RepresentativePolicy` and
+`CriticalRanking` enums from `pyrorb.arr_result_summary`.
+
+```sh
+python -m pyrorb.arr_result_summary .local/demo.effective.json .local/demo.json .local/engineering \
+  --statistic mean --representative nearest_upper --critical-ranking statistic
+```
+
+| Python option | CLI option | Choices | Default when engineering selection is requested |
+| --- | --- | --- | --- |
+| `statistic` | `--statistic` | `mean`, `median`, `median_lower`, `median_upper` | `median` |
+| `representative` | `--representative` | `none`, `nearest_lower`, `nearest_upper`, `at_or_below`, `at_or_above`, `lower_middle`, `upper_middle` | `none` |
+| `critical_ranking` | `--critical-ranking` | `statistic`, `representative` | `statistic` |
+
+The statistic uses the ten member peak discharges. `median` averages the
+fifth and sixth ascending peaks, `median_lower` uses the fifth, and
+`median_upper` uses the sixth. The representative options select actual
+member peaks as follows.
+
+| Representative policy | Selected peak |
+| --- | --- |
+| `none` | Leaves representative adoption empty and reports the critical duration. |
+| `nearest_lower` | Closest to the statistic, favouring the lower peak at an equal distance. |
+| `nearest_upper` | Closest to the statistic, favouring the higher peak at an equal distance. |
+| `at_or_below` | Highest peak at or below the statistic. |
+| `at_or_above` | Lowest peak at or above the statistic. |
+| `lower_middle` | Fifth ascending peak, independent of the statistic. |
+| `upper_middle` | Sixth ascending peak, independent of the statistic. |
+
+Critical ranking selects the largest positive duration score. The score is the
+statistic or the representative peak according to the requested ranking policy.
+Ranking by representative requires a policy other than `none`. Multiple
+members at the chosen representative peak share its scalar score, and all
+remain candidates. An event is adopted only when both the critical duration
+and its representative candidate are unique. All tied durations are reported.
+The legacy `engineering_representative="lower_middle"` and
+`engineering_representative="upper_middle"` arguments and
+`--engineering-representative` flag retain median statistic ranking unless
+a different statistic or ranking is explicitly requested.
+
+For example, the ten peaks `[0, 1, 2, 3, 4, 8, 9, 10, 11, 32]` m³/s
+give a mean of 8, median of 6, lower median of 4 and upper median of 8.
+Consider a second duration with ten peaks of 5 m³/s. With the median and
+`nearest_lower`, the first duration wins when ranked by statistic (6 versus
+5). The second wins when ranked by representative peak (5 versus 4), with
+all ten tied members retained and adoption left empty.
+
+Every requested duration must contain ten complete comparable member
+hydrographs on its own original grid, at the same physical site and label,
+using the same engine, numerical and loss profiles. The
 declared elapsed horizon of each member is its calculation increment count
 times its timestep in hours. The shortest and longest horizons must agree
 within the existing clock tolerance (relative 1e-10, absolute 1e-9 hours),
 and the common horizon must cover the longest requested burst duration.
 The original full clocks must pass the existing member checks. A complete
 common grid is still required **within** each duration, but different
-timesteps and sample counts **across** durations are allowed. This compares
-scalar member peaks, not time-series arrays. The maximum of the duration
-medians is the declared engineering critical-duration statistic. The fifth and sixth **ascending**
-peak values bracket each median; the mean of these two peaks is not a
-hydrograph. Every tied member and tied duration is retained. No unique
-representative is chosen from a tie or all-zero medians. The native selection
-fields remain null/unverified.
+timesteps and sample counts **across** durations are allowed. Engineering
+ranking compares scalar member peaks. Its configured policies, per-duration
+values and tied candidates are recorded in JSON and summarised in text. The
+CSV continues to carry member diagnostics. Native selection fields remain
+null and unverified.
 
 Use `run_design_batch(config_path, calculation_horizon_min=...)` to declare
 a common elapsed horizon explicitly. The configured dry tail becomes a minimum,
 and incompatible or too-short horizons refuse the corresponding cell. Omitting
 this keyword preserves the existing preparation and event identities.
-Different timesteps are not resampled. For equal-grid cases the existing
+For equal-grid median-statistic cases the existing
 `maximum_complete_common_grid_ten_member_median_peak` rule identifier is
-retained; otherwise the engineering record identifies
+retained. For mixed-grid median-statistic cases the engineering record identifies
 `maximum_complete_common_horizon_ten_member_median_peak`. The separate
 `comparable_across_durations` diagnostic still requires equal grid hashes
 and can be false even when engineering selection succeeds. Ineligible
@@ -131,21 +179,22 @@ burst once; the full project IL/CL is passed to the existing engine once.
 The median preburst depth is the source-exported depth, not a second ARF
 calculation. No native or physical qualification is implied.
 
-Read the duration median table and engineering selection in
+Read the per-duration peak statistics and engineering selection in
 `summary.analysis.txt` or `summary.analysis.json`. For a caller-supplied
 mixed-timestep design, use the same design-batch API/CLI with a suitable
 common calculation horizon and the persisted-summary API/CLI with the
-explicit engineering representative policy. The recipe's fixed-step
+explicit engineering policies. The recipe's fixed-step
 synthetic preburst remains fixed-step; different-step complete storms must
 have supported preburst inputs on their own grids (or use the explicit
 no-preburst loss mode). No preburst or storm is resampled to enable selection.
 
-The export index links the critical-duration bracketing hydrographs and
+The export index links critical-duration bracketing and representative hydrographs and
 gross TUFLOW STEPPED rainfall CSVs to original routed event IDs, roles,
 labels, site and source identities. Plot legends can use the recorded
 `plot_legend` (TP label) within a site/duration/AEP group. The complete
 routed JSON retains every actual member. The recipe exits nonzero for an
-ineligible or nonunique adoption; no arbitrary tie winner is manufactured.
+ineligible population, a tied critical duration, or an unresolved representative
+when one was requested. A unique duration with `--representative none` succeeds.
 The existing TUFLOW writer defaults to event-ID columns; the recipe explicitly
 requests TP label columns with `use_tp_label=True`.
 
