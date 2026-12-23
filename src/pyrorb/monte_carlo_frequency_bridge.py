@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import importlib
 import json
 import math
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Never, Protocol, cast
+from typing import TYPE_CHECKING, Never, Protocol, cast
 
+from ._output import NewFiles
 from .arr_data import ARRFormatError
 from .bom_ifd import read_bom_ifd_csv
 from .engine_types import EngineSelection
@@ -25,6 +25,16 @@ from .monte_carlo_effective import (
     encode_jsonl_line,
     read_header,
 )
+from .monte_carlo_frequency import (
+    CurvePopulation,
+    FrequencyCurve,
+    FrequencyScope,
+    PeakRecord,
+    PeakStatus,
+    StratumWeight,
+    UnmodelledTails,
+    build_frequency_curve,
+)
 from .monte_carlo_native_frequency import NATIVE_FREQUENCY_POLICY, native_frequency
 from .monte_carlo_native_sampling import NATIVE_SAMPLING_POLICY
 from .monte_carlo_plan import native_ifd_anchor_tokens, native_ifd_from_bom
@@ -32,7 +42,6 @@ from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARA
 from .project_json import load_project
 
 if TYPE_CHECKING:
-    from .monte_carlo_frequency import FrequencyCurve
     from .monte_carlo_native_frequency import NativeFrequencyMetadata, NativeFrequencyResult
 
 
@@ -52,36 +61,6 @@ class _CSVWriter(Protocol):
     def writerow(self, row: Iterable[object], /) -> object: ...
 
 
-class _PeakGroupView(Protocol):
-    @property
-    def peak_m3_s(self) -> float: ...
-
-    @property
-    def probability_mass(self) -> float: ...
-
-    @property
-    def cumulative_mass(self) -> float: ...
-
-
-class _CurveView(Protocol):
-    coverage: object
-    groups: tuple[_PeakGroupView, ...]
-
-    def estimate_many(
-        self, aeps: Iterable[float], *, confidence_level: float, relative_aep_screen: float
-    ) -> tuple[object, ...]: ...
-
-
-class _FrequencyApi(Protocol):
-    FrequencyScope: Callable[[str, str, str, str, int, str], object]
-    StratumWeight: Callable[[str, float, int], object]
-    UnmodelledTails: Callable[[float, float, float], object]
-    CurvePopulation: Callable[[object, tuple[object, ...], object], object]
-    PeakRecord: Callable[..., object]
-
-    def build_frequency_curve(self, population: object, records: Iterable[object]) -> _CurveView: ...
-
-
 @dataclass(frozen=True, slots=True)
 class MCWeightedResult:
     """Receipt for files written exclusively; no scientific acceptance claim."""
@@ -93,15 +72,6 @@ class MCWeightedResult:
 
 def _fail(message: str) -> Never:
     raise MCInputError(message)
-
-
-def _frequency_api() -> _FrequencyApi:
-    try:
-        module = importlib.import_module("pyrorb.monte_carlo_frequency")
-    except ModuleNotFoundError as exc:
-        message = "The #147 weighted frequency module must be staged/installed before this command"
-        raise MCInputError(message) from exc
-    return cast("_FrequencyApi", module)
 
 
 def _policy_identity(identifier: str) -> tuple[str, str]:
@@ -126,7 +96,7 @@ class _PeakRow:
     weight: float
     event_id: str
     effective_input_id: str
-    status: str
+    status: PeakStatus
     peaks: tuple[float | None, ...]
 
 
@@ -139,7 +109,9 @@ def _site_peak(match: dict[str, object] | None) -> float | None:
     return float(peak)
 
 
-def _project_site_peaks(row: dict[str, object], site_ids: tuple[str, ...]) -> tuple[str, tuple[float | None, ...]]:
+def _project_site_peaks(
+    row: dict[str, object], site_ids: tuple[str, ...]
+) -> tuple[PeakStatus, tuple[float | None, ...]]:
     status = cast("str", row["status"])
     sites = row["sites"]
     if not isinstance(sites, list):
@@ -188,14 +160,12 @@ def _collect_peak_rows(
     return result
 
 
-def _sample_records(
-    rows: Iterable[_PeakRow], *, site_index: int, scope: object, api: _FrequencyApi
-) -> Iterator[object]:
+def _sample_records(rows: Iterable[_PeakRow], *, site_index: int, scope: FrequencyScope) -> Iterator[PeakRecord]:
     """Preserve every recorded success/failure; missing planned rows belong to C."""
     for row in rows:
         peak = row.peaks[site_index]
         status = "missing" if row.status == "valid" and peak is None else row.status
-        yield api.PeakRecord(
+        yield PeakRecord(
             scope=scope,
             stratum_id=row.stratum_id,
             sample_id=row.sample_id,
@@ -208,19 +178,16 @@ def _sample_records(
 
 
 def _curve_population(
-    api: _FrequencyApi,
     header_plan_id: str,
     header_policy_id: str,
     population: MCPopulation,
     site_id: str,
     all_strata: tuple[MCAllocation, ...],
-) -> tuple[object, object]:
+) -> tuple[FrequencyScope, CurvePopulation]:
     policy, version = _policy_identity(header_policy_id)
-    scope = api.FrequencyScope(
-        header_plan_id, policy, version, population.scenario_id, population.duration_min, site_id
-    )
+    scope = FrequencyScope(header_plan_id, policy, version, population.scenario_id, population.duration_min, site_id)
     weights = tuple(
-        api.StratumWeight(item.stratum_id, float(item.probability_mass), item.planned_samples)
+        StratumWeight(item.stratum_id, float(item.probability_mass), item.planned_samples)
         for item in _strata_for(population, all_strata)
     )
     if not weights:
@@ -231,10 +198,10 @@ def _curve_population(
         # The original hand-authored E boundary may not distinguish tails.
         # It remains an explicitly unmodelled residual, not a zero-flow mass.
         other = max(0.0, 1.0 - float(population.modelled_mass))
-        tails = api.UnmodelledTails(0.0, 0.0, other)
+        tails = UnmodelledTails(0.0, 0.0, other)
     else:
-        tails = api.UnmodelledTails(float(frequent), float(rare), 0.0)
-    return scope, api.CurvePopulation(scope, weights, tails)
+        tails = UnmodelledTails(float(frequent), float(rare), 0.0)
+    return scope, CurvePopulation(scope, weights, tails)
 
 
 def _validate_target_aeps(aeps: tuple[float, ...]) -> None:
@@ -317,14 +284,13 @@ def read_mc_representative_curve(
     if site_id not in {item.identifier for item in load_project(project).run.catchment.print_locations}:
         _fail("Representative output site is absent from the existing project")
     population = header.populations[0]
-    api = _frequency_api()
     verified = read_rows(project, request, ledger, selection=selection, wheel_artifact=wheel_artifact)
     rows = _collect_peak_rows(verified, header.populations, (site_id,))
-    scope, planned = _curve_population(api, header.plan_sha256, header.policy_id, population, site_id, header.strata)
+    scope, planned = _curve_population(header.plan_sha256, header.policy_id, population, site_id, header.strata)
     relevant = _sample_records(
-        rows.get((population.scenario_id, population.duration_min), ()), site_index=0, scope=scope, api=api
+        rows.get((population.scenario_id, population.duration_min), ()), site_index=0, scope=scope
     )
-    return cast("FrequencyCurve", api.build_frequency_curve(planned, relevant))
+    return build_frequency_curve(planned, relevant)
 
 
 def _validate_report_options(confidence_level: float, relative_aep_screen: float, sites: tuple[str, ...]) -> None:
@@ -472,9 +438,8 @@ def _native_report(
     population = _validate_native_binding(header, sites, metadata)
     compact, peaks, digest = _native_verified_peaks(rows, metadata)
     result = native_frequency(metadata, peaks)
-    api = _frequency_api()
-    scope, planned = _curve_population(api, header.plan_sha256, header.policy_id, population, sites[0], header.strata)
-    weighted = api.build_frequency_curve(planned, _sample_records(compact, site_index=0, scope=scope, api=api))
+    scope, planned = _curve_population(header.plan_sha256, header.policy_id, population, sites[0], header.strata)
+    weighted = build_frequency_curve(planned, _sample_records(compact, site_index=0, scope=scope))
     targets = tuple(target.aep for target in result.targets)
     estimates = weighted.estimate_many(targets, confidence_level=0.95, relative_aep_screen=0.2)
     summary = {
@@ -487,8 +452,8 @@ def _native_report(
         "same_ledger_weighted_comparison": {
             "method": "weighted-step-inverse-v1",
             "interpretation": "finite_ledger_diagnostic_not_native_weighting",
-            "coverage": asdict(cast("Any", weighted.coverage)),
-            "targets": [asdict(cast("Any", estimate)) for estimate in estimates],
+            "coverage": asdict(weighted.coverage),
+            "targets": [asdict(estimate) for estimate in estimates],
         },
     }
     if csv_writer is not None:
@@ -611,7 +576,6 @@ def _weighted_report(
 ) -> tuple[dict[str, object], str, bool]:
     _validate_target_aeps(targets)
     _validate_report_options(confidence_level, relative_aep_screen, sites)
-    api = _frequency_api()
     if csv_writer is not None:
         csv_writer.writerow(
             ("plan_id", "scenario_id", "duration_min", "print_id", "peak_m3_s", "mass", "cumulative_mass")
@@ -624,11 +588,9 @@ def _weighted_report(
     for population in header.populations:
         peaks = by_population.pop((population.scenario_id, population.duration_min), [])
         for site_index, site_id in enumerate(sites):
-            scope, planned = _curve_population(
-                api, header.plan_sha256, header.policy_id, population, site_id, header.strata
-            )
-            relevant = _sample_records(peaks, site_index=site_index, scope=scope, api=api)
-            curve = api.build_frequency_curve(planned, relevant)
+            scope, planned = _curve_population(header.plan_sha256, header.policy_id, population, site_id, header.strata)
+            relevant = _sample_records(peaks, site_index=site_index, scope=scope)
+            curve = build_frequency_curve(planned, relevant)
             if csv_writer is not None:
                 for group in curve.groups:
                     csv_writer.writerow(
@@ -643,7 +605,7 @@ def _weighted_report(
                         )
                     )
             estimates = [
-                cast("dict[str, object]", asdict(cast("Any", estimate)))
+                asdict(estimate)
                 for estimate in curve.estimate_many(
                     targets, confidence_level=confidence_level, relative_aep_screen=relative_aep_screen
                 )
@@ -651,10 +613,8 @@ def _weighted_report(
             for number, (aep, estimate) in enumerate(zip(targets, estimates, strict=True), start=1):
                 estimate["row_number"] = number
                 estimate["aep_1_in_y"] = 1 / aep
-            coverage = cast("dict[str, object]", asdict(cast("Any", curve.coverage)))
-            good = (
-                bool(coverage["complete"]) if "complete" in coverage else (cast("Any", curve.coverage).complete is True)
-            )
+            coverage = asdict(curve.coverage)
+            good = curve.coverage.complete
             if any(item.get("status") not in {"estimated", "zero_atom"} for item in estimates):
                 good = False
             all_complete &= good
@@ -727,11 +687,9 @@ def write_mc_frequency(
     )
     if any(path.exists() or path.is_symlink() for path in paths):
         _fail("Frequency report destination already exists; no overwrite allowed")
-    created: list[Path] = []
     anchor_binding: str | None = None
-    try:
-        with paths[1].open("x", encoding="utf-8", newline="") as stream:
-            created.append(paths[1])
+    with NewFiles() as outputs:
+        with outputs.text(paths[1]) as stream:
             header = _frequency_header(request)
             loaded = load_project(project)
             # Float64 verification and reporting must bind the same engine.
@@ -763,14 +721,6 @@ def write_mc_frequency(
         if anchor_binding is not None:
             report["ifd_anchor_binding"] = anchor_binding
         report.update(source_effective_request=str(request.absolute()), source_ledger=str(ledger.absolute()))
-        with paths[0].open("x", encoding="utf-8", newline="\n") as stream:
-            created.append(paths[0])
-            stream.write(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
-        with paths[2].open("x", encoding="utf-8", newline="\n") as stream:
-            created.append(paths[2])
-            stream.write(text_output)
-    except (OSError, ValueError, TypeError):
-        for path in created:
-            path.unlink(missing_ok=True)
-        raise
+        outputs.write(paths[0], json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
+        outputs.write(paths[2], text_output)
     return MCWeightedResult(paths, len(cast("list[object]", report["frequency_scopes"])), complete)

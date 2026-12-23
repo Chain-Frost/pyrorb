@@ -14,6 +14,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Literal
 
+from ._output import write_new_file
 from .rorb_readers.reader_types import RorbDocument, Section, exact_number
 from .rorb_readers.readers import read_rorb_file
 
@@ -94,8 +95,7 @@ def _to_csv(columns: tuple[str, ...], rows: tuple[RainfallRow, ...]) -> str:
 
 
 def _write_csv(output: Path, payload: str) -> None:
-    with output.open("x", encoding="utf-8", newline="") as stream:
-        stream.write(payload)
+    write_new_file(output, payload)
 
 
 def _decimal(value: Decimal) -> Decimal:

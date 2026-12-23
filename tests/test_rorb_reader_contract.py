@@ -2,7 +2,7 @@
 
 import ast
 import json
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import cast
 
@@ -1139,3 +1139,21 @@ def test_saved_par_reports_exact_bad_table_record(replacement: str, code: str) -
     assert inspection.diagnostics[0].code == code
     assert inspection.diagnostics[0].line == 23
     assert inspection.parameters is None
+
+
+def test_batch_peak_comparison_preserves_last_reported_digit(tmp_path: Path) -> None:
+    batch_path = write(tmp_path, batch_text("1 24 hour 20% 2 100 0.9 55.3"))
+    write(tmp_path, csv_text(values="0,1,0\n1,2,55.350001\n2,3,0\n"), " aep20_du24hourtp2.csv")
+    with localcontext(prec=3):
+        result = associate_batch_csvs(read_rorb_file(batch_path))
+    assert result.rows[0]["status"] == "mismatch"
+
+
+@pytest.mark.parametrize(("last_digit", "accepted"), [("1", True), ("2", False)])
+def test_clock_accepts_only_the_exact_inclusive_print_interval(last_digit: str, *, accepted: bool) -> None:
+    zeros = "0" * 38
+    fraction = "0005" + "0" * 33 + last_digit
+    rows = f"0 0.{zeros} 0\n1 1.{fraction} 12\n2 2.{fraction} 0\n"
+    text = output_text(rows).replace("Time increment (hours)= 1", "Time increment (hours)= 1.000")
+    doc = read_rorb_bytes(text.encode())
+    assert doc.section("hydrographs_1").valid is accepted

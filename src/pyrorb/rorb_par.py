@@ -37,26 +37,28 @@ from .rorb_readers.reader_types import RorbDocument
 class _Cursor:
     source: RorbSource
     position: int = 1
+    record_line: int = 1
     fields: tuple[SourceField, ...] = ()
 
     def take(self, label: str) -> SourceField:
+        self.record_line = self.position + 1
         if self.position >= len(self.source.lines) - 1:
             message = f"Missing {label} record at line {self.position + 1}"
             raise ValueError(message)
         line = self.source.lines[self.position]
-        current_line = self.position + 1
         self.position += 1
         if len(line) < 11 or line[:10].strip().casefold() != label.casefold():
-            message = f"Expected {label!r} field at line {current_line}, columns 1-10"
+            message = f"Expected {label!r} field at line {self.record_line}, columns 1-10"
             raise ValueError(message)
-        field = SourceField(current_line, line[:10], line[10:].strip(), line)
+        field = SourceField(self.record_line, line[:10], line[10:].strip(), line)
         self.fields = (*self.fields, field)
         if not field.value:
-            message = f"Empty {label} value at line {current_line}"
+            message = f"Empty {label} value at line {self.record_line}"
             raise ValueError(message)
         return field
 
     def isa(self, expected: int) -> SourceField:
+        self.record_line = self.position + 1
         if self.position >= len(self.source.lines) - 1:
             message = f"Missing ISA {expected} record at line {self.position + 1}"
             raise ValueError(message)
@@ -114,6 +116,7 @@ def _parse(cursor: _Cursor) -> ParameterModel:
             raise ValueError(message)
         losses.append(LossParameter(index, 1, initial, continuing, field.line))
     if cursor.position != len(cursor.source.lines) - 1:
+        cursor.record_line = cursor.position + 1
         message = "Additional parameter records are not characterised"
         raise NotImplementedError(message)
     recognised_loss: Literal[1, 2] = 1 if loss_model == 1 else 2
@@ -282,7 +285,7 @@ def inspect_cmd_parameters(source: RorbSource) -> Inspection:
             "cmd_par",
             "unsupported",
             source,
-            (Diagnostic("cmd_variant", str(exc), "unsupported", cursor.position),),
+            (Diagnostic("cmd_variant", str(exc), "unsupported", cursor.record_line),),
             cursor.fields,
         )
     except ValueError as exc:
@@ -290,7 +293,7 @@ def inspect_cmd_parameters(source: RorbSource) -> Inspection:
             "cmd_par",
             "invalid",
             source,
-            (Diagnostic("cmd_record", str(exc), "error", max(1, cursor.position - 1)),),
+            (Diagnostic("cmd_record", str(exc), "error", cursor.record_line),),
             cursor.fields,
         )
     notes = [Diagnostic("engine_unverified", "Parsed settings are not proof of executable compatibility", "warning")]

@@ -575,6 +575,27 @@ def _common_draws(plan: SamplePlan) -> list[tuple[object, ...]]:
     ]
 
 
+def test_paired_plans_rollback_late_failure_and_allow_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    directory = tmp_path / "plans"
+    pairs = [(10.0, 1.0), (20.0, 1.0)]
+    calls = 0
+
+    def interrupted(plan: SamplePlan) -> object:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            message = "interrupted after first plan"
+            raise RuntimeError(message)
+        return iter_plan_samples(plan)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "iter_plan_samples", interrupted)
+        with pytest.raises(RuntimeError, match="interrupted after first plan"):
+            module.write_paired_loss_plans(directory, _fixed_pair_spec(), pairs)
+    assert not directory.exists()
+    assert module.write_paired_loss_plans(directory, _fixed_pair_spec(), pairs).is_file()
+
+
 def test_explicit_paired_loss_list_preserves_shared_and_case_identities(tmp_path: Path) -> None:
     spec = _fixed_pair_spec()
     original = SamplePlan.create(spec)

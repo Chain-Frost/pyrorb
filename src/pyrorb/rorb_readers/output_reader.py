@@ -2,9 +2,11 @@
 
 import re
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Context, localcontext
+from itertools import pairwise
 from typing import Literal
 
+from .._printed import half_print_unit, report_number
 from .reader_types import Record, RorbDocument, Section, exact_number, integer, number, validate_series
 from .result_readers import read_sites, report_metadata
 
@@ -351,38 +353,33 @@ def _numeric_table(doc: RorbDocument, start: int, columns: list[str], name: str)
     return table
 
 
-def _source_decimal(token: str) -> Decimal:
-    """Read an already-validated numeric source token without binary rounding."""
-    return Decimal(token.replace("D", "E").replace("d", "e"))
-
-
-def _printed_resolution(value: Decimal) -> Decimal:
-    """Return the resolution implied by the source's printed decimal places."""
-    return Decimal(1).scaleb(int(value.as_tuple().exponent))
-
-
 def _validate_reported_time_increment(doc: RorbDocument, table: Section, step_token: str) -> None:
-    """Check the reported step using exact source decimals and printed rounding bounds."""
-    step = _source_decimal(step_token)
-    step_resolution = _printed_resolution(step)
-    for previous, current in zip(table.rows, table.rows[1:], strict=False):
-        previous_line = int(str(previous["line"]))
-        current_line = int(str(current["line"]))
-        previous_time = _source_decimal(doc.lines[previous_line - 1].split()[1])
-        current_time = _source_decimal(doc.lines[current_line - 1].split()[1])
-        tolerance = min(
-            step / 2,
-            (_printed_resolution(previous_time) + _printed_resolution(current_time) + step_resolution) / 2,
-        )
-        observed = current_time - previous_time
-        if abs(observed - step) > tolerance:
-            doc.issue(
-                "time_increment_mismatch",
-                f"{table.name}: observed {observed:g} h between rows, expected {step:g} h.",
-                current_line,
-                error=True,
-            )
-            table.valid = False
+    """Check the retained clock independently of the caller's Decimal settings."""
+    try:
+        step = report_number(step_token)
+        times = tuple(report_number(row["Time"]) for row in table.source_tokens)
+    except ValueError as exc:
+        doc.issue("time_increment", str(exc), error=True)
+        table.valid = False
+        return
+    step_bound = half_print_unit(step)
+    # Allow every digit from the largest place down to the smallest half
+    # unit plus room for addition and subtraction at the interval boundary.
+    highest = max((t.adjusted() for t in times), default=step.adjusted())
+    lowest = min((int(t.as_tuple().exponent) for t in times), default=int(step.as_tuple().exponent))
+    places = max(highest, step.adjusted()) - min(lowest, int(step.as_tuple().exponent))
+    with localcontext(Context(prec=places + 4)):
+        for index, (previous, current) in enumerate(pairwise(times), start=1):
+            tolerance = min(step / 2, half_print_unit(previous) + half_print_unit(current) + step_bound)
+            observed = current - previous
+            if abs(observed - step) > tolerance:
+                doc.issue(
+                    "time_increment_mismatch",
+                    f"{table.name}: observed {observed:g} h between rows, expected {step:g} h.",
+                    int(str(table.rows[index]["line"])),
+                    error=True,
+                )
+                table.valid = False
 
 
 def _reported_scalars(doc: RorbDocument) -> None:

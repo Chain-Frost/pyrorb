@@ -47,6 +47,7 @@ from .preparation_profile import (
     FLOAT64_PREPARATION,
     SPATIAL_RAINFALL_REPRESENTATION,
     direct_clock_hours,
+    model_clock_hours,
 )
 from .project_json import (
     EmbeddedRun,
@@ -1165,6 +1166,9 @@ class ProjectBatchReport:
         if not selected:
             message = "This event has no computed raw rainfall-excess selection"
             raise BatchConfigError(message)
+        step = Decimal(str(outcome.effective_inputs["timestep_hours"]))
+        # RORBwin excess labels start one timestep after the physical clock origin.
+        clock = model_clock_hours(step, len(selected[0].flow_m3_s) + 1)
         buffer = io.StringIO(newline="")
         buffer.write(
             "PyRORB CSV Rainfall Excess Output File\n"
@@ -1178,9 +1182,8 @@ class ProjectBatchReport:
                 f"{label} ({series.computational_order})" for label, series in zip(labels, selected, strict=True)
             )
         writer.writerow(("Inc", "Time (hrs)", *labels))
-        step = Decimal(str(outcome.effective_inputs["timestep_hours"]))
         for increment, values in enumerate(zip(*(series.flow_m3_s for series in selected), strict=True), start=1):
-            writer.writerow((increment, increment * step, *values))
+            writer.writerow((increment, clock[increment], *values))
         return buffer.getvalue()
 
     def to_text(self) -> str:

@@ -6,7 +6,6 @@
 
 | Area | Next action | Tracking issues |
 | --- | --- | --- |
-| Maintenance | Verify shared report handling, codecs and Monte Carlo execution against the pre-refactor evidence. | [#461](https://github.com/Chain-Frost/pyrorb/issues/461) |
 | Project workflow | Define consistent project folders and native CATG/PAR handoff for ensembles, climate ensembles and Monte Carlo. Retain original inputs and dependencies. | [#459](https://github.com/Chain-Frost/pyrorb/issues/459), #3, #7, #144, #197 |
 | Deferred evidence | Use the [single test-machine handoff](https://github.com/Chain-Frost/pyrorb/issues/451) for outstanding Windows observations and offline ARR donor replay. | #451, #407 |
 | Deterministic rainfall | Qualify native representative selection, preburst pattern selection and sampled losses below preburst. Keep engineering rankings separately identified. | #8, #152, #273, #323 |

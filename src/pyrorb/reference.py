@@ -12,13 +12,15 @@ import subprocess
 import time
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import uuid4
 
+from ._json import decode_json
 from .rorb_codec import bind_stm, parse_catg, serialize_cmd_par
 from .rorb_model import ParameterSet, RunModel
+from .rorb_readers.reader_types import Section, exact_number
 from .rorb_readers.readers import read_rorb_table_file
 
 SCHEMA_VERSION = 1
@@ -52,17 +54,14 @@ class Parameters:
     @classmethod
     def from_mapping(cls, raw: dict[str, Any]) -> Parameters:
         try:
-            values = (Decimal(str(raw[key])) for key in ("kc", "m", "initial_loss_mm", "continuing"))
+            values = (exact_number(str(raw[key])) for key in ("kc", "m", "initial_loss_mm", "continuing"))
             kc, m, initial_loss, continuing = values
-        except (KeyError, InvalidOperation) as exc:
-            message = "Parameters require numeric kc, m, initial_loss_mm and continuing"
+        except (KeyError, ValueError) as exc:
+            message = "Parameters require finite numeric kc, m, initial_loss_mm and continuing"
             raise ValueError(message) from exc
         flag = raw.get("loss_model")
         if type(flag) is not int or flag not in (1, 2):
             message = "Only loss_model 1 (IL/CL) or 2 (IL/ROC) is supported"
-            raise ValueError(message)
-        if any(not value.is_finite() for value in (kc, m, initial_loss, continuing)):
-            message = "Parameters must be finite"
             raise ValueError(message)
         if kc <= 0 or m <= 0 or initial_loss < 0 or continuing < 0:
             message = "kc and m must be positive; losses must be nonnegative"
@@ -121,7 +120,7 @@ def fingerprint(path: Path) -> dict[str, str | int]:
 
 
 def _load(spec_file: Path) -> dict[str, Any]:
-    decoded: object = json.loads(spec_file.read_text(encoding="utf-8"))
+    decoded = decode_json(spec_file.read_text(encoding="utf-8"), ValueError)
     if not isinstance(decoded, dict):
         message = "Capture spec must be a JSON object"
         raise TypeError(message)
@@ -142,7 +141,11 @@ def _load(spec_file: Path) -> dict[str, Any]:
     if not isinstance(raw["provenance"], dict) or not isinstance(raw["effective_settings"], dict):
         message = "provenance and effective_settings must be objects"
         raise TypeError(message)
-    raw_prints: object = raw["requested_print_locations"]
+    _validate_report_contract(raw["requested_print_locations"], raw["expected_steps"])
+    return raw
+
+
+def _validate_report_contract(raw_prints: object, count: object) -> None:
     if not isinstance(raw_prints, dict) or not raw_prints:
         message = "requested_print_locations must map HydNNN column IDs to actual location identities"
         raise ValueError(message)
@@ -152,11 +155,9 @@ def _load(spec_file: Path) -> dict[str, Any]:
     ):
         message = "requested_print_locations must map HydNNN column IDs to actual location identities"
         raise ValueError(message)
-    count = raw["expected_steps"]
     if count is not None and (type(count) is not int or count <= 0):
         message = "expected_steps must be a positive integer or null (unverified horizon)"
         raise ValueError(message)
-    return raw
 
 
 def _path(spec_file: Path, raw: str) -> Path:
@@ -204,9 +205,13 @@ def _files(root: Path, excluded: set[Path]) -> list[dict[str, str | int]]:
     return [_record(path, root) for path in paths]
 
 
-def _check_report(
-    path: Path, expected_prints: dict[str, str], expected_steps: int | None
-) -> tuple[Outcome, dict[str, Any]]:
+def check_capture_report(
+    path: Path,
+    expected_prints: dict[str, str],
+    expected_steps: int | None,
+    *,
+    expected_sha256: str | None = None,
+) -> tuple[Outcome, dict[str, Any], Section | None]:
     """Apply source-specific capture policy to the canonical unverified table.
 
     The full Inc/Time grammar, numeric validation, source records, contiguous
@@ -214,21 +219,28 @@ def _check_report(
     admits a native capture only against its separately declared print IDs,
     horizon and provenance; a readable table is not numerical acceptance.
     """
+    _validate_report_contract(expected_prints, expected_steps)
     try:
         document = read_rorb_table_file(path, max_bytes=64 * 1024 * 1024)
     except (OSError, UnicodeError, ValueError) as exc:
-        return "incomplete_output", {"reason": f"Canonical report read failed: {exc}"}
+        return "incomplete_output", {"reason": f"Canonical report read failed: {exc}"}, None
+    if expected_sha256 is not None and document.sha256 != expected_sha256:
+        return "incomplete_output", {"reason": "Report changed since manifest verification"}, None
 
     tables = [section for section in document.sections if section.name.startswith("hydrographs_")]
     if len(tables) != 1:
-        return "incomplete_output", {"reason": f"Expected one Inc/Time table; found {len(tables)}"}
+        return "incomplete_output", {"reason": f"Expected one Inc/Time table; found {len(tables)}"}, None
     table = tables[0]
     names = table.columns[1:]
     if len(names) != len(set(names)) or set(names[2:]) != set(expected_prints):
-        return "incomplete_output", {
-            "reason": "Printed hydrograph columns differ from requested print identities",
-            "columns": names,
-        }
+        return (
+            "incomplete_output",
+            {
+                "reason": "Printed hydrograph columns differ from requested print identities",
+                "columns": names,
+            },
+            None,
+        )
     summary: dict[str, Any] = {
         "columns": names,
         "rows": len(table.rows),
@@ -239,17 +251,17 @@ def _check_report(
         summary["reader_errors"] = [
             diagnostic.code for diagnostic in document.diagnostics if diagnostic.severity == "error"
         ]
-        return "incomplete_output", summary
+        return "incomplete_output", summary, None
     if not table.rows or (expected_steps is not None and len(table.rows) != expected_steps):
         summary["reason"] = "Empty/incomplete hydrograph table or unexpected horizon"
-        return "incomplete_output", summary
+        return "incomplete_output", summary, None
     if expected_steps is None:
         summary["reason"] = "Expected timestep count not supplied: cannot establish completeness"
-        return "captured_unverified", summary
+        return "captured_unverified", summary, None
 
     if all(table.source_decimal(i, column) == 0 for i in range(len(table.rows)) for column in names[2:]):
-        return "zero_runoff", summary
-    return "success", summary
+        return "zero_runoff", summary, table
+    return "success", summary, table
 
 
 def _diagnostics(paths: list[Path]) -> dict[str, list[str]]:
@@ -488,7 +500,7 @@ def capture_cmd(  # noqa: C901 -- single-case subprocess/evidence lifecycle, no 
                 elif len(reports) > 1:
                     outcome = "incomplete_output"
                 else:
-                    outcome, manifest["hydrograph_check"] = _check_report(
+                    outcome, manifest["hydrograph_check"], _ = check_capture_report(
                         reports[0], spec["requested_print_locations"], spec["expected_steps"]
                     )
                 if (diagnostics["warnings"] or manifest["provenance_gaps"]) and outcome in ("success", "zero_runoff"):
@@ -579,9 +591,9 @@ def _evidence_problem(root: Path, entry: object) -> str | None:
     return None
 
 
-def verify_manifest(manifest_path: Path) -> list[str]:
-    """Offline, read-only audit of all staged inputs and retained outputs."""
-    decoded: object = json.loads(manifest_path.read_text(encoding="utf-8"))
+def audit_manifest(manifest_path: Path) -> tuple[dict[str, Any], list[str]]:
+    """Return the exact decoded manifest audited against the retained evidence."""
+    decoded = decode_json(manifest_path.read_text(encoding="utf-8"), ValueError)
     if not isinstance(decoded, dict):
         message = "Unrecognised capture manifest schema"
         raise TypeError(message)
@@ -602,4 +614,9 @@ def verify_manifest(manifest_path: Path) -> list[str]:
     if isinstance(capture_candidate, dict):
         capture = cast("dict[str, Any]", capture_candidate)
         entries.extend(capture[key] for key in ("stdout.bin", "stderr.bin") if key in capture)
-    return [problem for entry in entries if (problem := _evidence_problem(root, entry)) is not None]
+    return manifest, [problem for entry in entries if (problem := _evidence_problem(root, entry)) is not None]
+
+
+def verify_manifest(manifest_path: Path) -> list[str]:
+    """Offline, read-only audit of all staged inputs and retained outputs."""
+    return audit_manifest(manifest_path)[1]

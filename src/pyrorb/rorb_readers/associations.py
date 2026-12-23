@@ -3,18 +3,18 @@
 import csv
 import math
 from collections.abc import Mapping
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import TypeAlias
 
-from .reader_types import Record, RorbDocument, Section
+from .._printed import print_interval
+from .reader_types import Record, RorbDocument, Section, exact_number
 from .readers import read_rorb_file
 
 BatchEventKey: TypeAlias = tuple[int, str, str, str, int]
 
 # The focused wheel supports Python 3.13. Keep the exception tuple named:
 # Ruff targeting the full 3.14 distribution otherwise emits PEP 758 syntax.
-_PEAK_SOURCE_ERRORS = (IndexError, ValueError, InvalidOperation, csv.Error, StopIteration)
+_PEAK_SOURCE_ERRORS = (IndexError, ValueError, csv.Error, StopIteration)
 
 
 def batch_event_key(row: Record) -> BatchEventKey:
@@ -30,16 +30,6 @@ def batch_event_key(row: Record) -> BatchEventKey:
 
 def _basename(reference: str) -> str:
     return reference.replace("\\", "/").rsplit("/", 1)[-1]
-
-
-def _printed_peak(token: str) -> tuple[Decimal, Decimal]:
-    """Return a finite source value and the decimal resolution of its printed token."""
-    value = Decimal(token.strip().replace("D", "E").replace("d", "e"))
-    if not value.is_finite():
-        msg = "A printed peak must be finite."
-        raise ValueError(msg)
-    resolution = Decimal(1).scaleb(int(value.as_tuple().exponent))
-    return value, resolution
 
 
 def _matches_peaks(batch: RorbDocument, row: Record, csv_doc: RorbDocument) -> bool:
@@ -62,20 +52,22 @@ def _matches_peaks(batch: RorbDocument, row: Record, csv_doc: RorbDocument) -> b
             # Run rows include a printed Unit token, so the source peak index
             # equals its column index in the validated table (which adds "line").
             batch_index = batch_columns.index(site_id)
-            expected, batch_resolution = _printed_peak(batch_tokens[batch_index])
+            expected = exact_number(batch_tokens[batch_index])
+            batch_low, batch_high = print_interval(expected)
 
             # CSV source rows omit the provenance "line" column.
             csv_index = table.columns.index(matches[0]) - 1
             csv_line = csv_doc.lines[int(str(peak_row["line"])) - 1]
             csv_tokens = next(csv.reader([csv_line], strict=True))
-            observed, csv_resolution = _printed_peak(csv_tokens[csv_index])
+            observed = exact_number(csv_tokens[csv_index])
+            csv_low, csv_high = print_interval(observed)
         except _PEAK_SOURCE_ERRORS:
             return False
 
         # Reject an unexpected mapping between source tokens and parsed records.
         if float(expected) != float(str(row[site_id])) or float(observed) != float(str(peak_row[matches[0]])):
             return False
-        if abs(observed - expected) > (batch_resolution + csv_resolution) / 2:
+        if batch_high < csv_low or csv_high < batch_low:
             return False
     return bool(batch.section("sites").rows)
 

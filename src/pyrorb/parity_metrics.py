@@ -7,9 +7,10 @@ rainfall-loss and network transport. No reference executable or files are read.
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from itertools import pairwise
 
+from pyrorb._printed import half_print_unit, print_interval, printed_value
 from pyrorb.reach_analysis import audit_reach_balance
 from pyrorb.reach_routing import RoutingDomainError
 
@@ -72,39 +73,46 @@ def _valid_step(dt_hours: float) -> None:
         raise RoutingDomainError(msg)
 
 
-def _read_tokens(tokens: Sequence[str]) -> tuple[tuple[float, ...], tuple[float, ...]]:
+def _read_tokens(tokens: Sequence[str]) -> tuple[tuple[Decimal, ...], tuple[float, ...], tuple[float, ...]]:
     if not tokens:
         msg = "At least one printed discharge token is required."
         raise ValueError(msg)
-    values: list[float] = []
-    half_units: list[float] = []
-    for index, token in enumerate(tokens):
-        try:
-            decimal = Decimal(token)
-            if not decimal.is_finite():
-                msg = f"Non-finite printed discharge at sample {index}."
-                raise ValueError(msg)  # noqa: TRY301 -- token-level source diagnostic
-            exponent = decimal.as_tuple().exponent
-            if not isinstance(exponent, int):
-                msg = f"Invalid printed resolution at sample {index}."
-                raise TypeError(msg)  # noqa: TRY301 -- token-level source diagnostic
-            half_unit = Decimal(5).scaleb(exponent - 1)
-            value = float(decimal)
-            unit = float(half_unit)
-        except (InvalidOperation, OverflowError, TypeError, ValueError) as exc:
-            msg = f"Invalid printed discharge token at sample {index}."
-            raise ValueError(msg) from exc
-        if not decimal.is_finite() or not math.isfinite(value) or value < 0 or not math.isfinite(unit) or unit <= 0:
-            msg = f"Non-finite or negative printed discharge at sample {index}."
+    try:
+        exact = tuple(printed_value(token, label=f"Discharge sample {i}") for i, token in enumerate(tokens))
+    except ValueError as exc:
+        msg = f"Invalid printed discharge. {exc}"
+        raise ValueError(msg) from exc
+    values = tuple(map(float, exact))
+    half_units = tuple(float(half_print_unit(value)) for value in exact)
+    for index, (value, unit) in enumerate(zip(values, half_units, strict=True)):
+        if not math.isfinite(value) or not math.isfinite(unit) or unit <= 0:
+            msg = f"Unrepresentable printed discharge or resolution at sample {index}."
             raise ValueError(msg)
-        values.append(value)
-        half_units.append(unit)
-    return tuple(values), tuple(half_units)
+    return exact, values, half_units
 
 
-def _within_print_half_unit(value: float, native_token: str, half_unit: float) -> bool:
-    """Preserve exact half-unit ties without binary-float subtraction drift."""
-    return abs(Decimal(str(value)) - Decimal(native_token)) <= Decimal(str(half_unit))
+def _within_print_half_unit(value: float, native: Decimal) -> bool:
+    """Compare the candidate's decimal text without rounding a difference first."""
+    low, high = print_interval(native)
+    return low <= Decimal(str(value)) <= high
+
+
+def _balance_inputs(
+    prescribed: Sequence[float], inflow_tokens: Sequence[str], outflow_tokens: Sequence[str]
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    upstream, _, _ = _read_tokens(inflow_tokens)
+    exact, downstream, eps = _read_tokens(outflow_tokens)
+    if len(prescribed) != len(upstream) or len(upstream) != len(downstream):
+        msg = "The prescribed and printed sample grids must match."
+        raise ValueError(msg)
+    for index, (value, printed) in enumerate(zip(prescribed, upstream, strict=True)):
+        if not math.isfinite(value) or value < 0 or not _within_print_half_unit(value, printed):
+            msg = f"Prescribed inflow is not reproduced by the native upstream print at sample {index}."
+            raise ValueError(msg)
+    # Only the documented Qout[0] = Qin[0] convention justifies exact initial state.
+    if exact[0] == Decimal(str(prescribed[0])):
+        eps = (0.0, *eps[1:])
+    return downstream, eps
 
 
 def _integral(samples: Sequence[float], dt_hours: float) -> float:
@@ -127,7 +135,7 @@ def assess_printed_parity(
     larger of observed magnitude and the individual half-print-unit.
     """
     _valid_step(dt_hours)
-    native, half_units = _read_tokens(native_tokens)
+    exact, native, half_units = _read_tokens(native_tokens)
     predictions = tuple(predicted_m3_s)
     if len(predictions) != len(native):
         msg = "Native and predicted sample counts differ."
@@ -143,7 +151,7 @@ def assess_printed_parity(
             raise ValueError(msg)
         error = abs(predicted - reference)
         errors.append(error)
-        if _within_print_half_unit(predicted, native_tokens[index], half_unit):
+        if _within_print_half_unit(predicted, exact[index]):
             within += 1
         elif first is None:
             first = index
@@ -191,21 +199,7 @@ def audit_printed_linear_balance(
     if not math.isfinite(coefficient_k) or coefficient_k < 0:
         msg = "Combined k must be finite and nonnegative."
         raise RoutingDomainError(msg)
-    upstream, upstream_eps = _read_tokens(printed_inflow_tokens)
-    downstream, eps = _read_tokens(printed_outflow_tokens)
-    if len(prescribed_inflow_m3_s) != len(upstream) or len(upstream) != len(downstream):
-        msg = "The prescribed and printed sample grids must match."
-        raise ValueError(msg)
-    for index, (prescribed, _printed, unit) in enumerate(
-        zip(prescribed_inflow_m3_s, upstream, upstream_eps, strict=True)
-    ):
-        if (
-            not math.isfinite(prescribed)
-            or prescribed < 0
-            or not _within_print_half_unit(prescribed, printed_inflow_tokens[index], unit)
-        ):
-            msg = f"Prescribed inflow is not reproduced by the native upstream print at sample {index}."
-            raise ValueError(msg)
+    downstream, eps = _balance_inputs(prescribed_inflow_m3_s, printed_inflow_tokens, printed_outflow_tokens)
     audit = audit_reach_balance(
         prescribed_inflow_m3_s,
         downstream,
@@ -213,10 +207,6 @@ def audit_printed_linear_balance(
         exponent_m=1.0,
         time_step_hours=dt_hours,
     )
-    # The initial storage is exact when the printed first output equals the
-    # independently prescribed initial flow (Qout[0] = Qin[0]).
-    if Decimal(printed_outflow_tokens[0]) == Decimal(str(prescribed_inflow_m3_s[0])):
-        eps = (0.0, *eps[1:])
     half_step = dt_hours * 0.5
     step_bounds = tuple(
         3600.0 * ((coefficient_k + half_step) * eps[index] + abs(coefficient_k - half_step) * eps[index - 1])
@@ -305,21 +295,7 @@ def audit_printed_nonlinear_balance(
     if not math.isfinite(exponent_m) or exponent_m <= 0:
         msg = "Nonlinear storage exponent m must be finite and positive."
         raise RoutingDomainError(msg)
-    upstream, upstream_eps = _read_tokens(printed_inflow_tokens)
-    downstream, eps = _read_tokens(printed_outflow_tokens)
-    if len(prescribed_inflow_m3_s) != len(upstream) or len(upstream) != len(downstream):
-        msg = "The prescribed and printed sample grids must match."
-        raise ValueError(msg)
-    for index, (prescribed, _printed, unit) in enumerate(
-        zip(prescribed_inflow_m3_s, upstream, upstream_eps, strict=True)
-    ):
-        if (
-            not math.isfinite(prescribed)
-            or prescribed < 0
-            or not _within_print_half_unit(prescribed, printed_inflow_tokens[index], unit)
-        ):
-            msg = f"Prescribed inflow is not reproduced by the native upstream print at sample {index}."
-            raise ValueError(msg)
+    downstream, eps = _balance_inputs(prescribed_inflow_m3_s, printed_inflow_tokens, printed_outflow_tokens)
     audit = audit_reach_balance(
         prescribed_inflow_m3_s,
         downstream,
@@ -327,9 +303,6 @@ def audit_printed_nonlinear_balance(
         exponent_m=exponent_m,
         time_step_hours=dt_hours,
     )
-    # Only the documented Qout[0]=Qin[0] convention justifies exact initial state.
-    if Decimal(printed_outflow_tokens[0]) == Decimal(str(prescribed_inflow_m3_s[0])):
-        eps = (0.0, *eps[1:])
     storage_bounds = tuple(
         _nonlinear_storage_rounding_bound(q, unit, k=coefficient_k, m=exponent_m)
         for q, unit in zip(downstream, eps, strict=True)

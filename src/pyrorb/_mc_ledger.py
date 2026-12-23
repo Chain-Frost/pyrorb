@@ -365,7 +365,7 @@ def checked_rows(
     allow_partial_tail: bool = False,
     effective_events: Iterator[EffectiveMCEvent] | None = None,
     update_digest: Callable[[bytes], None] | None = None,
-) -> Iterator[tuple[dict[str, object], str]]:
+) -> Iterator[tuple[dict[str, object], str, EffectiveMCEvent]]:
     """Only an unchanged complete-prefix checkpoint may be resumed.
 
     A new extended plan revision changes the request SHA and weights. It must
@@ -405,7 +405,7 @@ def checked_rows(
         ):
             message = f"Mixed or reordered checkpoint at event {count}"
             raise MCRunError(message)
-        yield row, previous
+        yield row, previous, candidate
 
 
 def existing_prefix(
@@ -413,7 +413,7 @@ def existing_prefix(
 ) -> tuple[int, str]:
     count = 0
     previous = hashlib.sha256(encode_jsonl_line(expected)).hexdigest()
-    for ordinal, (_, checksum) in enumerate(
+    for ordinal, (_, checksum, _) in enumerate(
         checked_rows(path, expected, request_path, allow_partial_tail=allow_partial_tail), start=1
     ):
         count = ordinal
@@ -476,11 +476,6 @@ def append_ledger_batch(
     return previous
 
 
-def append_ledger(path: Path, record: dict[str, object], previous: str) -> str:
-    with path.open("ab") as stream:
-        return append_ledger_batch(stream, [record], previous)
-
-
 def count_ledger_record(record: dict[str, object], counts: Counter[str]) -> int:
     """Account for one complete row, preserving zero and failure distinctions."""
     status = record["status"]
@@ -515,7 +510,7 @@ def summarise_ledger(
         message = "MC ledger differs from the independently pinned original SHA-256"
         raise MCRunError(message)
     counts: Counter[str] = Counter()
-    zeros = sum(count_ledger_record(record, counts) for record, _ in checked_rows(path, expected, request_path))
+    zeros = sum(count_ledger_record(record, counts) for record, _, _ in checked_rows(path, expected, request_path))
     if sha256_file(path) != ledger_digest:
         message = "MC ledger changed during verified summary"
         raise MCRunError(message)

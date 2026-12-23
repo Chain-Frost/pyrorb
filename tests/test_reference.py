@@ -92,8 +92,9 @@ def test_one_isa_one_burst_renderer_and_ambiguous_loss_flag(tmp_path: Path) -> N
     assert parameters.as_effective()["continuing_unit"] == "runoff_coefficient"
     with pytest.raises(ValueError, match="Only loss_model"):
         Parameters.from_mapping({"kc": 15, "m": 0.8, "initial_loss_mm": 20, "continuing": 2, "loss_model": 3})
-    with pytest.raises(ValueError, match="finite"):
-        Parameters.from_mapping({"kc": "NaN", "m": 0.8, "initial_loss_mm": 20, "continuing": 2, "loss_model": 1})
+    for token in ("NaN", "1__0"):
+        with pytest.raises(ValueError, match="finite"):
+            Parameters.from_mapping({"kc": token, "m": 0.8, "initial_loss_mm": 20, "continuing": 2, "loss_model": 1})
 
 
 @pytest.mark.parametrize("coefficient", ["0", "0.5", "1"])
@@ -311,3 +312,63 @@ def test_evidence_inventory_error_preserves_manifest(tmp_path: Path, monkeypatch
     assert record["outcome"] == "inventory_failed"
     assert "Unable to enumerate" in record["diagnostics"]["errors"][0]
     assert (manifest.parent / "stdout.bin").read_bytes().startswith(b"mock stdout")
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        "Inc Time Hyd001 Hyd002\n1 0 1 2\n3 1 3 4\nEnd\n",
+        "Inc Time Hyd001 Hyd002\n1 0 1 2\n2 0 3 4\nEnd\n",
+        "Inc Time Hyd001 Hyd003\n1 0 1 2\n2 1 3 4\nEnd\n",
+        "Inc Time Hyd001 Hyd002\n1 0 1 2\nEnd\n",
+    ],
+)
+def test_cached_comparison_rechecks_claimed_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, report: str
+) -> None:
+    spec = _spec(tmp_path)
+    _mock_execution(monkeypatch, report=report)
+    path = capture_cmd(spec, tmp_path / "captures", execute=True)
+    assert path is not None
+    manifest = _read(path)
+    assert manifest["outcome"] == "incomplete_output"
+    manifest["outcome"] = "success"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert verify_manifest(path) == []
+    result = compare_cached(path, path, Tolerance("test-exact", 0, 0))
+    assert result.status == "invalid_evidence"
+    assert result.compared_points == 0
+
+
+def test_cached_comparison_uses_fortran_numbers_and_preserves_raw_clocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = _spec(tmp_path)
+    policy = Tolerance("test-exact", 0, 0)
+    _mock_execution(monkeypatch)
+    first = capture_cmd(spec, tmp_path / "captures", execute=True)
+    assert first is not None
+    for clock in ("1", "1.00"):
+        _mock_execution(monkeypatch, report=f"Inc Time Hyd001 Hyd002\n1 0 1D+00 2\n2 {clock} 3 4\nEnd\n")
+        second = capture_cmd(spec, tmp_path / "captures", execute=True)
+        assert second is not None
+        result = compare_cached(first, second, policy)
+        assert result.status == ("pass" if clock == "1" else "fail")
+        assert result.compared_points == (4 if clock == "1" else 2)
+
+
+def test_cached_comparison_rejects_inconsistent_or_ambiguous_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = _spec(tmp_path)
+    _mock_execution(monkeypatch)
+    path = capture_cmd(spec, tmp_path / "captures", execute=True)
+    assert path is not None
+    policy = Tolerance("test-exact", 0, 0)
+    manifest = _read(path)
+    manifest["outcome"] = "zero_runoff"
+    incorrect = json.dumps(manifest)
+    ambiguous = incorrect.replace('"outcome": "zero_runoff"', '"outcome": "zero_runoff", "outcome": "success"')
+    for text in (incorrect, ambiguous):
+        path.write_text(text, encoding="utf-8")
+        assert compare_cached(path, path, policy).status == "invalid_evidence"

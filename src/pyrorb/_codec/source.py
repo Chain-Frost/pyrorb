@@ -30,7 +30,6 @@ Dialect = Literal[
     "fit_direct_depth",
 ]
 Status = Literal["invalid", "unsupported"]
-NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eEdD][+-]?[0-9]+)?\Z")
 GAUGING_CONTROLS: tuple[FractionalControlCode, ...] = ("7.1", "7.2")
 
 
@@ -128,14 +127,11 @@ def problem(message: str, line: int | None = None, *, unsupported: bool = False)
 
 
 def parse_number(token: str, line: int) -> Decimal:
-    clean = token.strip()
-    if NUMBER.fullmatch(clean) is None:
-        message = f"Invalid numeric token {token!r}"
-        raise problem(message, line)
     try:
-        return decimal_number(clean)
+        return decimal_number(token)
     except ValueError as exc:
-        raise problem(str(exc), line) from exc
+        message = f"Invalid numeric token {token!r}"
+        raise problem(message, line) from exc
 
 
 def parse_integer(token: str, line: int, *, minimum: int = 0, maximum: int = 1_000_000) -> int:

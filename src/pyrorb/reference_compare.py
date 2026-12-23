@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
-from pyrorb.reference import verify_manifest
+from pyrorb.reference import audit_manifest, check_capture_report
+from pyrorb.rorb_readers.reader_types import Section
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,60 +36,22 @@ class Comparison:
     compared_points: int
 
 
-def _report(root: Path, manifest: dict[str, Any]) -> Path:
-    reports = [row["path"] for row in manifest["outputs"] if str(row["path"]).lower().endswith(".out")]
+def _report(root: Path, manifest: dict[str, Any]) -> Section:
+    reports = [row for row in manifest["outputs"] if str(row["path"]).lower().endswith(".out")]
     if len(reports) != 1:
         message = "Comparison requires exactly one retained .out report per case"
         raise ValueError(message)
-    return root / str(reports[0])
-
-
-def _numeric_rows(lines: list[str], start: int, column_count: int) -> tuple[list[list[str]], list[list[float]]]:
-    rows: list[list[float]] = []
-    raw_rows: list[list[str]] = []
-    for line in lines[start:]:
-        tokens = line.split()
-        if not tokens:
-            if rows:
-                break
-            continue
-        try:
-            float(tokens[0])
-        except ValueError:
-            if rows:
-                break
-            continue
-        if len(tokens) != column_count:
-            message = "Report contains a partial or extra hydrograph row"
-            raise ValueError(message)
-        try:
-            values = [float(token) for token in tokens]
-        except ValueError as exc:
-            message = "Report contains a nonnumeric hydrograph row"
-            raise ValueError(message) from exc
-        if not all(map(math.isfinite, values)):
-            message = "Report contains nonfinite values"
-            raise ValueError(message)
-        rows.append(values)
-        raw_rows.append(tokens)
-    if not rows:
-        message = "Report contains no hydrograph rows"
+    report = reports[0]
+    outcome, summary, table = check_capture_report(
+        root / report["path"],
+        manifest["requested_print_locations"],
+        manifest["expected_steps"],
+        expected_sha256=report["sha256"],
+    )
+    if table is None or outcome != manifest["outcome"]:
+        message = summary.get("reason", "Reported discharge contradicts the recorded capture outcome")
         raise ValueError(message)
-    return raw_rows, rows
-
-
-def _table(path: Path) -> tuple[list[str], list[list[str]], list[list[float]]]:
-    text = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    headings = [i for i, line in enumerate(text) if line.split()[:2] == ["Inc", "Time"]]
-    if len(headings) != 1:
-        message = "Report does not contain exactly one Inc/Time table"
-        raise ValueError(message)
-    columns = text[headings[0]].split()
-    if len(columns) < 3 or len(set(columns)) != len(columns):
-        message = "Report has invalid or duplicate hydrograph identifiers"
-        raise ValueError(message)
-    raw_rows, rows = _numeric_rows(text, headings[0] + 1, len(columns))
-    return columns, raw_rows, rows
+    return table
 
 
 def _input_hashes(manifest: dict[str, Any]) -> dict[str, str]:
@@ -116,49 +78,45 @@ def _compatibility_issue(left: dict[str, Any], right: dict[str, Any]) -> str | N
     return None
 
 
-def _hydrograph_differences(
-    names: list[str],
-    raw_a: list[list[str]],
-    raw_b: list[list[str]],
-    a: list[list[float]],
-    b: list[list[float]],
-    policy: Tolerance,
-) -> tuple[tuple[str, ...], int]:
+def _hydrograph_differences(a: Section, b: Section, policy: Tolerance) -> tuple[tuple[str, ...], int]:
+    """Compare canonical numeric rows while retaining exact source clock labels."""
+    names = a.columns[3:]
     differences: list[str] = []
-    for column, name in enumerate(names[2:], start=2):
-        peak_a = max(range(len(a)), key=lambda i: a[i][column])
-        peak_b = max(range(len(b)), key=lambda i: b[i][column])
+    for name in names:
+        peak_a = max(range(len(a.rows)), key=lambda i: cast("float", a.rows[i][name]))
+        peak_b = max(range(len(b.rows)), key=lambda i: cast("float", b.rows[i][name]))
         if peak_a != peak_b:
             differences.append(f"{name}: first peak increment differs ({peak_a + 1} vs {peak_b + 1})")
     compared = 0
-    for index, (row_a, row_b) in enumerate(zip(a, b, strict=True), start=1):
-        if raw_a[index - 1][:2] != raw_b[index - 1][:2]:
-            differences.append(f"Row {index}: raw increment/time labels differ")
+    for index, (row_a, row_b) in enumerate(zip(a.rows, b.rows, strict=True)):
+        if any(a.source_tokens[index][label] != b.source_tokens[index][label] for label in ("Inc", "Time")):
+            differences.append(f"Row {index + 1}: raw increment/time labels differ")
             continue
-        for name, value_a, value_b in zip(names[2:], row_a[2:], row_b[2:], strict=True):
+        for name in names:
+            value_a = cast("float", row_a[name])
+            value_b = cast("float", row_b[name])
             compared += 1
             allowance = max(policy.absolute, policy.relative * max(abs(value_a), abs(value_b), policy.near_zero_floor))
             if abs(value_a - value_b) > allowance:
-                differences.append(f"Row {index} {name}: {value_a} vs {value_b} (limit {allowance})")
+                differences.append(f"Row {index + 1} {name}: {value_a} vs {value_b} (limit {allowance})")
     return tuple(differences), compared
 
 
 def compare_cached(left_path: Path, right_path: Path, policy: Tolerance) -> Comparison:
     """Compare pinned same-profile cases, never launch either RORB executable."""
-    problems = [*verify_manifest(left_path), *verify_manifest(right_path)]
-    if problems:
-        return Comparison("invalid_evidence", tuple(problems), policy.policy_id, 0)
-    left: dict[str, Any] = json.loads(left_path.read_text(encoding="utf-8"))
-    right: dict[str, Any] = json.loads(right_path.read_text(encoding="utf-8"))
-    reason = _compatibility_issue(left, right)
-    if reason is not None:
-        return Comparison("not_comparable", (reason,), policy.policy_id, 0)
     try:
-        names_a, raw_a, a = _table(_report(left_path.parent, left))
-        names_b, raw_b, b = _table(_report(right_path.parent, right))
-    except (KeyError, ValueError) as exc:
+        left, left_errors = audit_manifest(left_path)
+        right, right_errors = audit_manifest(right_path)
+        if left_errors or right_errors:
+            return Comparison("invalid_evidence", (*left_errors, *right_errors), policy.policy_id, 0)
+        reason = _compatibility_issue(left, right)
+        if reason is not None:
+            return Comparison("not_comparable", (reason,), policy.policy_id, 0)
+        a = _report(left_path.parent, left)
+        b = _report(right_path.parent, right)
+    except (KeyError, OSError, TypeError, ValueError) as exc:
         return Comparison("invalid_evidence", (str(exc),), policy.policy_id, 0)
-    if names_a != names_b or len(a) != len(b) or len(a) != left["expected_steps"]:
-        return Comparison("fail", ("Report columns or row counts differ",), policy.policy_id, 0)
-    differences, compared = _hydrograph_differences(names_a, raw_a, raw_b, a, b, policy)
+    if a.columns != b.columns:
+        return Comparison("fail", ("Report columns differ",), policy.policy_id, 0)
+    differences, compared = _hydrograph_differences(a, b, policy)
     return Comparison("fail" if differences else "pass", differences, policy.policy_id, compared)

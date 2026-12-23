@@ -149,3 +149,21 @@ def test_integrated_audit_never_launches_native_programs(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(subprocess, "run", reject_subprocess)
     assert _review().numerical_acceptance == "unassessed"
+
+
+def test_recorded_print_uses_fortran_exponents_for_flow_and_reported_volume() -> None:
+    flows, times = _tokens_and_times()
+    expected = _review()
+    volume = expected.native_reporting.inclusive_sample_sum_m3
+    actual = review_recorded_print(
+        _model_result(),
+        tuple(f"{flow}D+00" for flow in flows),
+        model_print_id="print_1",
+        native_column_id="Hyd001",
+        engine_profile=expected.engine_profile,
+        raw_native_time_tokens=times,
+        native_reported_volume_text=f"{volume}d0",
+    )
+    assert actual.native_reporting.inclusive_sample_sum_m3 == volume
+    assert actual.native_reporting.sample_sum_consistent_with_report is True
+    assert actual.native_reporting.raw_native_time_tokens == times

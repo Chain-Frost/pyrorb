@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 
+from pyrorb._output import write_new_file
 from pyrorb.arr_data import SCHEMA_VERSION, ARRDocument, IFDDataset
 
 
@@ -199,5 +200,4 @@ def legacy_preburst_csv(document: ARRDocument) -> str:
 
 def write_new(path: Path, content: str) -> None:
     """Create a new report without overwriting any existing file, including source."""
-    with path.open("xb") as stream:
-        stream.write(content.encode("utf-8"))
+    write_new_file(path, content)

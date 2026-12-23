@@ -23,8 +23,8 @@ from ..rorb_model import (
     StorageElevationTable,
     SubArea,
 )
+from ..rorb_readers.reader_types import NUMBER
 from .source import (
-    NUMBER,
     RorbFormatError,
     SourceSpan,
     is_comment,
