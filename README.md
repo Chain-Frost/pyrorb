@@ -6,6 +6,8 @@ The repository, distribution and sole Python import namespace are `pyrorb`. The 
 
 For calibration, see the [published workflow guide](docs/work/2026-12-20-pyr7-integration.md) and the [multi-event example](docs/CALIBRATION_WORKFLOW.md). The latter requires a checkout containing [PYR8](docs/work/2026-12-20-pyr8-integration.md).
 
+Inspect [CATG drawings and computational dependencies](docs/CATG_NETWORK.md) before routing. Export [result series and static figures](docs/RESULT_PLOTS.md) after routing. Both Python APIs work without PyRomb. Only figure rendering requires Matplotlib.
+
 ## Install and execute a supplied storm
 
 Python **3.11–3.14** on Linux or Windows is supported. Install the published package into the Python environment you intend to use:

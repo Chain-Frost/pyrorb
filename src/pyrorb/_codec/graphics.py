@@ -504,7 +504,7 @@ def is_node_text(tokens: list[str]) -> bool:
 
 
 def _graphical_node_records(
-    header: tuple[str, ...], start: int, end: int, *, ge649: bool
+    header: tuple[str, ...], start: int, end: int, *, ge649: bool, minimum_columns: int
 ) -> tuple[tuple[int, str], ...]:
     """Retain bounded 6.45 node names without treating them as numeric records.
 
@@ -520,7 +520,7 @@ def _graphical_node_records(
         if not raw or raw == "C":
             continue
         tokens = raw.split()
-        if len(tokens) >= 13 and tokens[0] == "C" and NUMBER.fullmatch(tokens[1]) is not None:
+        if len(tokens) >= minimum_columns and tokens[0] == "C" and NUMBER.fullmatch(tokens[1]) is not None:
             if area_comment:
                 message = "Missing GE 6.49 node area comment"
                 raise problem(message, i + 1, unsupported=True)
@@ -565,7 +565,7 @@ def graphic_entity_rows(
     reach_coordinate_components = 0
     coordinate_rows = 0
     records = (
-        _graphical_node_records(header, marker + 2, end, ge649=ge649)
+        _graphical_node_records(header, marker + 2, end, ge649=ge649, minimum_columns=min(13, columns))
         if section == "#NODES"
         else tuple((i, header[i].strip()) for i in range(marker + 2, end))
     )
