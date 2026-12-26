@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [ENG2 independent engine refinement and restricted deployment](2026-12-26-eng2-engineering-qualification.md) — corporate compatibility, performance, feature and numerical gates. Native runs paused.
+
 - [Engineering concentrated prescribed channel exchanges](2026-12-26-eng-channel-exchange.md) — bounded supplied DESIGN and retained secondary proxy cases.
 
 - [Independent engineering engine development (#467)](2026-12-26-engineering-engine-development.md) — [retained original discrepancy follow-up](2026-12-26-engineering-retained-discrepancy.md), [matched performance and diagnostics](2026-12-26-eng05-matched-performance.md), [bounded linear storage](2026-12-26-engineering-linear-storage.md). Native execution paused.
