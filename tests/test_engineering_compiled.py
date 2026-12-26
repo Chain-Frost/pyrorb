@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+from array import array
 from pathlib import Path
 
 import pytest
@@ -306,3 +307,49 @@ else:
         [sys.executable, "-c", script], env=env, check=False, capture_output=True, text=True, timeout=30
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("coefficient", [0.0, 0.4])
+@pytest.mark.parametrize("exponent", [0.8, 1.0])
+def test_network_buffers_nested_stack_prints_and_unprinted_terminal(coefficient: float, exponent: float) -> None:
+    _require_compiled()
+    catchment = Catchment(
+        (
+            Control(1, 1.0),
+            Control(7),
+            Control(3),
+            Control(1, 2.0),
+            Control(3),
+            Control(1, 3.0),
+            Control(2, 2.0),
+            Control(4),
+            Control(4),
+            Control(5, 4.0),
+        ),
+        (1.0, 3.0, 2.0, 1.0),
+        unprinted_outlet_node=10,
+    )
+    storm = Storm(0.1, 80, (40.0, 60.0), (5.0, 7.0, 3.0, 2.0))
+    losses = Losses(0.5, 0.2)
+    reference = calculate_storm(catchment, storm, losses=losses, kc=coefficient, m=exponent)
+    actual = calculate_storm(catchment, storm, losses=losses, kc=coefficient, m=exponent, reach_implementation="numba")
+    assert actual == reference
+    assert actual.outlets_m3_s[0] != actual.unprinted_outlet_m3_s
+
+
+def test_network_buffer_validation_preserves_refusals() -> None:
+    _require_compiled()
+    from pyrorb._engineering_compiled import combine_arrays, route_array  # noqa: PLC0415 -- optional dependency
+
+    with pytest.raises(RoutingDomainError, match="Inflow ordinate 2"):
+        route_array(
+            array("d", [1.0, 0.0, math.nan]),
+            coefficient_k=0.0,
+            exponent_m=1.0,
+            time_step_hours=1.0,
+            recession_floor=False,
+        )
+    with pytest.raises(reach_routing.RoutingNumericalError, match="Confluence"):
+        combine_arrays(array("d", [1e308]), array("d", [1e308]), "Confluence discharge overflowed.")
+    with pytest.raises(ValueError, match=r"zip\(\) argument 2 is shorter"):
+        combine_arrays(array("d", [1e308, 0.0]), array("d", [1e308]), "Confluence discharge overflowed.")

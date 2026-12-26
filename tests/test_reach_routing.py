@@ -106,3 +106,16 @@ def test_late_invalid_ordinate_preserves_index_and_refusal(coefficient: float, i
 def test_bracket_storage_overflow_remains_numerical_error() -> None:
     with pytest.raises(RoutingNumericalError, match="storage-discharge relation overflowed"):
         route_reach((0.0, 1e200), coefficient_k=1.0, exponent_m=2.0, time_step_hours=0.1)
+
+
+@pytest.mark.parametrize("exponent", [0.6, 1.0, 1.5])
+@pytest.mark.parametrize("step", [0.1, 10.0])
+def test_dry_interval_preserves_signed_initial_zero_and_restarts(exponent: float, step: float) -> None:
+    pulse = (0.0, 0.2, 1.0, 0.0)
+    expected = route_reach(pulse, coefficient_k=0.4, exponent_m=exponent, time_step_hours=step, recession_floor=True)
+    padded = route_reach(
+        (-0.0, 0.0, *pulse), coefficient_k=0.4, exponent_m=exponent, time_step_hours=step, recession_floor=True
+    )
+    assert padded[0].hex() == "-0x0.0p+0"
+    assert padded[1].hex() == "0x0.0p+0"
+    assert padded[2:] == expected

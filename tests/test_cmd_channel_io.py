@@ -17,12 +17,23 @@ from pyrorb._cmd644.routing import interpolate_channel_io
 from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import CONSERVATIVE_THETA_PROFILE, EngineOutcome, EngineSelection
-from pyrorb.integration import parse_run_bytes, prepare_run_model, run_model
+from pyrorb.integration import RunResult, parse_run_bytes, prepare_run_model, run_model
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_batch import BatchConfigError, prepare_project_events
 from pyrorb.project_json import import_rorb_project, write_project
+from pyrorb.reach_routing import RoutingNumericalError
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
-from pyrorb.rorb_model import from_json, to_json
+from pyrorb.rorb_model import ChannelIOFormula, RunModel, from_json, to_json
+from pyrorb.single_storm import (
+    Catchment,
+    ChannelTransferDiagnostic,
+    Control,
+    Losses,
+    PreparedCatchment,
+    Storm,
+    calculate_prepared_storm,
+    prepare_catchment,
+)
 
 
 class NativeCase(TypedDict):
@@ -122,9 +133,10 @@ def test_invalid_prescribed_input(old: bytes, new: bytes) -> None:
         parse_design_stm(native_input.replace(old, new))
 
 
-@pytest.mark.parametrize("case_id", tuple(_native_data("prescribed")))
-def test_engineering_concentrated_prescribed_flow(case_id: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("case_id", tuple(_native_data("prescribed") | _native_data("formula")))
+def test_engineering_concentrated_flow(case_id: str, tmp_path: Path) -> None:
     case = NATIVE[case_id]
+    prescribed_case = case_id in _native_data("prescribed")
     reference = _run_native_case(case_id, case, tmp_path)
     project_file = tmp_path / "project.json"
     actual = run_engine_project(project_file, selection=EngineSelection.for_engine("python"))
@@ -147,13 +159,13 @@ def test_engineering_concentrated_prescribed_flow(case_id: str, tmp_path: Path) 
         assert metrics.sample_count == 17
         assert metrics.peak_index_offset == 0
         assert metrics.peak_difference_pct is not None
-        assert abs(metrics.peak_difference_pct) < 0.3
+        assert abs(metrics.peak_difference_pct) < (0.3 if prescribed_case else 0.84)
         assert metrics.volume_difference_pct is not None
-        assert abs(metrics.volume_difference_pct) < 0.25
+        assert abs(metrics.volume_difference_pct) < (0.25 if prescribed_case else 0.47)
         assert metrics.max_absolute_ordinate_difference_pct_cmd_peak is not None
-        assert metrics.max_absolute_ordinate_difference_pct_cmd_peak < 0.3
+        assert metrics.max_absolute_ordinate_difference_pct_cmd_peak < (0.3 if prescribed_case else 0.84)
         assert metrics.rms_ordinate_difference_pct_cmd_peak is not None
-        assert metrics.rms_ordinate_difference_pct_cmd_peak < 0.08
+        assert metrics.rms_ordinate_difference_pct_cmd_peak < (0.08 if prescribed_case else 0.30)
 
     model = parse_run_bytes(
         _original(case, "run.par"), _original(case, "catchment.catg"), _original(case, "storm.stm")
@@ -161,6 +173,23 @@ def test_engineering_concentrated_prescribed_flow(case_id: str, tmp_path: Path) 
     fresh = run_model(model)
     prepared = prepare_run_model(model)
     assert run_model(model, prepared=prepared) == fresh
+    if model.storm.prescribed_hydrographs:
+        _assert_event_local_prescribed(model, prepared, fresh)
+    (record,) = fresh.numerical.channel_transfers
+    if model.storm.prescribed_hydrographs:
+        prescribed = model.storm.prescribed_hydrographs[0]
+        expected = (0.0,) * prescribed.start_increment + tuple(map(float, prescribed.discharge_m3_s))
+        expected += (0.0,) * (17 - len(expected))
+    else:
+        formula = model.catchment.controls[1].channel_io_formula
+        assert formula is not None
+        a, b, c, d = map(float, (formula.a, formula.b, formula.c, formula.d))
+        expected = tuple(a + c * max(q - b, 0.0) ** d for q in record.upstream)
+    assert record.requested == expected
+    _assert_channel_balance(case_id, record, model.catchment.controls[1].channel_io_type)
+
+
+def _assert_event_local_prescribed(model: RunModel, prepared: PreparedCatchment, fresh: RunResult) -> None:
     zero_transfer = replace(
         model.storm.prescribed_hydrographs[0],
         discharge_m3_s=(Decimal(0),) * len(model.storm.prescribed_hydrographs[0].discharge_m3_s),
@@ -170,13 +199,11 @@ def test_engineering_concentrated_prescribed_flow(case_id: str, tmp_path: Path) 
     assert zero_result == run_model(edited)
     assert zero_result.numerical.channel_transfers[0].transfer == (0.0,) * 17
     assert run_model(model, prepared=prepared) == fresh
-    (record,) = fresh.numerical.channel_transfers
-    prescribed = model.storm.prescribed_hydrographs[0]
-    expected = (0.0,) * prescribed.start_increment + tuple(map(float, prescribed.discharge_m3_s))
-    expected += (0.0,) * (17 - len(expected))
+
+
+def _assert_channel_balance(case_id: str, record: ChannelTransferDiagnostic, direction: int | None) -> None:
     assert record.control_index_one_based == 2
-    assert record.requested == expected
-    assert record.inflow_to_channel == (model.catchment.controls[1].channel_io_type == 1)
+    assert record.inflow_to_channel == (direction == 1)
     for upstream, requested, downstream, transfer in zip(
         record.upstream, record.requested, record.downstream, record.transfer, strict=True
     ):
@@ -198,8 +225,9 @@ def test_engineering_concentrated_prescribed_flow(case_id: str, tmp_path: Path) 
         assert math.fsum(record.transfer) * 900 == 4500
 
 
-def test_other_backends_explicitly_refuse_channel_io(tmp_path: Path) -> None:
-    _run_native_case("inflow", NATIVE["inflow"], tmp_path)
+@pytest.mark.parametrize("name", ["inflow", "formula"])
+def test_other_backends_explicitly_refuse_channel_io(tmp_path: Path, name: str) -> None:
+    _run_native_case(name, NATIVE[name], tmp_path)
     project_file = tmp_path / "project.json"
     assert (
         run_engine_project(
@@ -218,12 +246,58 @@ def test_other_backends_explicitly_refuse_channel_io(tmp_path: Path) -> None:
         prepare_project_events(project_file, selection=EngineSelection.for_engine("python"))
 
 
-@pytest.mark.parametrize("case_id", tuple(_native_data("formula") | _native_data("table")))
+@pytest.mark.parametrize("case_id", tuple(_native_data("table")))
 def test_engineering_refuses_unqualified_exchange_definitions(case_id: str, tmp_path: Path) -> None:
     _run_native_case(case_id, NATIVE[case_id], tmp_path)
     actual = run_engine_project(tmp_path / "project.json", selection=EngineSelection.for_engine("python"))
     assert actual.status == "unsupported_feature"
     assert not actual.hydrographs
+
+
+@pytest.mark.parametrize("formula", ["-0.5,2,2,1", "0.5,2,-2,1", "0.5,2,2,-1"])
+def test_engineering_refuses_signed_or_negative_exponent_formula(formula: str) -> None:
+    case = NATIVE["formula"]
+    catg = _original(case, "catchment.catg")
+    with pytest.raises(RorbFormatError, match="Signed or singular"):
+        parse_catg(catg.replace(b"0.5,2,2,1", formula.encode("ascii")))
+    # The typed API also rejects the signed or singular operands.
+    a, b, c, d = map(Decimal, formula.split(","))
+    with pytest.raises(ValueError, match="Channel I/O formula"):
+        ChannelIOFormula(a, b, c, d)
+
+
+@pytest.mark.parametrize("formula", [(0.0, -2.0, 1.0, 1024.0), (0.0, -1.0, 1e308, 2.0)])
+def test_engineering_formula_overflow_refuses_without_fallback(formula: tuple[float, float, float, float]) -> None:
+    catchment = Catchment(
+        (Control(1, 1), Control(19, channel_io_type=1, channel_io_formula=formula), Control(7)),
+        (1.0,),
+    )
+    prepared = prepare_catchment(catchment, kc=0.0, m=0.8)
+    storm = Storm(0.25, 4, (100.0,), (3.6,))
+    with pytest.raises(RoutingNumericalError, match="Channel I/O formula overflowed"):
+        calculate_prepared_storm(prepared, storm, losses=Losses(0, 0))
+
+
+def test_engineering_code9_formula_is_silent_and_recomputed(tmp_path: Path) -> None:
+    _run_native_case("formula", NATIVE["formula"], tmp_path)
+    project_file = tmp_path / "project.json"
+    selected = EngineSelection.for_engine("python")
+    diagnostic = run_engine_project(project_file, selection=selected)
+    source = NATIVE["formula"]
+    model = parse_run_bytes(
+        _original(source, "run.par"),
+        _original(source, "catchment.catg").replace(b"19,1,0,0,0", b"9,1,0,0,0"),
+        _original(source, "storm.stm"),
+    ).model
+    # Code 9 retains the physical operation and internal balance only.
+    silent = run_model(model)
+    assert silent.numerical.channel_transfers[0].downstream == diagnostic.diagnostic_flows[0].flow_m3_s
+    prepared = prepare_run_model(model)
+    changed = replace(model, storm=replace(model.storm, depths_mm=(Decimal(12),)))
+    changed_result = run_model(changed, prepared=prepared)
+    assert changed_result == run_model(changed)
+    assert changed_result.numerical.channel_transfers[0].requested != silent.numerical.channel_transfers[0].requested
+    assert run_model(model, prepared=prepared) == silent
 
 
 def test_channel_io_table_requires_strict_input_discharge_order() -> None:

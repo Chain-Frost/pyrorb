@@ -71,6 +71,38 @@ jobs:
         run: python -m pytest -q -s tests/test_python96_original_deviation.py
       - name: Build wheel and sdist
         run: python -m build
+      - name: Verify restricted pure-Python base installation and source/wheel smoke
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'pyrorb-restricted-base'
+          if (Test-Path $target) { throw 'Restricted test target must be fresh' }
+          $wheelFiles = @(Get-ChildItem 'dist/*.whl')
+          if ($wheelFiles.Count -ne 1) { throw 'Expected exactly one checked wheel' }
+          $wheel = $wheelFiles[0].FullName
+          $smoke = (Resolve-Path 'tests/corporate_smoke.py').Path
+          $examples = (Resolve-Path 'examples').Path
+          $source = (Resolve-Path 'src/pyrorb').Path
+          $cleanSource = Join-Path $env:RUNNER_TEMP 'pyrorb-restricted-source'
+          # Source tests above may have written caches; stage only the source bytes
+          # and verify their fingerprint against the wheel without using those caches.
+          python -B -c "import shutil,sys; from pathlib import Path; shutil.copytree(sys.argv[1], Path(sys.argv[2])/'pyrorb', ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo'))" $source $cleanSource
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m pip install --no-compile --only-binary=:all: --target "$target" "$wheel"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $env:RUNNER_TEMP
+          try {
+            python -I -B -S "$smoke" "$cleanSource" "$target" "$examples" "$wheel" > restricted-source.json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -I -B -S "$smoke" "$target" "$target" "$examples" "$wheel" > restricted-wheel.json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ((Get-FileHash restricted-source.json).Hash -ne (Get-FileHash restricted-wheel.json).Hash) {
+              throw 'Restricted base source and installed-wheel results differ'
+            }
+            Write-Host 'Restricted base source and wheel agree; both compilers absent and refused explicitly'
+            Get-FileHash restricted-wheel.json
+          } finally {
+            Pop-Location
+          }
       - name: Verify package namespace in source distribution
         shell: pwsh
         run: |
@@ -254,7 +286,7 @@ jobs:
           }
 
       # Opt in only for PRs that require compiled source/installed-wheel qualification.
-      - name: Qualify opt-in compiled CMD source and installed wheel
+      - name: Qualify opt-in compiled CMD and engineering source and installed wheel
         if: matrix.python-version == '3.11' && github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[compiled check]')
         shell: pwsh
         run: |
@@ -266,6 +298,8 @@ jobs:
           $source = (Resolve-Path 'src').Path
           $target = Join-Path $env:RUNNER_TEMP 'runoff-wheel-smoke'
           $kernel = (Resolve-Path 'tests/test_cmd_compiled.py').Path
+          $engineeringKernel = (Resolve-Path 'tests/test_engineering_compiled.py').Path
+          $engineeringMC = (Resolve-Path 'tests/test_monte_carlo_integration.py').Path
           $storage = (Resolve-Path 'tests/test_cmd_prescribed_storage.py').Path
           $extendedReaches = (Resolve-Path 'tests/test_cmd_extended_reaches.py').Path
           $mc = (Resolve-Path 'tests/test_monte_carlo_execution.py').Path
@@ -273,6 +307,11 @@ jobs:
           $checks = @(
             "${kernel}::test_multireach_full_state_and_loss_equivalence",
             "${kernel}::test_existing_public_cmd_corpus",
+            $engineeringKernel,
+            "${engineeringMC}::test_engineering_mc_compiled_ledger_replay_and_process_order",
+            "${engineeringMC}::test_engineering_mc_compiled_runtime_refusals",
+            "${engineeringMC}::test_engineering_mc_compiled_simulate_extend_and_representative",
+            "${engineeringMC}::test_engineering_mc_compiled_failure_is_not_fallback",
             $storage,
             $extendedReaches,
             "${mc}::test_compiled_mc_serial_spawn_resume_and_frequency",
