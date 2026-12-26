@@ -6,7 +6,7 @@ or launched for normal Python use, inspection, installation or CI.
 
 | Engine | Selection | Availability / numerical qualification | Supported inputs | Outputs |
 | --- | --- | --- | --- | --- |
-| `python` | Explicit for now; intended future default; `engineering-v1` | Accepted bounded method and explicit-event batches (#6 closed, #97/#99/#101/#102); deferred residual #103, not full scientific qualification | Embedded or original file-backed S1 model, explicit DESIGN storm, supported one-ISA/pervious domain | Full ordered discharge, model-elapsed physical hours (starting 0), available Python numerical diagnostics |
+| `python` | Explicit for now; intended future default; `engineering-v1` | Accepted bounded method and explicit-event batches (#6 closed, #97/#99/#101/#102); deferred residual #103, not full scientific qualification | Bounded supplied DESIGN and interstation TEST; ordinary typed reaches, IL/CL or IL/RoC, ordinary impervious fractions, reference translations/storage/concentrated exchange and bounded generated rainfall/calibration; see feature matrix | Full ordered discharge, model-elapsed physical hours (starting 0), available Python numerical diagnostics |
 | `python-cmd` | **Temporary default**; `cmd-6.44` | Merged #132/#135/#108/#111/#113/#120; latest reviewed source/installed-wheel original 50 Q / 19,550 ordinates, 48 scalar pass/two undefined zero-time incomplete; full feature/site/physical #5 open | Supported admitted original DESIGN including historical graphical code-2/FI, bounded mode-2 and ordered ordinary code-7 | Complete source/site/clock Q outcomes for qualified profiles, not universal CMD/physical equivalence |
 | `rorb-cmd` | Explicit; `cmd-6.44` | User-installed executable; conditional native capture, not scientific approval | Original hash-verified `.par/.catg/.stm` project, DESIGN one ISA/burst/pluviograph, lumped kc, IL/CL | Complete validated native HydNNN discharges, exact raw native clocks/tokens and executable evidence; internal states unavailable |
 
@@ -46,7 +46,7 @@ For exact configuration keys, accepted source profiles and preparation limits, s
 | Stage | `rorb-cmd` | `python-cmd` | `python` |
 | --- | --- | --- | --- |
 | Rainfall excess | The configured CMD executable applies losses to the admitted input storm. Internal loss states are unavailable in the common result. | CMD-style IL/CL charges the full bin's CL allowance when rainfall strictly exceeds remaining IL. Equality yields zero excess for that bin. | Engineering IL/CL adopts the same crossing convention. The engine consumes the prepared gross bins and applies losses once. Support for other loss models depends on the input adapter. |
-| Routing and network | Executes the pinned native binary and reads its written hydrographs. File grammar, executable configuration and output checks gate execution. | Uses the CMD 6.44 arithmetic profile in source control order. The readable reference backend is the default; compiled acceleration is explicit. | Uses the independent engineering storage and routing kernels in source control order. `conservative-theta-64-v1` is an explicit candidate alongside `engineering-v1`, not CMD-equivalent or an automatic fallback. |
+| Routing and network | Executes the pinned native binary and reads its written hydrographs. File grammar, executable configuration and output checks gate execution. | Uses the CMD 6.44 arithmetic profile in source control order. The readable reference backend is the default; compiled acceleration is explicit. | Uses independent reach and bounded linear-storage kernels in source control order; fixed tabulated free-weir routing uses the shared CMD kernel. `conservative-theta-64-v1` is an explicit candidate alongside `engineering-v1`, not CMD-equivalent or an automatic fallback. |
 | Sites, clock and volume | Retains native HydNNN columns, printed tokens and native clock. | Binds admitted model prints to their CMD comparison identities. Comparisons retain native one-based time and inclusive reported volume alongside elapsed time and physical trapezoidal volume. | Reports typed print IDs, elapsed hours and full discharge. CMD comparisons use matched sites, clocks and physical integration horizons. |
 | Deterministic ensemble and critical duration | A native routed event contributes its inspected hydrograph. RORBwin's representative-event convention has a separate qualification. | Persisted-result analysis can apply the declared engineering rule to complete comparable cells. | Same analysis. The maximum duration median selects the engineering critical duration. A requested lower- or upper-middle actual member must satisfy the tie and common-grid rules. |
 | MC frequency and missing mass | Uses the shared explicit result policies for admitted complete populations; imported native reports retain printed AEPs, markers and omissions. | Saved and in-memory workflows support the existing weighted result or the separate imported-IFD native convention with bound metadata. Native areal sampling requires the latter; weighted same-ledger output is diagnostic, not native weighting. | Uses admitted saved/in-memory engineering populations and explicit result policy; native areal sampling is not an independent-engine preparation profile. No annual flood-frequency acceptance follows from engine selection. |
@@ -126,14 +126,17 @@ the unchanged Illinois root iteration and convergence budget and no fast-math.
 The default remains `reference`, independently of the unchanged persisted
 engine/profile, and the existing `cmd_implementation` option remains separate.
 A selected but unavailable compiler returns `unavailable_engine`; unsupported
-controls and profiles refuse explicitly. No implicit fallback, CLI change,
-conservative-theta acceleration, or Monte Carlo ledger runtime selection is
-included. Ordinary direct gross-bin rainfall (uniform or ordered spatial)
+controls and profiles refuse explicitly. No implicit fallback or conservative-theta
+acceleration is included. Ordinary direct gross-bin rainfall (uniform or ordered spatial)
 and supplied events can explicitly select the same backend through
 `prepare_project_events`, `iter_project_events` and `run_project_events`
 using `reach_implementation="numba"`. Existing generated requests can be
-replayed without changing their schema or preparation; saved MC execution
-and its ledger still use the reference implementation. The project report records
+replayed without changing their schema or preparation. Saved/streamed MC
+execution uses the same solver: explicit `--reach-implementation numba`
+(or the API keyword) records runtime identity in the ledger and requires
+the same selection for resume, inspection, frequency, extension and replay.
+Only serial or process workers are admitted for compiled engineering; the
+reference default is unchanged. The project report records
 the requested implementation and versions of Numba, NumPy and llvmlite.
 Low-level `route_reach(..., implementation="numba")`, `calculate_storm`,
 `calculate_prepared_storm` and `run_model` expose the bounded option as well
@@ -142,7 +145,11 @@ Low-level `route_reach(..., implementation="numba")`, `calculate_storm`,
 See the [ENG-03 receipt](work/2026-12-26-eng03-compiled-reach.md) for bounded
 implementation agreement and measured, warmed synthetic speed. Neither
 implementation agreement nor speed establishes new native/physical/Monte
-Carlo acceptance.
+Carlo acceptance. See the [three-size benchmark](work/2026-12-26-eng05-matched-performance.md)
+for workloads where compiled CMD remains faster. The bounded independent
+linear fixed-storage profile is documented [here](work/2026-12-26-engineering-linear-storage.md).
+The [concentrated prescribed exchange](work/2026-12-26-eng-channel-exchange.md)
+is supplied individual DESIGN only (not compiled, generated or ordered batch).
 
 ## Reproducible command-line project example
 

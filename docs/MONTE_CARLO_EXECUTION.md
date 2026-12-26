@@ -108,7 +108,8 @@ python -m pyrorb.monte_carlo_execution run project.json effective.jsonl ledger.j
 
 Each draw writes its effective storm and losses to a separate package. The adapter launches RORB_CMD once per new draw and reads the mapped native hydrographs. Native ledger schema 5 records each package and capture manifest, the package digest and native output digest. Supply the same configuration identity for resume, inspect, frequency, extension and representative replay. Resume reuses checkpointed outcomes. Replay launches the selected native engine again.
 
-For generated engineering MC, store the explicit `python/engineering-v1` selection in the project before `prepare`, or call `prepare_saved_sample_plan(..., selection=EngineSelection.for_engine("python", "engineering-v1"))` in Python. The CLI `prepare` honours the stored project engine. The expanded package also supports the explicit `python/conservative-theta-64-v1` candidate through the same direct-bin preparation and saved/streaming workflow; preserve the selected profile in routing and reporting, and never substitute it for an existing saved profile. Prepare a **new** effective request from the existing exact plan and sample files; `run`, `inspect`, `replay`, `frequency` and `extend` use the same explicit independent engine (or stored choice) and reference implementation, not the optional CMD Numba backend. The admitted ARR2019 domain is uniform, fully pervious, one-ISA/burst IL/CL, with no preburst or supported fixed/ratio complete-storm prefix. Schema v5 binds direct gross bins, source/model/grid, original draw/weight tokens and full losses; ledger v4 binds its profile. Existing requests/ledgers remain as stored. No silent migration, new draw, clipping or reapplication of losses. See [#311's bounded production evidence](work/2026-12-02-issue295-direct-engineering-forcing.md).
+For generated engineering MC, store the explicit `python/engineering-v1` selection in the project before `prepare`, or call `prepare_saved_sample_plan(..., selection=EngineSelection.for_engine("python", "engineering-v1"))` in Python. The CLI `prepare` honours the stored project engine. The expanded package also supports the explicit `python/conservative-theta-64-v1` candidate through the same direct-bin preparation and saved/streaming workflow; preserve the selected profile in routing and reporting, and never substitute it for an existing saved profile. Prepare a **new** effective request from the existing exact plan and sample files; `run`, `inspect`, `replay`, `frequency` and `extend` use the same explicit independent engine (or stored choice) and default reference implementation (or the explicit ordinary engineering
+Numba backend described below), not the optional CMD Numba backend. The admitted ARR2019 domain is uniform, fully pervious, one-ISA/burst IL/CL, with no preburst or supported fixed/ratio complete-storm prefix. Schema v5 binds direct gross bins, source/model/grid, original draw/weight tokens and full losses; ledger v4 binds its profile. Existing requests/ledgers remain as stored. No silent migration, new draw, clipping or reapplication of losses. See [#311's bounded production evidence](work/2026-12-02-issue295-direct-engineering-forcing.md).
 
 CLI, with one existing project and a fully materialised request:
 
@@ -164,6 +165,19 @@ Each engine applies its own loss timing. The fixed source-cell policy is
 a conditional sensitivity: `frequency` refuses annual flood AEP output.
 Sample-specific ARR preburst interpolation, native default GSAM/Jordan
 ordinates and native MC loss equivalence require separate evidence.
+
+### Explicit compiled engineering execution
+
+For admitted ordinary natural-reach `python/engineering-v1` events, use
+`--reach-implementation numba` for `simulate`, `run`, `inspect`, `frequency`,
+`replay` and `extend` (API keyword `reach_implementation="numba"`). The
+optional compiled extra is the same as for CMD; do not also select compiled
+CMD or the conservative profile. Serial and process workers are supported;
+thread mode is refused. The original sample plan and effective request
+schemas are unchanged. The compiled ledger binds the implementation and
+runtime identity and refuses mismatched/unavailable execution or resume;
+reference remains the default with its previous ledger identity. This uses
+the existing solver, not a separate Monte Carlo routing implementation.
 
 ### Explicit compiled CMD execution
 
