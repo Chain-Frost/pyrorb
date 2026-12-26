@@ -29,7 +29,13 @@ def project(tmp_path: Path) -> Path:
     return path
 
 
-def test_independent_linear_recovery_and_replay(project: Path) -> None:
+@pytest.mark.parametrize("engine", ["python-cmd", "python"])
+def test_independent_linear_recovery_and_replay(project: Path, engine: str) -> None:
+    stored = EngineSelection.for_engine(engine)
+    if engine == "python":
+        updated = project.with_name("engineering.json")
+        write_project(updated, replace(load_project(project).project, engine=stored))
+        project = updated
     before = project.read_bytes()
     # 12 and 8 mm in half-hour bins, IL=1 and CL=0.1. Convert to m³/s on 2 km².
     inflow = [0.0, 10.95 * 2000 / 1800, 7.95 * 2000 / 1800, 0.0, 0.0, 0.0]
@@ -40,6 +46,9 @@ def test_independent_linear_recovery_and_replay(project: Path) -> None:
     obs = Target("synthetic", "print_1", axis(0, 2.5, step=0.5), tuple(q))
     trials = grid(kc=axis(0.5, 1, count=2), il_mm=(0, 1, 2), cl_mm_h=(0.2, 0.1), m=(1,), budget=12)
     report = search(project, obs, trials, budget=12)
+    assert report.selection == stored
+    assert json.loads(report.to_json())["selection"]["engine"] == engine
+    assert "cmd_implementation" not in json.loads(report.to_json())
     ranked = report.ranked("rmse_m3_s")
     assert len(ranked) == 12
     best = ranked[0]
@@ -53,15 +62,30 @@ def test_independent_linear_recovery_and_replay(project: Path) -> None:
     assert report.ranked("nse")[0] == report.ranked("kge")[0] == best
     (outcome,) = run_project_events(project, (best.event(),)).outcomes
     assert outcome.model_sha256 == best.model_sha256
+    assert outcome.effective_selection == outcome.stored_selection == stored
     assert outcome.hydrographs[0].discharge_m3_s == pytest.approx(q, abs=1e-6)
     saved = project.with_name("adopted.json")
     selected = ranked[1]
     report.save_selected(project, saved, selected.trial_id)
-    assert run_engine_project(saved).model_sha256 == selected.model_sha256
+    replay = run_engine_project(saved)
+    assert replay.model_sha256 == selected.model_sha256
+    assert replay.effective_selection == replay.stored_selection == stored
+    for row, actual in zip(
+        report.results, run_project_events(project, tuple(t.event() for t in trials)).outcomes, strict=True
+    ):
+        assert actual.model_sha256 == row.model_sha256
+        assert actual.effective_selection == stored
+        assert row.scores == score(
+            obs, tuple(map(float, actual.physical_time_hours)), actual.hydrographs[0].discharge_m3_s
+        )
     with pytest.raises(FileExistsError):
         report.save_selected(project, saved, selected.trial_id)
     with pytest.raises(ValueError, match="changed"):
         report.save_selected(saved, project.with_name("drift.json"), selected.trial_id)
+    with pytest.raises(ValueError, match="changed"):
+        replace(report, selection=EngineSelection.for_engine("rorb-cmd")).save_selected(
+            project, project.with_name("wrong-engine.json"), selected.trial_id
+        )
     assert project.read_bytes() == before
     assert len(json.loads(report.to_json())["results"]) == 12
     assert len(list(csv.DictReader(report.to_csv().splitlines()))) == 12
@@ -143,7 +167,7 @@ def test_validation(project: Path) -> None:
     with pytest.raises(ValueError, match="Invalid"):
         replace(TRUE, il_mm=-1)
     other = project.with_name("other.json")
-    write_project(other, replace(load_project(project).project, engine=EngineSelection.for_engine("python")))
+    write_project(other, replace(load_project(project).project, engine=EngineSelection.for_engine("rorb-cmd")))
     with pytest.raises(ValueError, match="saved python-cmd"):
         search(other, PEAK, (TRUE,), budget=1)
 
@@ -234,3 +258,24 @@ def test_compiled_search(project: Path) -> None:
     assert compiled.results == baseline.results
     assert json.loads(compiled.to_json())["cmd_implementation"] == "numba"
     assert "cmd_implementation" not in json.loads(baseline.to_json())
+
+
+def test_engineering_refusals(project: Path) -> None:
+    loaded = load_project(project)
+    stored = EngineSelection.for_engine("python")
+    engineering = project.with_name("engineering.json")
+    write_project(engineering, replace(loaded.project, engine=stored))
+    with pytest.raises(ValueError, match="Compiled CMD"):
+        search(engineering, PEAK, (TRUE,), budget=1, cmd_implementation="numba")
+    unsupported = project.with_name("nonzero-start.json")
+    run = replace(loaded.run, storm=replace(loaded.run.storm, start_increment=1))
+    write_project(unsupported, replace(loaded.project, engine=stored, model_source=EmbeddedRun(run)))
+    report = search(unsupported, PEAK, (TRUE,), budget=1)
+    (row,) = report.results
+    assert report.selection == stored
+    assert row.status == "unsupported_feature"
+    assert row.scores is None
+    assert "start" in row.reason.lower()
+    with pytest.raises(ValueError, match="unsuccessful"):
+        report.save_selected(unsupported, project.with_name("rejected.json"), row.trial_id)
+    assert not (project.parent / "rejected.json").exists()

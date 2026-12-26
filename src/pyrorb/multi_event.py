@@ -15,7 +15,7 @@ from . import calibration
 from .calibration import MAX_TRIALS, Objective, Scores, SearchReport, Target, Trial, TrialResult
 from .calibration_pool import ordered_map
 from .cmd_engine import CmdBoundaryError, iter_cmd_rainfall
-from .engine_types import EngineOutcome
+from .engine_types import EngineOutcome, EngineSelection
 from .project_batch import prepare_project_events
 from .rorb_model import StormModel, to_json
 
@@ -238,6 +238,10 @@ def _preflight(
         _require(not target.hours or observed not in series, "Repeated observation series")
         series.add(observed)
         prepared = prepare_project_events(event.project)
+        _require(
+            prepared.effective == EngineSelection.for_engine("python-cmd"),
+            "Multi-event calibration requires saved python-cmd/cmd-6.44 for forcing identity",
+        )
         run = prepared.loaded.run
         catchments.add(_digest(to_json(run.catchment)))
         storm = storm_identity(run.storm)
