@@ -42,7 +42,7 @@ from .native_cmd import (
 )
 from .preparation_profile import direct_clock_hours
 from .project_json import LoadedProject, load_project
-from .reach_routing import ReachImplementation, ReachImplementationUnavailableError, reach_implementation_identity
+from .reach_routing import ReachImplementation, ReachImplementationUnavailableError, ReachRuntimeIdentity
 from .rorb_model import to_json
 from .single_storm import Losses, PreparedCatchment, PreparedRainfallStorm
 
@@ -327,11 +327,16 @@ def _attribute_cmd_implementation(base: EngineOutcome, implementation: CmdImplem
     return attributed
 
 
-def _attribute_reach_implementation(base: EngineOutcome, implementation: ReachImplementation) -> EngineOutcome:
+def _attribute_reach_implementation(
+    base: EngineOutcome, implementation: ReachImplementation, runtime: ReachRuntimeIdentity | None = None
+) -> EngineOutcome:
+    if runtime is not None and runtime.implementation != implementation:
+        return _failure(base, "invalid_input", "reach_implementation", "Prepared reach runtime selection differs")
     if implementation == "reference":
         return base
     attributed = replace(
-        base, effective_inputs={**base.effective_inputs, **reach_implementation_identity(implementation)}
+        base,
+        effective_inputs={**base.effective_inputs, **dict((runtime or ReachRuntimeIdentity(implementation)).entries)},
     )
     if base.diagnostics:
         return attributed
@@ -357,6 +362,7 @@ def execute_loaded_engine(
     detailed_cmd_diagnostics: bool = True,
     cmd_implementation: CmdImplementation = "reference",
     reach_implementation: ReachImplementation = "reference",
+    _reach_runtime: ReachRuntimeIdentity | None = None,
 ) -> EngineOutcome:
     """Dispatch an already verified, in-memory S1 event using its attributed outcome.
 
@@ -365,7 +371,7 @@ def execute_loaded_engine(
     The native adapter always receives the real original project path.
     """
     base = _attribute_cmd_implementation(base, cmd_implementation)
-    base = _attribute_reach_implementation(base, reach_implementation)
+    base = _attribute_reach_implementation(base, reach_implementation, _reach_runtime)
     if base.diagnostics:
         return base
     effective = base.effective_selection

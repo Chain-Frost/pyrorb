@@ -54,7 +54,7 @@ from .project_json import (
     ProjectError,
     load_project,
 )
-from .reach_routing import ReachImplementation, reach_implementation_identity
+from .reach_routing import ReachImplementation, ReachRuntimeIdentity
 from .rorb_model import (
     CatchmentModel,
     LossMode,
@@ -771,6 +771,7 @@ class PreparedProjectEvents:
     detailed_cmd_diagnostics: bool
     cmd_implementation: CmdImplementation
     reach_implementation: ReachImplementation
+    reach_runtime: ReachRuntimeIdentity
     python_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCatchment]
     cmd_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCmdModel]
 
@@ -843,6 +844,7 @@ class PreparedProjectEvents:
             direct_rainfall=(storm, Losses(event.initial_loss_mm, event.continuing_loss_mm_h), event.timestep_min),
             cmd_implementation=self.cmd_implementation,
             reach_implementation=self.reach_implementation,
+            _reach_runtime=self.reach_runtime,
         )
 
     def iter_events(
@@ -926,6 +928,7 @@ class PreparedProjectEvents:
                 detailed_cmd_diagnostics=self.detailed_cmd_diagnostics,
                 cmd_implementation=self.cmd_implementation,
                 reach_implementation=self.reach_implementation,
+                _reach_runtime=self.reach_runtime,
             )
             if routing_timing is not None:
                 routing_timing.seconds += time.perf_counter() - started
@@ -974,10 +977,11 @@ def prepare_project_events(
             attributed,
             effective_inputs={**attributed.effective_inputs, **cmd_implementation_identity(cmd_implementation)},
         )
+    reach_runtime = ReachRuntimeIdentity(reach_implementation)
     if reach_implementation != "reference":
         attributed = replace(
             attributed,
-            effective_inputs={**attributed.effective_inputs, **reach_implementation_identity(reach_implementation)},
+            effective_inputs={**attributed.effective_inputs, **dict(reach_runtime.entries)},
         )
     source_kind = "embedded-run" if isinstance(loaded.project.model_source, EmbeddedRun) else "rorb-files"
     return PreparedProjectEvents(
@@ -990,6 +994,7 @@ def prepare_project_events(
         _detailed_cmd_diagnostics,
         cmd_implementation,
         reach_implementation,
+        reach_runtime,
         {},
         {},
     )

@@ -14,7 +14,7 @@ import pytest
 from pyrorb import reach_routing
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineSelection
-from pyrorb.project_batch import PreparedProjectEvent, ProjectEvent, run_project_events
+from pyrorb.project_batch import PreparedProjectEvent, ProjectEvent, prepare_project_events, run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.reach_routing import ReachImplementationUnavailableError, RoutingDomainError, route_reach
 from pyrorb.rorb_model import RunModel, from_json
@@ -214,6 +214,34 @@ def test_batch_selected_runtime_and_unavailable_direct_rainfall(
     assert failed.diagnostics[0].code == "reach_implementation_unavailable"
     assert not failed.hydrographs
     assert failed.effective_inputs["reach_implementation"] == "numba"
+
+
+def test_batch_reach_runtime_identity_bound_per_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = _project(tmp_path)
+    calls: list[str] = []
+
+    def version(distribution: str) -> str:
+        calls.append(distribution)
+        return f"test-{len(calls)}"
+
+    def unavailable(_name: str, _package: str | None = None) -> None:
+        raise ImportError
+
+    monkeypatch.setattr(reach_routing, "version", version)
+    monkeypatch.setattr(reach_routing, "import_module", unavailable)
+    prepared = prepare_project_events(project, reach_implementation="numba")
+    assert prepared.attributed.model_sha256 is not None
+    direct = PreparedProjectEvent("direct", prepared.attributed.model_sha256, "0" * 64, 30, 5, 1, (12.0, 8.0), 1.0, 0.1)
+    outcomes = (*prepared.iter_events((ProjectEvent("one"), direct)), *prepared.iter_events((ProjectEvent("two"),)))
+    assert calls == ["numba", "numpy", "llvmlite"]
+    for outcome in outcomes:
+        assert outcome.status == "unavailable_engine"
+        assert outcome.diagnostics[0].code == "reach_implementation_unavailable"
+        assert not outcome.hydrographs
+        assert outcome.effective_inputs["reach_numba_version"] == "test-1"
+    second = prepare_project_events(project, reach_implementation="numba")
+    assert calls == ["numba", "numpy", "llvmlite"] * 2
+    assert second.attributed.effective_inputs["reach_numba_version"] == "test-4"
 
 
 @pytest.mark.parametrize("step", [0.002, 0.08, 1.25])
