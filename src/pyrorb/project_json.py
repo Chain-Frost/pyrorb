@@ -16,10 +16,12 @@ from importlib import import_module
 from pathlib import Path, PureWindowsPath
 from typing import Any, Literal, cast
 
+from ._json import decode_json
+from ._output import NewFiles, write_new_file
 from .engine_types import EngineSelection
 from .par_project_import import ParameterSourceKind, bind_project_inputs_with_dialect, read_project_parameters
 from .rorb_codec import Dialect, FormatProblem
-from .rorb_model import RunModel, from_dict, to_dict, to_json
+from .rorb_model import RunModel, from_dict, from_json, to_dict, to_json
 
 PROJECT_VERSION = 2
 PROJECT_EDITED_VERSION = 3
@@ -426,21 +428,6 @@ def project_to_json(project: Project) -> str:
     return json.dumps(project_to_dict(project), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n"
 
 
-def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            message = f"Duplicate JSON object key: {key}"
-            raise ProjectError(message)
-        result[key] = value
-    return result
-
-
-def _reject_nonfinite(value: str) -> None:
-    message = f"Nonstandard JSON constant: {value}"
-    raise ProjectError(message)
-
-
 def _decode_effective_run(raw: object) -> RunModel | None:
     if raw is None:
         return None
@@ -482,7 +469,7 @@ def _v3_bindings(data: dict[str, object], version: int) -> tuple[SourceBinding, 
 def project_from_json(text: str) -> Project:
     """Fail closed for duplicate keys, unexpected fields and schema versions."""
     try:
-        raw: object = json.loads(text, object_pairs_hook=_unique_pairs, parse_constant=_reject_nonfinite)
+        raw = decode_json(text, ValueError, "Duplicate JSON object key: {}")
     except (TypeError, ValueError) as exc:
         raise ProjectError(str(exc)) from exc
     if not isinstance(raw, dict):
@@ -615,8 +602,7 @@ def load_project(path: Path) -> LoadedProject:
 
 def write_project(path: Path, project: Project) -> None:
     """Never overwrite an original file."""
-    with path.open("xb") as stream:
-        stream.write(project_to_json(project).encode("utf-8"))
+    write_new_file(path, project_to_json(project))
 
 
 def import_rorb_project(
@@ -629,11 +615,14 @@ def import_rorb_project(
     storm: Path | None = None,
     base_directory: Path | None = None,
     engine: EngineSelection | None = None,
+    write_manifest: bool = False,
 ) -> Project:
     """Stage verified original PAR/CATG/STM bytes, resolving PAR references by role.
 
     Default relative references and relative override paths use the PAR directory;
     callers may supply base_directory explicitly. No process-CWD search occurs.
+    Set write_manifest to publish the project and its assets in one rollback
+    scope. By default, only the original source bytes are staged.
     """
     from .par_project_import import import_from_par  # noqa: PLC0415 -- narrow filesystem adapter avoids cycle
 
@@ -646,43 +635,40 @@ def import_rorb_project(
         storm=storm,
         base_directory=base_directory,
         engine=engine,
+        write_manifest=write_manifest,
     )
 
 
-def _relocated_source_files(source: Path, target: Path, project: Project) -> None:
-    """Copy verified immutable asset closure, rolling back only files we created."""
+def _relocated_source_files(destination: Path, project: Project) -> tuple[SourceFile, ...]:
+    """Check the complete output namespace using portable path identities before any writes."""
     refs: list[SourceFile] = []
     if isinstance(project.model_source, LegacyRunFiles):
         original = project.model_source
         refs.extend((original.parameters, original.catchment, original.storm))
     refs.extend(asset.source for asset in project.assets)
-    unique: dict[str, SourceFile] = {}
+    unique: dict[PureWindowsPath, SourceFile] = {}
+    manifest = PureWindowsPath(destination.name.rstrip(" ."))
     for reference in refs:
-        if reference.path in unique and unique[reference.path].sha256 != reference.sha256:
+        name = PureWindowsPath(reference.path)
+        if name == manifest or manifest in name.parents:
+            message = f"Project manifest conflicts with relocated source: {reference.path}"
+            raise ProjectError(message)
+        if name in unique and unique[name] != reference:
             message = f"Conflicting immutable source path: {reference.path}"
             raise ProjectError(message)
-        unique[reference.path] = reference
-    planned: list[tuple[Path, bytes]] = []
-    for reference in unique.values():
-        output = target / reference.path
+        unique[name] = reference
+    for name, reference in unique.items():
+        if any(parent in unique for parent in name.parents):
+            message = f"Relocated source parent conflicts with another asset: {reference.path}"
+            raise ProjectError(message)
+        output = destination.parent / reference.path
         if output.exists() or output.is_symlink():
             message = f"Relocated source already exists: {reference.path}"
             raise ProjectError(message)
-        planned.append((output, _source_bytes(source, reference)))
-    written: list[Path] = []
-    try:
-        for output, raw in planned:
-            _ensure_relocation_directory(output.parent, target)
-            with output.open("xb") as stream:
-                written.append(output)
-                stream.write(raw)
-    except (OSError, ProjectError):
-        for output in written:
-            output.unlink(missing_ok=True)
-        raise
+    return tuple(unique.values())
 
 
-def _ensure_relocation_directory(directory: Path, target: Path) -> None:
+def _ensure_relocation_directory(directory: Path, target: Path, outputs: NewFiles) -> None:
     """Never mkdir through an existing symlink before checking containment."""
     root = target.resolve(strict=True)
     current = target
@@ -701,7 +687,7 @@ def _ensure_relocation_directory(directory: Path, target: Path) -> None:
                 message = f"Relocated source parent is not a directory: {current}"
                 raise ProjectError(message)
         else:
-            current.mkdir()
+            outputs.mkdir(current)
         if not current.resolve(strict=True).is_relative_to(root):
             message = f"Relocated source directory escapes destination: {current}"
             raise ProjectError(message)
@@ -720,7 +706,7 @@ def save_project_as(source: Path, destination: Path, *, effective_run: RunModel 
             project = replace(project, model_source=EmbeddedRun(effective_run))
         else:
             project = replace(project, effective_run=effective_run)
-    if destination.exists():
+    if destination.exists() or destination.is_symlink():
         raise FileExistsError(destination)
     origin = source.absolute().parent
     target = destination.absolute().parent
@@ -730,8 +716,13 @@ def save_project_as(source: Path, destination: Path, *, effective_run: RunModel 
     if origin == target:
         write_project(destination, project)
         return project
-    _relocated_source_files(origin, target, project)
-    write_project(destination, project)
+    references = _relocated_source_files(destination, project)
+    with NewFiles() as outputs:
+        for reference in references:
+            output = target / reference.path
+            _ensure_relocation_directory(output.parent, target, outputs)
+            outputs.write(output, _source_bytes(origin, reference))
+        outputs.write(destination, project_to_json(project))
     return project
 
 
@@ -853,8 +844,7 @@ def export_run_json(project_path: Path, destination: Path) -> str:
     """
     model = load_project(project_path).run
     contents = to_json(model).encode("utf-8")
-    with destination.open("xb") as stream:
-        stream.write(contents)
+    write_new_file(destination, contents)
     return hashlib.sha256(contents).hexdigest()
 
 
@@ -867,7 +857,7 @@ def _validated_profile(value: str) -> RainfallProfile:
 
 def _cli_save_run(source: str, edited: str, destination: str) -> None:
     edited_bytes = _read_bounded(Path(edited))
-    parsed = from_dict(cast("dict[str, Any]", json.loads(edited_bytes.decode("utf-8-sig"))))
+    parsed = from_json(edited_bytes.decode("utf-8-sig"))
     if not isinstance(parsed, RunModel):
         message = "save-run requires an S1 complete run document"
         raise ProjectError(message)
@@ -906,9 +896,9 @@ def _cli_import_rorb(args: list[str]) -> None:
         rainfall_profile=selected_profile,
         parameters=Path(par),
         engine=engine,
+        write_manifest=True,
         **overrides,
     )
-    write_project(target, project)
     print(
         json.dumps(
             {"status": "written", "path": str(target), "source_bindings": len(project.source_bindings)},

@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, TypedDict
 
+from ._output import NewFiles
 from .par_project_import import resolve_par_reference_path
 from .project_json import (
     AssetRole,
@@ -110,21 +111,11 @@ def stage_generation(
         ExternalAsset(key, role, "saved-arr2016", SourceFile(name, hashlib.sha256(content).hexdigest()))
         for (key, role, name), content in zip(_ASSETS, data, strict=True)
     )
-    created: list[Path] = []
-    directory.mkdir()
-    try:
+    with NewFiles() as outputs:
+        outputs.mkdir(directory)
         for asset, content in zip(assets, data, strict=True):
-            path = directory / asset.source.path
-            with path.open("xb") as stream:
-                created.append(path)
-                stream.write(content)
+            outputs.write(directory / asset.source.path, content)
         yield GeneratedSources(directory, assets)
-    except (OSError, ValueError, NotImplementedError):
-        for path in created:
-            path.unlink(missing_ok=True)
-        if not any(directory.iterdir()):
-            directory.rmdir()
-        raise
 
 
 def reopen_generation(path: Path, mode: GenerationMode) -> tuple[LoadedProject, SavedGeneration, GeneratedSources]:

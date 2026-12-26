@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
+from ._output import write_new_file
 from .cmd_engine import (
     CMD_PROFILE,
     CmdBoundaryError,
@@ -40,7 +41,7 @@ from .native_cmd import (
     run_native_cmd,
     run_native_event,
 )
-from .preparation_profile import direct_clock_hours
+from .preparation_profile import direct_clock_hours, model_clock_hours
 from .project_json import LoadedProject, load_project
 from .rorb_model import to_json
 from .single_storm import Losses, PreparedCatchment, PreparedRainfallStorm
@@ -147,7 +148,7 @@ def _python(
                 else run_conservative_model(loaded.run, routing_substeps=substeps, prepared=prepared)
             )
             horizon = loaded.run.storm.calculation_increments + 1
-            clock = tuple(str(index * loaded.run.storm.timestep_hours) for index in range(horizon))
+            clock = model_clock_hours(loaded.run.storm.timestep_hours, horizon)
         else:
             if loaded.run.storm.observations or loaded.run.interstation_boundaries or loaded.run.catchment.storages:
                 return _failure(
@@ -433,8 +434,7 @@ def run_engine_project(
 
 def write_engine_result(path: Path, outcome: EngineOutcome) -> None:
     """No-clobber project run report, including typed failure details."""
-    with path.open("xb") as stream:
-        stream.write(outcome.to_json().encode("utf-8"))
+    write_new_file(path, outcome.to_json())
 
 
 def run_cli(argv: list[str]) -> int:

@@ -47,6 +47,7 @@ from pyrorb.rorb_codec import (
     serialize_design_stm,
     serialize_direct_design_stm,
 )
+from pyrorb.rorb_inspect import inspect_file
 from pyrorb.rorb_model import (
     CatchmentModel,
     ControlStep,
@@ -713,6 +714,13 @@ def _saved_design_inputs(root: Path) -> tuple[Path, Path, Path]:
     stm.write_bytes(serialize_design_stm(storm))
     par.write_bytes(_saved_design_bytes(r"Q:\obsolete\model.catg", r"Q:\obsolete\event.stm"))
     return par, cat, stm
+
+
+def test_inspection_recognises_the_same_saved_par_dialect(tmp_path: Path) -> None:
+    data = _saved_design_bytes()
+    path = tmp_path / "saved.par"
+    path.write_bytes(data)
+    assert inspect_file(path) == inspect_par_bytes(data, source_path=path.absolute())
 
 
 def test_saved_design_exact_settings_and_separate_cmd_boundary() -> None:

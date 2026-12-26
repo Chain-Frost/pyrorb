@@ -9,6 +9,7 @@ import json
 import math
 import subprocess
 from dataclasses import replace
+from decimal import ROUND_DOWN, ROUND_UP, localcontext
 from pathlib import Path
 from typing import Any
 
@@ -258,7 +259,7 @@ def test_a_real_numeric_mismatch_is_a_failed_comparison(tmp_path: Path) -> None:
     assert evaluated["cases"][0]["mismatches"][0]["site"] == "Hyd001"
 
 
-@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity", "not-a-number"])
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity", "not-a-number", "1__0", "1E-9999999999"])
 def test_candidate_invalid_numeric_tokens_fail_closed(tmp_path: Path, token: str) -> None:
     register, candidate = dataset_fixture(tmp_path)
     with candidate.open(encoding="utf-8", newline="") as stream:
@@ -466,3 +467,38 @@ def test_fresh_cmd_reporting_uses_actual_q_not_snapshot(tmp_path: Path, monkeypa
     assert mismatched["classification"] == "pass"
     assert mismatched["fresh_reporting"]["classification"] == "incomplete"
     assert "time representation" in mismatched["fresh_reporting"]["reason"]
+
+
+@pytest.mark.parametrize(
+    ("candidate", "expected"),
+    [
+        ("0.9995", 0),
+        ("1.0005", 0),
+        ("1.0005000001", 1),
+        ("0.9994999999", 1),
+        ("1.000500000000000000000000000000000000001", 1),
+    ],
+)
+def test_print_verdict_uses_full_decimal_text(tmp_path: Path, candidate: str, expected: int) -> None:
+    register, path = dataset_fixture(tmp_path)
+    content = path.read_text(encoding="utf-8").rsplit(",", 1)[0] + "," + candidate + "\n"
+    path.write_text(content, encoding="utf-8")
+    reports: list[dict[str, Any]] = []
+    for precision, rounding in ((6, ROUND_DOWN), (28, ROUND_UP), (48, ROUND_UP)):
+        destination = tmp_path / f"observed-{precision}.json"
+        with localcontext(prec=precision, rounding=rounding):
+            status = rd.main(
+                [
+                    "compare",
+                    str(register),
+                    "--csv",
+                    str(path),
+                    "--implementation",
+                    "a" * 40,
+                    "--output",
+                    str(destination),
+                ]
+            )
+        assert status == expected
+        reports.append(json.loads(destination.read_text(encoding="utf-8"))["cases"][0])
+    assert reports[0] == reports[1] == reports[2]

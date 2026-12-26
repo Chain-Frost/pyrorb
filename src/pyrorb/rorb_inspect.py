@@ -4,21 +4,23 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .rorb_codec import FormatProblem, parse_catg, parse_stm
+from .rorb_codec import FormatProblem, is_graphical_cat, parse_catg, parse_stm
 from .rorb_documents import Diagnostic, Inspection, RorbSource, SourceField
 from .rorb_ge_profile import graphical_catg_source_fields
 from .rorb_model import CatchmentModel
 from .rorb_out import inspect_output
-from .rorb_par import inspect_cmd_parameters
+from .rorb_par import inspect_par_bytes
 
 
 def inspect_file(path: Path) -> Inspection:
     """Return structured diagnostics while preserving the original source file."""
     payload = path.read_bytes()
-    source = RorbSource.from_bytes(path, payload)
     suffix = path.suffix.lower()
     if suffix == ".par":
-        return inspect_cmd_parameters(source)
+        return inspect_par_bytes(payload, source_path=path.absolute())
+    source = RorbSource.from_bytes(path, payload)
+    if suffix == ".cat" and is_graphical_cat(payload):
+        suffix = ".catg"
     if suffix == ".out":
         return inspect_output(source)
     if suffix in {".catg", ".stm"}:
@@ -41,8 +43,7 @@ def inspect_file(path: Path) -> Inspection:
         notes = (Diagnostic("execution_unverified", "Parsed syntax is not native or S2 numerical approval", "warning"),)
         if isinstance(parsed.model, CatchmentModel):
             return Inspection(parsed.dialect, "parsed", source, notes, fields, catchment=parsed.model)
-        kind = parsed.dialect if parsed.dialect in ("design_direct_depth", "fit_direct_depth") else "design_explicit"
-        return Inspection(kind, "parsed", source, notes, fields, storm=parsed.model)
+        return Inspection(parsed.dialect, "parsed", source, notes, fields, storm=parsed.model)
     if suffix in {".cat", ".dat"}:
         return Inspection(
             suffix.removeprefix("."),

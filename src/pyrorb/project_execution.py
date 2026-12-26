@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
+from ._output import write_new_file
 from .integration import RunInputError, RunResult, run_model
 from .project_json import EmbeddedRun, LoadedProject, ProjectError, asset_signatures, load_project
 from .rorb_model import to_json
@@ -122,8 +123,7 @@ def run_project(path: Path) -> ExecutedProject:
 
 def write_execution_json(path: Path, result: ExecutedProject) -> None:
     """Write one report exclusively. Inputs and existing outputs are never replaced."""
-    with path.open("xb") as handle:
-        handle.write(result.to_json().encode("utf-8"))
+    write_new_file(path, result.to_json())
 
 
 def _first_output_difference(left: RunResult, right: RunResult) -> str | None:

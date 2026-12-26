@@ -451,7 +451,7 @@ def iter_verified_mc_results(
             validate_record=validate_record,
         )
     ) as effective:
-        for row, _ in checked_rows(
+        for row, _, _ in checked_rows(
             ledger_path, header, request_path, effective_events=effective, update_digest=ledger_digest.update
         ):
             yield row

@@ -1,20 +1,14 @@
-"""Bridge #146's canonical persisted draws into #149 explicit, replayable events.
-
-No stochastic law, IFD interpolation, numerical engine, or alternate sample
-schema is implemented here. The #146 package module is loaded only when the
-staged sampling implementation is installed.
-"""
+"""Prepare explicit, replayable events from generated or persisted Monte Carlo samples."""
 
 from __future__ import annotations
 
 import hashlib
-import importlib
 import json
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from pathlib import Path
-from typing import Never, Protocol, cast
+from typing import Never, cast
 
 from .arr_arf import CMD_DIVISION_ARF_POLICY, EXTENDED_MC_ARF_POLICY
 from .arr_design_batch import PreburstProfile, read_arr_loss_config
@@ -44,10 +38,18 @@ from .monte_carlo_effective import (
 )
 from .monte_carlo_native_sampling import NATIVE_SAMPLING_POLICY, NO_PREBURST_POLICY, NativeSamplingContext
 from .monte_carlo_plan import (
+    BOM2016_EXTENDED_IFD_PROFILE,
     NATIVE_RAINFALL_PROFILE,
+    SamplePlan,
+    SampleRecord,
+    ifd_from_bom,
+    iter_plan_samples,
+    iter_saved_sample_records,
     native_areal_tp_bin,
     native_ifd_anchor_tokens,
     native_ifd_from_bom,
+    read_sample_plan,
+    write_sample_plan,
 )
 from .preparation_profile import DECIMAL_PREPARATION, FLOAT64_PREPARATION, PreparationProfile
 from .project_json import LoadedProject, SourceFile, load_project
@@ -69,69 +71,8 @@ class _PreparedPreburst:
     rorbwin_default_zone: GSAMZone | None = None
 
 
-class SamplePlanView(Protocol):
-    plan_id: str
-    population_id: str
-    parent_plan_id: str | None
-
-    def spec(self) -> dict[str, object]: ...
-
-    def to_dict(self) -> dict[str, object]: ...
-
-
-class SavedSampleView(Protocol):
-    plan_id: str
-    sample_id: str
-    scenario_id: str
-    duration_min: int
-    stratum_id: str
-    aep_fraction: Decimal
-    event_probability_weight: Decimal
-    gross_ifd_depth_mm: Decimal
-    tp_bin_id: str
-    tp_event_id: str
-    tp_source_order: int
-    storm_initial_loss_mm: Decimal
-    rainfall_normal_z: Decimal | None
-    tp_pool_rank: int | None
-    storm_il_ratio_to_median: Decimal | None
-
-
-class _PlanFactory(Protocol):
-    def create(self, spec: dict[str, object]) -> SamplePlanView: ...
-
-
-class _SampleApi(Protocol):
-    SamplePlan: _PlanFactory
-
-    def iter_plan_samples(self, plan: SamplePlanView) -> Iterator[SavedSampleView]: ...
-
-    def write_sample_plan(self, prefix: Path, plan: SamplePlanView) -> tuple[Path, Path]: ...
-
-    def read_sample_plan(self, path: Path) -> SamplePlanView: ...
-
-    def iter_saved_sample_records(
-        self, path: Path, plan: SamplePlanView, *, require_complete: bool = True
-    ) -> Iterator[SavedSampleView]: ...
-
-    BOM2016_EXTENDED_IFD_PROFILE: str
-
-    def ifd_from_bom(
-        self, source: BoMIFD, duration_min: int, *, extended_probabilities: bool = False
-    ) -> dict[str, object]: ...
-
-
 def _fail(message: str) -> Never:
     raise MCInputError(message)
-
-
-def _sample_api() -> _SampleApi:
-    try:
-        module = importlib.import_module("pyrorb.monte_carlo_plan")
-    except ModuleNotFoundError as exc:
-        message = "The #146 sample-plan package must be staged/installed before plan creation or preparation"
-        raise MCInputError(message) from exc
-    return cast("_SampleApi", module)
 
 
 def _obj(raw: object, label: str) -> dict[str, object]:
@@ -178,7 +119,7 @@ def _bad_constant(value: str) -> Never:
     _fail(f"Nonstandard sample-plan JSON constant: {value}")
 
 
-def read_plan_spec(spec_path: Path) -> SamplePlanView:
+def read_plan_spec(spec_path: Path) -> SamplePlan:
     """Read and validate a plan specification using the canonical sampler."""
     if spec_path.stat().st_size > MAX_SPEC_BYTES:
         _fail("Sample-plan config exceeds 2 MiB")
@@ -190,13 +131,13 @@ def read_plan_spec(spec_path: Path) -> SamplePlanView:
     except (UnicodeError, TypeError, ValueError) as exc:
         message = "Malformed sample-plan JSON"
         raise MCInputError(message) from exc
-    return _sample_api().SamplePlan.create(_obj(raw, "sample-plan spec"))
+    return SamplePlan.create(_obj(raw, "sample-plan spec"))
 
 
 def create_saved_sample_plan(spec_path: Path, prefix: Path) -> tuple[Path, Path]:
     """Persist an explicit sample population for replay."""
     plan = read_plan_spec(spec_path)
-    return _sample_api().write_sample_plan(prefix, plan)
+    return write_sample_plan(prefix, plan)
 
 
 def _source_files(spec: dict[str, object], source_root: Path, paths: Mapping[str, Path]) -> tuple[SourceFile, ...]:
@@ -288,7 +229,7 @@ def _policy_id(spec: dict[str, object]) -> str:
     return name if name.endswith(f"/{version}") else f"{name}/{version}"
 
 
-def _check_depth_source(api: _SampleApi, spec: dict[str, object], ifd_path: Path) -> BoMIFD:
+def _check_depth_source(spec: dict[str, object], ifd_path: Path) -> BoMIFD:
     duration = cast("int", spec["duration_min"])
     bom = read_bom_ifd_csv(ifd_path)
     if bom.sha256 != _obj(spec["sources"], "sources")["ifd"]:
@@ -296,9 +237,9 @@ def _check_depth_source(api: _SampleApi, spec: dict[str, object], ifd_path: Path
     ifd = _obj(spec["ifd"], "IFD")
     profile = ifd.get("interpolation")
     if profile == "z_linear_depth_v1":
-        candidate = api.ifd_from_bom(bom, duration)
-    elif profile == api.BOM2016_EXTENDED_IFD_PROFILE:
-        candidate = api.ifd_from_bom(bom, duration, extended_probabilities=True)
+        candidate = ifd_from_bom(bom, duration)
+    elif profile == BOM2016_EXTENDED_IFD_PROFILE:
+        candidate = ifd_from_bom(bom, duration, extended_probabilities=True)
     elif profile == NATIVE_RAINFALL_PROFILE:
         candidate = native_ifd_from_bom(bom, duration)
     else:
@@ -360,7 +301,7 @@ def _preburst_config(path: Path, source_root: Path, duration: int, bom: BoMIFD) 
 
 
 def _materialised(
-    records: Iterable[SavedSampleView],
+    records: Iterable[SampleRecord],
     *,
     model: RunModel,
     patterns: PatternSet,
@@ -429,7 +370,7 @@ def _materialised(
         yield event
 
 
-def _native_draw(record: SavedSampleView) -> NativeSampleDraw:
+def _native_draw(record: SampleRecord) -> NativeSampleDraw:
     if record.rainfall_normal_z is None or record.tp_pool_rank is None or record.storm_il_ratio_to_median is None:
         _fail("Native saved sample lacks its explicit normal coordinate, pool rank or IL factor")
     return NativeSampleDraw(record.rainfall_normal_z, record.tp_pool_rank, record.storm_il_ratio_to_median)
@@ -518,8 +459,7 @@ def prepare_saved_sample_plan(
             allow_research=allow_research,
             production_engineering=selection is not None and selection.engine == "python" and not allow_research,
         )
-    api = _sample_api()
-    plan = api.read_sample_plan(plan_path)
+    plan = read_sample_plan(plan_path)
     header, events = prepare_mc_stream(
         load_project(project_path),
         plan,
@@ -533,7 +473,7 @@ def prepare_saved_sample_plan(
         preparation_profile=preparation_profile,
         allow_research=allow_research,
         selection=selection,
-        records=api.iter_saved_sample_records(samples_path, plan),
+        records=iter_saved_sample_records(samples_path, plan),
     )
     write_effective_request(request_path, header, events, allow_research=allow_research)
     return header
@@ -541,7 +481,7 @@ def prepare_saved_sample_plan(
 
 def prepare_mc_stream(
     loaded: LoadedProject,
-    plan: SamplePlanView,
+    plan: SamplePlan,
     source_root: Path,
     *,
     ifd_path: Path,
@@ -553,10 +493,9 @@ def prepare_mc_stream(
     preparation_profile: PreparationProfile | None = None,
     allow_research: bool = False,
     selection: EngineSelection | None = None,
-    records: Iterator[SavedSampleView] | None = None,
+    records: Iterator[SampleRecord] | None = None,
 ) -> tuple[MCRequestHeader, Iterator[EffectiveMCEvent]]:
     """Prepare typed events lazily from generated or saved draws."""
-    api = _sample_api()
     spec = plan.spec()
     if (
         spec["arf_policy"] not in (_ADOPTED_ARF, EXTENDED_MC_ARF_POLICY, CMD_DIVISION_ARF_POLICY)
@@ -581,7 +520,7 @@ def prepare_mc_stream(
     require_mc_preparation(profile, allow_research=allow_research, production_engineering=production_engineering)
     division_edges = _division_edges(spec, selected, profile)
     _check_fixed(spec, model)
-    bom = _check_depth_source(api, spec, ifd_path)
+    bom = _check_depth_source(spec, ifd_path)
     original_paths: dict[str, Path] = {"ifd": ifd_path, "temporal_patterns": patterns_path}
     if loss_source_path is not None:
         original_paths["initial_loss"] = loss_source_path
@@ -650,7 +589,7 @@ def prepare_mc_stream(
         native_sampling=native_sampling,
     )
     if records is None:
-        records = api.iter_plan_samples(plan)
+        records = iter_plan_samples(plan)
     events = _materialised(
         records,
         model=model,

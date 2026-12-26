@@ -12,7 +12,7 @@ import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Context, Decimal
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -165,6 +165,8 @@ def _compare_rows(  # noqa: C901 -- complete raw-row evidence validation
     differences: list[OrdinateDifference] = []
     expected: list[float] = []
     exact_matches = 0
+    # This diagnostic counts rounded-text matches, distinct from inclusive half-unit parity.
+    print_context = Context(prec=28, rounding=ROUND_HALF_EVEN)
     for index, (row, model) in enumerate(zip(rows, predicted, strict=True)):
         try:
             native = Decimal(row[2])
@@ -186,11 +188,7 @@ def _compare_rows(  # noqa: C901 -- complete raw-row evidence validation
             message = "Predicted hydrograph contains invalid values."
             raise CorpusError(message)
         try:
-            exponent = native.as_tuple().exponent
-            if not isinstance(exponent, int):
-                message = "Native discharge has a non-integer resolution exponent"
-                raise CorpusError(message)
-            printed_model = Decimal(str(model)).quantize(Decimal(1).scaleb(exponent))
+            printed_model = Decimal(str(model)).quantize(native, context=print_context)
         except ArithmeticError as exc:
             message = "Cannot quantize predicted discharge to printed resolution."
             raise CorpusError(message) from exc

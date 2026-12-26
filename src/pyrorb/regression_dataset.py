@@ -18,12 +18,14 @@ import re
 import sys
 import zlib
 from collections import Counter
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from fractions import Fraction
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
-from . import regression_metrics, regression_scalar_adapter, rorb_documents, rorb_out
+from . import _printed, regression_metrics, regression_scalar_adapter, rorb_documents, rorb_out
+from ._output import write_new_file
+from ._printed import half_print_unit, print_interval, report_number
 from .engine_types import EngineOutcome
 from .integration import parse_run_bytes
 from .regression_metrics import ScalarField, SiteMetrics
@@ -94,14 +96,10 @@ def _scalar(token: object) -> Decimal:
         message = f"invalid scalar token: {token!r}"
         raise RegressionError(message)
     try:
-        value = Decimal(str(token))
-    except InvalidOperation as exc:
+        return report_number(str(token))
+    except ValueError as exc:
         message = f"invalid scalar token: {token!r}"
         raise RegressionError(message) from exc
-    if not value.is_finite():
-        message = f"nonfinite scalar token: {token!r}"
-        raise RegressionError(message)
-    return value
 
 
 def _path(root: Path, relative: object) -> Path:
@@ -134,14 +132,16 @@ def _hash(path: Path) -> tuple[int, str]:
 def _comparison_module_hashes(*, scalar_evaluation: bool) -> dict[str, str]:
     """Fingerprint the imported comparison modules, including scalar helpers when used."""
     fingerprints = {"regression_dataset.py": _hash(Path(__file__))[1]}
-    if not scalar_evaluation:
-        return fingerprints
-    modules = {
-        "regression_scalar_adapter.py": regression_scalar_adapter,
-        "regression_metrics.py": regression_metrics,
-        "rorb_documents.py": rorb_documents,
-        "rorb_out.py": rorb_out,
-    }
+    modules = {"_printed.py": _printed}
+    if scalar_evaluation:
+        modules.update(
+            {
+                "regression_scalar_adapter.py": regression_scalar_adapter,
+                "regression_metrics.py": regression_metrics,
+                "rorb_documents.py": rorb_documents,
+                "rorb_out.py": rorb_out,
+            }
+        )
     for filename, module in modules.items():
         location = getattr(module, "__file__", None)
         if not isinstance(location, str):
@@ -173,7 +173,7 @@ def _time_and_values(rows: list[list[str]], step: str | None) -> None:
     if not rows:
         message = "empty original reference horizon"
         raise RegressionError(message)
-    dt = _scalar(step) if step is not None else None
+    dt = Fraction(_scalar(step)) if step is not None else None
     for i, row in enumerate(rows, start=1):
         if len(row) < 3 or _scalar(row[0]) != i:
             message = f"shifted, missing or reordered native increment {i}"
@@ -183,8 +183,8 @@ def _time_and_values(rows: list[list[str]], step: str | None) -> None:
             message = f"non-increasing original native time {i}"
             raise RegressionError(message)
         if dt is not None:
-            half_printed_unit = Decimal(1).scaleb(int(time.as_tuple().exponent)) / 2
-            if abs(time - i * dt) > half_printed_unit:
+            low, high = print_interval(time)
+            if not low <= i * dt <= high:
                 message = f"original native clock differs from effective step at increment {i}"
                 raise RegressionError(message)
         for token in row[2:]:
@@ -533,23 +533,30 @@ def _compare(
                 }
             target, prediction = _scalar(row[position]), _scalar(actual["python_discharge_m3_s"])
             if case["reference_kind"] == "independent_analytic":
-                allowance = Decimal("0.000001") + abs(target) * Decimal("0.000001")
+                # Analytic controls retain their separate absolute + relative budget.
+                with localcontext(Context(prec=28, rounding=ROUND_HALF_EVEN)):
+                    allowance = Decimal("0.000001") + abs(target) * Decimal("0.000001")
+                    outside = abs(prediction - target) > allowance
             elif engine == "python-cmd":
-                allowance = Decimal(1).scaleb(int(target.as_tuple().exponent)) / 2
+                low, high = print_interval(target)
+                outside = not low <= prediction <= high
+                allowance = half_print_unit(target)
             else:
                 return {
                     "classification": "incomplete",
                     "reason": "independent engineering accuracy and balance budget unavailable for this native reference",
                     "mismatches": [],
                 }
-            if abs(prediction - target) > allowance:
+            if outside:
+                with localcontext(Context(prec=28, rounding=ROUND_HALF_EVEN)):
+                    signed_error = str(prediction - target)
                 differences.append(
                     {
                         "site": column,
                         "index": i,
                         "expected_token": row[position],
                         "observed": str(prediction),
-                        "signed_error": str(prediction - target),
+                        "signed_error": signed_error,
                         "frozen_allowance": str(allowance),
                     }
                 )
@@ -628,12 +635,14 @@ def _fresh_cmd_elapsed_problem(
         or outcome.effective_inputs.get("calculation_increments") != original_rows - 1
     ):
         return {"classification": "invalid", "reason": "Computed source timestep/horizon metadata differs"}
+    context = Context(prec=28, rounding=ROUND_HALF_EVEN)
     for index, value in enumerate(outcome.physical_time_hours):
         try:
             computed_time = _scalar(value)
         except RegressionError:
             return {"classification": "invalid", "reason": "Malformed generated elapsed-time value"}
-        if computed_time != index * step_hours:
+        # Independently apply the fixed precision used for elapsed model labels.
+        if computed_time != context.multiply(index, step_hours):
             return {"classification": "invalid", "reason": f"Generated elapsed time differs at sample {index}"}
     return None
 
@@ -1226,8 +1235,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         text = json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n"
         if args.output is not None:
-            with args.output.open("x", encoding="utf-8", newline="\n") as file:
-                file.write(text)
+            write_new_file(args.output, text)
         print(
             json.dumps(
                 {

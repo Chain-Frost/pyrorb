@@ -22,6 +22,7 @@ from ..rorb_model import (
     Storage,
     SubArea,
 )
+from ..rorb_readers.reader_types import NUMBER
 from .annotations import (
     ANNOTATED_REACH_LABEL,
     annotated_gauging_layout,
@@ -48,7 +49,6 @@ from .graphics import (
 )
 from .source import (
     GAUGING_CONTROLS,
-    NUMBER,
     Dialect,
     ParsedDocument,
     RorbFormatError,

@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [PYR12 engineering integrity and migration notes](2026-12-23-pyr12-engineering-integrity.md)
+
 - [PYR10 maintenance and verification](2026-12-22-pyr10-maintenance.md)
 
 - [PYR9 deterministic reporting and calibration safeguards](2026-12-20-pyr9-integrity.md)
@@ -10,7 +12,7 @@
 
 - [Explicit Datapack ARR consumer (#407)](2026-12-06-issue407-datapack-arr-patterns.md) — prepared reference transport, source/wheel and actual-profile parity gates.
 
-**Combined integration:** [#400](https://github.com/Chain-Frost/pyrorb/pull/400) merged PYR4/PYR5. [PYR6-A exact-tree audit and branch dispositions](2026-12-06-pyr6-a-integration.md) records the verified combined software results and current coordination. Component results below remain revision-specific; scientific acceptance is separate.
+**Historical PYR4–PYR6 integration** · [#400](https://github.com/Chain-Frost/pyrorb/pull/400) merged PYR4/PYR5. [PYR6-A exact-tree audit and branch dispositions](2026-12-06-pyr6-a-integration.md) records the verified combined software results and then-current coordination. Component results below remain revision-specific; scientific acceptance is separate.
 
 - [PYR6-B — original project admission](2026-12-06-pyr6-original-project-admission.md) — 29/47 bounded candidate admissions and retained adverse projected comparisons.
 - [RORBwin saved-PAR parser (#413)](2026-12-06-issue413-saved-par-parser.md) — initial fixed-width settings inspection for 172 original locators, before runnable import.

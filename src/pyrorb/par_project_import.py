@@ -11,9 +11,10 @@ import os
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Literal
 
+from ._output import NewFiles
 from .engine_types import EngineSelection
-from .rorb_codec import Dialect, FormatProblem, bind_stm, parse_catg, parse_cmd_par
-from .rorb_model import LossValue, ParameterSet, RoutingValue, RunModel
+from .rorb_codec import Dialect, FormatProblem, bind_stm, parse_catg
+from .rorb_model import ParameterSet, RunModel
 from .rorb_par import inspect_par_bytes
 
 if TYPE_CHECKING:
@@ -83,19 +84,19 @@ def _selected_input(
     return role, declared, selected, origin, path, contents
 
 
-def _create_staged_directory(root: Path, destination: Path) -> Path:
+def _create_staged_directory(root: Path, destination: Path, outputs: NewFiles) -> None:
     from .project_json import ProjectError  # noqa: PLC0415 -- filesystem adapter boundary
 
     staged_dir = root / "sources" / destination.stem
     if staged_dir.parent.is_symlink() or staged_dir.exists() or staged_dir.is_symlink():
         message = f"Unsafe or occupied staged source directory: {staged_dir}"
         raise ProjectError(message)
-    staged_dir.mkdir(parents=True)
+    if not staged_dir.parent.exists():
+        outputs.mkdir(staged_dir.parent)
+    outputs.mkdir(staged_dir)
     if not staged_dir.resolve(strict=True).is_relative_to(root.resolve(strict=True)):
         message = f"Staged source directory escapes project destination: {staged_dir}"
-        staged_dir.rmdir()
         raise ProjectError(message)
-    return staged_dir
 
 
 def _stage_selected(
@@ -106,12 +107,14 @@ def _stage_selected(
     identifier: str,
     rainfall_profile: RainfallProfile,
     engine: EngineSelection,
+    write_manifest: bool,
 ) -> Project:
     from .project_json import (  # noqa: PLC0415 -- typed project model is the shared project boundary
         LegacyRunFiles,
         Project,
         SourceBinding,
         SourceFile,
+        project_to_json,
         validate_portable_source_path,
     )
 
@@ -130,16 +133,12 @@ def _stage_selected(
         for (role, declared, selected_name, origin, path, _), pinned in records
     )
     project = Project(identifier, rainfall_profile, model_sources, engine=engine, source_bindings=bindings)
-    stage_dir = _create_staged_directory(root, destination)
-    try:
+    with NewFiles() as outputs:
+        _create_staged_directory(root, destination, outputs)
         for source, pinned in records:
-            with (root / pinned.path).open("xb") as output:
-                output.write(source[-1])
-    except OSError:
-        for _, pinned in records:
-            (root / pinned.path).unlink(missing_ok=True)
-        stage_dir.rmdir()
-        raise
+            outputs.write(root / pinned.path, source[-1])
+        if write_manifest:
+            outputs.write(destination, project_to_json(project))
     return project
 
 
@@ -155,33 +154,14 @@ def read_project_parameters(
         diagnostic = inspection.diagnostics[0]
         message = f"Cannot import parameters: {inspection.kind} ({diagnostic.code}): {diagnostic.message}"
         raise ProjectError(message)
+    if inspection.kind not in ("cmd_par", "rorbwin_saved_par"):
+        message = f"Unsupported project parameter dialect: {inspection.kind}"
+        raise ProjectError(message)
     try:
-        if inspection.kind == "cmd_par":
-            return parse_cmd_par(data).model, "cmd_par", None
-        if inspection.kind == "rorbwin_saved_par":
-            return (
-                ParameterSet(
-                    original.catchment_reference,
-                    original.storm_reference,
-                    original.lumped_kc,
-                    original.verbosity,
-                    original.loss_model,
-                    original.num_isa,
-                    original.num_bursts,
-                    tuple(RoutingValue(item.isa, item.kc, item.m) for item in original.routing),
-                    tuple(
-                        LossValue(item.isa, item.burst, item.initial_loss_mm, item.continuing)
-                        for item in original.losses
-                    ),
-                ),
-                "rorbwin_saved_par",
-                original.saved_spatial_subareas,
-            )
-    except (FormatProblem, TypeError, ValueError) as exc:
+        return original.to_parameter_set(), inspection.kind, original.saved_spatial_subareas
+    except (TypeError, ValueError) as exc:
         message = f"Cannot import supported {inspection.kind}: {exc}"
         raise ProjectError(message) from exc
-    message = f"Unsupported project parameter dialect: {inspection.kind}"
-    raise ProjectError(message)
 
 
 def bind_project_inputs_with_dialect(
@@ -235,6 +215,7 @@ def import_from_par(
     storm: Path | None,
     base_directory: Path | None,
     engine: EngineSelection | None = None,
+    write_manifest: bool = False,
 ) -> Project:
     """Inspect PAR, choose its complete input closure, then stage exact bytes."""
     from .project_json import (  # noqa: PLC0415 -- entrypoint defines project model
@@ -246,6 +227,9 @@ def import_from_par(
     root = destination.parent
     if not root.is_dir():
         message = f"Project destination directory does not exist: {root}"
+        raise ProjectError(message)
+    if PureWindowsPath(destination.name.rstrip(" .")) == PureWindowsPath("sources"):
+        message = "Project manifest conflicts with the staged sources directory"
         raise ProjectError(message)
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(destination)
@@ -276,4 +260,5 @@ def import_from_par(
         identifier=identifier,
         rainfall_profile=rainfall_profile,
         engine=EngineSelection() if engine is None else engine,
+        write_manifest=write_manifest,
     )

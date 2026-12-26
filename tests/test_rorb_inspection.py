@@ -6,13 +6,15 @@ import hashlib
 import json
 import subprocess
 from collections.abc import Callable
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 
 import pytest
 
 from pyrorb.reference import Parameters, render_par
+from pyrorb.rorb_codec import FormatProblem, parse_catg, parse_cmd_par
 from pyrorb.rorb_inspect import inspect_file
+from pyrorb.rorb_readers.readers import read_rorb_bytes
 
 
 def _write(tmp_path: Path, data: str, name: str = "case.par", *, crlf: bool = False) -> Path:
@@ -155,6 +157,43 @@ def test_report_malformed_is_not_valid_prefix(tmp_path: Path, rows: str) -> None
     doc = inspect_file(_write(tmp_path, _out(rows), "bad.out"))
     assert doc.status == "invalid"
     assert doc.hydrographs is None
+
+
+@pytest.mark.parametrize(("before", "line"), [("12,0.8", 8), ("20,2", 10)])
+@pytest.mark.parametrize("token", ["1__0", "NaN", "Infinity", "1.0D+", "1,,2"])
+def test_invalid_par_pair_preserves_offending_line(before: str, line: int, token: str) -> None:
+    data = _cmd().replace(before, f"{token},0.8").encode()
+    with pytest.raises(FormatProblem) as caught:
+        parse_cmd_par(data)
+    assert caught.value.line == line
+    doc = read_rorb_bytes(data)
+    assert doc.status == "invalid"
+    assert [d.line for d in doc.diagnostics if d.code == "cmd_record"] == [line]
+
+
+def test_valid_par_fortran_exponents() -> None:
+    data = _cmd().replace("12,0.8", "+1.2D+01,8d-1").encode()
+    route = parse_cmd_par(data).model.routing[0]
+    assert (route.kc, route.m) == (Decimal(12), Decimal("0.8"))
+    assert read_rorb_bytes(data).status == "ok"
+
+
+def test_graphical_cat_uses_the_catg_parser(tmp_path: Path) -> None:
+    source = Path(__file__).parent / "fixtures" / "rorb" / "ge-mixed-translated-links" / "catchment.catg"
+    path = tmp_path / "model.cat"
+    path.write_bytes(source.read_bytes())
+    inspected = inspect_file(path)
+    assert inspected.status == "parsed"
+    assert inspected.catchment == parse_catg(path.read_bytes()).model
+    assert inspected.kind == inspect_file(source).kind
+
+
+def test_clock_validation_ignores_callers_decimal_precision() -> None:
+    text = _out("0 0.0000 0 0\n1 1.0002 12 10\n2 2.0002 0 0\n").replace("3.33D-1", "1.0000")
+    with localcontext() as context:
+        context.prec = 3
+        doc = read_rorb_bytes(text.encode())
+    assert any(issue.code == "time_increment_mismatch" for issue in doc.diagnostics)
 
 
 def test_output_never_infers_completion_or_time_axis(tmp_path: Path) -> None:

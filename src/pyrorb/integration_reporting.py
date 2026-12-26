@@ -86,10 +86,18 @@ def review_recorded_print(
         raise error
 
     parity = assess_recorded_print(result, native_tokens, print_id=model_print_id)
+
+    # The standalone volume audit takes E notation. Change only the exponent
+    # marker, keeping the printed resolution and the original time labels.
+    def decimal_token(token: str) -> str:
+        return token.replace("D", "E").replace("d", "e")
+
     reporting = audit_volume_conventions(
-        native_tokens,
+        tuple(map(decimal_token, native_tokens)),
         timestep_hours=Decimal(str(result.numerical.dt_hours)),
-        native_reported_volume_text=native_reported_volume_text,
+        native_reported_volume_text=(
+            decimal_token(native_reported_volume_text) if native_reported_volume_text is not None else None
+        ),
         raw_native_time_tokens=native_times,
     )
     return RecordedPrintReview(

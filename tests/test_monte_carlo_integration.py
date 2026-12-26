@@ -20,7 +20,7 @@ from pathlib import Path
 from shutil import copytree
 from statistics import NormalDist
 from threading import Event
-from typing import Any, cast
+from typing import Any, BinaryIO, cast
 
 import pytest
 
@@ -416,7 +416,8 @@ def test_real_b_to_e_to_c_cli_and_representative_replay(tmp_path: Path) -> None:
     assert outcomes[0]["event_id"] == first.event.event_id
 
 
-def test_extended_plan_reuses_identical_computations_with_new_stratum_weights(tmp_path: Path) -> None:
+@pytest.fixture
+def extended_case(tmp_path: Path) -> tuple[Path, Path, Path, Path]:
     project, config, ifd, patterns = _fixture(tmp_path)
     assert main(["plan", str(config), str(tmp_path / "initial")]) == 0
     old_plan_path = tmp_path / "initial.plan.json"
@@ -450,6 +451,13 @@ def test_extended_plan_reuses_identical_computations_with_new_stratum_weights(tm
         arf_region="South-West Western Australia",
         dry_tail_min=120,
     )
+    return project, old_request, old_ledger, new_request
+
+
+def test_extended_plan_reuses_identical_computations_with_new_stratum_weights(
+    tmp_path: Path, extended_case: tuple[Path, Path, Path, Path]
+) -> None:
+    project, old_request, old_ledger, new_request = extended_case
     assert (
         main(
             ["extend", str(project), str(old_request), str(old_ledger), str(new_request), str(tmp_path / "reuse.jsonl")]
@@ -470,6 +478,81 @@ def test_extended_plan_reuses_identical_computations_with_new_stratum_weights(tm
     with pytest.raises(MCRunError, match="parent"):
         extend_mc_execution(project, old_request, old_ledger, old_request, tmp_path / "not-an-extension.jsonl")
     assert not (tmp_path / "not-an-extension.jsonl").exists()
+
+
+@pytest.mark.parametrize(("batch_size", "expected_syncs"), [(1, 5), (3, 3), (4, 2), (16, 2)])
+def test_extension_checkpoint_batching(
+    tmp_path: Path,
+    extended_case: tuple[Path, Path, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    batch_size: int,
+    expected_syncs: int,
+) -> None:
+    project, old_request, old_ledger, new_request = extended_case
+    original = old_ledger.read_bytes()
+    output = tmp_path / "extension.jsonl"
+    sync = os.fsync
+    calls = 0
+
+    def counted_sync(fd: int) -> None:
+        nonlocal calls
+        calls += 1
+        sync(fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", counted_sync)
+        assert (
+            main(
+                [
+                    "extend",
+                    str(project),
+                    str(old_request),
+                    str(old_ledger),
+                    str(new_request),
+                    str(output),
+                    "--checkpoint-batch-size",
+                    str(batch_size),
+                ]
+            )
+            == 0
+        )
+    assert calls == expected_syncs
+    assert old_ledger.read_bytes() == original
+    fresh = tmp_path / "fresh.jsonl"
+    assert execute_mc_request(project, new_request, fresh).complete
+    assert output.read_bytes() == fresh.read_bytes()
+
+
+def test_extension_failure_retains_resumable_prefix(
+    tmp_path: Path, extended_case: tuple[Path, Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _, old_ledger, new_request = extended_case
+    output = tmp_path / "partial.jsonl"
+    original = old_ledger.read_bytes()
+    with pytest.raises(MCRunError, match="positive integers"):
+        extend_mc_execution(*extended_case, output, checkpoint_batch_size=0)
+    assert not output.exists()
+    seal = _mc_extension.append_ledger_batch
+    calls = 0
+
+    def interrupted(stream: BinaryIO, records: list[dict[str, object]], previous: str) -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            message = "interrupted extension"
+            raise OSError(message)
+        return seal(stream, records, previous)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_mc_extension, "append_ledger_batch", interrupted)
+        with pytest.raises(OSError, match="interrupted extension"):
+            extend_mc_execution(*extended_case, output, checkpoint_batch_size=2)
+    assert len(output.read_bytes().splitlines()) == 3
+    assert old_ledger.read_bytes() == original
+    assert execute_mc_request(project, new_request, output, resume=True).complete
+    fresh = tmp_path / "fresh.jsonl"
+    assert execute_mc_request(project, new_request, fresh).complete
+    assert output.read_bytes() == fresh.read_bytes()
 
 
 @pytest.mark.parametrize("basis", ["as_exported_depth", "ratio_x_areal_reduced_design_depth"])

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Context, Decimal, localcontext
+from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from typing import Literal
 
 PreparationProfile = Literal["decimal-28/1", "float64/1"]
@@ -13,11 +13,17 @@ DIRECT_RAINFALL_REPRESENTATION = "direct-gross-bins/1"
 SPATIAL_RAINFALL_REPRESENTATION = "direct-spatial-gross-bins/1"
 
 
+def model_clock_hours(timestep_hours: Decimal, count: int) -> tuple[str, ...]:
+    """Return elapsed i*h under the historical reporting precision, starting at zero."""
+    with localcontext(Context(prec=28, rounding=ROUND_HALF_EVEN)):
+        return tuple(str(index * timestep_hours) for index in range(count))
+
+
 def direct_clock_hours(timestep_min: int, count: int) -> tuple[str, ...]:
-    """Deterministic reporting clock, isolated from a caller's Decimal context."""
-    with localcontext(Context(prec=28)):
+    """Convert the direct rainfall step to hours under the same explicit policy."""
+    with localcontext(Context(prec=28, rounding=ROUND_HALF_EVEN)):
         step = Decimal(timestep_min) / 60
-        return tuple(str(index * step) for index in range(count))
+    return model_clock_hours(step, count)
 
 
 class PreparationProfileError(ValueError):

@@ -31,6 +31,7 @@ from ._codec.stm import (
     serialize_design_stm,
     serialize_direct_design_stm,
 )
+from ._output import write_new_file
 from .rorb_documents import RorbSource, decimal_number
 from .rorb_model import (
     MAX_FIXED_OUTLETS,
@@ -130,6 +131,11 @@ __all__ = [
 ]
 
 
+def is_graphical_cat(data: bytes) -> bool:
+    """Identify a graphical .cat source while excluding legacy computational CAT files."""
+    return b"C RORB_GE " in data[:1024]
+
+
 def parse_bytes(
     data: bytes, suffix: str
 ) -> (
@@ -142,7 +148,7 @@ def parse_bytes(
     extension = suffix.lower().lstrip(".")
     if extension == "par":
         return parse_cmd_par(data)
-    if extension == "catg" or (extension == "cat" and b"C RORB_GE " in data[:1024]):
+    if extension == "catg" or (extension == "cat" and is_graphical_cat(data)):
         return parse_catg(data)
     if extension == "stm":
         return parse_stm(data)
@@ -164,5 +170,4 @@ def read_file(
 
 def write_new(path: Path, data: bytes) -> None:
     """No-clobber explicit output adapter. Never follows source references."""
-    with path.open("xb") as stream:
-        stream.write(data)
+    write_new_file(path, data)

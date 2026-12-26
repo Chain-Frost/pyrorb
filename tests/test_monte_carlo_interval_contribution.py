@@ -326,13 +326,30 @@ def test_frequency_report_many_matches_scalar_and_exhausts_reader(
             project, request, ledger, tmp_path / "late", target_aeps=targets, read_rows=late_failure
         )
     assert not tuple(tmp_path.glob("late.*"))
+
     before = tuple(path.read_bytes() for path in result.paths)
     with pytest.raises(MCInputError, match="already exists"):
         bridge.write_mc_frequency(project, request, ledger, tmp_path / "many", target_aeps=targets, read_rows=reader)
     assert tuple(path.read_bytes() for path in result.paths) == before
     assert exhausted == [True, True, True]
+
+    def interrupted(*args: object, **kwargs: object) -> Iterator[dict[str, object]]:
+        yield from reader(*args, **kwargs)
+        message = "reader interrupted"
+        raise RuntimeError(message)
+
+    with pytest.raises(RuntimeError, match="reader interrupted"):
+        bridge.write_mc_frequency(
+            project, request, ledger, tmp_path / "late", target_aeps=targets, read_rows=interrupted
+        )
+    assert not tuple(tmp_path.glob("late.*"))
+    retry = bridge.write_mc_frequency(
+        project, request, ledger, tmp_path / "late", target_aeps=targets, read_rows=reader
+    )
+    assert tuple(p.read_bytes() for p in retry.paths) == tuple(p.read_bytes() for p in result.paths)
+    assert exhausted == [True] * 5
     header.policy_id = CONDITIONAL_PREBURST_POLICY
     with pytest.raises(MCInputError, match="does not support annual flood-frequency output"):
         bridge.write_mc_frequency(project, request, ledger, tmp_path / "refused", target_aeps=targets, read_rows=reader)
     assert not tuple(tmp_path.glob("refused.*"))
-    assert exhausted == [True, True, True]
+    assert exhausted == [True] * 5

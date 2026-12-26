@@ -1,8 +1,4 @@
-"""#149: B/C execution-boundary adapters, using the existing authored public sources.
-
-The production B/C modules remain on their separate staging PRs. These tests
-exercise the E contract without copying their sampler or estimator algorithms.
-"""
+"""Check the adapter from saved sample draws to routed events and frequency estimates."""
 
 from __future__ import annotations
 
@@ -180,29 +176,30 @@ def test_stored_b_record_materialises_without_a_new_draw(
         "upper_unmodelled_mass": "0.5",
     }
 
-    class FakeB:
-        def read_sample_plan(self, _path: Path) -> SimpleNamespace:
-            return SimpleNamespace(
-                plan_id=sample.plan_id,
-                population_id=hashlib.sha256(b"synthetic-population").hexdigest(),
-                parent_plan_id=None,
-                spec=lambda: spec,
-                to_dict=lambda: {"domain": domain},
-            )
+    def read_sample_plan(_path: Path) -> SimpleNamespace:
+        return SimpleNamespace(
+            plan_id=sample.plan_id,
+            population_id=hashlib.sha256(b"synthetic-population").hexdigest(),
+            parent_plan_id=None,
+            spec=lambda: spec,
+            to_dict=lambda: {"domain": domain},
+        )
 
-        def iter_saved_sample_records(self, _path: Path, _plan: SimpleNamespace) -> Iterator[SimpleNamespace]:
-            yield from samples[:-1] if failure == "missing" else samples
-            if failure == "exhaustion":
-                message = "Saved sample iterator final check failed"
-                raise MCInputError(message)
-            if failure == "source":
-                pattern.write_bytes(pattern.read_bytes() + b"\n")
+    def iter_saved_sample_records(_path: Path, _plan: SimpleNamespace) -> Iterator[SimpleNamespace]:
+        yield from samples[:-1] if failure == "missing" else samples
+        if failure == "exhaustion":
+            message = "Saved sample iterator final check failed"
+            raise MCInputError(message)
+        if failure == "source":
+            pattern.write_bytes(pattern.read_bytes() + b"\n")
 
-        def ifd_from_bom(self, _source: BoMIFD | None, _duration: int) -> dict[str, object]:
-            return {"interpolation": "z_linear_depth_v1", "points": [{"aep": "0.02", "depth_mm": "20"}]}
+    def ifd_from_bom(_source: BoMIFD | None, _duration: int) -> dict[str, object]:
+        return {"interpolation": "z_linear_depth_v1", "points": [{"aep": "0.02", "depth_mm": "20"}]}
 
-    spec["ifd"] = FakeB().ifd_from_bom(None, 60)
-    monkeypatch.setattr(monte_carlo_bridge, "_sample_api", FakeB)
+    spec["ifd"] = ifd_from_bom(None, 60)
+    monkeypatch.setattr(monte_carlo_bridge, "read_sample_plan", read_sample_plan)
+    monkeypatch.setattr(monte_carlo_bridge, "iter_saved_sample_records", iter_saved_sample_records)
+    monkeypatch.setattr(monte_carlo_bridge, "ifd_from_bom", ifd_from_bom)
     if failure == "transient_source":
 
         def changed_read(path: Path, *, kind: PatternKind) -> PatternSet:

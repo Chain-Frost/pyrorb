@@ -5,11 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..rorb_documents import RorbSource
-from ..rorb_model import (
-    LossValue,
-    ParameterSet,
-    RoutingValue,
-)
+from ..rorb_model import ParameterSet
 from ..rorb_par import inspect_cmd_parameters
 from .source import FormatProblem, ParsedDocument, SourceDocument, SourceSpan, problem
 
@@ -24,19 +20,8 @@ def parse_cmd_par(data: bytes) -> ParsedDocument[ParameterSet]:
         raise FormatProblem(
             "unsupported" if inspection.status == "unsupported" else "invalid", issue.code, issue.message, issue.line
         )
-    original = inspection.parameters
     try:
-        model = ParameterSet(
-            original.catchment_reference,
-            original.storm_reference,
-            original.lumped_kc,
-            original.verbosity,
-            original.loss_model,
-            original.num_isa,
-            original.num_bursts,
-            tuple(RoutingValue(item.isa, item.kc, item.m) for item in original.routing),
-            tuple(LossValue(item.isa, item.burst, item.initial_loss_mm, item.continuing) for item in original.losses),
-        )
+        model = inspection.parameters.to_parameter_set()
     except ValueError as exc:
         raise problem(str(exc)) from exc
     spans = tuple(SourceSpan(field.label.strip(), field.line, field.value) for field in inspection.fields)

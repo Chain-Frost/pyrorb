@@ -7,14 +7,16 @@ import json
 import platform
 import subprocess
 from dataclasses import replace
-from decimal import Decimal
+from decimal import ROUND_DOWN, ROUND_UP, Decimal, localcontext
 from importlib.metadata import PackageNotFoundError
+from itertools import pairwise
 from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
 
 from pyrorb import engine_provenance
+from pyrorb._hydrograph import first_peak_index, physical_trapezoidal_volume_m3
 from pyrorb.engine_execution import run_engine_project, write_engine_result
 from pyrorb.engine_provenance import identify_implementation
 from pyrorb.engine_types import CAPABILITIES, EngineSelection
@@ -102,6 +104,16 @@ def _project(root: Path, engine: EngineSelection | None = None) -> Path:
         path, Project("synthetic_event", "explicit", EmbeddedRun(_model()), engine=engine or EngineSelection())
     )
     return path
+
+
+def test_result_serialisation_failure_leaves_destination_available(tmp_path: Path) -> None:
+    outcome = run_engine_project(_project(tmp_path))
+    destination = tmp_path / "result.json"
+    with pytest.raises(ValueError, match="JSON compliant"):
+        write_engine_result(destination, replace(outcome, python_diagnostics={"invalid": float("nan")}))
+    assert not destination.exists()
+    write_engine_result(destination, outcome)
+    assert destination.read_bytes() == outcome.to_json().encode("utf-8")
 
 
 def _legacy(root: Path, selection: EngineSelection) -> Path:
@@ -636,3 +648,39 @@ def test_default_engine_reports_actual_numerical_failure_not_feature_gap(tmp_pat
     assert result.hydrographs == ()
     assert result.diagnostics[0].code == "solver_numerical"
     assert "timestep" in result.diagnostics[0].message
+
+
+@pytest.mark.parametrize("engine", ["python-cmd", "python"])
+@pytest.mark.parametrize("dry", [False, True])
+def test_elapsed_clock_isolated_from_decimal_context(tmp_path: Path, engine: str, dry: bool) -> None:
+    model = _model()
+    step = Decimal("0.08333333333333333333333333333")
+    storm = replace(
+        model.storm, timestep_hours=step, calculation_increments=300, depths_mm=(Decimal(0 if dry else 20),)
+    )
+    project = Project(
+        "clock", "explicit", EmbeddedRun(replace(model, storm=storm)), engine=EngineSelection.for_engine(engine)
+    )
+    path = tmp_path / "clock.json"
+    write_project(path, project)
+    reference = run_engine_project(path)
+    assert reference.status == "computed_unvalidated"
+    clock = reference.physical_time_hours
+    assert len(clock) == 301
+    assert all(Decimal(a) < Decimal(b) for a, b in pairwise(clock))
+    assert Decimal(clock[-1]) == 25
+    values = reference.hydrographs[0].discharge_m3_s
+    peak_index = first_peak_index(values, max(values))
+    assert (peak_index is None) == dry
+    volume = physical_trapezoidal_volume_m3(clock, values)
+    assert volume is not None
+    assert (volume == 0) == dry
+    for precision, rounding in ((3, ROUND_DOWN), (6, ROUND_UP), (48, ROUND_UP)):
+        with localcontext(prec=precision, rounding=rounding) as caller:
+            observed = run_engine_project(path)
+            assert (caller.prec, caller.rounding) == (precision, rounding)
+            assert observed.physical_time_hours == clock
+            assert observed.hydrographs == reference.hydrographs
+            actual = observed.hydrographs[0].discharge_m3_s
+            assert first_peak_index(actual, max(actual)) == peak_index
+            assert physical_trapezoidal_volume_m3(observed.physical_time_hours, actual) == volume

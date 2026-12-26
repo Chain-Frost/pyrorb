@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal, cast
 
+from ._output import write_new_file
 from .integration_reporting import RecordedPrintReview, json_decimal, review_recorded_print
 from .project_execution import execute_loaded_project
 from .project_json import LegacyRunFiles, ProjectError, load_project
@@ -326,5 +327,4 @@ def review_project_native_capture(
 
 def write_native_review_json(path: Path, review: NativeProjectReview) -> None:
     """No-clobber native comparison report."""
-    with path.open("xb") as stream:
-        stream.write(review.to_json().encode("utf-8"))
+    write_new_file(path, review.to_json())
