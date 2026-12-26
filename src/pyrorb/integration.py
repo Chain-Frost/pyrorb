@@ -22,7 +22,7 @@ from ._cmd644.precision import UnsupportedNumericPath
 from ._cmd644.routing import FixedStorageResult
 from .cmd_engine import CmdBoundaryError, route_tabulated_free_weir
 from .parity_metrics import PrintedParity, assess_printed_parity
-from .reach_routing import ReachImplementation, RoutingDomainError, RoutingNumericalError
+from .reach_routing import ReachImplementation, RoutingDomainError, RoutingNumericalError, route_reach, storage_volume
 from .rorb_codec import (
     CatgWriterLossError,
     FormatProblem,
@@ -396,7 +396,16 @@ def run_model(
     storages: list[FixedStorageResult] = []
 
     def route_storage(storage: Storage, incoming: tuple[float, ...], position: int) -> tuple[float, ...]:
-        result = route_tabulated_free_weir(storage, incoming, model.storm.timestep_hours, position)
+        if storage.kind == "parametric" and storage.ks is not None:
+            # The S2 boundary admits the linear, no-deficit profile only.
+            coefficient = float(storage.ks)
+            outgoing = route_reach(
+                incoming, coefficient_k=coefficient, exponent_m=1.0, time_step_hours=storm.timestep_hours
+            )
+            volumes = tuple(storage_volume(q, coefficient_k=coefficient, exponent_m=1.0) for q in outgoing)
+            result = FixedStorageResult(position, incoming, outgoing, volumes)
+        else:
+            result = route_tabulated_free_weir(storage, incoming, model.storm.timestep_hours, position)
         storages.append(result)
         return result.outflow
 

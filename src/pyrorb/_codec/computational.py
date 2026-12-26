@@ -50,6 +50,35 @@ def _as_float(value: Decimal) -> float:
     return number
 
 
+def _check_engineering_storage_scope(catchment: CatchmentModel, *, timestep_hours: Decimal, gauged: bool) -> None:
+    for storage in catchment.storages:
+        if (
+            storage.weir is not None
+            and storage.pipe is None
+            and isinstance(storage.elevation_storage, StorageElevationTable)
+        ):
+            continue
+        if (
+            storage.kind == "parametric"
+            and storage.ks is not None
+            and storage.ms == 1
+            and storage.drawdown is None
+            and storage.elevation_storage is None
+            and timestep_hours <= 2 * storage.ks
+            and not gauged
+            and len(catchment.storages) == 1
+            and not any(step.code in (8, 18) for step in catchment.controls)
+        ):
+            _as_float(storage.ks)
+            continue
+        message = (
+            "The independent Python engine supports only fixed, tabulated free-weir storage "
+            "or a single ungauged linear parametric storage (zero drawdown, no elevation relation, "
+            "no translations, timestep <= 2ks)"
+        )
+        raise ValueError(message)
+
+
 def _check_s2_controls(catchment: CatchmentModel, *, observed: bool, dummy_interstation: bool) -> None:
     """Refuse controls outside the independent engine's supported source profile."""
     if any(step.code == 18 for step in catchment.controls) and (observed or dummy_interstation):
@@ -57,14 +86,6 @@ def _check_s2_controls(catchment: CatchmentModel, *, observed: bool, dummy_inter
         raise ValueError(message)
     if any(step.code in (9, 19) for step in catchment.controls):
         message = "The independent Python engine does not implement channel I/O"
-        raise ValueError(message)
-    if any(
-        storage.weir is None
-        or storage.pipe is not None
-        or not isinstance(storage.elevation_storage, StorageElevationTable)
-        for storage in catchment.storages
-    ):
-        message = "The independent Python engine supports only fixed, tabulated free-weir storage"
         raise ValueError(message)
     if any(step.code in (11, 12, 14, 15) for step in catchment.controls):
         message = "The independent Python engine does not implement code-11 or extended routing diagnostic output"
@@ -91,6 +112,9 @@ def to_s2_payload(model: RunModel) -> S2Payload:
     observed_interstation = storm.mode == "TEST" and bool(model.interstation_boundaries) and bool(storm.observations)
     _check_s2_controls(
         catchment, observed=terminal_observation or observed_interstation, dummy_interstation=dummy_interstation
+    )
+    _check_engineering_storage_scope(
+        catchment, timestep_hours=storm.timestep_hours, gauged=bool(storm.observations or model.interstation_boundaries)
     )
     for observation in storm.observations:
         for value in observation.discharge_m3_s:

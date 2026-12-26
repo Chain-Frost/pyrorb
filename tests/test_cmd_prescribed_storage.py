@@ -26,6 +26,7 @@ from pyrorb.integration import parse_run_bytes
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_batch import main as project_batch_main
 from pyrorb.project_json import EmbeddedRun, Project, import_rorb_project, write_project
+from pyrorb.reach_routing import route_reach, storage_volume
 from pyrorb.regression_metrics import token_interval
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import Storage, from_json, to_json
@@ -101,6 +102,7 @@ def test_prescribed_fixed_storage_matches_native(
     assert outflow.quantity_kind == "storage_outflow"
     assert outflow.flow_m3_s == result.hydrographs[1].discharge_m3_s
     _assert_native_outflow(case, outflow.flow_m3_s)
+    _assert_engineering_wet_linear(name, implementation, expected_inlet, outflow.flow_m3_s)
     if name in ("combined", "combined-holdout"):
         assert result.python_diagnostics is not None
         state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
@@ -143,6 +145,28 @@ def test_prescribed_fixed_storage_matches_native(
                 == 2
             )
             assert not (tmp_path / "wrong-engine.csv").exists()
+
+
+def _assert_engineering_wet_linear(
+    name: str, implementation: CmdImplementation, expected_inlet: tuple[float, ...], proxy: tuple[float, ...]
+) -> None:
+    if name == "wet-first" and implementation == "reference":
+        # This fixture has no subareas; exercise the same independent linear
+        # numerical kernel on the matched, fully qualified prescribed inlet.
+        engineering = route_reach(expected_inlet, coefficient_k=2.0, exponent_m=1.0, time_step_hours=0.5)
+        _assert_native_outflow(CASES[name], engineering)
+        assert engineering == pytest.approx(proxy, abs=3e-7, rel=0)
+        volume = tuple(storage_volume(q, coefficient_k=2.0, exponent_m=1.0) for q in engineering)
+        assert volume[0] == 21600.0
+        # For a quiescent inlet the exact trapezoid recurrence is geometric.
+        tail_start = max(index for index, value in enumerate(expected_inlet) if value) + 1
+        assert engineering[tail_start:] == pytest.approx(
+            tuple(engineering[tail_start] * (7 / 9) ** index for index in range(len(engineering) - tail_start))
+        )
+        for (i0, i1), (o0, o1), (s0, s1) in zip(
+            pairwise(expected_inlet), pairwise(engineering), pairwise(volume), strict=True
+        ):
+            assert s1 - s0 == pytest.approx(900 * (i0 + i1 - o0 - o1), abs=1e-10, rel=0)
 
 
 def _assert_native_outflow(case: NativeStorageCase, outflow: tuple[float, ...]) -> None:
