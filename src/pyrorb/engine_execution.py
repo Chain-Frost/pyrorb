@@ -180,6 +180,36 @@ def _python(
     return _python_outcome(loaded, base, result, clock, horizon)
 
 
+def _python_translation_flows(
+    loaded: LoadedProject, result: RunResult, horizon: int
+) -> tuple[EngineDiagnosticFlow, ...] | None:
+    """Bind engineering snapshots by computational index, not physical print ID."""
+    translation_flows: list[EngineDiagnosticFlow] = []
+    expected = tuple(index for index, step in enumerate(loaded.run.catchment.controls, start=1) if step.code == 18)
+    if tuple(record.control_index_one_based for record in result.numerical.translations) != expected:
+        return None
+    for record in result.numerical.translations:
+        index = record.control_index_one_based
+        if len(record.before) != horizon or len(record.after) != horizon:
+            return None
+        translation_flows.extend(
+            (
+                EngineDiagnosticFlow(
+                    f"code18:{index}:translation_after_flow", "translation_after_flow", index, None, None, record.after
+                ),
+                EngineDiagnosticFlow(
+                    f"code18:{index}:translation_before_flow",
+                    "translation_before_flow",
+                    index,
+                    None,
+                    None,
+                    record.before,
+                ),
+            )
+        )
+    return tuple(translation_flows)
+
+
 def _python_outcome(
     loaded: LoadedProject, base: EngineOutcome, result: RunResult, clock: tuple[str, ...], horizon: int
 ) -> EngineOutcome:
@@ -199,6 +229,11 @@ def _python_outcome(
             diagnostics["observed_comparison"] = pairs[0][1]
         else:
             diagnostics["observed_sites"] = tuple({"observed_comparison": comparison} for _, comparison in pairs)
+    translation_flows = _python_translation_flows(loaded, result, horizon)
+    if translation_flows is None:
+        return _failure(
+            base, "incomplete_output", "python_translation_grid", "Code-18 diagnostic order or grid differs"
+        )
     storage_flows: list[EngineDiagnosticFlow] = []
     if result.storages:
         diagnostics["fixed_storages"] = tuple(
@@ -228,7 +263,7 @@ def _python_outcome(
         base,
         status="computed_unvalidated",
         hydrographs=hydrographs,
-        diagnostic_flows=tuple(storage_flows),
+        diagnostic_flows=translation_flows + tuple(storage_flows),
         physical_time_hours=clock,
         internal_quantities="python_available",
         python_diagnostics=diagnostics,

@@ -248,7 +248,7 @@ def _validated_solver_inputs(
         message = "Loss values cannot be represented at the finite float boundary"
         error = RunInputError("unsupported", "float_boundary", message, role="parameters")
         raise error
-    if any(code not in (1, 2, 3, 4, 5, 6, 7, 8, 16) for code, _ in payload.controls):
+    if any(code not in (1, 2, 3, 4, 5, 6, 7, 8, 16, 18) for code, _ in payload.controls):
         message = "An uncharacterised control code reached the S2 input boundary"
         error = RunInputError("unsupported", "control_code", message, role="catchment")
         raise error

@@ -52,8 +52,8 @@ def _as_float(value: Decimal) -> float:
 
 def _check_s2_controls(catchment: CatchmentModel, *, observed: bool, dummy_interstation: bool) -> None:
     """Refuse controls outside the independent engine's supported source profile."""
-    if any(step.code == 18 for step in catchment.controls):
-        message = "The independent Python engine does not implement translation diagnostic output"
+    if any(step.code == 18 for step in catchment.controls) and (observed or dummy_interstation):
+        message = "The independent Python engine does not implement translation diagnostics with gauging"
         raise ValueError(message)
     if any(step.code in (9, 19) for step in catchment.controls):
         message = "The independent Python engine does not implement channel I/O"
@@ -136,7 +136,7 @@ def to_s2_payload(model: RunModel) -> S2Payload:
         tuple(
             (index, step.translation_increments)
             for index, step in enumerate(catchment.controls)
-            if step.code == 8 and step.translation_increments is not None
+            if step.code in (8, 18) and step.translation_increments is not None
         ),
         tuple(
             (ReachType(reach.reach_type), None if reach.slope_percent is None else _as_float(reach.slope_percent))
