@@ -22,7 +22,7 @@ from ._cmd644.precision import UnsupportedNumericPath
 from ._cmd644.routing import FixedStorageResult
 from .cmd_engine import CmdBoundaryError, route_tabulated_free_weir
 from .parity_metrics import PrintedParity, assess_printed_parity
-from .reach_routing import RoutingDomainError, RoutingNumericalError
+from .reach_routing import ReachImplementation, RoutingDomainError, RoutingNumericalError
 from .rorb_codec import (
     CatgWriterLossError,
     FormatProblem,
@@ -377,7 +377,12 @@ def prepare_run_model(model: RunModel) -> PreparedCatchment:
         raise error from exc
 
 
-def run_model(model: RunModel, *, prepared: PreparedCatchment | None = None) -> RunResult:
+def run_model(
+    model: RunModel,
+    *,
+    prepared: PreparedCatchment | None = None,
+    reach_implementation: ReachImplementation = "reference",
+) -> RunResult:
     """Execute only S1-validated, S2-supported models; no native engine or I/O.
 
     Unsupported configurations raise RunInputError *before* calculation.
@@ -398,7 +403,11 @@ def run_model(model: RunModel, *, prepared: PreparedCatchment | None = None) -> 
     try:
         prepared = prepare_catchment(catchment, kc=kc, m=m) if prepared is None else prepared
         numerical = calculate_prepared_storm(
-            prepared, storm, losses=losses, route_storage=route_storage if model.catchment.storages else None
+            prepared,
+            storm,
+            losses=losses,
+            route_storage=route_storage if model.catchment.storages else None,
+            reach_implementation=reach_implementation,
         )
     except (RoutingNumericalError, ArithmeticError, CmdBoundaryError, UnsupportedNumericPath) as exc:
         error = RunInputError("unsupported", "solver_numerical", str(exc))

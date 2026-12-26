@@ -106,6 +106,39 @@ assert other.status == "computed_unvalidated"  # computation only; public native
 print(result.to_json(), [item.engine for item in CAPABILITIES])
 ```
 
+## Opt-in ordinary engineering reach acceleration
+
+Install the existing optional extra (`pip install "pyrorb[compiled]"`) and
+select the ordinary engineering implementation explicitly in the Python API:
+
+```python
+result = run_engine_project(
+    project_path,
+    selection=EngineSelection.for_engine("python", "engineering-v1"),
+    reach_implementation="numba",
+)
+```
+
+This compiles only the ordinary natural-reach recurrence (controls 1/2/3/4/5/7);
+source preparation, network order, confluences, output binding and reporting
+remain in the same Python engineering path. The implementation uses binary64,
+the unchanged Illinois root iteration and convergence budget and no fast-math.
+The default remains `reference`, independently of the unchanged persisted
+engine/profile, and the existing `cmd_implementation` option remains separate.
+A selected but unavailable compiler returns `unavailable_engine`; unsupported
+controls and profiles refuse explicitly. No implicit fallback, CLI change,
+direct gross-bin rainfall acceleration, conservative-theta acceleration, or
+batch/Monte Carlo runtime selection is included. The project report records
+the requested implementation and versions of Numba, NumPy and llvmlite.
+Low-level `route_reach(..., implementation="numba")`, `calculate_storm`,
+`calculate_prepared_storm` and `run_model` expose the bounded option as well
+(the latter three use the `reach_implementation` keyword).
+
+See the [ENG-03 receipt](work/2026-12-26-eng03-compiled-reach.md) for bounded
+implementation agreement and measured, warmed synthetic speed. Neither
+implementation agreement nor speed establishes new native/physical/Monte
+Carlo acceptance.
+
 ## Reproducible command-line project example
 
 From the public checkout, create a complete schema-2 project using the existing
