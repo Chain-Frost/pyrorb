@@ -227,6 +227,8 @@ python -m pyrorb.monte_carlo_execution extend project.json original-effective.js
 python -m pyrorb.monte_carlo_execution frequency project.json extended-effective.jsonl extended-ledger.jsonl extended-frequency --aep 0.01
 ```
 
+By default, `extend` synchronises each record to disk. Set `--checkpoint-batch-size N` or pass `checkpoint_batch_size=N` to `extend_mc_execution` to synchronise groups of N records. N must be a positive integer. Larger groups reduce the number of disk synchronisations and increase the amount of work that may need replay after interruption. The final partial group is always flushed on success. A batch size of one preserves the original extension policy.
+
 The extension operation requires the new plan's original
 `sample_population_id`, explicit `parent_plan_sha256`, unchanged
 policy/IFD/TP source SHA-256, rainfall domain, stratum identities/masses,

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from decimal import ROUND_DOWN, localcontext
 from pathlib import Path
 from typing import Any
 
@@ -195,3 +196,10 @@ def test_gui_reference_is_not_misused(tmp_path: Path) -> None:
     report = compare_corpus_case(root, "synthetic")
     assert report.status == "unsupported"
     assert report.exact_printed_matches is None
+
+
+def test_offline_print_quantization_isolated_from_caller(tmp_path: Path) -> None:
+    _write_case(tmp_path / "corpus")
+    with localcontext(prec=3, rounding=ROUND_DOWN):
+        result = compare_corpus_case(tmp_path / "corpus", "synthetic")
+    assert result.exact_printed_matches == 4

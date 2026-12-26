@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import ROUND_DOWN, ROUND_UP, Decimal, localcontext
 
 import pytest
 
@@ -90,7 +90,7 @@ def test_one_sample_is_a_zero_duration_physical_horizon() -> None:
 
 @pytest.mark.parametrize(
     "token",
-    ["", " ", " 1.0", "1.0 ", "NaN", "Infinity", "-Inf", "-0.01", "word", "1_0", "1,234", "1D0"],
+    ["", " ", " 1.0", "1.0 ", "NaN", "Infinity", "-Inf", "-0.01", "word", "1_0", "1,234", "1D0", "1E-9999999999"],
 )
 def test_invalid_native_discharge_tokens_fail_closed(token: str) -> None:
     with pytest.raises(ValueError, match="Discharge sample"):
@@ -146,3 +146,23 @@ def test_invalid_print_unit_does_not_elevate_reporting_hypothesis_to_parity() ->
     assert result.sample_sum_consistent_with_report is True
     assert result.trapezoid_consistent_with_report is True
     assert not hasattr(result, "numerical_parity_accepted")
+
+
+def test_volume_consistency_uses_exact_print_bounds_at_any_caller_precision() -> None:
+    tokens = ("1.00000", "1.00001")
+    step = Decimal("0.5")
+    reference = audit_volume_conventions(tokens, timestep_hours=step, native_reported_volume_text="3600.0361")
+    assert reference.sample_sum_consistent_with_report is False
+    for rounding in (ROUND_DOWN, ROUND_UP):
+        with localcontext(prec=3, rounding=rounding):
+            audit = audit_volume_conventions(tokens, timestep_hours=step, native_reported_volume_text="3600.0361")
+        assert audit == reference
+
+
+def test_reported_volume_one_print_unit_beyond_exact_boundary() -> None:
+    result = audit_volume_conventions(
+        ("1.000",),
+        timestep_hours=Decimal(1),
+        native_reported_volume_text="3601.80000000000000000000000000001",
+    )
+    assert result.sample_sum_consistent_with_report is False

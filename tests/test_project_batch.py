@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 from dataclasses import replace
+from decimal import ROUND_DOWN, Decimal, localcontext
 from pathlib import Path
 
 import pytest
@@ -88,6 +89,23 @@ def test_single_and_batch_use_the_same_selected_numerical_engine(tmp_path: Path,
     assert batch.physical_time_hours == single.physical_time_hours
     assert batch.python_diagnostics == single.python_diagnostics
     assert batch.implementation_revision == single.implementation_revision
+
+
+def test_raw_excess_csv_clock_preserves_one_step_offset_under_low_precision(tmp_path: Path) -> None:
+    base = _model()
+    model = replace(
+        base,
+        catchment=replace(base.catchment, raw_excess_subarea_ids=("area_1",)),
+        storm=replace(base.storm, timestep_hours=Decimal("0.125")),
+    )
+    project = tmp_path / "project.json"
+    write_project(project, Project("selected", "explicit", EmbeddedRun(model)))
+    report = run_project_events(project, (ProjectEvent("selected"),))
+    reference = report.to_raw_excess_csv(1)
+    with localcontext(prec=2, rounding=ROUND_DOWN):
+        assert report.to_raw_excess_csv(1) == reference
+    rows = csv.reader(reference.splitlines()[4:])
+    assert [row[1] for row in rows] == ["0.125", "0.250", "0.375", "0.500", "0.625", "0.750"]
 
 
 @pytest.mark.parametrize("engine", ["python", "python-cmd"])

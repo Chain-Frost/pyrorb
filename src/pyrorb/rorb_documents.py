@@ -5,11 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import asdict, dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
-from .rorb_model import CatchmentModel, DirectDepthStorm, StormModel
+from .rorb_model import CatchmentModel, DirectDepthStorm, LossValue, ParameterSet, RoutingValue, StormModel
+from .rorb_readers.reader_types import exact_number
 
 Status = Literal["parsed", "partial", "unsupported", "invalid"]
 Severity = Literal["warning", "error", "unsupported"]
@@ -93,6 +94,20 @@ class ParameterModel:
     losses: tuple[LossParameter, ...]
     saved_spatial_subareas: int | None = None
 
+    def to_parameter_set(self) -> ParameterSet:
+        """Validate the inspected fields against the typed routing model once."""
+        return ParameterSet(
+            self.catchment_reference,
+            self.storm_reference,
+            self.lumped_kc,
+            self.verbosity,
+            self.loss_model,
+            self.num_isa,
+            self.num_bursts,
+            tuple(RoutingValue(item.isa, item.kc, item.m) for item in self.routing),
+            tuple(LossValue(item.isa, item.burst, item.initial_loss_mm, item.continuing) for item in self.losses),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class HydrographRow:
@@ -146,16 +161,8 @@ class Inspection:
 
 
 def decimal_number(text: str) -> Decimal:
-    """Parse a complete finite decimal or Fortran-D numeric token."""
-    try:
-        value = Decimal(text.replace("d", "E").replace("D", "E"))
-    except InvalidOperation as exc:
-        message = f"Invalid numeric value: {text!r}"
-        raise ValueError(message) from exc
-    if not value.is_finite():
-        message = f"Non-finite numeric value: {text!r}"
-        raise ValueError(message)
-    return value
+    """Read one exact source number, retaining the public text keyword."""
+    return exact_number(text)
 
 
 def positive_integer(text: str, minimum: int = 1) -> int:

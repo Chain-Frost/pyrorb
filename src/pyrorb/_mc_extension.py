@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import tempfile
@@ -13,16 +14,16 @@ from typing import cast
 from ._mc_ledger import (
     MCRunError,
     MCRunSummary,
-    append_ledger,
+    append_ledger_batch,
     build_ledger_header,
+    checked_rows,
     event_row,
-    existing_prefix,
     new_ledger,
-    read_ledger,
     summarise_ledger,
     validate_fixed_parameters,
     validate_project_subset,
 )
+from ._mc_workers import validate_execution_options
 from .cmd_engine import CmdImplementation
 from .engine_types import EngineSelection
 from .monte_carlo_effective import (
@@ -38,7 +39,7 @@ from .project_batch import (
     ProjectEvent,
     iter_project_events,
 )
-from .project_json import load_project
+from .project_json import LoadedProject, load_project
 from .reach_routing import ReachImplementation
 
 
@@ -73,20 +74,14 @@ def _check_extended_plan(old: MCRequestHeader, new: MCRequestHeader) -> None:
         raise MCRunError(message)
 
 
-def _index_prior_results(db: sqlite3.Connection, request: Path, ledger: Path) -> None:
+def _index_prior_results(db: sqlite3.Connection, request: Path, ledger: Path, header: dict[str, object]) -> str:
     """Index only small scalar records on temporary disk, not in-process hydrographs."""
     db.execute(
         "CREATE TABLE cached (sample_id TEXT PRIMARY KEY, input_id TEXT NOT NULL,"
         " outcome_json TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)"
     )
-    samples = iter_effective_events(request)
-    records = read_ledger(ledger)
-    next(records)
-    for result in records:
-        sample = next(samples, None)
-        if sample is None or result["sample_id"] != sample.sample_id:
-            message = "Prior result/sample identity changed after validating the original ledger"
-            raise MCRunError(message)
+    digest = hashlib.sha256()
+    for result, _, sample in checked_rows(ledger, header, request, update_digest=digest.update):
         db.execute(
             "INSERT INTO cached (sample_id, input_id, outcome_json) VALUES (?, ?, ?)",
             (
@@ -96,22 +91,28 @@ def _index_prior_results(db: sqlite3.Connection, request: Path, ledger: Path) ->
             ),
         )
     db.commit()
+    return digest.hexdigest()
 
 
-def _verify_reusable_samples(db: sqlite3.Connection, request: Path) -> None:
+def _validate_extension(db: sqlite3.Connection, request: Path, loaded: LoadedProject) -> tuple[MCRequestHeader, str]:
     """Reject any changed earlier effective rainfall, loss, TP or source inputs."""
-    for sample in iter_effective_events(request):
+
+    def check_sample(sample: EffectiveMCEvent) -> None:
+        validate_fixed_parameters(sample, loaded)
         old = db.execute("SELECT input_id FROM cached WHERE sample_id = ?", (sample.sample_id,)).fetchone()
         if old is None:
-            continue
+            return
         if old[0] != sample.computation_digest():
             message = "Previously computed sample differs in the extended plan's effective inputs"
             raise MCRunError(message)
         db.execute("UPDATE cached SET seen = 1 WHERE sample_id = ?", (sample.sample_id,))
+
+    validated = validate_effective_request(request, validate_record=check_sample)
     result = db.execute("SELECT COUNT(*) FROM cached WHERE seen = 0").fetchone()
     if result is None or result[0] != 0:
         message = "New plan omits a previously computed logical sample"
         raise MCRunError(message)
+    return validated
 
 
 def _uncached_events(db: sqlite3.Connection, request: Path) -> Iterator[ProjectEvent | PreparedProjectEvent]:
@@ -146,15 +147,15 @@ def extend_mc_execution(
     native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
     reach_implementation: ReachImplementation = "reference",
+    checkpoint_batch_size: int = 1,
 ) -> MCRunSummary:
     """Reuse an exact unchanged B sample under an explicit extended plan revision.
 
     Prior scalar peaks are disk-indexed; all event weights are recalculated
     under the new allocation. Never modify or reinterpret the old ledger.
     """
+    validate_execution_options(1, 1, checkpoint_batch_size, "process", cmd_implementation)
     old_plan, old_digest = validate_effective_request(old_request_path)
-    new_plan, new_digest = validate_effective_request(new_request_path)
-    _check_extended_plan(old_plan, new_plan)
     if new_ledger_path.exists() or new_ledger_path.is_symlink():
         message = "The extended checkpoint destination already exists"
         raise MCRunError(message)
@@ -167,32 +168,31 @@ def extend_mc_execution(
         selection=selected,
         wheel_artifact=wheel_artifact,
         request_path=old_request_path,
-        native_config=native_config,
-        cmd_implementation=cmd_implementation,
-        reach_implementation=reach_implementation,
-    )
-    new_header = build_ledger_header(
-        loaded,
-        new_digest,
-        selection=selected,
-        wheel_artifact=wheel_artifact,
-        request_path=new_request_path,
+        request_header=old_plan,
         native_config=native_config,
         cmd_implementation=cmd_implementation,
         reach_implementation=reach_implementation,
     )
     if native_config is not None:
         validate_native_event_source(loaded, native_config)
-    existing_prefix(old_ledger_path, old_header, old_request_path)
-    old_ledger_hash = sha256_file(old_ledger_path)
     with (
         tempfile.TemporaryDirectory(prefix="mc149-extend-") as folder,
         closing(sqlite3.connect(Path(folder) / "reused-results.sqlite3")) as db,
     ):
-        _index_prior_results(db, old_request_path, old_ledger_path)
-        _verify_reusable_samples(db, new_request_path)
-        for event in iter_effective_events(new_request_path):
-            validate_fixed_parameters(event, loaded)
+        old_ledger_hash = _index_prior_results(db, old_request_path, old_ledger_path, old_header)
+        new_plan, new_digest = _validate_extension(db, new_request_path, loaded)
+        _check_extended_plan(old_plan, new_plan)
+        new_header = build_ledger_header(
+            loaded,
+            new_digest,
+            selection=selected,
+            wheel_artifact=wheel_artifact,
+            request_path=new_request_path,
+            request_header=new_plan,
+            native_config=native_config,
+            cmd_implementation=cmd_implementation,
+            reach_implementation=reach_implementation,
+        )
         previous = new_ledger(new_ledger_path, new_header)
         outcomes = iter_project_events(
             project_path,
@@ -205,17 +205,26 @@ def extend_mc_execution(
             cmd_implementation=cmd_implementation,
             reach_implementation=reach_implementation,
         )
-        for event in iter_effective_events(new_request_path):
-            matched = db.execute("SELECT outcome_json FROM cached WHERE sample_id = ?", (event.sample_id,)).fetchone()
-            if matched is None:
-                routed = next(outcomes)
-                if routed.event_id != event.event.event_id:
-                    message = "New event runner output is not the selected effective sample"
-                    raise MCRunError(message)
-                row = event_row(event, routed)
-            else:
-                row = _reweight_cached_record(cast("str", matched[0]), event)
-            previous = append_ledger(new_ledger_path, row, previous)
+        buffered: list[dict[str, object]] = []
+        with new_ledger_path.open("ab") as stream:
+            for event in iter_effective_events(new_request_path):
+                matched = db.execute(
+                    "SELECT outcome_json FROM cached WHERE sample_id = ?", (event.sample_id,)
+                ).fetchone()
+                if matched is None:
+                    routed = next(outcomes)
+                    if routed.event_id != event.event.event_id:
+                        message = "New event runner output is not the selected effective sample"
+                        raise MCRunError(message)
+                    row = event_row(event, routed)
+                else:
+                    row = _reweight_cached_record(cast("str", matched[0]), event)
+                buffered.append(row)
+                if len(buffered) == checkpoint_batch_size:
+                    previous = append_ledger_batch(stream, buffered, previous)
+                    buffered.clear()
+            if buffered:
+                append_ledger_batch(stream, buffered, previous)
     if (
         sha256_file(old_ledger_path) != old_ledger_hash
         or sha256_file(old_request_path) != old_digest

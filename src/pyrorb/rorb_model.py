@@ -7,13 +7,15 @@ All file-boundary numbers are Decimal; no implicit float conversion occurs here.
 from __future__ import annotations
 
 import json
-import re
 from bisect import bisect_right
 from dataclasses import dataclass, replace
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from enum import IntEnum, StrEnum
 from itertools import pairwise
 from typing import Any, Literal, TypeVar, cast
+
+from ._json import decode_json
+from .rorb_readers.reader_types import exact_number
 
 _NATIVE_CODE_T = TypeVar("_NATIVE_CODE_T", bound=IntEnum)
 
@@ -1807,18 +1809,14 @@ def _decimal(raw: object) -> Decimal:
     if not isinstance(raw, str):
         message = "JSON numeric values must be decimal strings"
         raise TypeError(message)
-    if re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eEdD][+-]?[0-9]+)?", raw) is None:
+    if raw != raw.strip():
         message = "Invalid decimal string in JSON"
         raise ValueError(message)
     try:
-        result = Decimal(raw.replace("D", "E").replace("d", "E"))
-    except InvalidOperation as exc:
+        return exact_number(raw)
+    except ValueError as exc:
         message = "Invalid decimal string in JSON"
         raise ValueError(message) from exc
-    if not result.is_finite():
-        message = "Non-finite decimal string in JSON"
-        raise ValueError(message)
-    return result
 
 
 def _routing(raw: object) -> RoutingValue:
@@ -2186,11 +2184,7 @@ def from_dict(raw: dict[str, Any]) -> RorbModel:
 def from_json(text: str) -> RorbModel:
     """Load only an explicit interchange schema; JSON cannot silently carry NaN."""
 
-    def reject_constant(value: str) -> None:
-        message = f"Nonstandard JSON constant: {value}"
-        raise ValueError(message)
-
-    decoded: object = json.loads(text, parse_constant=reject_constant)
+    decoded = decode_json(text, ValueError)
     if not isinstance(decoded, dict):
         message = "RORB JSON root must be an object"
         raise TypeError(message)

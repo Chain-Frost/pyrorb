@@ -7,10 +7,10 @@ are pinned to the retained CMD report dialect, preserving all original tokens.
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import Literal
 
+from pyrorb._printed import print_interval, printed_value
 from pyrorb.rorb_documents import HydrographReport, RorbSource
 from pyrorb.rorb_out import canonical_hydrograph_view, checked_canonical_report
 from pyrorb.rorb_readers.output_reader import bind_output_site_columns
@@ -55,25 +55,9 @@ class PeakComparison:
 
 
 def token_interval(token: str) -> tuple[Fraction, Fraction]:
-    """Original inclusive half-last-unit interval, clipped at physical zero."""
-    if not token or token != token.strip() or "_" in token:
-        message = "Scalar must retain one complete original numeric token"
-        raise ValueError(message)
-    try:
-        value = Decimal(token.replace("D", "E").replace("d", "e"))
-    except InvalidOperation as exc:
-        message = "Invalid scalar token"
-        raise ValueError(message) from exc
-    if not value.is_finite() or value < 0:
-        message = "Scalar must be finite and nonnegative"
-        raise ValueError(message)
-    exponent = value.as_tuple().exponent
-    if not isinstance(exponent, int):
-        message = "Scalar has no finite decimal precision"
-        raise TypeError(message)
-    half = Fraction(Decimal(5).scaleb(exponent - 1))
-    centre = Fraction(value)
-    return max(Fraction(0), centre - half), centre + half
+    """Exact endpoints for comparisons against stored binary scalars."""
+    low, high = print_interval(printed_value(token))
+    return Fraction(low), Fraction(high)
 
 
 def _scalars(document: RorbDocument, prefix: str, unit: str) -> tuple[ScalarField, ...]:

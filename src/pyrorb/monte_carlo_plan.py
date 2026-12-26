@@ -35,6 +35,7 @@ from pyrorb.monte_carlo_native_sampling import (
 )
 
 from ._json import decode_json, require_list
+from ._output import NewFiles
 
 PLAN_FORMAT = "python-runoff-routing-mc-sample-plan"
 SCHEMA_VERSION = 1
@@ -1072,24 +1073,23 @@ def read_loss_cases(path: Path) -> tuple[LossCase, ...]:
 def write_paired_loss_plans(directory: Path, spec: dict[str, object], cases: Sequence[LossCase | LossPair]) -> Path:
     """Write a new directory of ordinary immutable plans/ledgers and an ordered index."""
     plans = create_paired_loss_plans(spec, cases)
-    directory.mkdir()
-    index: list[dict[str, str]] = []
-    for case, plan in plans:
-        manifest, samples = write_sample_plan(directory / f"case-{case.case_id}", plan)
-        index.append(
-            {
-                **case.to_dict(),
-                "draw_population_id": plan.draw_population_id,
-                "population_id": plan.population_id,
-                "plan_id": plan.plan_id,
-                "plan": manifest.name,
-                "samples": samples.name,
-            }
-        )
     path = directory / "index.json"
-    with path.open("x", encoding="utf-8", newline="\n") as handle:
-        json.dump(index, handle, indent=2, allow_nan=False)
-        handle.write("\n")
+    index: list[dict[str, str]] = []
+    with NewFiles() as outputs:
+        outputs.mkdir(directory)
+        for case, plan in plans:
+            manifest, samples = _write_plan_pair(directory / f"case-{case.case_id}", plan, outputs)
+            index.append(
+                {
+                    **case.to_dict(),
+                    "draw_population_id": plan.draw_population_id,
+                    "population_id": plan.population_id,
+                    "plan_id": plan.plan_id,
+                    "plan": manifest.name,
+                    "samples": samples.name,
+                }
+            )
+        outputs.write(path, json.dumps(index, indent=2, allow_nan=False) + "\n")
     return path
 
 
@@ -1667,6 +1667,11 @@ def validate_sample_records(
 
 def write_sample_plan(prefix: Path, plan: SamplePlan) -> tuple[Path, Path]:
     """Write inspectable JSON manifest and bounded JSONL sample rows; no overwrite."""
+    with NewFiles() as outputs:
+        return _write_plan_pair(prefix, plan, outputs)
+
+
+def _write_plan_pair(prefix: Path, plan: SamplePlan, outputs: NewFiles) -> tuple[Path, Path]:
     manifest = prefix.with_suffix(".plan.json")
     ledger = prefix.with_suffix(".samples.jsonl")
     if manifest.exists() or ledger.exists():
@@ -1676,20 +1681,10 @@ def write_sample_plan(prefix: Path, plan: SamplePlan) -> tuple[Path, Path]:
     manifest_content = json.dumps(plan.to_dict(), indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     if len(manifest_content.encode("utf-8")) > _MAX_MANIFEST_BYTES:
         _fail("Sample-plan manifest exceeds size limit; no files created")
-    with manifest.open("x", encoding="utf-8", newline="\n") as handle:
-        handle.write(manifest_content)
-    created_ledger = False
-    try:
-        with ledger.open("x", encoding="utf-8", newline="\n") as handle:
-            created_ledger = True
-            for record in iter_plan_samples(plan):
-                handle.write(_json(record.to_dict()) + "\n")
-    except Exception:
-        # Never unlink a ledger that another writer created while this pair was being opened.
-        if created_ledger:
-            ledger.unlink(missing_ok=True)
-        manifest.unlink(missing_ok=True)
-        raise
+    outputs.write(manifest, manifest_content)
+    with outputs.text(ledger) as handle:
+        for record in iter_plan_samples(plan):
+            handle.write(_json(record.to_dict()) + "\n")
     return manifest, ledger
 
 

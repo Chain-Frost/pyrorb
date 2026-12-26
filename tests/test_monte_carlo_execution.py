@@ -18,6 +18,7 @@ from typing import Never, cast
 import pytest
 
 from pyrorb import _mc_run
+from pyrorb import monte_carlo_effective as mc_effective
 from pyrorb import monte_carlo_execution as mc_execution
 from pyrorb._cmd644.native_diagnostics import TargetOperands
 from pyrorb.arr_patterns import PatternSet, parse_pattern_csv, read_pattern_file
@@ -130,6 +131,44 @@ def _input(
     request = directory / "effective.jsonl"
     write_effective_request(request, header, events)
     return project, request, events
+
+
+def test_streaming_request_failure_preserves_original_and_allows_retry(tmp_path: Path) -> None:
+    _, request, events = _input(tmp_path)
+    header = read_header(request)
+    output = tmp_path / "copy.jsonl"
+
+    def interrupted() -> Iterator[EffectiveMCEvent]:
+        yield events[0]
+        message = "event source interrupted"
+        raise RuntimeError(message)
+
+    with pytest.raises(RuntimeError, match="source interrupted"):
+        write_effective_request(output, header, interrupted())
+    assert not output.exists()
+    write_effective_request(output, header, iter(events))
+    assert request.read_bytes() == output.read_bytes()
+
+
+def test_request_rollback_preserves_replacement_during_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, request, events = _input(tmp_path)
+    output = tmp_path / "copy.jsonl"
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"unrelated")
+
+    def failed_verification(path: Path, *, allow_research: bool) -> Never:
+        assert not allow_research
+        assert path.read_bytes() == request.read_bytes()
+        replacement.replace(path)
+        message = "verification interrupted"
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(mc_effective, "validate_effective_request", failed_verification)
+    with pytest.raises(RuntimeError, match="verification interrupted"):
+        write_effective_request(output, read_header(request), events)
+    assert output.read_bytes() == b"unrelated"
 
 
 def _rows(ledger: Path) -> list[dict[str, object]]:

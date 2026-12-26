@@ -111,8 +111,11 @@ def select_arr2019_ensemble(
     if not is_design_duration(duration_min):
         msg = "Design duration must be a positive integer in 1..10080 minutes"
         raise ARRFormatError(msg)
-    if not aep_percent.is_finite():
-        msg = "AEP must be a finite Decimal percentage, not EY or ARI"
+    if not aep_percent.is_finite() or not 0 < aep_percent <= 100:
+        msg = "AEP must be a finite Decimal percentage greater than zero and at most 100"
+        raise ARRFormatError(msg)
+    if saved_rorbwin_aep_band is not None and saved_rorbwin_aep_band not in _AEP_BINS.values():
+        msg = "Unknown saved RORBwin temporal-pattern band"
         raise ARRFormatError(msg)
     aep_band = saved_rorbwin_aep_band or _AEP_BINS.get(aep_percent)
     unbanded_areal = aep_band is None and allow_unbanded_areal and area_bin is not None and 1 <= aep_percent <= 50
@@ -145,7 +148,9 @@ def select_arr2019_ensemble(
         msg = "Mixed or missing areal AEP metadata within the selected ensemble"
         raise ARRFormatError(msg)
     return TemporalPatternSelection(
-        policy_version=_selection_policy(saved_rorbwin_point, saved_rorbwin_aep_band, unbanded_areal=unbanded_areal),
+        policy_version=_selection_policy(
+            kind, saved=saved_rorbwin_point or saved_rorbwin_aep_band is not None, unbanded_areal=unbanded_areal
+        ),
         catchment_area_km2=catchment_area_km2,
         duration_min=duration_min,
         aep_percent=aep_percent,
@@ -159,9 +164,7 @@ def select_arr2019_ensemble(
     )
 
 
-def _selection_policy(saved_point: bool, saved_band: str | None, *, unbanded_areal: bool) -> str:
-    if saved_point:
-        return SAVED_RORBWIN_POINT_SELECTION_POLICY
-    if saved_band is not None:
-        return SAVED_RORBWIN_AREAL_SELECTION_POLICY
+def _selection_policy(kind: Literal["point", "areal"], *, saved: bool, unbanded_areal: bool) -> str:
+    if saved:
+        return SAVED_RORBWIN_POINT_SELECTION_POLICY if kind == "point" else SAVED_RORBWIN_AREAL_SELECTION_POLICY
     return UNBANDED_AREAL_SELECTION_POLICY if unbanded_areal else TP_SELECTION_POLICY

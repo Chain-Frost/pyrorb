@@ -49,6 +49,7 @@ from .engine_types import (
     EngineStatus,
     bind_observed_output,
 )
+from .preparation_profile import model_clock_hours
 from .project_json import LoadedProject
 from .rorb_model import (
     MAX_FIXED_OUTLETS,
@@ -1098,7 +1099,7 @@ def _checked_cmd_output(
         EngineHydrograph(location.identifier, location.label, record.q)
         for location, record in zip(print_locations, sites.prints, strict=True)
     )
-    clock = tuple(str(index * loaded.run.storm.timestep_hours) for index in range(event.n + 1))
+    clock = model_clock_hours(loaded.run.storm.timestep_hours, event.n + 1)
     storm = loaded.run.storm
     if storm.observations:
         hydrographs = _observed_output(storm.observations, hydrographs, diagnostics, event, storm.mode)

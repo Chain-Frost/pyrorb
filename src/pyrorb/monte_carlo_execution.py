@@ -138,6 +138,7 @@ def _preparation_cli_action(options: argparse.Namespace) -> int | None:
             options.old_ledger,
             options.new_request,
             options.new_ledger,
+            checkpoint_batch_size=options.checkpoint_batch_size,
             selection=selected,
             wheel_artifact=options.wheel_artifact,
             native_config=options.native_config,
@@ -245,6 +246,9 @@ def main(argv: list[str] | None = None) -> int:
     extension.add_argument("old_ledger", type=Path)
     extension.add_argument("new_request", type=Path)
     extension.add_argument("new_ledger", type=Path)
+    extension.add_argument(
+        "--checkpoint-batch-size", type=int, default=1, help="Synchronise every N extension records (default 1)"
+    )
     frequency = commands.add_parser("frequency", help="report weighted or source-bound native frequency")
     frequency.add_argument("project", type=Path)
     frequency.add_argument("request", type=Path)

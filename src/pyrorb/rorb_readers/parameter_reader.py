@@ -37,16 +37,17 @@ def read_cmd_parameters(doc: RorbDocument) -> None:  # noqa: C901 - preserve ord
         section.valid = False
         return
     position = 1
+    record_line = 1
 
     def take(*, strip: bool = True) -> tuple[int, str]:
-        nonlocal position
+        nonlocal position, record_line
+        record_line = position + 1
         if position >= len(doc.lines) - 1 or len(doc.lines[position]) < 11:
             msg = "Missing column-11 data record."
             raise ValueError(msg)
-        line_no = position + 1
         value = doc.lines[position][10:].strip() if strip else doc.lines[position][10:].rstrip()
         position += 1
-        return line_no, value
+        return record_line, value
 
     def pair() -> tuple[int, float, float]:
         line_no, value = take()
@@ -122,7 +123,7 @@ def read_cmd_parameters(doc: RorbDocument) -> None:  # noqa: C901 - preserve ord
     except ValueError as exc:
         for table in doc.sections:
             table.valid = False
-        doc.issue("cmd_record", str(exc), position + 1, error=True)
+        doc.issue("cmd_record", str(exc), record_line, error=True)
 
 
 def recognises_rorbwin_saved_par(lines: tuple[str, ...]) -> bool:  # noqa: C901 -- independent saved-layout signatures

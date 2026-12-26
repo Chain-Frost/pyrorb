@@ -1,6 +1,7 @@
 """Synthetic-only precision contracts: private capture bytes are never distributed."""
 
 import math
+from decimal import ROUND_DOWN, ROUND_UP, localcontext
 
 import pytest
 
@@ -115,3 +116,23 @@ def test_printed_upstream_requires_matching_prescribed_inflow() -> None:
             coefficient_k=1.0,
             dt_hours=0.5,
         )
+
+
+@pytest.mark.parametrize(
+    ("token", "prediction", "within"),
+    [
+        ("1.000", 1.0005, True),
+        ("1.000", 1.0005000001, False),
+        ("1.000", 0.9995, True),
+        ("1.000", 0.9994999999, False),
+        ("0.000", 0.0005, True),
+        ("0.000", 0.0005000001, False),
+        ("1.000D+02", 100.05, True),
+        ("1.000e+02", 100.05000001, False),
+    ],
+)
+def test_exact_print_ties_under_changed_caller_precision(token: str, prediction: float, within: bool) -> None:
+    for rounding in (ROUND_DOWN, ROUND_UP):
+        with localcontext(prec=6, rounding=rounding):
+            result = assess_printed_parity((prediction,), (token,), dt_hours=1)
+        assert result.within_print_budget == within

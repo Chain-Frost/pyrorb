@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Literal, Never, cast
 
 from ._json import decode_json
+from ._output import NewFiles
 from .arr_arf import (
     ARF_POLICY_VERSION,
     CMD_DIVISION_ARF_POLICY,
@@ -1874,10 +1875,8 @@ def write_effective_request(
         allow_research=allow_research,
         production_engineering=header.production_engineering,
     )
-    created = False
-    try:
-        with path.open("xb") as stream:
-            created = True
+    with NewFiles() as outputs:
+        with outputs.binary(path) as stream:
             stream.write(encode_jsonl_line(header.to_dict()))
             count = 0
             for item in records:
@@ -1891,10 +1890,6 @@ def write_effective_request(
             if count != header.event_count:
                 _fail("Missing explicit events for header")
         validate_effective_request(path, allow_research=allow_research)
-    except (OSError, ValueError, ArithmeticError):
-        if created:
-            path.unlink(missing_ok=True)
-        raise
 
 
 def _validate_tp_source_id(actual_id: str, expected_id: str | None) -> None:

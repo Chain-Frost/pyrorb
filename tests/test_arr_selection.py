@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Literal
 
 import pytest
 
 from pyrorb.arr_data import ARRFormatError
 from pyrorb.arr_patterns import PatternSet, parse_pattern_csv
-from pyrorb.arr_selection import TP_SELECTION_POLICY, select_arr2019_ensemble
+from pyrorb.arr_selection import (
+    SAVED_RORBWIN_AREAL_SELECTION_POLICY,
+    SAVED_RORBWIN_POINT_SELECTION_POLICY,
+    TP_SELECTION_POLICY,
+    UNBANDED_AREAL_SELECTION_POLICY,
+    select_arr2019_ensemble,
+)
 
 REGION = "SYNTHETIC REGION"
 
@@ -186,3 +193,64 @@ def test_selection_rejects_out_of_range_duration_even_when_source_is_valid() -> 
         select_arr2019_ensemble(
             _point(), catchment_area_km2=Decimal(50), duration_min=10081, aep_percent=Decimal(1), region=REGION
         )
+
+
+@pytest.mark.parametrize("aep", ["-1", "0", "100.001", "NaN", "Infinity"])
+@pytest.mark.parametrize("point", [True, False])
+def test_saved_band_does_not_override_probability_domain(aep: str, *, point: bool) -> None:
+    with pytest.raises(ARRFormatError, match="AEP must"):
+        select_arr2019_ensemble(
+            _point() if point else _areal(),
+            region=REGION,
+            catchment_area_km2=Decimal(100),
+            duration_min=60 if point else 720,
+            aep_percent=Decimal(aep),
+            saved_rorbwin_point=point,
+            saved_rorbwin_aep_band="rare",
+        )
+
+
+@pytest.mark.parametrize(
+    ("area", "aep", "explicit_point", "band"),
+    [(30, "2", False, "rare"), (100, "0.2", True, "rare"), (30, "100", False, "frequent")],
+)
+def test_saved_point_policy_follows_selected_source(
+    area: int, aep: str, *, explicit_point: bool, band: Literal["rare", "frequent"]
+) -> None:
+    source = _point()
+    selected = select_arr2019_ensemble(
+        source,
+        region=REGION,
+        catchment_area_km2=Decimal(area),
+        duration_min=60,
+        aep_percent=Decimal(aep),
+        saved_rorbwin_point=explicit_point,
+        saved_rorbwin_aep_band=band,
+    )
+    assert selected.policy_version == SAVED_RORBWIN_POINT_SELECTION_POLICY
+    assert selected.source_kind == "point"
+    assert selected.source_sha256 == source.source_sha256
+    assert selected.event_ids == tuple(f"{band}{ordinal:02d}" for ordinal in range(10))
+
+
+def test_saved_areal_and_unbanded_policies_are_distinct() -> None:
+    source = _areal()
+    saved = select_arr2019_ensemble(
+        source,
+        region=REGION,
+        catchment_area_km2=Decimal(100),
+        duration_min=720,
+        aep_percent=Decimal(3),
+        saved_rorbwin_aep_band="rare",
+    )
+    unbanded = select_arr2019_ensemble(
+        source,
+        region=REGION,
+        catchment_area_km2=Decimal(100),
+        duration_min=720,
+        aep_percent=Decimal(3),
+        allow_unbanded_areal=True,
+    )
+    assert saved.event_ids == unbanded.event_ids
+    assert saved.policy_version == SAVED_RORBWIN_AREAL_SELECTION_POLICY
+    assert unbanded.policy_version == UNBANDED_AREAL_SELECTION_POLICY

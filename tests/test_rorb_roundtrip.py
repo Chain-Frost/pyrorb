@@ -34,6 +34,7 @@ from pyrorb.rorb_codec import (
     to_s2_payload,
     write_new,
 )
+from pyrorb.rorb_inspect import inspect_file
 from pyrorb.rorb_model import (
     CatchmentModel,
     ControlStep,
@@ -715,6 +716,7 @@ def test_original_relative_weight_storms_preserve_source_and_import(
 
     parsed = parse_design_stm(originals[".stm"])
     assert parsed.dialect == "design_relative_weights"
+    assert inspect_file(tmp_path / "original.stm").kind == parsed.dialect
     assert original_bytes(parsed) == originals[".stm"]
     assert parsed.model.pattern_basis == "relative_weights"
     assert len(parsed.model.percentages) == expected_bins
@@ -813,6 +815,7 @@ def test_original_102p10_is_reconciled_preburst_plus_full_burst_not_arbitrary_no
         assert len(source) == record["size_bytes"] == 1310
         parsed = parse_design_stm(source)
         assert parsed.dialect == "design_preburst_combined"
+        assert inspect_file(root / record["path"]).kind == parsed.dialect
         assert parsed.model.pattern_basis == "combined_preburst_percent"
         assert parsed.model.preburst_bins == 48
         assert parsed.model.timestep_hours == Decimal("0.50000")

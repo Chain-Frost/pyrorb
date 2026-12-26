@@ -4,7 +4,7 @@
 
 The deliverable remains **CLI, Python API and text-file I/O only**. The #119 MVP, #136/#175 deterministic rainfall, #155 persisted reporting, #138–#143 file workflow and #110/#125 independent Python counterparts are delivered. [STATUS.md](STATUS.md) is the current delivery summary and links exact receipts. Full CMD #5, native rainfall/selection and independent engineering accuracy remain separately qualified.
 
-Use the [backlog](BACKLOG.md), [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) and [work index](work/README.md) for current assignments. [PYR7](work/2026-12-20-pyr7-integration.md) shipped in v26.12.20.1. [PYR8](work/2026-12-20-pyr8-integration.md) merged in #457 with publication skipped. [PYR9](work/2026-12-20-pyr9-integrity.md) covers report integrity and calibration safeguards. Keep [deferred Windows and ARR evidence](https://github.com/Chain-Frost/pyrorb/issues/451) and final MVP decisions (#10 and #213) separate. Preserve the [feature matrix](CMD_FEATURE_MATRIX.md), explicit profiles, reference backend default and canonical namespace. Reuse the existing #258 and #265 benchmarks and respect the #148 study limits.
+Use the [backlog](BACKLOG.md) and [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) for open assignments. Use the [work index](work/README.md) for dated evidence. Keep [deferred Windows and ARR evidence](https://github.com/Chain-Frost/pyrorb/issues/451) and final MVP decisions (#10 and #213) separate. Preserve the [feature matrix](CMD_FEATURE_MATRIX.md), explicit profiles, reference backend default and canonical namespace. Reuse the existing #258 and #265 benchmarks and respect the #148 study limits.
 
 ## Development engines and offline CMD reference
 

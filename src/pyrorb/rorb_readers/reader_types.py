@@ -3,13 +3,13 @@
 import math
 import re
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal, TypeAlias
 
 Value: TypeAlias = str | int | float | bool | None
 Record: TypeAlias = dict[str, Value]
-NUMBER = re.compile(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?")
+NUMBER = re.compile(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][-+]?\d+)?", re.ASCII)
 
 
 def number(token: str) -> float:
@@ -37,7 +37,11 @@ def exact_number(token: str) -> Decimal:
     if NUMBER.fullmatch(token.strip()) is None:
         msg = f"Not a finite numeric token: {token!r}"
         raise ValueError(msg)
-    result = Decimal(token.strip().replace("D", "E").replace("d", "e"))
+    try:
+        result = Decimal(token.strip().replace("D", "E").replace("d", "e"))
+    except InvalidOperation as exc:
+        msg = f"Invalid decimal token: {token!r}"
+        raise ValueError(msg) from exc
     if not result.is_finite():
         msg = f"Non-finite number: {token!r}"
         raise ValueError(msg)

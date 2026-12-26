@@ -17,8 +17,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 from typing import Any, cast
 
+from ._printed import print_interval
 from .cmd_engine import CmdBoundaryError, check_direct_cmd_scope
 from .engine_types import EngineHydrograph, EngineStatus
+from .preparation_profile import model_clock_hours
 from .project_json import LegacyRunFiles, LoadedProject, SourceFile, load_project, write_project
 from .project_native_review import (
     _check_capture_settings,  # pyright: ignore[reportPrivateUsage] -- reuse S5 evidence contract
@@ -431,9 +433,9 @@ def _inspect(  # noqa: C901 -- report verification deliberately checks each inde
                 message, status="incomplete_output", code="native_negative_flow", manifest=manifest_path
             )
         # Allow only the printed clock resolution; preserve the unrounded raw token separately.
-        target_hour = index * loaded.run.storm.timestep_hours
-        resolution = Decimal(1).scaleb(int(row.time_hours.as_tuple().exponent))
-        if abs(row.time_hours - target_hour) > resolution / 2:
+        target_hour = index * Fraction(loaded.run.storm.timestep_hours)
+        lower, upper = print_interval(row.time_hours)
+        if not lower <= target_hour <= upper:
             message = "Native raw time token does not match the declared CMD 6.44 clock convention"
             raise NativeBoundaryError(
                 message, status="incomplete_output", code="native_clock_convention", manifest=manifest_path
@@ -454,11 +456,11 @@ def _inspect(  # noqa: C901 -- report verification deliberately checks each inde
     physical_clock = tuple(str(row.time_hours) for row in report.rows)
     if loaded.run.interstation_boundary is not None and not loaded.run.storm.observations:
         _check_interstation_report(loaded, source_report, config, manifest_path)
-        physical_clock = tuple(str((row.increment - 1) * loaded.run.storm.timestep_hours) for row in report.rows)
+        physical_clock = model_clock_hours(loaded.run.storm.timestep_hours, len(report.rows))
     if loaded.run.storm.observed_hydrograph is not None:
         comparison = _native_observed_pairs(loaded, source_report, report, manifest_path)
         outputs_by_site = list(comparison)
-        physical_clock = tuple(str((row.increment - 1) * loaded.run.storm.timestep_hours) for row in report.rows)
+        physical_clock = model_clock_hours(loaded.run.storm.timestep_hours, len(report.rows))
     return NativeObservation(
         tuple(outputs_by_site),
         physical_clock,
@@ -630,8 +632,8 @@ def _native_observed_pair(
         for index in range(len(actual))
     )
     if any(
-        abs(value - expected) > Decimal(1).scaleb(int(value.as_tuple().exponent)) / 2
-        for value, expected in zip(actual, aligned, strict=True)
+        not lower <= expected <= upper
+        for (lower, upper), expected in zip(map(print_interval, actual), aligned, strict=True)
     ):
         message = "Native actual ordinates differ from the source-bound comparison"
         raise NativeBoundaryError(

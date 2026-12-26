@@ -15,8 +15,8 @@ from typing import Any, cast
 import pytest
 from test_regression_dataset import dataset_fixture
 
+from pyrorb import _printed, regression_metrics, regression_scalar_adapter, rorb_documents, rorb_out
 from pyrorb import regression_dataset as rd
-from pyrorb import regression_metrics, regression_scalar_adapter, rorb_documents, rorb_out
 from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome, EngineSelection
@@ -423,6 +423,7 @@ def test_comparison_provenance_uses_loaded_scalar_module_bytes(tmp_path: Path) -
     recorded = json.loads(result.read_text(encoding="utf-8"))
     modules = {
         "regression_dataset.py": rd,
+        "_printed.py": _printed,
         "regression_scalar_adapter.py": regression_scalar_adapter,
         "regression_metrics.py": regression_metrics,
         "rorb_documents.py": rorb_documents,

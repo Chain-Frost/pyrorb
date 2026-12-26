@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from pyrorb._output import NewFiles
 from pyrorb.project_json import (
     EmbeddedRun,
     ExternalAsset,
@@ -24,6 +25,7 @@ from pyrorb.project_json import (
     main,
     project_from_json,
     project_to_json,
+    save_project_as,
     write_project,
 )
 from pyrorb.rorb_codec import serialize_catg, serialize_cmd_par, serialize_design_stm
@@ -39,6 +41,7 @@ from pyrorb.rorb_model import (
     StormModel,
     SubArea,
     from_json,
+    to_json,
 )
 
 
@@ -127,6 +130,55 @@ def test_legacy_import_equivalence_and_no_implicit_par_path_following(tmp_path: 
     assert "\\" not in project.model_source.parameters.path
 
 
+@pytest.mark.parametrize("alias", ["rain.json", "RAIN.json", "data"])
+def test_relocation_rejects_manifest_asset_alias_before_copy(tmp_path: Path, alias: str) -> None:
+    source = tmp_path / "source.json"
+    destination = tmp_path / "relocated"
+    destination.mkdir()
+    (tmp_path / "data").mkdir()
+    raw = b"{}"
+    assets: list[ExternalAsset] = []
+    for name, relative in (("one", "rain.json"), ("two", "data/other.json")):
+        (tmp_path / relative).write_bytes(raw)
+        assets.append(ExternalAsset(name, "reference", "json", SourceFile(relative, hashlib.sha256(raw).hexdigest())))
+    write_project(source, replace(_inline(), assets=tuple(assets)))
+    with pytest.raises(ProjectError, match="conflicts"):
+        save_project_as(source, destination / alias)
+    assert not list(destination.iterdir())
+    restored = destination / "valid.json"
+    save_project_as(source, restored)
+    assert load_project(restored).project == load_project(source).project
+
+
+def test_late_manifest_collision_preserves_other_writer_and_allows_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source.json"
+    target = tmp_path / "new"
+    target.mkdir()
+    destination = target / "edited.json"
+    (tmp_path / "inputs").mkdir()
+    raw = b"storm"
+    (tmp_path / "inputs/rain.json").write_bytes(raw)
+    file = SourceFile("inputs/rain.json", hashlib.sha256(raw).hexdigest())
+    write_project(source, replace(_inline(), assets=(ExternalAsset("one", "reference", "json", file),)))
+    original = NewFiles.write
+
+    def collide(outputs: NewFiles, path: Path, content: str | bytes) -> None:
+        if path == destination:
+            assert (target / file.path).read_bytes() == raw
+            destination.write_bytes(b"other writer")
+        original(outputs, path, content)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(NewFiles, "write", collide)
+        with pytest.raises(FileExistsError):
+            save_project_as(source, destination)
+    assert list(target.iterdir()) == [destination]
+    assert destination.read_bytes() == b"other writer"
+    save_project_as(source, target / "retry.json")
+
+
 def test_external_arr_is_hash_verified_but_not_interpreted(tmp_path: Path) -> None:
     root = tmp_path / "Project With Spaces"
     root.mkdir()
@@ -205,6 +257,27 @@ def test_duplicate_keys_and_nonstandard_json_constants_rejected() -> None:
         project_from_json(duplicated)
     with pytest.raises(ProjectError, match="Nonstandard"):
         project_from_json(text.replace('"schema_version": 1', '"schema_version": NaN'))
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "duplicate"),
+    [("kc", "1", "8.25"), ("initial_loss_mm", "2", "2"), ("area", "km2", "km2")],
+)
+def test_ambiguous_run_rejected_before_save(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], field: str, value: str, duplicate: str
+) -> None:
+    original = tmp_path / "original.json"
+    edited = tmp_path / "run.json"
+    destination = tmp_path / "changed.json"
+    write_project(original, _inline())
+    token = f'"{field}": "{value}"'
+    text = to_json(_run()).replace(token, f'{token}, "{field}": "{duplicate}"')
+    with pytest.raises(ValueError, match=f"Duplicate JSON key: {field}"):
+        from_json(text)
+    edited.write_text(text, encoding="utf-8-sig")
+    assert main(["save-run", str(original), str(edited), str(destination)]) == 2
+    assert f"Duplicate JSON key: {field}" in capsys.readouterr().err
+    assert not destination.exists()
 
 
 def test_invalid_assets_and_duplicate_ids_rejected() -> None:
@@ -481,3 +554,35 @@ def test_identical_external_content_relocated_within_project_is_semantically_equ
     assert result.configuration_equal
     assert result.first_differences == ()
     assert result.numerical_parity == "not_assessed"
+
+
+@pytest.mark.parametrize("alias", ["sources", "SOURCES"])
+def test_cli_import_refuses_staging_directory_alias_before_writing(tmp_path: Path, alias: str) -> None:
+    par, catg, stm = _legacy_sources(tmp_path)
+    destination = tmp_path / "project"
+    destination.mkdir()
+    args = ["import-rorb", "case-one", "legacy-rorb", str(par), str(catg), str(stm)]
+    assert main([*args, str(destination / alias)]) == 2
+    assert not list(destination.iterdir())
+
+
+def test_cli_import_rolls_back_on_late_manifest_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    par, catg, stm = _legacy_sources(tmp_path)
+    target = tmp_path / "project.json"
+    args = ["import-rorb", "case-one", "legacy-rorb", str(par), str(catg), str(stm), str(target)]
+    original = NewFiles.write
+
+    def fail_manifest(outputs: NewFiles, path: Path, content: str | bytes) -> None:
+        if path == target:
+            assert (tmp_path / "sources/project/parameters.par").read_bytes() == par.read_bytes()
+            message = "late manifest failure"
+            raise OSError(message)
+        original(outputs, path, content)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(NewFiles, "write", fail_manifest)
+        assert main(args) == 2
+    assert not (tmp_path / "sources").exists()
+    assert not target.exists()
+    assert main(args) == 0
+    assert load_project(target).run == _run()
