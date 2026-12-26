@@ -156,3 +156,118 @@ Ruff lint/format, strict Pyright for changed files passed. The final combined
 tree must still be qualified with the existing integration CI and exact
 source/installed reports; this component does not claim wheel, native,
 statistical or broad scientific acceptance.
+
+## Follow-up attribution of the large synthetic ordinate difference
+
+Reproduce only the original 60-source / 90-reach large supplied storm,
+with the same #477 source and reference implementations. Its adapted CMD
+event input SHA-256 is
+`bd2170ce9d7f82379f8e8f11ba4ddfdb20e7896e98e412f12bb33b47b054c9f8`.
+Use the existing CMD `adapt_event`, `compute_geometry`, `prepare` and
+`route_network` (detailed actual accepted Q/S and candidate histories);
+engineering `prepare_run_model` and `run_model`. For the scratch
+counterfactuals reuse engineering's existing ordered `_route_network`,
+capture each callback input/output, and verify its original prints exactly
+against the public API. No new runner, numerical source or public fixture.
+
+Source forcing differences are small: maximum rainfall excess ordinate
+4.7684e-8 mm, source Q ordinate 7.9473e-8 m³/s, and total engineering
+minus CMD source trapezoid volume -0.135183 m³ on about 6.48 million m³.
+Both traverse the same 90 reaches and branch order. Mean distance
+112.026666667 km engineering, 112.026664734 km CMD. Max coefficient
+difference 1.2370e-9 between engineering k and actual CMD stored
+coefficient-seconds divided by 3600; m=0.8 versus stored 0.800000011921.
+
+Reuse the same engineering recurrence and sequentially substitute CMD
+effective source arrays, actual stored coefficient-seconds/3600 and m,
+then the existing CMD stored addition and internal output rounding at
+each reach. This is a diagnostic calculation, not a new backend.
+The complete original and progressively substituted outlet differences:
+
+| Engineering calculation | Max absolute Q change from original (m³/s) | Max absolute Q difference from CMD (m³/s) |
+| --- | ---: | ---: |
+| Original | 0 | 3.380182684 |
+| CMD source only | 0.000002607 | 3.380183681 |
+| Plus CMD coefficient and exponent | 0.000005553 | 3.380180159 |
+| Plus CMD stored joins and emitted Q | 0.000035285 | 3.380180359 |
+
+Thus input, geometry, combination and emitted rounding together do not
+explain the observed sizeable discrepancy. Internal solver arithmetic is
+not disposed of by those substitutions.
+
+### Worst sample and causal control
+
+The worst outlet ordinate difference is +3.380182684 m³/s at sample 5
+(2.5 h elapsed): engineering 39.644953192, CMD proxy 36.264770508.
+This is **the first wet sample**, following four initial-loss bins:
+all 90 reaches have zero previous Q, S and I and positive targets at
+sample 5. The recession floor cannot affect that sample. The
+rounding-matched engineering run diverges at this sample on reach 1
+(0.653956592 versus CMD 0.654067099). Differences then accumulate,
+including across the confluence, with both signs possible locally.
+
+| Reach (one-based) | Rounding-matched engineering minus CMD, sample 5 (m³/s) |
+| --- | ---: |
+| 1 | -0.000111 |
+| 30 (first print) | +0.374611 |
+| 31 (second branch begins) | -0.000685 |
+| 60 (second branch end) | +0.326103 |
+| 61 (following join) | +0.774117 |
+| 70 | +1.563908 |
+| 80 | +2.747730 |
+| 90 (outlet) | +3.380180 |
+
+For actual CMD accepted step state, define e = S/1800 + Q/2 - T,
+where T is its clamped target in m³/s. All 90 first-wet targets are
+positive; 50 residuals are negative and 40 positive, ranging
+-0.122737088 to +0.008458269 m³/s (sum -2.276552645).
+The maximum discrepancy of stored S from (stored coefficient-seconds
+times Q raised to stored m) at this sample is 0.000117914 m³.
+
+As a **retrospective explanatory control**, traverse the same network
+on its prefix through sample 5, use the same stored source and addition
+arithmetic, and solve the existing high-accuracy engineering root with
+a deliberately adjusted target. For reach j with actual accepted CMD
+residual e_j, and current incoming q (earlier state zero), the
+engineering-hour target is (q/2 + e_j) times 0.5. Use actual CMD
+coefficient-seconds/3600 and stored m, and store the emitted Q using the
+same internal storage conversion. This reproduces both original CMD
+prints **exactly at sample 5**: 34.440792083740234 and
+36.2647705078125 m³/s, respectively. Without the observed residual
+adjustment they are 34.81540298461914 and 39.64495086669922.
+This demonstrates accumulation of the accepted-step residual as the
+dominant mechanism for this particular leading-edge ordinate
+discrepancy; it does not imply a predictive method for those residuals,
+recommend relaxing the engineering root budget, or establish the cause
+of any different original case. In particular the actual M17 case
+requires separate matched analysis. No native defect is inferred from
+a synthetic CMD proxy.
+
+### Event physical balance
+
+For each reach at each step use actual previous Q/S and prescribed
+inflow, reconstruct raw target T0 and the actual clamped T. The signed
+balance (outlet volume minus inlet volume plus storage change) is
+1800 times the sum of accepted residual e and floor term (T-T0).
+This decomposition independently matches integrated actual Q/S for
+every CMD reach within 1e-5 m³. Both engines have zero initial and final
+total reach storage. Sum over all reaches; internal transfers cancel
+apart from CMD stored addition. Positive means excess accounted water.
+
+| Quantity (m³) | CMD proxy | Engineering | Engineering minus CMD |
+| --- | ---: | ---: | ---: |
+| Source physical volume | 6480000.13518 | 6480000.00000 | -0.13518 |
+| Signed raw-target floor contribution | 17840.50645 | 19593.67744 | +1753.17099 |
+| Signed accepted root residual contribution | -9886.37592 | +0.00001 | +9886.37593 |
+| Sum of local reach balances | +7954.13053 | +19593.67745 | +11639.54692 |
+| Stored source/branch addition net effect | +0.06469 | negligible | -0.06469 |
+| Outlet physical volume | 6487954.33041 | 6499593.67745 | +11639.34704 |
+
+The CMD floor is active at 85 steps, engineering at 90; CMD absolute
+accepted-root volume residual sums to 10276.61226 m³ versus engineering
+9.52e-6 m³. The signed root-residual term accounts for about 85% of the
+net outlet-volume difference in this balance decomposition; the two
+terms are not independent causal effects because accepted states change
+subsequent targets and floor activations. The larger engineering volume
+is not by itself evidence of better conservation. Retain the adverse
+floor results. No change to numerical implementation or policy.
