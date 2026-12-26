@@ -99,25 +99,31 @@ from statistics import median
 from time import perf_counter
 
 from pyrorb.single_storm import (
-    Catchment, Control, Losses, Storm, calculate_prepared_storm, prepare_catchment,
+    Catchment,
+    Control,
+    Losses,
+    Storm,
+    calculate_prepared_storm,
+    prepare_catchment,
 )
 
 for reaches, m in ((3, 0.8), (17, 0.8), (17, 1.0)):
     catchment = Catchment(
-        (Control(1, 2.0), Control(3), Control(1, 4.0), Control(4),
-         *(Control(5, 3.0) for _ in range(reaches - 2)), Control(7)),
+        (
+            Control(1, 2.0),
+            Control(3),
+            Control(1, 4.0),
+            Control(4),
+            *(Control(5, 3.0) for _ in range(reaches - 2)),
+            Control(7),
+        ),
         (1.0, 3.0),
     )
     geometry = prepare_catchment(catchment, kc=0.4, m=m)
-    storms = tuple(
-        Storm(0.1, 120, (40.0, 60.0), (float(4+i%10), float(7+i%8)))
-        for i in range(100)
-    )
+    storms = tuple(Storm(0.1, 120, (40.0, 60.0), (float(4 + i % 10), float(7 + i % 8))) for i in range(100))
     losses = Losses(0.5, 0.2)
     start = perf_counter()
-    first = calculate_prepared_storm(
-        geometry, storms[0], losses=losses, reach_implementation="numba"
-    )
+    first = calculate_prepared_storm(geometry, storms[0], losses=losses, reach_implementation="numba")
     print("first call", perf_counter() - start)
     reference = tuple(calculate_prepared_storm(geometry, storm, losses=losses) for storm in storms)
     assert first == reference[0]
@@ -129,8 +135,7 @@ for reaches, m in ((3, 0.8), (17, 0.8), (17, 1.0)):
         assert actual == reference
         start = perf_counter()
         actual = tuple(
-            calculate_prepared_storm(geometry, storm, losses=losses, reach_implementation="numba")
-            for storm in storms
+            calculate_prepared_storm(geometry, storm, losses=losses, reach_implementation="numba") for storm in storms
         )
         numba_times.append(perf_counter() - start)
         assert actual == reference
@@ -141,3 +146,56 @@ Next: review on the integrated tree, including ordinary CI, optional-runtime
 tests and existing source/wheel qualification; retain opt-in reference
 default. Any future broader control, direct forcing or MC acceleration needs
 its own implementation-preservation scope and fresh matched evidence.
+
+## Review correction: shared scalar recurrence
+
+The initial measurements above belong to the original PR head
+`9c1de7d5672fc1d6a87f925950cf35ec91cf9bc8`. The follow-up removes its
+duplicate residual, bracket, Illinois solver and next-outflow implementations.
+Numba now registers the actual reference functions as jitable, lazily at
+explicit selection; the four private signatures accept positional arguments
+for Numba's argument folding, while reference call sites and computations are
+unchanged. The sole overload translates float64 power overflow to the same
+numerical-error category as CPython. Numba 0.65.1 requires its overload
+signature comparison to be non-strict because of the Python annotations;
+this is a typing accommodation rather than a floating-point setting.
+No fastmath, relaxation, fallback or new runtime selection.
+
+Additional deterministic coverage spans four wet inflow scales, three
+timesteps, three storage coefficients and four exponents, for each strict
+and floored recession mode (288 comparisons), retaining exact ordinates
+or the same refusal type and message. Fresh-process testing checks
+reference lazy import and explicit refusal when JIT is disabled.
+Existing absent-runtime and unsupported-profile tests remain.
+
+Linux/Python 3.12.16, Numba 0.65.1, NumPy 2.3.5, llvmlite 0.47.0:
+**179 focused source tests passed** (same six files listed above), **74
+isolated installed-wheel ENG-03 tests passed**. The initial source attempt
+had 16 failures from missing optional PyRomb; installing the exact
+requirements-catg.txt commit resolved them. Ruff 0.16.6 repository-wide
+lint and formatting passed; strict Pyright passed for the changed Python
+files. The exact package source and installed wheel share the following
+identities; the complete `EngineOutcome.to_json()` report is byte-equal
+for each implementation across both environments.
+
+| Corrected development identity | SHA-256 |
+| --- | --- |
+| Source distribution | `59f599f3e4e277d87447105d084476d47b1626415f74b25dac30d75c838f91e0` |
+| Wheel | `3e8c98b2db2e38e863cf5859dd6d2e2ab475afb96acc34dd9fa35b7ebafd64c4` |
+| Package code v1, source and installed | `269a58ded3fc9bdc0f9167fb252dd2e9fe4d77bd63ff89030f70ca749eb6f748` |
+| Complete reference report, source and installed | `6bee558bbfcd6db30d8e26ed25dc37f3d37689d30d4c71ae0e0111e53c58efdc` |
+| Complete compiled report, source and installed | `e422c4b358dfbd1825142eea5b1d19c757968f319076e037bc5587bc3dc57f64` |
+
+Fresh execution of the same bounded benchmark matched all 300 unique
+complete synthetic events again.
+
+| Topology | Reference median (s) | Compiled median (s) | Observed ratio |
+| --- | ---: | ---: | ---: |
+| 3 reaches, m=0.8 | 0.188222 | 0.026111 | 7.21× |
+| 17 reaches, m=0.8 | 0.131879 | 0.033300 | 3.96× |
+| 17 reaches, m=1.0 | 0.084597 | 0.031292 | 2.70× |
+
+First lazy import plus JIT call: 2.150617 s. These are shared-host
+measurements, not a general speed claim or scientific validation.
+The corrected tree still requires final combined integration CI and
+the ordinary complete public source/wheel qualification.

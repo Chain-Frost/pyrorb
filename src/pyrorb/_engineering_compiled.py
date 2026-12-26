@@ -12,7 +12,15 @@ from collections.abc import Callable, Sequence
 from importlib import import_module
 from typing import ParamSpec, TypeVar, cast
 
-from .reach_routing import ReachImplementationUnavailableError, RoutingNumericalError
+from .reach_routing import (
+    ReachImplementationUnavailableError,
+    RoutingNumericalError,
+    _bracket_upper_bound,  # pyright: ignore[reportPrivateUsage] -- shared numerical implementation
+    _next_outflow,  # pyright: ignore[reportPrivateUsage] -- shared numerical implementation
+    _nonlinear_root,  # pyright: ignore[reportPrivateUsage] -- shared numerical implementation
+    _residual,  # pyright: ignore[reportPrivateUsage] -- shared numerical implementation
+    _storage_term,  # pyright: ignore[reportPrivateUsage] -- shared numerical implementation
+)
 
 _numba = import_module("numba")
 if _numba.config.DISABLE_JIT:
@@ -28,87 +36,35 @@ def _compile(function: Callable[_P, _T]) -> Callable[_P, _T]:
     return decorator(cache=False, fastmath=False)(function)
 
 
-@_compile
-def _storage_term(q: float, k: float, m: float) -> float:
-    power = q**m
+# Numba's float64 power returns infinity instead of CPython's OverflowError.
+# Preserve the storage expression and refusal class at this one language boundary.
+_extending = import_module("numba.extending")
+
+
+def _compiled_storage_term(discharge: float, coefficient_k: float, exponent_m: float) -> float:
+    power = discharge**exponent_m
     if not math.isfinite(power):
         message = "The storage-discharge relation overflowed."
         raise RoutingNumericalError(message)
-    value = k * power
+    value = coefficient_k * power
     if not math.isfinite(value):
         message = "The storage-discharge relation returned a non-finite value."
         raise RoutingNumericalError(message)
     return value
 
 
-@_compile
-def _residual(q: float, k: float, m: float, half_step: float, target: float) -> float:
-    return _storage_term(q, k, m) + half_step * q - target
+# Numba requires implementation argument names to match the overload signature.
+def _storage_overload(
+    discharge: object,  # noqa: ARG001
+    coefficient_k: object,  # noqa: ARG001
+    exponent_m: object,  # noqa: ARG001
+) -> Callable[[float, float, float], float]:
+    return _compiled_storage_term
 
 
-@_compile
-def _bracket(k: float, m: float, half_step: float, target: float, upper: float) -> tuple[float, float]:
-    for _ in range(64):
-        residual = _residual(upper, k, m, half_step, target)
-        if not math.isfinite(residual):
-            message = "Non-finite residual while bracketing a routed discharge."
-            raise RoutingNumericalError(message)
-        if residual >= 0.0:
-            return upper, residual
-        upper *= 2.0
-    message = "Unable to bracket a nonnegative routed discharge."
-    raise RoutingNumericalError(message)
-
-
-@_compile
-def _root(k: float, m: float, half_step: float, target: float, upper: float) -> float:
-    lower = 0.0
-    f_lower = -target
-    upper, f_upper = _bracket(k, m, half_step, target, upper)
-    side = 0
-    tolerance = 1e-12 * target
-    for _ in range(256):
-        candidate = (lower * f_upper - upper * f_lower) / (f_upper - f_lower)
-        if not lower < candidate < upper:
-            candidate = 0.5 * (lower + upper)
-        residual = _residual(candidate, k, m, half_step, target)
-        if abs(residual) <= tolerance:
-            return candidate
-        if residual < 0.0:
-            lower, f_lower = candidate, residual
-            if side == -1:
-                f_upper *= 0.5
-            side = -1
-        else:
-            upper, f_upper = candidate, residual
-            if side == 1:
-                f_lower *= 0.5
-            side = 1
-    message = "Nonlinear reach routing did not converge within the iteration limit."
-    raise RoutingNumericalError(message)
-
-
-@_compile
-def _next_outflow(
-    previous_inflow: float,
-    current_inflow: float,
-    previous_outflow: float,
-    k: float,
-    m: float,
-    half_step: float,
-    recession_floor: bool,
-) -> float:
-    target = _storage_term(previous_outflow, k, m) + half_step * (previous_inflow + current_inflow - previous_outflow)
-    if recession_floor and math.isfinite(target) and target < 0.0:
-        return 0.0
-    if not math.isfinite(target) or target < 0.0:
-        message = "The timestep produces an invalid negative/non-finite routing target; reduce the timestep."
-        raise RoutingNumericalError(message)
-    if target == 0.0:
-        return 0.0
-    if m == 1.0:
-        return target / (k + half_step)
-    return _root(k, m, half_step, target, max(previous_outflow, previous_inflow, current_inflow))
+_extending.overload(_storage_term, strict=False)(_storage_overload)
+for _function in (_residual, _bracket_upper_bound, _nonlinear_root, _next_outflow):
+    _extending.register_jitable(_function)
 
 
 @_compile

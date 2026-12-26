@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import math
+import os
+import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -184,3 +188,67 @@ def test_direct_rainfall_not_admitted_by_compiled_selection() -> None:
     assert calculate_storm(catchment, storm, losses=losses, kc=1.0, m=1.0).outlets_m3_s
     with pytest.raises(RoutingDomainError, match="supplied storm"):
         calculate_storm(catchment, storm, losses=losses, kc=1.0, m=1.0, reach_implementation="numba")
+
+
+@pytest.mark.parametrize("step", [0.002, 0.08, 1.25])
+@pytest.mark.parametrize("exponent", [0.55, 0.9, 1.0, 1.35])
+@pytest.mark.parametrize("coefficient", [0.001, 0.4, 25.0])
+def test_varied_wet_recurrence(step: float, exponent: float, coefficient: float) -> None:
+    _require_compiled()
+    for scale in (1e-9, 0.03, 17.0, 1e5):
+        inflow = tuple(scale * ((7 * index + 3) % 23) / 22.0 for index in range(49))
+        for recession_floor in (False, True):
+            try:
+                expected = route_reach(
+                    inflow,
+                    coefficient_k=coefficient,
+                    exponent_m=exponent,
+                    time_step_hours=step,
+                    recession_floor=recession_floor,
+                )
+            except RoutingDomainError as exc:
+                with pytest.raises(type(exc), match=f"^{re.escape(str(exc))}$"):
+                    route_reach(
+                        inflow,
+                        coefficient_k=coefficient,
+                        exponent_m=exponent,
+                        time_step_hours=step,
+                        recession_floor=recession_floor,
+                        implementation="numba",
+                    )
+            else:
+                assert (
+                    route_reach(
+                        inflow,
+                        coefficient_k=coefficient,
+                        exponent_m=exponent,
+                        time_step_hours=step,
+                        recession_floor=recession_floor,
+                        implementation="numba",
+                    )
+                    == expected
+                )
+
+
+def test_reference_is_lazy_and_disabled_runtime_refuses() -> None:
+    # A fresh subprocess is necessary: Numba binds DISABLE_JIT at import time.
+    script = """
+import sys
+from pyrorb.reach_routing import ReachImplementationUnavailableError, route_reach
+
+assert route_reach((0.0, 1.0), coefficient_k=1.0, exponent_m=1.0, time_step_hours=0.1)
+assert "numba" not in sys.modules
+try:
+    route_reach(
+        (0.0, 1.0), coefficient_k=1.0, exponent_m=1.0, time_step_hours=0.1, implementation="numba"
+    )
+except ReachImplementationUnavailableError:
+    pass
+else:
+    raise AssertionError("Explicit disabled runtime did not refuse")
+"""
+    env = {**os.environ, "NUMBA_DISABLE_JIT": "1", "PYTHONPATH": str(Path(reach_routing.__file__).parents[1])}
+    result = subprocess.run(  # noqa: S603 -- fixed interpreter and constant test script
+        [sys.executable, "-c", script], env=env, check=False, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr

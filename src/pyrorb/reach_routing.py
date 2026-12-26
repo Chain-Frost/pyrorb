@@ -106,12 +106,11 @@ def _storage_term(discharge: float, coefficient_k: float, exponent_m: float) -> 
     return value
 
 
-def _residual(outflow: float, *, coefficient_k: float, exponent_m: float, half_step: float, target: float) -> float:
+def _residual(outflow: float, coefficient_k: float, exponent_m: float, half_step: float, target: float) -> float:
     return _storage_term(outflow, coefficient_k, exponent_m) + half_step * outflow - target
 
 
 def _bracket_upper_bound(
-    *,
     coefficient_k: float,
     exponent_m: float,
     half_step: float,
@@ -139,7 +138,6 @@ def _bracket_upper_bound(
 
 
 def _nonlinear_root(
-    *,
     coefficient_k: float,
     exponent_m: float,
     half_step: float,
@@ -192,7 +190,6 @@ def _nonlinear_root(
 
 
 def _next_outflow(
-    *,
     previous_inflow: float,
     current_inflow: float,
     previous_outflow: float,
