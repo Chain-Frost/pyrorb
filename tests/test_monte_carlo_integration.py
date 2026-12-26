@@ -1782,7 +1782,8 @@ def test_engineering_mc_compiled_failure_is_not_fallback(tmp_path: Path, monkeyp
         raise RoutingNumericalError(message)
 
     with monkeypatch.context() as patch:
-        patch.setattr("pyrorb._engineering_compiled.route", fail)
+        # Ordinary compiled networks now use the binary64 array adapter.
+        patch.setattr("pyrorb._engineering_compiled.route_array", fail)
         ledger = tmp_path / "failed.jsonl"
         result = execute_mc_request(project, request, ledger, reach_implementation="numba")
         assert not result.complete
