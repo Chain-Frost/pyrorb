@@ -108,19 +108,22 @@ CAPABILITIES: tuple[EngineCapability, ...] = (
     EngineCapability(
         "python",
         "installed",
-        "S1/S2 explicit DESIGN storm and supported pervious one-ISA routing",
-        "Full typed Python hydrographs and Python internal diagnostics; not native-compatible",
+        "Bounded supplied DESIGN/interstation TEST, ordinary reach types, IL/CL or IL/RoC, impervious fractions, "
+        "gauges, reference translation and tabulated free-weir; bounded direct ARR rainfall and calibration; "
+        "explicit compiled ordinary natural-reach supplied/direct/batch routing",
+        "Typed physical-clock hydrographs and available internal diagnostics; broader numerical acceptance unassessed",
     ),
     EngineCapability(
         "python-cmd",
-        "installed bounded cmd-6.44 event backend; public native replay outstanding",
-        "One explicit DESIGN pluviograph, pervious ISA/burst, lumped kc, IL/CL or IL/RoC, multiple code-7 prints",
-        "Full computed hydrograph with separate CMD states/diagnostics; public native parity unaccepted",
+        "installed bounded cmd-6.44 event backend (reference; explicit optional compiled runtime)",
+        "Bounded supplied DESIGN/FIT/TEST and generated events, ordinary reach types, IL/CL or IL/RoC, "
+        "impervious fractions, gauges, storage, translations and channel controls",
+        "50 retained original CMD printed-Q cases qualified; available CMD states and diagnostics; broader parity unassessed",
     ),
     EngineCapability(
         "rorb-cmd",
         "requires explicit local executable and verified cmd-6.44 configuration",
-        "Original file-backed .catg/.stm, one ISA/burst, lumped kc, pervious IL/CL",
+        "Bounded source-backed models and explicitly admitted native event inputs; executable and profile gates apply",
         "Complete inspected HydNNN reports; native internal states unavailable",
     ),
 )
