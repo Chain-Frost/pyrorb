@@ -14,12 +14,14 @@ from typing import ParamSpec, TypeVar, cast
 
 from .reach_routing import (
     ReachImplementationUnavailableError,
+    RoutingDomainError,
     RoutingNumericalError,
     _bracket_upper_bound,  # pyright: ignore[reportPrivateUsage] -- shared numerical implementation
     _next_outflow,  # pyright: ignore[reportPrivateUsage] -- shared numerical implementation
     _nonlinear_root,  # pyright: ignore[reportPrivateUsage] -- shared numerical implementation
     _residual,  # pyright: ignore[reportPrivateUsage] -- shared numerical implementation
     _storage_term,  # pyright: ignore[reportPrivateUsage] -- shared numerical implementation
+    _validate_reach_shape,  # pyright: ignore[reportPrivateUsage] -- shared input checks
 )
 
 _numba = import_module("numba")
@@ -77,15 +79,78 @@ def _route(incoming: array[float], output: array[float], k: float, m: float, dt:
         )
 
 
-def route(
-    incoming: Sequence[float], *, coefficient_k: float, exponent_m: float, time_step_hours: float, recession_floor: bool
-) -> tuple[float, ...]:
-    """Called only after the common reach input validation; never fall back."""
-    values = array("d", incoming)
+@_compile
+def _first_invalid_inflow(values: array[float]) -> int:
+    for index in range(len(values)):
+        value = values[index]
+        if not math.isfinite(value) or value < 0.0:
+            return index
+    return -1
+
+
+@_compile
+def _sum_arrays(left: array[float], right: array[float], output: array[float]) -> bool:
+    for index in range(len(left)):
+        value = left[index] + right[index]
+        if not math.isfinite(value):
+            return False
+        output[index] = value
+    return True
+
+
+def combine_arrays(left: array[float], right: array[float], message: str) -> array[float]:
+    """Combine two immutable-by-convention buffers in the reference operand order."""
+    if len(left) != len(right):
+        # Preserve the reference strict-zip error rather than indexing outside a buffer.
+        mismatch = (
+            "zip() argument 2 is shorter than argument 1"
+            if len(left) > len(right)
+            else ("zip() argument 2 is longer than argument 1")
+        )
+        raise ValueError(mismatch)
+    result = array("d", [0.0]) * len(left)
+    try:
+        finite = _sum_arrays(left, right, result)
+    except _NUMBA_ERROR as exc:
+        error = "Numba engineering reach compilation or execution failed"
+        raise ReachImplementationUnavailableError(error) from exc
+    if not finite:
+        raise RoutingNumericalError(message)
+    return result
+
+
+def _route_values(
+    values: array[float], coefficient_k: float, exponent_m: float, time_step_hours: float, recession_floor: bool
+) -> array[float]:
     result = array("d", [0.0]) * len(values)
     try:
         _route(values, result, float(coefficient_k), float(exponent_m), float(time_step_hours), recession_floor)
     except _NUMBA_ERROR as exc:
         message = "Numba engineering reach compilation or execution failed"
         raise ReachImplementationUnavailableError(message) from exc
-    return tuple(result)
+    return result
+
+
+def route_array(
+    incoming: array[float], *, coefficient_k: float, exponent_m: float, time_step_hours: float, recession_floor: bool
+) -> array[float]:
+    """Validate and route one network buffer without intermediate tuple conversion."""
+    _validate_reach_shape(incoming, coefficient_k, exponent_m, time_step_hours)
+    try:
+        index = _first_invalid_inflow(incoming)
+    except _NUMBA_ERROR as exc:
+        message = "Numba engineering reach compilation or execution failed"
+        raise ReachImplementationUnavailableError(message) from exc
+    if index >= 0:
+        message = f"Inflow ordinate {index} must be finite and nonnegative."
+        raise RoutingDomainError(message)
+    if coefficient_k == 0.0:
+        return incoming
+    return _route_values(incoming, coefficient_k, exponent_m, time_step_hours, recession_floor)
+
+
+def route(
+    incoming: Sequence[float], *, coefficient_k: float, exponent_m: float, time_step_hours: float, recession_floor: bool
+) -> tuple[float, ...]:
+    """Called only after the common reach input validation; never fall back."""
+    return tuple(_route_values(array("d", incoming), coefficient_k, exponent_m, time_step_hours, recession_floor))
