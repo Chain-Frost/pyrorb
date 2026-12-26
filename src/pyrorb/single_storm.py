@@ -131,11 +131,33 @@ class StormResult:
 
     def to_diagnostics(self) -> dict[str, object]:
         """Keep the physical terminal distinct from requested print outputs."""
-        data = asdict(self)
-        if self.unprinted_outlet_m3_s is None:
-            del data["unprinted_outlet_m3_s"]
-        if not self.translations:
-            del data["translations"]
+        # Preserve the full recursive reporting contract for other profiles
+        # and public subclasses, including their additional fields.
+        data: dict[str, object]
+        if type(self) is not StormResult:
+            data = asdict(self)
+            if self.unprinted_outlet_m3_s is None:
+                del data["unprinted_outlet_m3_s"]
+            if not self.translations:
+                del data["translations"]
+            return data
+        # The numerical arrays are immutable nested tuples. Reuse them instead
+        # of recursively copying every ordinate for the diagnostic mapping.
+        data = {
+            "outlets_m3_s": self.outlets_m3_s,
+            "rainfall_excess_mm": self.rainfall_excess_mm,
+            "source_hydrographs_m3_s": self.source_hydrographs_m3_s,
+            "average_distance_km": self.average_distance_km,
+            "route_factors": self.route_factors,
+            "dt_hours": self.dt_hours,
+        }
+        if self.unprinted_outlet_m3_s is not None:
+            data["unprinted_outlet_m3_s"] = self.unprinted_outlet_m3_s
+        if self.translations:
+            data["translations"] = tuple(
+                {"control_index_one_based": item.control_index_one_based, "before": item.before, "after": item.after}
+                for item in self.translations
+            )
         return data
 
 

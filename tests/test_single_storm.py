@@ -1,6 +1,7 @@
 """Synthetic S2 event checks. Historical corpus remains in the private repo."""
 
 import math
+from dataclasses import asdict
 
 import pytest
 
@@ -11,6 +12,8 @@ from pyrorb.single_storm import (
     Control,
     Losses,
     Storm,
+    StormResult,
+    TranslationDiagnostic,
     calculate_storm,
     distance_analysis,
     rainfall_excess,
@@ -151,3 +154,28 @@ def test_combined_preburst_rejects_beyond_float_roundoff_allowance(burst: float)
     storm = Storm(0.5, 5, (2.1, burst), (120.0,), PatternBasis.COMBINED_PREBURST_PERCENT, 1)
     with pytest.raises(RoutingDomainError, match="full 100% burst"):
         calculate_storm(model, storm, losses=Losses(0, 0), kc=0, m=1)
+
+
+def test_storm_diagnostics_preserve_mapping_and_isolate_mutable_records() -> None:
+    result = StormResult(
+        ((0.0, 1.0),),
+        ((2.0,),),
+        ((0.0, 2.0),),
+        1.0,
+        (1.0,),
+        0.5,
+        (0.0, 1.0),
+        (TranslationDiagnostic(2, (0.0, 2.0), (0.0, 1.0)),),
+    )
+    first = result.to_diagnostics()
+    assert first == asdict(result)
+    translations = first["translations"]
+    assert isinstance(translations, tuple)
+    translations[0]["before"] = ()
+    first["route_factors"] = ()
+    assert result.to_diagnostics() == asdict(result)
+    ordinary = StormResult(((0.0, 1.0),), ((2.0,),), ((0.0, 2.0),), 1.0, (1.0,), 0.5)
+    expected = asdict(ordinary)
+    del expected["unprinted_outlet_m3_s"]
+    del expected["translations"]
+    assert ordinary.to_diagnostics() == expected
