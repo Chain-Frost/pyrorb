@@ -123,6 +123,24 @@ def test_fixed_horizon_translation(tmp_path: Path, shift: int, origins: tuple[in
         ("code18:3:translation_before_flow", before),
     )
 
+    selected = EngineSelection.for_engine("python")
+    engineering = run_engine_project(path, selection=selected)
+    ordinary = run_engine_project(_project(tmp_path / "ordinary.json", f"8,{shift},-99".encode()), selection=selected)
+    assert engineering.status == ordinary.status == "computed_unvalidated"
+    assert engineering.effective_selection == selected
+    assert engineering.hydrographs == ordinary.hydrographs
+    assert ordinary.diagnostic_flows == ()
+    assert engineering.physical_time_hours == ordinary.physical_time_hours
+    assert tuple(map(float, engineering.physical_time_hours)) == tuple(i * 0.5 for i in range(7))
+    engineering_before, engineering_after = (h.discharge_m3_s for h in engineering.hydrographs)
+    assert engineering_after == tuple(engineering_before[i] for i in origins)
+    assert tuple((flow.series_id, flow.flow_m3_s) for flow in engineering.diagnostic_flows) == (
+        ("code18:3:translation_after_flow", engineering_after),
+        ("code18:3:translation_before_flow", engineering_before),
+    )
+    assert all(flow.control_index_one_based == 3 for flow in engineering.diagnostic_flows)
+    assert all(flow.reach_id is None and flow.subarea_id is None for flow in engineering.diagnostic_flows)
+
 
 @pytest.mark.parametrize(
     ("controls", "areas", "stm", "par", "expected"),
@@ -174,8 +192,13 @@ def test_translation_before_later_reach_or_source(
         assert routed[0] == translated[0] > 0
 
 
-def test_diagnostic_order_and_horizon_volume_in_exports(tmp_path: Path) -> None:
-    path = _project(tmp_path / "model.json", b"8,1,-99\n18,-2,-99\n18,1,-99")
+@pytest.mark.parametrize("engine", ["python", "python-cmd"])
+def test_diagnostic_order_and_horizon_volume_in_exports(tmp_path: Path, engine: str) -> None:
+    model = parse_run_bytes(PAR, _catg(b"8,1,-99\n18,-2,-99\n18,1,-99"), STM).model
+    path = tmp_path / "model.json"
+    write_project(
+        path, Project("translation", "explicit", EmbeddedRun(model), engine=EngineSelection.for_engine(engine))
+    )
     batch = run_project_events(path, (ProjectEvent("one"),))
     (outcome,) = batch.outcomes
     original, terminal = (h.discharge_m3_s for h in outcome.hydrographs)
@@ -250,7 +273,17 @@ def test_translation_requires_active_branch_and_reference_backend(tmp_path: Path
     with pytest.raises(ValueError, match="cannot reference"):
         ControlStep(8, reach_id="reach_1", translation_increments=-2)
     path = _project(tmp_path / "model.json", b"18,-2,-99")
-    assert run_engine_project(path, selection=EngineSelection.for_engine("python")).status == "unsupported_feature"
+    conservative = run_engine_project(path, selection=EngineSelection.for_engine("python", "conservative-theta-64-v1"))
+    assert conservative.status == "unsupported_feature"
+    assert conservative.diagnostic_flows == ()
+    assert conservative.hydrographs == ()
+    engineering_compiled = run_engine_project(
+        path, selection=EngineSelection.for_engine("python"), reach_implementation="numba"
+    )
+    assert engineering_compiled.status == "unsupported_feature"
+    assert engineering_compiled.effective_inputs["reach_implementation"] == "numba"
+    assert engineering_compiled.diagnostic_flows == engineering_compiled.hydrographs == ()
+    assert "ordinary natural-reach" in engineering_compiled.diagnostics[0].message
     compiled = run_engine_project(path, cmd_implementation="numba", detailed_cmd_diagnostics=False)
     assert compiled.status == "unsupported_feature"
     assert compiled.diagnostics[0].code == "cmd_compiled_translation"

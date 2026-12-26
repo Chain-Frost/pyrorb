@@ -28,7 +28,7 @@ from pyrorb.reach_routing import (
 )
 from pyrorb.rorb_model import PatternBasis, ReachType, Storage, matches_filtered_dry_burst
 
-ControlCode = Literal[1, 2, 3, 4, 5, 6, 7, 8, 16]
+ControlCode = Literal[1, 2, 3, 4, 5, 6, 7, 8, 16, 18]
 _Flow = TypeVar("_Flow")
 
 
@@ -108,6 +108,15 @@ class Catchment:
 
 
 @dataclass(frozen=True, slots=True)
+class TranslationDiagnostic:
+    """Immutable engineering-v1 snapshots of one code-18 control."""
+
+    control_index_one_based: int
+    before: tuple[float, ...]
+    after: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class StormResult:
     """Pure calculation output, with no implied native numeric equivalence."""
 
@@ -118,12 +127,15 @@ class StormResult:
     route_factors: tuple[float, ...]
     dt_hours: float
     unprinted_outlet_m3_s: tuple[float, ...] | None = None
+    translations: tuple[TranslationDiagnostic, ...] = ()
 
     def to_diagnostics(self) -> dict[str, object]:
         """Keep the physical terminal distinct from requested print outputs."""
         data = asdict(self)
         if self.unprinted_outlet_m3_s is None:
             del data["unprinted_outlet_m3_s"]
+        if not self.translations:
+            del data["translations"]
         return data
 
 
@@ -221,13 +233,13 @@ def _check_catchment(catchment: Catchment) -> None:
 
 
 def _check_control(command: Control) -> None:
-    if command.code not in {1, 2, 3, 4, 5, 6, 7, 8, 16}:
+    if command.code not in {1, 2, 3, 4, 5, 6, 7, 8, 16, 18}:
         message = f"Unsupported control code: {command.code}."
         raise RoutingDomainError(message)
-    if (command.code == 8 and type(command.translation_increments) is not int) or (
-        command.code != 8 and command.translation_increments is not None
+    if (command.code in (8, 18) and type(command.translation_increments) is not int) or (
+        command.code not in (8, 18) and command.translation_increments is not None
     ):
-        message = "Only code 8 accepts an integer translation increment count."
+        message = "Only codes 8 and 18 accept an integer translation increment count."
         raise RoutingDomainError(message)
     _check_finite_nonnegative(command.reach_length_km, "Reach length")
     if command.code not in {1, 2, 5} and (command.reach_length_km != 0 or command.reach_type != ReachType.NATURAL):
@@ -305,7 +317,7 @@ def _distance_analysis(  # noqa: C901 -- stack machine
                     raise RoutingDomainError(message)
                 running = {index: distance + command.reach_length_km for index, distance in running.items()}
                 reaches.append(_effective_length(command))
-            case 6 | 7 | 8 | 16:
+            case 6 | 7 | 8 | 16 | 18:
                 if running is None:
                     message = "Cannot print or translate an uninitialised hydrograph."
                     raise RoutingDomainError(message)
@@ -666,8 +678,19 @@ def calculate_prepared_storm(
             implementation=reach_implementation,
         )
 
+    translations: list[TranslationDiagnostic] = []
+
+    def record_translation(position: int, before: tuple[float, ...], after: tuple[float, ...]) -> None:
+        translations.append(TranslationDiagnostic(position, before, after))
+
     outputs, terminal = _route_network(
-        prepared, sources, route=route, combine=_sum_series, translate=translate_hydrograph, route_storage=route_storage
+        prepared,
+        sources,
+        route=route,
+        combine=_sum_series,
+        translate=translate_hydrograph,
+        route_storage=route_storage,
+        record_translation=record_translation,
     )
     return StormResult(
         outputs,
@@ -677,6 +700,7 @@ def calculate_prepared_storm(
         prepared.route_factors,
         storm.timestep_hours,
         terminal if prepared.catchment.unprinted_outlet_node is not None else None,
+        tuple(translations),
     )
 
 
@@ -761,6 +785,7 @@ def _route_network(  # noqa: C901 -- ordered source/control stack
     combine: Callable[[_Flow, _Flow, str], _Flow],
     translate: Callable[[_Flow, int], _Flow] | None = None,
     route_storage: Callable[[Storage, _Flow, int], _Flow] | None = None,
+    record_translation: Callable[[int, _Flow, _Flow], None] | None = None,
 ) -> tuple[tuple[_Flow, ...], _Flow | None]:
     catchment = prepared.catchment
     coefficients = prepared.reach_coefficients
@@ -805,11 +830,17 @@ def _route_network(  # noqa: C901 -- ordered source/control stack
                     message = "No running hydrograph to print."
                     raise RoutingDomainError(message)
                 outputs.append(routed)
-            case 8:
+            case 8 | 18:
                 if routed is None or translate is None or command.translation_increments is None:
                     message = "Translation requires a running hydrograph and the engineering-v1 routing method."
                     raise RoutingDomainError(message)
-                routed = translate(routed, command.translation_increments)
+                before = routed
+                routed = translate(before, command.translation_increments)
+                if command.code == 18:
+                    if record_translation is None:
+                        message = "Code 18 requires engineering-v1 translation diagnostic recording."
+                        raise RoutingDomainError(message)
+                    record_translation(position, before, routed)
             case 6 | 16:
                 if routed is None or route_storage is None or command.storage is None:
                     message = "Fixed storage requires a running hydrograph and the engineering-v1 routing method."
