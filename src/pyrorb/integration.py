@@ -470,6 +470,7 @@ def run_prepared_rainfall(
     losses: Losses,
     *,
     routing_substeps: int | None = None,
+    reach_implementation: ReachImplementation = "reference",
 ) -> RunResult:
     """Route admitted direct forcing against its verified prepared source geometry.
 
@@ -479,10 +480,15 @@ def run_prepared_rainfall(
     A declared subdivision selects the explicit conservative candidate;
     the historical default remains engineering-v1.
     """
+    if routing_substeps is not None and reach_implementation != "reference":
+        error = RunInputError("invalid", "unused_reach_implementation", "Compiled reaches require engineering-v1")
+        raise error
     try:
         numerical: StormResult
         if routing_substeps is None:
-            numerical = calculate_prepared_storm(prepared, storm, losses=losses)
+            numerical = calculate_prepared_storm(
+                prepared, storm, losses=losses, reach_implementation=reach_implementation
+            )
         else:
             conservative = calculate_prepared_conservative_storm(
                 prepared, storm, losses=losses, routing_substeps=routing_substeps

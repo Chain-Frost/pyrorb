@@ -646,9 +646,6 @@ def calculate_prepared_storm(
 ) -> StormResult:
     """Execute engineering-v1 with immutable geometry and fresh local state."""
     if reach_implementation != "reference":
-        if isinstance(storm, PreparedRainfallStorm):
-            message = "Compiled engineering reaches require supplied storm inputs."
-            raise RoutingDomainError(message)
         if any(
             command.code not in (1, 2, 3, 4, 5, 7) or command.reach_type != ReachType.NATURAL
             for command in prepared.catchment.controls

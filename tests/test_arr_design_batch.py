@@ -2082,3 +2082,31 @@ def test_plot_engineering_selection_and_full_duration_members(tmp_path: Path) ->
     first["complete_comparable_population"] = False
     with pytest.raises(ValueError, match="Incomplete"):
         duration_boxplots(summary, site, aep)
+
+
+def test_compiled_replays_generated_uniform_direct_request(tmp_path: Path) -> None:
+    pytest.importorskip("numba")
+    config, data = _config(tmp_path)
+    data.update(
+        schema_version=2, engine="python", numerical_profile="engineering-v1", durations_min=[60], aep_labels=["1%"]
+    )
+    _write_config(config, data)
+    direct = run_design_batch(config)
+    assert direct.succeeded
+    request = tmp_path / "direct-events.json"
+    request.write_text(json.dumps(direct.event_request), encoding="utf-8")
+    events = load_event_request(request)
+    project = Path(str(data["project"]))
+    selection = EngineSelection.for_engine("python")
+    compiled = run_project_events(project, events, selection=selection, reach_implementation="numba")
+    assert compiled.succeeded
+    for reference, candidate in zip(direct.routed.outcomes, compiled.outcomes, strict=True):
+        assert candidate.event_id == reference.event_id
+        assert candidate.model_sha256 == reference.model_sha256
+        assert candidate.physical_time_hours == reference.physical_time_hours
+        assert candidate.hydrographs == reference.hydrographs
+        assert candidate.python_diagnostics == reference.python_diagnostics
+        assert candidate.effective_inputs["reach_implementation"] == "numba"
+        assert candidate.effective_inputs["reach_numba_version"] != "unavailable"
+        assert "reach_implementation" not in reference.effective_inputs
+    assert load_event_request(request) == events

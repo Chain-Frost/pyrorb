@@ -127,8 +127,13 @@ The default remains `reference`, independently of the unchanged persisted
 engine/profile, and the existing `cmd_implementation` option remains separate.
 A selected but unavailable compiler returns `unavailable_engine`; unsupported
 controls and profiles refuse explicitly. No implicit fallback, CLI change,
-direct gross-bin rainfall acceleration, conservative-theta acceleration, or
-batch/Monte Carlo runtime selection is included. The project report records
+conservative-theta acceleration, or Monte Carlo ledger runtime selection is
+included. Ordinary direct gross-bin rainfall (uniform or ordered spatial)
+and supplied events can explicitly select the same backend through
+`prepare_project_events`, `iter_project_events` and `run_project_events`
+using `reach_implementation="numba"`. Existing generated requests can be
+replayed without changing their schema or preparation; saved MC execution
+and its ledger still use the reference implementation. The project report records
 the requested implementation and versions of Numba, NumPy and llvmlite.
 Low-level `route_reach(..., implementation="numba")`, `calculate_storm`,
 `calculate_prepared_storm` and `run_model` expose the bounded option as well
