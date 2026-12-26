@@ -55,6 +55,7 @@ from .project_json import (
     ProjectError,
     load_project,
 )
+from .reach_routing import ReachImplementation, ReachRuntimeIdentity
 from .rorb_model import (
     CatchmentModel,
     LossMode,
@@ -770,6 +771,8 @@ class PreparedProjectEvents:
     native_config: NativeConfiguration | None
     detailed_cmd_diagnostics: bool
     cmd_implementation: CmdImplementation
+    reach_implementation: ReachImplementation
+    reach_runtime: ReachRuntimeIdentity
     python_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCatchment]
     cmd_cache: dict[tuple[CatchmentModel, tuple[RoutingValue, ...]], PreparedCmdModel]
 
@@ -841,6 +844,8 @@ class PreparedProjectEvents:
             prepared_python=prepared,
             direct_rainfall=(storm, Losses(event.initial_loss_mm, event.continuing_loss_mm_h), event.timestep_min),
             cmd_implementation=self.cmd_implementation,
+            reach_implementation=self.reach_implementation,
+            _reach_runtime=self.reach_runtime,
         )
 
     def iter_events(
@@ -923,6 +928,8 @@ class PreparedProjectEvents:
                 materialize_native_event=effective.engine == "rorb-cmd" and override != "none",
                 detailed_cmd_diagnostics=self.detailed_cmd_diagnostics,
                 cmd_implementation=self.cmd_implementation,
+                reach_implementation=self.reach_implementation,
+                _reach_runtime=self.reach_runtime,
             )
             if routing_timing is not None:
                 routing_timing.seconds += time.perf_counter() - started
@@ -939,10 +946,14 @@ def prepare_project_events(
     _loaded_project: LoadedProject | None = None,
     _detailed_cmd_diagnostics: bool = True,
     cmd_implementation: CmdImplementation = "reference",
+    reach_implementation: ReachImplementation = "reference",
 ) -> PreparedProjectEvents:
     loaded = load_project(project_path) if _loaded_project is None else _loaded_project
     effective = loaded.project.engine if selection is None else selection
     run = loaded.run
+    if effective.engine == "python" and run.storm.prescribed_hydrographs:
+        message = "Engineering prescribed channel I/O requires an individual supplied storm; generated and ordered batches are unsupported"
+        raise BatchConfigError(message)
     if run.storm.observations and not (
         run.storm.mode == "FIT"
         and len(run.storm.observations) == 1
@@ -970,6 +981,12 @@ def prepare_project_events(
             attributed,
             effective_inputs={**attributed.effective_inputs, **cmd_implementation_identity(cmd_implementation)},
         )
+    reach_runtime = ReachRuntimeIdentity(reach_implementation)
+    if reach_implementation != "reference":
+        attributed = replace(
+            attributed,
+            effective_inputs={**attributed.effective_inputs, **dict(reach_runtime.entries)},
+        )
     source_kind = "embedded-run" if isinstance(loaded.project.model_source, EmbeddedRun) else "rorb-files"
     return PreparedProjectEvents(
         project_path,
@@ -980,6 +997,8 @@ def prepare_project_events(
         native_config,
         _detailed_cmd_diagnostics,
         cmd_implementation,
+        reach_implementation,
+        reach_runtime,
         {},
         {},
     )
@@ -996,6 +1015,7 @@ def iter_project_events(
     _loaded_project: LoadedProject | None = None,
     _detailed_cmd_diagnostics: bool = True,
     cmd_implementation: CmdImplementation = "reference",
+    reach_implementation: ReachImplementation = "reference",
 ) -> Iterator[EngineOutcome]:
     """Execute requested events in order, with one result per input and no file-per-event.
 
@@ -1018,6 +1038,7 @@ def iter_project_events(
         _loaded_project=_loaded_project,
         _detailed_cmd_diagnostics=_detailed_cmd_diagnostics,
         cmd_implementation=cmd_implementation,
+        reach_implementation=reach_implementation,
     )
     yield from prepared.iter_events(events)
 
@@ -1227,6 +1248,7 @@ def run_project_events(
     wheel_artifact: Path | None = None,
     _loaded_project: LoadedProject | None = None,
     cmd_implementation: CmdImplementation = "reference",
+    reach_implementation: ReachImplementation = "reference",
 ) -> ProjectBatchReport:
     """Materialise the streaming results; never hide failed/unsupported events."""
     outcomes = tuple(
@@ -1240,6 +1262,7 @@ def run_project_events(
             _loaded_project=_loaded_project,
             _detailed_cmd_diagnostics=cmd_implementation == "reference",
             cmd_implementation=cmd_implementation,
+            reach_implementation=reach_implementation,
         )
     )
     if not outcomes:

@@ -42,6 +42,7 @@ from .monte_carlo_plan import SamplePlan, SampleRecord, iter_saved_sample_record
 from .native_cmd import NativeConfiguration
 from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_batch import ProjectBatchReport
+from .reach_routing import ReachImplementation
 
 Adoption = Literal["lower", "upper"]
 ESTIMAND = "conditional-represented-domain-weighted-step-median-v1"
@@ -144,6 +145,7 @@ def _select_bracket(
     wheel_artifact: Path | None,
     native_config: NativeConfiguration | None,
     cmd_implementation: CmdImplementation,
+    reach_implementation: ReachImplementation,
 ) -> ConditionalMedianBracket:
     samples = iter_saved_sample_records(samples_path, plan)
 
@@ -161,6 +163,7 @@ def _select_bracket(
             iter_verified_mc_results,
             native_config=native_config,
             cmd_implementation=cmd_implementation,
+            reach_implementation=reach_implementation,
             validate_record=check,
         ),
     )
@@ -324,6 +327,7 @@ def write_mc_representative(
     wheel_artifact: Path | None = None,
     native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
+    reach_implementation: ReachImplementation = "reference",
 ) -> MCRepresentativeReport:
     """Publish both attained bracket events with a separately explicit adoption.
 
@@ -352,6 +356,7 @@ def write_mc_representative(
         wheel_artifact=wheel_artifact,
         native_config=native_config,
         cmd_implementation=cmd_implementation,
+        reach_implementation=reach_implementation,
     )
     adopted = (bracket.lower if adopt == "lower" else bracket.upper).sample_id
     selected = dict.fromkeys((bracket.lower.sample_id, bracket.upper.sample_id))
@@ -370,6 +375,7 @@ def write_mc_representative(
             wheel_artifact=wheel_artifact,
             native_config=native_config,
             cmd_implementation=cmd_implementation,
+            reach_implementation=reach_implementation,
         )
         metadata = _member_metadata(plan, sample, event, bracket, adopted=adopted, source_sha=tp_sha)
         payloads, member = _member_artifacts(report, event, metadata)
@@ -416,6 +422,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--numerical-profile")
     parser.add_argument("--wheel-artifact", type=Path)
     parser.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
+    parser.add_argument("--reach-implementation", choices=("reference", "numba"), default="reference")
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -437,6 +444,7 @@ def main(argv: list[str] | None = None) -> int:
             wheel_artifact=args.wheel_artifact,
             native_config=NativeConfiguration.from_file(args.native_config) if args.native_config is not None else None,
             cmd_implementation=args.cmd_implementation,
+            reach_implementation=args.reach_implementation,
         )
     except (OSError, ValueError, TypeError, ArithmeticError) as exc:
         print(f"MC representative reporting failed: {exc}", file=sys.stderr)

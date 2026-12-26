@@ -11,6 +11,7 @@ from pyrorb._cmd644.geometry import compute_geometry
 from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.cmd_engine import adapt_event
 from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
 from pyrorb.integration import parse_run_bytes
 from pyrorb.project_json import EmbeddedRun, Project, load_project, write_project
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg
@@ -163,3 +164,34 @@ def test_cmd_translation_outside_the_wet_mixed_profile_is_refused(tmp_path: Path
     output = run_engine_project(_mixed_cmd_project(tmp_path, outside_profile=True))
     assert output.status == "unsupported_feature"
     assert output.diagnostics[0].code == "cmd_translation_reach_type"
+
+
+def test_engineering_translation_preserves_mixed_typed_reach_print_identities(tmp_path: Path) -> None:
+    # Reuse the #436 native-qualified CMD model; compare a separate engineering run.
+    project = _mixed_cmd_project(tmp_path)
+    reference = run_engine_project(project)
+    selected = EngineSelection.for_engine("python")
+    result = run_engine_project(project, selection=selected)
+    assert reference.status == result.status == "computed_unvalidated"
+    assert result.effective_selection == selected
+    assert result.native_raw_time_tokens == result.native_raw_increment_tokens == ()
+    assert result.native_clock_convention is None
+    assert result.native_parity_status == "not_assessed"
+    assert tuple(map(Decimal, result.physical_time_hours)) == tuple(map(Decimal, reference.physical_time_hours))
+    assert tuple(flow.print_id for flow in result.hydrographs) == tuple(flow.print_id for flow in reference.hydrographs)
+    assert tuple(flow.series_id for flow in result.diagnostic_flows) == tuple(
+        flow.series_id for flow in reference.diagnostic_flows
+    )
+    before, after, outlet = (series.discharge_m3_s for series in result.hydrographs)
+    diagnostic_after, diagnostic_before = (series.flow_m3_s for series in result.diagnostic_flows)
+    assert diagnostic_after == after == (*before[2:], 0.0, 0.0)
+    assert diagnostic_before == before
+    assert outlet != after
+    for predicted, cmd in zip(result.hydrographs, reference.hydrographs, strict=True):
+        comparison = assess_cmd_deviation(predicted.discharge_m3_s, cmd.discharge_m3_s, timestep_hours=0.25)
+        assert comparison.sample_count == 69
+        assert comparison.peak_index_offset == 0
+    for predicted, cmd in zip(result.diagnostic_flows, reference.diagnostic_flows, strict=True):
+        comparison = assess_cmd_deviation(predicted.flow_m3_s, cmd.flow_m3_s, timestep_hours=0.25)
+        assert comparison.sample_count == 69
+        assert comparison.peak_index_offset == 0

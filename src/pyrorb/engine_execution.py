@@ -43,6 +43,7 @@ from .native_cmd import (
 )
 from .preparation_profile import direct_clock_hours, model_clock_hours
 from .project_json import LoadedProject, load_project
+from .reach_routing import ReachImplementation, ReachImplementationUnavailableError, ReachRuntimeIdentity
 from .rorb_model import to_json
 from .single_storm import Losses, PreparedCatchment, PreparedRainfallStorm
 
@@ -124,6 +125,7 @@ def _python(
     *,
     prepared: PreparedCatchment | None = None,
     direct_rainfall: tuple[PreparedRainfallStorm, Losses, int] | None = None,
+    reach_implementation: ReachImplementation = "reference",
 ) -> EngineOutcome:
     if loaded.project.rainfall_profile == "arr-2026v1":
         return _failure(
@@ -143,28 +145,42 @@ def _python(
     try:
         if direct_rainfall is None:
             result = (
-                run_model(loaded.run, prepared=prepared)
+                run_model(loaded.run, prepared=prepared, reach_implementation=reach_implementation)
                 if substeps is None
                 else run_conservative_model(loaded.run, routing_substeps=substeps, prepared=prepared)
             )
             horizon = loaded.run.storm.calculation_increments + 1
             clock = model_clock_hours(loaded.run.storm.timestep_hours, horizon)
         else:
-            if loaded.run.storm.observations or loaded.run.interstation_boundaries or loaded.run.catchment.storages:
+            if (
+                loaded.run.storm.observations
+                or loaded.run.interstation_boundaries
+                or loaded.run.catchment.storages
+                or loaded.run.storm.prescribed_hydrographs
+            ):
                 return _failure(
                     base,
                     "unsupported_feature",
                     "prepared_network",
-                    "Gauging and fixed storage require the supplied storm workflow",
+                    "Gauging, storage and prescribed channel I/O require the supplied storm workflow",
                 )
             if prepared is None:
                 return _failure(
                     base, "invalid_input", "prepared_required", "Direct rainfall requires prepared geometry"
                 )
             storm, losses, timestep_min = direct_rainfall
-            result = run_prepared_rainfall(loaded.run, prepared, storm, losses, routing_substeps=substeps)
+            result = run_prepared_rainfall(
+                loaded.run,
+                prepared,
+                storm,
+                losses,
+                routing_substeps=substeps,
+                reach_implementation=reach_implementation,
+            )
             horizon = storm.calculation_increments + 1
             clock = direct_clock_hours(timestep_min, horizon)
+    except ReachImplementationUnavailableError as exc:
+        return _failure(base, "unavailable_engine", "reach_implementation_unavailable", str(exc))
     except RunInputError as exc:
         state: EngineStatus = (
             "invalid_input"
@@ -175,6 +191,74 @@ def _python(
         )
         return _failure(base, state, exc.code, str(exc))
     return _python_outcome(loaded, base, result, clock, horizon)
+
+
+def _python_translation_flows(
+    loaded: LoadedProject, result: RunResult, horizon: int
+) -> tuple[EngineDiagnosticFlow, ...] | None:
+    """Bind engineering snapshots by computational index, not physical print ID."""
+    translation_flows: list[EngineDiagnosticFlow] = []
+    expected = tuple(index for index, step in enumerate(loaded.run.catchment.controls, start=1) if step.code == 18)
+    if tuple(record.control_index_one_based for record in result.numerical.translations) != expected:
+        return None
+    for record in result.numerical.translations:
+        index = record.control_index_one_based
+        if len(record.before) != horizon or len(record.after) != horizon:
+            return None
+        translation_flows.extend(
+            (
+                EngineDiagnosticFlow(
+                    f"code18:{index}:translation_after_flow", "translation_after_flow", index, None, None, record.after
+                ),
+                EngineDiagnosticFlow(
+                    f"code18:{index}:translation_before_flow",
+                    "translation_before_flow",
+                    index,
+                    None,
+                    None,
+                    record.before,
+                ),
+            )
+        )
+    return tuple(translation_flows)
+
+
+def _python_channel_flows(
+    loaded: LoadedProject, result: RunResult, horizon: int
+) -> tuple[EngineDiagnosticFlow, ...] | None:
+    """Match all exchange records, exporting code-19 taps only."""
+    expected = tuple(index for index, step in enumerate(loaded.run.catchment.controls, 1) if step.code in (9, 19))
+    if tuple(record.control_index_one_based for record in result.numerical.channel_transfers) != expected:
+        return None
+    flows: list[EngineDiagnosticFlow] = []
+    for record in result.numerical.channel_transfers:
+        index = record.control_index_one_based
+        if any(
+            len(series) != horizon for series in (record.upstream, record.requested, record.downstream, record.transfer)
+        ):
+            return None
+        if loaded.run.catchment.controls[index - 1].code == 19:
+            flows.extend(
+                (
+                    EngineDiagnosticFlow(
+                        f"code19:{index}:channel_io_downstream_flow",
+                        "channel_io_downstream_flow",
+                        index,
+                        None,
+                        None,
+                        record.downstream,
+                    ),
+                    EngineDiagnosticFlow(
+                        f"code19:{index}:channel_io_transfer_flow",
+                        "channel_io_transfer_flow",
+                        index,
+                        None,
+                        None,
+                        record.transfer,
+                    ),
+                )
+            )
+    return tuple(flows)
 
 
 def _python_outcome(
@@ -196,6 +280,16 @@ def _python_outcome(
             diagnostics["observed_comparison"] = pairs[0][1]
         else:
             diagnostics["observed_sites"] = tuple({"observed_comparison": comparison} for _, comparison in pairs)
+    translation_flows = _python_translation_flows(loaded, result, horizon)
+    if translation_flows is None:
+        return _failure(
+            base, "incomplete_output", "python_translation_grid", "Code-18 diagnostic order or grid differs"
+        )
+    channel_flows = _python_channel_flows(loaded, result, horizon)
+    if channel_flows is None:
+        return _failure(
+            base, "incomplete_output", "python_channel_grid", "Channel I/O diagnostic order or grid differs"
+        )
     storage_flows: list[EngineDiagnosticFlow] = []
     if result.storages:
         diagnostics["fixed_storages"] = tuple(
@@ -225,7 +319,7 @@ def _python_outcome(
         base,
         status="computed_unvalidated",
         hydrographs=hydrographs,
-        diagnostic_flows=tuple(storage_flows),
+        diagnostic_flows=translation_flows + tuple(storage_flows) + channel_flows,
         physical_time_hours=clock,
         internal_quantities="python_available",
         python_diagnostics=diagnostics,
@@ -282,6 +376,28 @@ def _attribute_cmd_implementation(base: EngineOutcome, implementation: CmdImplem
     return attributed
 
 
+def _attribute_reach_implementation(
+    base: EngineOutcome, implementation: ReachImplementation, runtime: ReachRuntimeIdentity | None = None
+) -> EngineOutcome:
+    if runtime is not None and runtime.implementation != implementation:
+        return _failure(base, "invalid_input", "reach_implementation", "Prepared reach runtime selection differs")
+    if implementation == "reference":
+        return base
+    attributed = replace(
+        base,
+        effective_inputs={**base.effective_inputs, **dict((runtime or ReachRuntimeIdentity(implementation)).entries)},
+    )
+    if base.diagnostics:
+        return attributed
+    if implementation != "numba":
+        return _failure(attributed, "invalid_input", "reach_implementation", "Unknown engineering reach implementation")
+    if base.effective_selection.engine != "python" or base.effective_selection.conservative_substeps is not None:
+        return _failure(
+            attributed, "invalid_input", "unused_reach_implementation", "Compiled reaches require python/engineering-v1"
+        )
+    return attributed
+
+
 def execute_loaded_engine(
     loaded: LoadedProject,
     base: EngineOutcome,
@@ -294,6 +410,8 @@ def execute_loaded_engine(
     direct_rainfall: tuple[PreparedRainfallStorm, Losses, int] | None = None,
     detailed_cmd_diagnostics: bool = True,
     cmd_implementation: CmdImplementation = "reference",
+    reach_implementation: ReachImplementation = "reference",
+    _reach_runtime: ReachRuntimeIdentity | None = None,
 ) -> EngineOutcome:
     """Dispatch an already verified, in-memory S1 event using its attributed outcome.
 
@@ -302,6 +420,7 @@ def execute_loaded_engine(
     The native adapter always receives the real original project path.
     """
     base = _attribute_cmd_implementation(base, cmd_implementation)
+    base = _attribute_reach_implementation(base, reach_implementation, _reach_runtime)
     if base.diagnostics:
         return base
     effective = base.effective_selection
@@ -310,7 +429,13 @@ def execute_loaded_engine(
     if effective.engine == "python":
         if native_config is not None:
             return _failure(base, "invalid_input", "unused_native_config", "Native configuration requires rorb-cmd")
-        return _python(loaded, base, prepared=prepared_python, direct_rainfall=direct_rainfall)
+        return _python(
+            loaded,
+            base,
+            prepared=prepared_python,
+            direct_rainfall=direct_rainfall,
+            reach_implementation=reach_implementation,
+        )
     if effective.engine == "python-cmd":
         return _python_cmd(
             loaded,
@@ -412,6 +537,7 @@ def run_engine_project(
     wheel_artifact: Path | None = None,
     cmd_implementation: CmdImplementation = "reference",
     detailed_cmd_diagnostics: bool = True,
+    reach_implementation: ReachImplementation = "reference",
 ) -> EngineOutcome:
     """Verify a project once, then use the shared in-memory event dispatcher.
 
@@ -429,6 +555,7 @@ def run_engine_project(
         native_config=native_config,
         cmd_implementation=cmd_implementation,
         detailed_cmd_diagnostics=detailed_cmd_diagnostics,
+        reach_implementation=reach_implementation,
     )
 
 

@@ -16,6 +16,7 @@ from typing import Literal, TypeVar
 
 from pyrorb.reach_routing import (
     ConservativeFlow,
+    ReachImplementation,
     RoutingDomainError,
     RoutingNumericalError,
     linear_source_flow,
@@ -23,10 +24,11 @@ from pyrorb.reach_routing import (
     route_reach,
     storage_volume,
     translate_hydrograph,
+    validate_reach_implementation,
 )
 from pyrorb.rorb_model import PatternBasis, ReachType, Storage, matches_filtered_dry_burst
 
-ControlCode = Literal[1, 2, 3, 4, 5, 6, 7, 8, 16]
+ControlCode = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 18, 19]
 _Flow = TypeVar("_Flow")
 
 
@@ -40,6 +42,7 @@ class Control:
     reach_type: ReachType = ReachType.NATURAL
     slope: float | None = None
     storage: Storage | None = None
+    channel_io_type: Literal[0, 1] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +109,27 @@ class Catchment:
 
 
 @dataclass(frozen=True, slots=True)
+class TranslationDiagnostic:
+    """Immutable engineering-v1 snapshots of one code-18 control."""
+
+    control_index_one_based: int
+    before: tuple[float, ...]
+    after: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelTransferDiagnostic:
+    """Sampled node balance; actual transfer is nonnegative in either direction."""
+
+    control_index_one_based: int
+    inflow_to_channel: bool
+    upstream: tuple[float, ...]
+    requested: tuple[float, ...]
+    downstream: tuple[float, ...]
+    transfer: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class StormResult:
     """Pure calculation output, with no implied native numeric equivalence."""
 
@@ -116,12 +140,52 @@ class StormResult:
     route_factors: tuple[float, ...]
     dt_hours: float
     unprinted_outlet_m3_s: tuple[float, ...] | None = None
+    translations: tuple[TranslationDiagnostic, ...] = ()
+    channel_transfers: tuple[ChannelTransferDiagnostic, ...] = ()
 
     def to_diagnostics(self) -> dict[str, object]:
         """Keep the physical terminal distinct from requested print outputs."""
-        data = asdict(self)
-        if self.unprinted_outlet_m3_s is None:
-            del data["unprinted_outlet_m3_s"]
+        # Preserve the full recursive reporting contract for other profiles
+        # and public subclasses, including their additional fields.
+        data: dict[str, object]
+        if type(self) is not StormResult:
+            data = asdict(self)
+            if self.unprinted_outlet_m3_s is None:
+                del data["unprinted_outlet_m3_s"]
+            if not self.translations:
+                del data["translations"]
+            if not self.channel_transfers:
+                del data["channel_transfers"]
+            return data
+        # The numerical arrays are immutable nested tuples. Reuse them instead
+        # of recursively copying every ordinate for the diagnostic mapping.
+        data = {
+            "outlets_m3_s": self.outlets_m3_s,
+            "rainfall_excess_mm": self.rainfall_excess_mm,
+            "source_hydrographs_m3_s": self.source_hydrographs_m3_s,
+            "average_distance_km": self.average_distance_km,
+            "route_factors": self.route_factors,
+            "dt_hours": self.dt_hours,
+        }
+        if self.unprinted_outlet_m3_s is not None:
+            data["unprinted_outlet_m3_s"] = self.unprinted_outlet_m3_s
+        if self.translations:
+            data["translations"] = tuple(
+                {"control_index_one_based": item.control_index_one_based, "before": item.before, "after": item.after}
+                for item in self.translations
+            )
+        if self.channel_transfers:
+            data["channel_transfers"] = tuple(
+                {
+                    "control_index_one_based": item.control_index_one_based,
+                    "inflow_to_channel": item.inflow_to_channel,
+                    "upstream": item.upstream,
+                    "requested": item.requested,
+                    "downstream": item.downstream,
+                    "transfer": item.transfer,
+                }
+                for item in self.channel_transfers
+            )
         return data
 
 
@@ -219,13 +283,19 @@ def _check_catchment(catchment: Catchment) -> None:
 
 
 def _check_control(command: Control) -> None:
-    if command.code not in {1, 2, 3, 4, 5, 6, 7, 8, 16}:
+    if command.code not in {1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 18, 19}:
         message = f"Unsupported control code: {command.code}."
         raise RoutingDomainError(message)
-    if (command.code == 8 and type(command.translation_increments) is not int) or (
-        command.code != 8 and command.translation_increments is not None
+    if (command.code in (8, 18) and type(command.translation_increments) is not int) or (
+        command.code not in (8, 18) and command.translation_increments is not None
     ):
-        message = "Only code 8 accepts an integer translation increment count."
+        message = "Only codes 8 and 18 accept an integer translation increment count."
+        raise RoutingDomainError(message)
+    direction = command.channel_io_type
+    if (command.code in (9, 19)) != (direction is not None) or (
+        direction is not None and (type(direction) is not int or direction not in (0, 1))
+    ):
+        message = "Only codes 9 and 19 require a prescribed channel transfer direction (0 or 1)."
         raise RoutingDomainError(message)
     _check_finite_nonnegative(command.reach_length_km, "Reach length")
     if command.code not in {1, 2, 5} and (command.reach_length_km != 0 or command.reach_type != ReachType.NATURAL):
@@ -303,7 +373,7 @@ def _distance_analysis(  # noqa: C901 -- stack machine
                     raise RoutingDomainError(message)
                 running = {index: distance + command.reach_length_km for index, distance in running.items()}
                 reaches.append(_effective_length(command))
-            case 6 | 7 | 8 | 16:
+            case 6 | 7 | 8 | 9 | 16 | 18 | 19:
                 if running is None:
                     message = "Cannot print or translate an uninitialised hydrograph."
                     raise RoutingDomainError(message)
@@ -406,10 +476,18 @@ def prepare_catchment(catchment: Catchment, *, kc: float, m: float) -> PreparedC
 
 
 def calculate_storm(
-    catchment: Catchment, storm: Storm | PreparedRainfallStorm, *, losses: Losses, kc: float, m: float
+    catchment: Catchment,
+    storm: Storm | PreparedRainfallStorm,
+    *,
+    losses: Losses,
+    kc: float,
+    m: float,
+    reach_implementation: ReachImplementation = "reference",
 ) -> StormResult:
     """Readable single-event path; perform fresh preparation and fresh routing."""
-    return calculate_prepared_storm(prepare_catchment(catchment, kc=kc, m=m), storm, losses=losses)
+    return calculate_prepared_storm(
+        prepare_catchment(catchment, kc=kc, m=m), storm, losses=losses, reach_implementation=reach_implementation
+    )
 
 
 def _validate_temporal_basis(storm: Storm, total_percent: float) -> None:
@@ -626,14 +704,74 @@ def _sum_series(left: tuple[float, ...], right: tuple[float, ...], message: str)
     return summed
 
 
+def _apply_prescribed_transfer(
+    incoming: tuple[float, ...], requested: tuple[float, ...], *, inflow: bool, position: int
+) -> ChannelTransferDiagnostic:
+    """Apply a zero-storage exchange at existing sample times, with no legacy precision casts."""
+    actual = requested if inflow else tuple(min(q, demand) for q, demand in zip(incoming, requested, strict=True))
+    downstream = (
+        _sum_series(incoming, actual, "Channel inflow discharge overflowed.")
+        if inflow
+        else tuple(q - removed for q, removed in zip(incoming, actual, strict=True))
+    )
+    return ChannelTransferDiagnostic(position, inflow, incoming, requested, downstream, actual)
+
+
+def _prescribed_transfer_grid(
+    prepared: PreparedCatchment,
+    storm: Storm | PreparedRainfallStorm,
+    prescribed_transfers: tuple[tuple[int, int, tuple[float, ...]], ...],
+) -> dict[int, tuple[float, ...]]:
+    transfer_positions = tuple(
+        index for index, command in enumerate(prepared.catchment.controls) if command.code in (9, 19)
+    )
+    if tuple(item[0] for item in prescribed_transfers) != transfer_positions:
+        message = "Prescribed transfer definitions must match channel I/O controls in order."
+        raise RoutingDomainError(message)
+    if transfer_positions and (
+        not isinstance(storm, Storm)
+        or len(transfer_positions) != 1
+        or prepared.catchment.interstation
+        or prepared.catchment.unprinted_outlet_node is not None
+        or any(
+            command.code not in (1, 2, 3, 4, 5, 7, 9, 19) or command.reach_type != ReachType.NATURAL
+            for command in prepared.catchment.controls
+        )
+    ):
+        message = "Prescribed channel transfer requires one concentrated exchange in ordinary supplied DESIGN."
+        raise RoutingDomainError(message)
+    transfer_grid: dict[int, tuple[float, ...]] = {}
+    count = storm.calculation_increments + 1
+    for index, start, values in prescribed_transfers:
+        finish = start + len(values)
+        if type(start) is not int or start < 0 or len(values) < 2 or finish > count:
+            message = "Prescribed channel transfer does not fit the calculation grid."
+            raise RoutingDomainError(message)
+        for value in values:
+            _check_finite_nonnegative(value, "Prescribed channel transfer")
+        transfer_grid[index + 1] = (0.0,) * start + values + (0.0,) * (count - finish)
+    return transfer_grid
+
+
 def calculate_prepared_storm(
     prepared: PreparedCatchment,
     storm: Storm | PreparedRainfallStorm,
     *,
     losses: Losses,
     route_storage: Callable[[Storage, tuple[float, ...], int], tuple[float, ...]] | None = None,
+    prescribed_transfers: tuple[tuple[int, int, tuple[float, ...]], ...] = (),
+    reach_implementation: ReachImplementation = "reference",
 ) -> StormResult:
     """Execute engineering-v1 with immutable geometry and fresh local state."""
+    if reach_implementation != "reference":
+        if any(
+            command.code not in (1, 2, 3, 4, 5, 7) or command.reach_type != ReachType.NATURAL
+            for command in prepared.catchment.controls
+        ):
+            message = "Compiled engineering reaches require ordinary natural-reach controls 1/2/3/4/5/7."
+            raise RoutingDomainError(message)
+        validate_reach_implementation(reach_implementation)
+    transfer_grid = _prescribed_transfer_grid(prepared, storm, prescribed_transfers)
     excesses, sources = _prepare_sources(prepared, storm, losses)
 
     def route(incoming: tuple[float, ...], coefficient: float, exponent: float) -> tuple[float, ...]:
@@ -644,10 +782,32 @@ def calculate_prepared_storm(
             time_step_hours=storm.timestep_hours,
             # Use the witnessed CMD target bound at half-hour and finer horizons.
             recession_floor=storm.timestep_hours <= 0.5,
+            implementation=reach_implementation,
         )
 
+    translations: list[TranslationDiagnostic] = []
+
+    def record_translation(position: int, before: tuple[float, ...], after: tuple[float, ...]) -> None:
+        translations.append(TranslationDiagnostic(position, before, after))
+
+    transfers: list[ChannelTransferDiagnostic] = []
+
+    def route_transfer(incoming: tuple[float, ...], command: Control, position: int) -> tuple[float, ...]:
+        record = _apply_prescribed_transfer(
+            incoming, transfer_grid[position], inflow=command.channel_io_type == 1, position=position
+        )
+        transfers.append(record)
+        return record.downstream
+
     outputs, terminal = _route_network(
-        prepared, sources, route=route, combine=_sum_series, translate=translate_hydrograph, route_storage=route_storage
+        prepared,
+        sources,
+        route=route,
+        combine=_sum_series,
+        translate=translate_hydrograph,
+        route_storage=route_storage,
+        record_translation=record_translation,
+        route_transfer=route_transfer,
     )
     return StormResult(
         outputs,
@@ -657,6 +817,8 @@ def calculate_prepared_storm(
         prepared.route_factors,
         storm.timestep_hours,
         terminal if prepared.catchment.unprinted_outlet_node is not None else None,
+        tuple(translations),
+        tuple(transfers),
     )
 
 
@@ -688,6 +850,9 @@ def calculate_prepared_conservative_storm(
     endpoint trapezoids, are passed between reaches. No automatic substitution
     for engineering-v1 or persisted project/MC selection is made.
     """
+    if any(command.code in (9, 19) for command in prepared.catchment.controls):
+        message = "Conservative routing does not implement prescribed channel I/O interval fluxes."
+        raise RoutingDomainError(message)
     excesses, sources = _prepare_sources(prepared, storm, losses)
     flows = tuple(linear_source_flow(source, substeps=routing_substeps) for source in sources)
     step = storm.timestep_hours / routing_substeps
@@ -741,6 +906,8 @@ def _route_network(  # noqa: C901 -- ordered source/control stack
     combine: Callable[[_Flow, _Flow, str], _Flow],
     translate: Callable[[_Flow, int], _Flow] | None = None,
     route_storage: Callable[[Storage, _Flow, int], _Flow] | None = None,
+    record_translation: Callable[[int, _Flow, _Flow], None] | None = None,
+    route_transfer: Callable[[_Flow, Control, int], _Flow] | None = None,
 ) -> tuple[tuple[_Flow, ...], _Flow | None]:
     catchment = prepared.catchment
     coefficients = prepared.reach_coefficients
@@ -785,11 +952,26 @@ def _route_network(  # noqa: C901 -- ordered source/control stack
                     message = "No running hydrograph to print."
                     raise RoutingDomainError(message)
                 outputs.append(routed)
-            case 8:
+            case 8 | 18:
                 if routed is None or translate is None or command.translation_increments is None:
                     message = "Translation requires a running hydrograph and the engineering-v1 routing method."
                     raise RoutingDomainError(message)
-                routed = translate(routed, command.translation_increments)
+                before = routed
+                routed = translate(before, command.translation_increments)
+                if command.code == 18:
+                    if record_translation is None:
+                        message = "Code 18 requires engineering-v1 translation diagnostic recording."
+                        raise RoutingDomainError(message)
+                    record_translation(position, before, routed)
+            case 9 | 19:
+                if route_transfer is None:
+                    message = "Channel I/O requires reference engineering-v1 routing."
+                    raise RoutingDomainError(message)
+                if routed is None:
+                    message = "Channel I/O requires a running hydrograph."
+                    raise RoutingDomainError(message)
+                transfer_callback: Callable[[_Flow, Control, int], _Flow] = route_transfer
+                routed = transfer_callback(routed, command, position)
             case 6 | 16:
                 if routed is None or route_storage is None or command.storage is None:
                     message = "Fixed storage requires a running hydrograph and the engineering-v1 routing method."

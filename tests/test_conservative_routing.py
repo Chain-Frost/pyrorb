@@ -239,6 +239,7 @@ def test_explicit_workflow_profile_does_not_fallback_on_wet_refusal(tmp_path: Pa
         graph.discharge_m3_s for graph in expected.prints
     )
     assert actual.python_diagnostics == expected.numerical.to_diagnostics()
+    assert "channel_transfers" not in expected.numerical.to_diagnostics()
     assert actual.physical_time_hours == tuple(str(index) for index in range(61))
     with pytest.raises(ProjectError, match="Legacy run_project requires engineering-v1"):
         run_project(project)

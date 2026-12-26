@@ -1,6 +1,6 @@
 # RORB legacy-behavior audit and compatibility-warning contract
 
-Status: proposed policy, not an implemented feature. Tracking: [independent audit issue #16](https://github.com/Chain-Frost/pyrorb/issues/16). Related: [S0 #2](https://github.com/Chain-Frost/pyrorb/issues/2), [S1 #3](https://github.com/Chain-Frost/pyrorb/issues/3), [S2 #4](https://github.com/Chain-Frost/pyrorb/issues/4).
+Status: ENG-08 owner-directed warning policy (not implemented); earlier audit proposals below are historical and deferred. Tracking: [independent audit issue #16](https://github.com/Chain-Frost/pyrorb/issues/16). Related: [S0 #2](https://github.com/Chain-Frost/pyrorb/issues/2), [S1 #3](https://github.com/Chain-Frost/pyrorb/issues/3), [S2 #4](https://github.com/Chain-Frost/pyrorb/issues/4).
 
 ## Purpose
 
@@ -74,6 +74,102 @@ A warning must never claim a bug was present in the user's original run solely b
 ~~~
 
 This is a design example. Do not ship it as a factual warning until a version-pinned reproducer exists. Parameter-level differences and source locations should be emitted in machine-readable JSON as well as concise human-readable text.
+
+### ENG-08: native-defect and numerical-quality warning policy
+
+This owner-directed policy governs future warnings for the two Python engines.
+It supersedes the illustrative material-difference-only proposal above; it is
+not authority to begin a new native/GUI investigation or to change numerical
+methods, engine selections, result schemas or tolerances. The historical
+[#16](https://github.com/Chain-Frost/pyrorb/issues/16) audit remains deferred.
+Use the existing [feature matrix](CMD_FEATURE_MATRIX.md), [engineering
+method](ENGINEERING_METHOD.md), [ordinary-reach attribution
+receipt](work/2026-12-26-engineering-ordinary-reach-attribution.md) and
+[numerical issue #103](https://github.com/Chain-Frost/pyrorb/issues/103).
+
+**Confirmed defect notices.** Once an independently reviewed, version-pinned
+native defect and its exact applicability condition are established, both
+`python-cmd/cmd-6.44` and the applicable `python` engineering profile must
+warn when that condition affects the supplied calculation. The notice must
+describe the same finding and trigger in both engines, but distinguish their
+actual behavior:
+
+- `python-cmd` retains the demonstrated native-compatible computation and
+  identifies the affected native behavior and quantitative consequence. Do not
+  silently repair it, substitute an engine, relax its comparison gate or
+  imply that compatibility constitutes physical correctness.
+- `python` identifies the separately validated corrected computation and its
+  consequence **only if that correction is established for the exact affected
+  domain**. If the engineering result is still affected, unverified or the
+  correction does not apply, report that fact; never claim a correction merely
+  because the engine differs. A failed or unsupported calculation retains
+  its existing explicit status and is not converted to success by a warning.
+
+Confirm the defect through retained authenticated observations with exact
+native build/hash, matched effective inputs, source/control/site identity,
+complete original clock and an independently evidenced violated invariant
+or documented requirement. Demonstrate the causal mechanism, separate
+reporting conventions from physical quantities, and independently review
+the applicable domain and the corrected engineering result before granting
+a native-defect label or correction claim. For every confirmed finding,
+record a version-stable machine code, reviewed evidence identity, affected
+native build/profile, exact trigger predicate and scope, selected engine and
+actual action, control/site where meaningful, quantitative consequence and
+remaining uncertainty. Keep the original observation and corrected result
+separately attributable. Use a nonfatal warning only for a valid computed
+result; it does not change `computed_unvalidated` or certify scientific/native
+acceptance. Keep failure/refusal semantics separate.
+
+**Numerical-quality notices.** Material disagreement, root-residual or floor
+effects, timestep sensitivity, nonconservation diagnostics, near-boundary
+conditions or incomplete comparison evidence may warrant separately named
+numerical-quality notices. Such a notice must describe the actual measured or
+established condition and selected implementation; it must not assert a
+native defect or imply engineering correction without meeting the stricter
+confirmation gate above. A large discrepancy activates causal investigation,
+not an automatic bug diagnosis at any percentage threshold. Keep complete
+signed peak and physical-volume absolute/percentage differences, first-peak
+sample and physical time, maximum and RMS full ordinate errors (normalised
+by CMD peak), and separate storage/continuity and native inclusive reported
+volume where available. An absent denominator makes a percentage undefined.
+Retain incomplete, unsupported and unresolved outcomes.
+
+**Reporting and implementation gate.** Existing
+[`EngineDiagnostic`](../src/pyrorb/engine_types.py) entries are used as
+error diagnostics by dispatch and several report consumers. Do not overload
+them in a way that confuses a valid calculation with failure. At the first
+qualified defect, independently review an additive typed nonfatal warning
+contract at the common engine-outcome boundary rather than embedding policy
+in a numerical kernel. Preserve existing engine-selection, status and
+provenance semantics; unaffected outcomes must keep their existing
+representation. Specify machine-readable codes plus informative human text,
+evidence and trigger scope, and retain individual metrics in normal JSON,
+text and batch reporting. Review CSV, batch summaries, compact Monte Carlo
+results/checkpoints and MCP output together: warning identity and counts
+must remain visible without pretending the event failed, changing event
+identity or dropping a completed sample. No warning-triggered second-engine
+execution or expensive full-hydrograph retention in compact execution;
+evaluate the admitted condition from the available effective input and
+result state, and make unavailable evidence explicit. Test matching and
+nonmatching inputs, both applicable engine profiles, unaffected serialization,
+the ordinary failure path and consistent full/compact/report behavior before
+shipping the contract. No schema or warning implementation is authorised
+until the first verified finding has a reviewed trigger and action.
+
+**Current limits.** The retained original CATG comparison documented in the
+[engineering receipt](work/2026-12-06-original-catg-engineering.md) reports
+a largest absolute relative peak difference of 0.519%; the bounded authored
+ordinary-reach analysis separates input/output rounding, accepted root
+residuals and target-floor effects in a Python proxy comparison, not a native
+observation. The adverse original network has not been causally attributed
+or exactly replayed in this tranche. Use only the existing restricted
+custody and retained original input hashes to recover and verify its exact
+controlled effective triplet before a bounded offline per-reach replay.
+Retain the frozen engine revision, full per-series identity and original
+clock; a guessed storm or inferred parameters are not substitutes. Native
+execution is paused; no new launch or wider forensic campaign is requested.
+There is presently no admitted native-defect warning or proven engineering
+correction arising from these comparisons.
 
 ## Versioned finding register
 

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from pyrorb.calibration import Target
+from pyrorb.engine_types import EngineSelection
 from pyrorb.multi_event import (
     Candidate,
     Event,
@@ -17,7 +18,7 @@ from pyrorb.multi_event import (
     storm_identity,
     validate,
 )
-from pyrorb.project_json import EmbeddedRun, Project, write_project
+from pyrorb.project_json import EmbeddedRun, Project, load_project, write_project
 from pyrorb.rorb_model import PatternBasis, PrescribedHydrograph, RunModel, from_json
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
@@ -233,3 +234,12 @@ def test_unrepresentable_rainfall_keeps_failed_trial(tmp_path: Path, depth: str,
     assert failed.results[0].objective_value is None
     with pytest.raises(ValueError, match="Missing calibration forcing"):
         validate(replace(report, forcing_sha256=(None,)), "known", (event,), (B,))
+
+
+def test_engineering_multi_event_requires_distinct_forcing_contract(tmp_path: Path) -> None:
+    a = _event(tmp_path, "a", 20, 1)
+    b = _event(tmp_path, "b", 32, 3)
+    other = tmp_path / "engineering.json"
+    write_project(other, replace(load_project(a.project).project, engine=EngineSelection.for_engine("python")))
+    with pytest.raises(ValueError, match="forcing identity"):
+        search((replace(a, project=other), b), (TRUE,), objective="rmse_m3_s", budget=2)

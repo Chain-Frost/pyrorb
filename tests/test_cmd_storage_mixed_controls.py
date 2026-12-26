@@ -10,6 +10,7 @@ import pytest
 
 from pyrorb.cmd_engine import CmdImplementation
 from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
 from pyrorb.integration import parse_run_bytes
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_json import EmbeddedRun, Project, write_project
@@ -103,3 +104,27 @@ def test_explicit_distributed_storage_still_refuses_unqualified_shifts(
 
     assert output.status == "unsupported_feature"
     assert output.diagnostics[0].code == "cmd_channel_io_combination"
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("storage-extended-shift", "fixed, tabulated free-weir storage"),
+        ("storage-backward", "fixed, tabulated free-weir storage"),
+        ("explicit-storage-formula-forward-backward", "channel I/O"),
+    ],
+)
+def test_engineering_translation_does_not_admit_unimplemented_mixed_controls(
+    tmp_path: Path, case: str, reason: str
+) -> None:
+    native = _CASES[case]
+    model = parse_run_bytes(_PAR, native["catchment"].encode(), native["storm"].encode()).model
+    project = tmp_path / "mixed.json"
+    selected = EngineSelection.for_engine("python")
+    write_project(project, Project(case, "explicit", EmbeddedRun(model), engine=selected))
+    output = run_engine_project(project)
+    assert output.effective_selection == selected
+    assert output.status == "unsupported_feature"
+    assert output.diagnostics[0].code == "unsupported_s2_profile"
+    assert reason in output.diagnostics[0].message
+    assert output.hydrographs == output.diagnostic_flows == ()

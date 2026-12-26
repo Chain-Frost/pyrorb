@@ -8,6 +8,7 @@ from typing import Literal, cast
 
 import pytest
 
+from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineSelection
 from pyrorb.project_json import EmbeddedRun, Project, write_project
@@ -245,3 +246,76 @@ def test_cmd_refuses_unqualified_initial_state(tmp_path: Path) -> None:
     result = run_engine_project(path)
     assert result.status == "unsupported_feature"
     assert result.diagnostics[0].code == "cmd_storage_initial_state"
+
+
+@pytest.mark.parametrize("code", [6, 16])
+@pytest.mark.parametrize("ks", ["0.25", "4"])
+def test_engineering_linear_storage_against_cmd_and_balance(tmp_path: Path, code: int, ks: str) -> None:
+    path = tmp_path / "linear-engineering.json"
+    source = _LINEAR.replace("4,1,-99", f"{ks},1,-99").replace("16,Fixed", f"7\nInlet\n{code},Fixed")
+    _storage_project(path, source)
+    selected = EngineSelection.for_engine("python")
+    engineering = run_engine_project(path, selection=selected)
+    proxy = run_engine_project(path, selection=EngineSelection.for_engine("python-cmd"))
+    assert engineering.status == proxy.status == "computed_unvalidated"
+    assert engineering.effective_selection == selected
+    assert engineering.physical_time_hours == proxy.physical_time_hours
+    assert engineering.requested_print_ids == proxy.requested_print_ids
+    for predicted, reference in zip(engineering.hydrographs, proxy.hydrographs, strict=True):
+        assert predicted.print_id == reference.print_id
+        assert predicted.discharge_m3_s == pytest.approx(reference.discharge_m3_s, abs=1e-6, rel=0)
+        assert predicted.discharge_m3_s.index(max(predicted.discharge_m3_s)) == reference.discharge_m3_s.index(
+            max(reference.discharge_m3_s)
+        )
+    assert engineering.python_diagnostics is not None
+    (state,) = cast("tuple[dict[str, tuple[float, ...]], ...]", engineering.python_diagnostics["fixed_storages"])
+    incoming, outgoing, volume = (state[key] for key in ("inflow_m3_s", "outflow_m3_s", "storage_m3"))
+    assert incoming == engineering.hydrographs[0].discharge_m3_s
+    assert outgoing == engineering.hydrographs[1].discharge_m3_s
+    assert volume == pytest.approx(tuple(3600 * float(ks) * q for q in outgoing))
+    assert incoming[0] == outgoing[0] == volume[0] == 0
+    dt = 1800
+    for (i0, i1), (o0, o1), (s0, s1) in zip(pairwise(incoming), pairwise(outgoing), pairwise(volume), strict=True):
+        assert s1 - s0 == pytest.approx(dt * (i0 + i1 - o0 - o1) / 2, abs=1e-10, rel=0)
+    assert tuple(series.quantity_kind for series in engineering.diagnostic_flows) == (
+        ("storage_outflow", "storage_inflow") if code == 16 else ()
+    )
+    for predicted, reference in zip(engineering.diagnostic_flows, proxy.diagnostic_flows, strict=True):
+        assert predicted.quantity_kind == reference.quantity_kind
+        assert predicted.control_index_one_based == reference.control_index_one_based
+        assert predicted.flow_m3_s == pytest.approx(reference.flow_m3_s, abs=1e-6, rel=0)
+    comparison = assess_cmd_deviation(outgoing, proxy.hydrographs[-1].discharge_m3_s, timestep_hours=0.5)
+    assert comparison.peak_index_offset == 0
+    assert abs(comparison.peak_difference_m3_s) < 1e-6
+    assert abs(comparison.volume_difference_m3) < 0.005
+    if ks == "0.25":
+        # Delta t = 2ks: the retention weight vanishes exactly.
+        assert outgoing[1:] == pytest.approx(tuple((left + right) / 2 for left, right in pairwise(incoming)))
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    ["0,0,0.1,1,-99", "0,0,4,0.8,-99", "0,-100,4,1,-99", "1,0,3\n0,0,12000,3,200000,60,-99"],
+)
+def test_engineering_unqualified_storage_profiles_refused(tmp_path: Path, replacement: str) -> None:
+    path = tmp_path / "unsupported-engineering.json"
+    _storage_project(path, _LINEAR.replace("0,0,4,1,-99", replacement))
+    selection = EngineSelection.for_engine("python")
+    result = run_engine_project(path, selection=selection)
+    assert result.effective_selection == selection
+    assert result.status == "unsupported_feature"
+    assert result.diagnostics[0].code == "unsupported_s2_profile"
+    assert result.hydrographs == result.diagnostic_flows == ()
+
+
+@pytest.mark.parametrize("profile", ["conservative-theta-64-v1", "engineering-v1"])
+def test_engineering_linear_storage_alternate_implementations_refused(tmp_path: Path, profile: str) -> None:
+    path = tmp_path / "alternate-engineering.json"
+    _storage_project(path, _LINEAR)
+    selection = EngineSelection.for_engine("python", profile)
+    result = run_engine_project(
+        path, selection=selection, reach_implementation="numba" if profile == "engineering-v1" else "reference"
+    )
+    assert result.effective_selection == selection
+    assert result.status == "unsupported_feature"
+    assert result.hydrographs == result.diagnostic_flows == ()

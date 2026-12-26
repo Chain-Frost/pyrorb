@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 
 from pyrorb.calibration import Target, Trial
+from pyrorb.calibration_study import score_study
 from pyrorb.engine_execution import run_engine_project
+from pyrorb.engine_types import EngineSelection
 from pyrorb.multi_event import storm_identity
 from pyrorb.multi_site import Candidate, IsaTrial, search
 from pyrorb.project_json import import_rorb_project, load_project, write_project
@@ -21,19 +23,24 @@ BASE = Candidate("separate", (IsaTrial(1, "upper", A), IsaTrial(2, "lower", B)))
 LINKED = Candidate("linked", (IsaTrial(1, "all", A), IsaTrial(2, "all", A)))
 
 
-def _project(root: Path, case: str = "dummy-design") -> Path:
+def _project(root: Path, case: str = "dummy-design", engine: str = "python-cmd") -> Path:
     target = root / f"{case}.json"
     write_project(
         target,
-        import_rorb_project(
-            target, identifier=case, rainfall_profile="legacy-rorb", parameters=DATA / case / "model.par"
+        replace(
+            import_rorb_project(
+                target, identifier=case, rainfall_profile="legacy-rorb", parameters=DATA / case / "model.par"
+            ),
+            engine=EngineSelection.for_engine(engine),
         ),
     )
     return target
 
 
-def test_two_sites_replay_and_rank(tmp_path: Path) -> None:
-    path = _project(tmp_path)
+@pytest.mark.parametrize("engine", ["python-cmd", "python"])
+def test_two_sites_replay_and_rank(tmp_path: Path, engine: str) -> None:
+    path = _project(tmp_path, engine=engine)
+    stored = EngineSelection.for_engine(engine)
     original = load_project(path)
     result = run_engine_project(path)
     targets = tuple(
@@ -41,6 +48,9 @@ def test_two_sites_replay_and_rank(tmp_path: Path) -> None:
         for g in reversed(result.hydrographs)
     )
     report = search(path, targets, (LINKED, BASE), budget=2)
+    assert report.selection == stored
+    assert json.loads(report.to_json())["selection"]["engine"] == engine
+    assert (report.forcing_sha256 is None) == (engine == "python")
     assert report.catchment_sha256 == sha256(to_json(original.run.catchment).encode()).hexdigest()
     assert report.storm_sha256 == storm_identity(replace(original.run.storm, title="renamed"))
     first, second = report.results
@@ -55,6 +65,9 @@ def test_two_sites_replay_and_rank(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unsuccessful"):
         replace(report, results=(failed,)).save_selected(path, tmp_path / "stale.json", "separate")
     assert second.model_sha256 == result.model_sha256
+    if engine == "python":
+        with pytest.raises(ValueError, match="Missing storm forcing identity"):
+            score_study((report,), objective="rmse_m3_s", event_weights={"storm": 1}, site_weights=weights)
     assert first.scores[0].rmse_m3_s != 0
     assert first.scores[1].rmse_m3_s == 0
     assert all(s.rmse_m3_s == 0 for s in second.scores)
@@ -66,6 +79,7 @@ def test_two_sites_replay_and_rank(tmp_path: Path) -> None:
     assert load_project(output).original_run == original.original_run
     replay = run_engine_project(output)
     assert replay.model_sha256 == first.model_sha256
+    assert replay.effective_selection == replay.stored_selection == stored
     assert replay.hydrographs[0] == result.hydrographs[0]
     assert replay.hydrographs[1] != result.hydrographs[1]
     with pytest.raises(ValueError, match="changed"):
@@ -146,3 +160,24 @@ def test_engine_refusal_does_not_mask_next_trial(tmp_path: Path) -> None:
         (valid, report.weighted_loss(valid, "peak_error_m3_s", weights=weights)),
     )
     assert report.ranked("peak_error_m3_s", weights=weights) == (valid,)
+
+
+def test_engineering_refusal_does_not_mask_next_trial(tmp_path: Path) -> None:
+    path = _project(tmp_path, engine="python")
+    extreme = Candidate("extreme", (IsaTrial(1, "upper", Trial(1e308, 2, 1, 1)), BASE.rows[1]))
+    targets = (Target("storm", "print_1", peak_m3_s=10), Target("storm", "print_2", peak_m3_s=20))
+    report = search(path, targets, (extreme, BASE), budget=2)
+    rejected, valid = report.results
+    assert report.selection == EngineSelection.for_engine("python")
+    assert rejected.status == "unsupported_feature"
+    assert not rejected.scores
+    assert "solver_domain" in rejected.reason
+    assert valid.status == "computed_unvalidated"
+    assert valid.scores
+    with pytest.raises(ValueError, match="unsuccessful"):
+        report.save_selected(path, tmp_path / "rejected.json", "extreme")
+    assert not (tmp_path / "rejected.json").exists()
+    with pytest.raises(ValueError, match="changed"):
+        replace(report, selection=EngineSelection.for_engine("python-cmd")).save_selected(
+            path, tmp_path / "wrong-engine.json", "separate"
+        )

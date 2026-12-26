@@ -35,6 +35,12 @@ from .monte_carlo_effective import (
 from .native_cmd import NativeConfiguration
 from .preparation_profile import DIRECT_RAINFALL_REPRESENTATION, FLOAT64_PREPARATION
 from .project_json import LoadedProject
+from .reach_routing import (
+    ReachImplementation,
+    ReachImplementationUnavailableError,
+    reach_implementation_identity,
+    validate_reach_implementation,
+)
 
 LEDGER_FORMAT = "python-runoff-routing-mc-event-ledger"
 LEDGER_VERSION = 3
@@ -144,6 +150,38 @@ def mc_cmd_runtime_identity(implementation: CmdImplementation) -> dict[str, str]
     return runtime
 
 
+def mc_reach_runtime_identity(implementation: ReachImplementation) -> dict[str, str]:
+    """Bind opt-in engineering reach arithmetic, dependency versions and platform."""
+    if implementation not in ("reference", "numba"):
+        message = "Unknown engineering reach implementation"
+        raise MCRunError(message)
+    runtime = reach_implementation_identity(implementation)
+    if runtime:
+        if "unavailable" in runtime.values():
+            message = "Compiled engineering MC requires installed numba, numpy and llvmlite"
+            raise MCRunError(message)
+        try:
+            validate_reach_implementation(implementation)
+        except ReachImplementationUnavailableError as exc:
+            message = "Compiled engineering MC runtime is unavailable"
+            raise MCRunError(message) from exc
+        runtime.update(python=platform.python_version(), platform=sys.platform, machine=platform.machine())
+    return runtime
+
+
+def validate_mc_reach_selection(
+    selection: EngineSelection, cmd_implementation: CmdImplementation, reach_implementation: ReachImplementation
+) -> None:
+    """Admit compiled ordinary engineering only; never substitute profiles or kernels."""
+    if reach_implementation != "reference" and (
+        selection.engine != "python"
+        or selection.numerical_profile != "engineering-v1"
+        or cmd_implementation != "reference"
+    ):
+        message = "Compiled engineering MC requires python/engineering-v1 and no compiled CMD selection"
+        raise MCRunError(message)
+
+
 def _native_identity(
     selection: EngineSelection, native_config: NativeConfiguration | None, cmd_implementation: CmdImplementation
 ) -> dict[str, object]:
@@ -177,8 +215,10 @@ def build_ledger_header(
     request_header: MCRequestHeader | None = None,
     native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
+    reach_implementation: ReachImplementation = "reference",
 ) -> dict[str, object]:
     header = read_header(request_path) if request_header is None else request_header
+    validate_mc_reach_selection(selection, cmd_implementation, reach_implementation)
     native_identity = _native_identity(selection, native_config, cmd_implementation)
     if header.production_engineering:
         if selection.engine != "python" or cmd_implementation != "reference":
@@ -188,6 +228,7 @@ def build_ledger_header(
         message = "Current MC routing supports only CMD engines using cmd-6.44 for Decimal requests"
         raise MCRunError(message)
     runtime = mc_cmd_runtime_identity(cmd_implementation)
+    reach_runtime = mc_reach_runtime_identity(reach_implementation)
     identity = identify_implementation()
     wheel_sha256 = verify_installed_wheel(wheel_artifact) if wheel_artifact is not None else None
     if header.preparation_model_sha256 != preparation_model_sha256(project.run):
@@ -227,6 +268,7 @@ def build_ledger_header(
         "package_version": identity.package_version,
         "wheel_sha256": wheel_sha256,
         **({"cmd_runtime": runtime} if runtime else {}),
+        **({"reach_runtime": reach_runtime} if reach_runtime else {}),
     }
 
 

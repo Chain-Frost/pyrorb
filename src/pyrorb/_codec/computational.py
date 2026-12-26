@@ -37,6 +37,7 @@ class S2Payload:
     interval_depths_mm: tuple[float, ...] = ()
     translations: tuple[tuple[int, int], ...] = ()
     reach_profiles: tuple[tuple[ReachType, float | None], ...] = ()
+    prescribed_transfers: tuple[tuple[int, int, tuple[float, ...]], ...] = ()
 
 
 def _as_float(value: Decimal) -> float:
@@ -50,21 +51,39 @@ def _as_float(value: Decimal) -> float:
     return number
 
 
+def _check_engineering_storage_scope(catchment: CatchmentModel, *, timestep_hours: Decimal, gauged: bool) -> None:
+    for storage in catchment.storages:
+        if (
+            storage.weir is not None
+            and storage.pipe is None
+            and isinstance(storage.elevation_storage, StorageElevationTable)
+        ):
+            continue
+        if (
+            storage.kind == "parametric"
+            and storage.ks is not None
+            and storage.ms == 1
+            and storage.drawdown is None
+            and storage.elevation_storage is None
+            and timestep_hours <= 2 * storage.ks
+            and not gauged
+            and len(catchment.storages) == 1
+            and not any(step.code in (8, 18) for step in catchment.controls)
+        ):
+            _as_float(storage.ks)
+            continue
+        message = (
+            "The independent Python engine supports only fixed, tabulated free-weir storage "
+            "or a single ungauged linear parametric storage (zero drawdown, no elevation relation, "
+            "no translations, timestep <= 2ks)"
+        )
+        raise ValueError(message)
+
+
 def _check_s2_controls(catchment: CatchmentModel, *, observed: bool, dummy_interstation: bool) -> None:
     """Refuse controls outside the independent engine's supported source profile."""
-    if any(step.code == 18 for step in catchment.controls):
-        message = "The independent Python engine does not implement translation diagnostic output"
-        raise ValueError(message)
-    if any(step.code in (9, 19) for step in catchment.controls):
-        message = "The independent Python engine does not implement channel I/O"
-        raise ValueError(message)
-    if any(
-        storage.weir is None
-        or storage.pipe is not None
-        or not isinstance(storage.elevation_storage, StorageElevationTable)
-        for storage in catchment.storages
-    ):
-        message = "The independent Python engine supports only fixed, tabulated free-weir storage"
+    if any(step.code == 18 for step in catchment.controls) and (observed or dummy_interstation):
+        message = "The independent Python engine does not implement translation diagnostics with gauging"
         raise ValueError(message)
     if any(step.code in (11, 12, 14, 15) for step in catchment.controls):
         message = "The independent Python engine does not implement code-11 or extended routing diagnostic output"
@@ -78,6 +97,41 @@ def _check_s2_controls(catchment: CatchmentModel, *, observed: bool, dummy_inter
         raise ValueError(message)
 
 
+def _transfer_inputs(model: RunModel) -> tuple[tuple[int, int, tuple[float, ...]], ...]:
+    """Only independent concentrated prescribed exchanges on the supplied DESIGN grid."""
+    catchment, storm = model.catchment, model.storm
+    controls = tuple((index, step) for index, step in enumerate(catchment.controls) if step.code in (9, 19))
+    if not controls:
+        return ()
+    if (
+        len(controls) != 1
+        or storm.mode != "DESIGN"
+        or storm.observations
+        or storm.interval_depths_mm
+        or model.interstation_boundaries
+        or not catchment.subareas
+        or catchment.unprinted_outlet_node is not None
+        or any(step.code not in (1, 2, 3, 4, 5, 7, 9, 19) for step in catchment.controls)
+        or any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
+        or any(
+            not step.requires_prescribed_hydrograph
+            or step.channel_io_type not in (0, 1)
+            or step.channel_io_id
+            or step.channel_io_reaches
+            for _, step in controls
+        )
+    ):
+        message = (
+            "Engineering channel I/O supports only one concentrated prescribed exchange in ordinary natural-reach "
+            "supplied DESIGN with rainfall, without stored/reused flows, diversions, gauges, storage or translation"
+        )
+        raise ValueError(message)
+    return tuple(
+        (index, prescribed.start_increment, tuple(_as_float(value) for value in prescribed.discharge_m3_s))
+        for (index, _), prescribed in zip(controls, storm.prescribed_hydrographs, strict=True)
+    )
+
+
 def to_s2_payload(model: RunModel) -> S2Payload:
     """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
     parameters, catchment, storm = model.parameters, model.catchment, model.storm
@@ -89,8 +143,12 @@ def to_s2_payload(model: RunModel) -> S2Payload:
     )
     dummy_interstation = storm.mode == "DESIGN" and bool(model.interstation_boundaries)
     observed_interstation = storm.mode == "TEST" and bool(model.interstation_boundaries) and bool(storm.observations)
+    prescribed_transfers = _transfer_inputs(model)
     _check_s2_controls(
         catchment, observed=terminal_observation or observed_interstation, dummy_interstation=dummy_interstation
+    )
+    _check_engineering_storage_scope(
+        catchment, timestep_hours=storm.timestep_hours, gauged=bool(storm.observations or model.interstation_boundaries)
     )
     for observation in storm.observations:
         for value in observation.discharge_m3_s:
@@ -136,10 +194,11 @@ def to_s2_payload(model: RunModel) -> S2Payload:
         tuple(
             (index, step.translation_increments)
             for index, step in enumerate(catchment.controls)
-            if step.code == 8 and step.translation_increments is not None
+            if step.code in (8, 18) and step.translation_increments is not None
         ),
         tuple(
             (ReachType(reach.reach_type), None if reach.slope_percent is None else _as_float(reach.slope_percent))
             for reach in catchment.reaches
         ),
+        prescribed_transfers,
     )

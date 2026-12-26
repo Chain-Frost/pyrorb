@@ -24,6 +24,7 @@ from ._mc_ledger import (
     MCRunSummary,
     build_ledger_header,
     mc_cmd_runtime_identity,
+    mc_reach_runtime_identity,
     summarise_ledger,
     validate_project_subset,
 )
@@ -57,6 +58,7 @@ __all__ = [
     "iter_verified_mc_results",
     "main",
     "mc_cmd_runtime_identity",
+    "mc_reach_runtime_identity",
     "replay_mc_event",
     "simulate_mc",
     "summarise_ledger",
@@ -98,6 +100,7 @@ def _preparation_cli_action(options: argparse.Namespace) -> int | None:
             workers=options.workers,
             chunk_size=options.chunk_size,
             cmd_implementation=options.cmd_implementation,
+            reach_implementation=options.reach_implementation,
             worker_mode=options.worker_mode,
             retain_request=options.retain_request,
         )
@@ -140,6 +143,7 @@ def _preparation_cli_action(options: argparse.Namespace) -> int | None:
             wheel_artifact=options.wheel_artifact,
             native_config=options.native_config,
             cmd_implementation=options.cmd_implementation,
+            reach_implementation=options.reach_implementation,
         )
         print(result.to_text(), end="")
         return 0 if result.complete else 2
@@ -166,6 +170,7 @@ def _run_cli(args: argparse.Namespace, selected: EngineSelection | None) -> int:
         timings=timings,
         native_config=args.native_config,
         cmd_implementation=args.cmd_implementation,
+        reach_implementation=args.reach_implementation,
         worker_mode=args.worker_mode,
     )
     print(report.to_text(), end="")
@@ -215,6 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     simulate.add_argument("--chunk-size", type=int, default=64)
     simulate.add_argument("--worker-mode", choices=("process", "thread"), default="process")
     simulate.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
+    simulate.add_argument("--reach-implementation", choices=("reference", "numba"), default="reference")
     validate = commands.add_parser("validate", help="verify all effective events and original source hashes")
     validate.add_argument("request", type=Path)
     run = commands.add_parser("run", help="run or resume an exact effective request")
@@ -262,6 +268,7 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_argument("--numerical-profile")
         sub.add_argument("--wheel-artifact", type=Path)
         sub.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
+        sub.add_argument("--reach-implementation", choices=("reference", "numba"), default="reference")
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -291,6 +298,7 @@ def main(argv: list[str] | None = None) -> int:
                 read_rows=partial(
                     iter_verified_mc_results,
                     cmd_implementation=args.cmd_implementation,
+                    reach_implementation=args.reach_implementation,
                     native_config=args.native_config,
                 ),
                 confidence_level=args.confidence_level,
@@ -309,6 +317,7 @@ def main(argv: list[str] | None = None) -> int:
                 wheel_artifact=args.wheel_artifact,
                 native_config=args.native_config,
                 cmd_implementation=args.cmd_implementation,
+                reach_implementation=args.reach_implementation,
             )
             print(report.to_text(), end="")
             return 0 if report.succeeded else 2
@@ -324,6 +333,7 @@ def main(argv: list[str] | None = None) -> int:
             request_path=args.request,
             native_config=args.native_config,
             cmd_implementation=args.cmd_implementation,
+            reach_implementation=args.reach_implementation,
         )
         result = summarise_ledger(
             args.ledger, args.request, expected, expected_ledger_sha256=args.expected_ledger_sha256

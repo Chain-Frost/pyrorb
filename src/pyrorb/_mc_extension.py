@@ -40,6 +40,7 @@ from .project_batch import (
     iter_project_events,
 )
 from .project_json import LoadedProject, load_project
+from .reach_routing import ReachImplementation
 
 
 def _check_extended_plan(old: MCRequestHeader, new: MCRequestHeader) -> None:
@@ -145,6 +146,7 @@ def extend_mc_execution(
     wheel_artifact: Path | None = None,
     native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
+    reach_implementation: ReachImplementation = "reference",
     checkpoint_batch_size: int = 1,
 ) -> MCRunSummary:
     """Reuse an exact unchanged B sample under an explicit extended plan revision.
@@ -169,6 +171,7 @@ def extend_mc_execution(
         request_header=old_plan,
         native_config=native_config,
         cmd_implementation=cmd_implementation,
+        reach_implementation=reach_implementation,
     )
     if native_config is not None:
         validate_native_event_source(loaded, native_config)
@@ -188,6 +191,7 @@ def extend_mc_execution(
             request_header=new_plan,
             native_config=native_config,
             cmd_implementation=cmd_implementation,
+            reach_implementation=reach_implementation,
         )
         previous = new_ledger(new_ledger_path, new_header)
         outcomes = iter_project_events(
@@ -199,6 +203,7 @@ def extend_mc_execution(
             _detailed_cmd_diagnostics=False,
             native_config=native_config,
             cmd_implementation=cmd_implementation,
+            reach_implementation=reach_implementation,
         )
         buffered: list[dict[str, object]] = []
         with new_ledger_path.open("ab") as stream:

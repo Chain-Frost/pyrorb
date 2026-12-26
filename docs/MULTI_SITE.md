@@ -1,7 +1,7 @@
 # Fixed-loss calibration across physical print sites
 
 Use `pyrorb.multi_site` for one DESIGN event with external observations.
-The stored engine must be `python-cmd/cmd-6.44`. Each candidate supplies
+The stored engine must be `python-cmd/cmd-6.44` or `python/engineering-v1`. Each candidate supplies
 exactly one parameter tuple for each existing ISA in one-based order.
 One lumped routing row can serve several physical print sites. For a
 distributed model, use the established dummy-gauge partitions. Verify
@@ -52,7 +52,11 @@ trials and occupied destinations are refused.
 - The search evaluates up to the caller's budget (maximum 100,000), in order,
   serially. It uses one batch project snapshot and a bounded routing geometry
   cache. Each trial routes once across all sites. The report retains inputs,
-  identities, failures and signed scores in target order.
+  identities, failures and signed scores in target order. The selected engine
+  is used without fallback; its existing input limits remain in force. The
+  engineering report leaves the CMD-specific `forcing_sha256` unset. Until
+  an independent engineering forcing-identity contract is available, use
+  cross-event studies (`calibration_study.score_study`) only with CMD reports.
 - Use a peak, volume or whole physical hydrograph per distinct print ID.
   Full records must match every simulation time exactly. A failed comparison
   at any site disqualifies the trial. No time shifts or missing-value deletions

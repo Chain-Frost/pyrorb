@@ -298,8 +298,8 @@ class SearchReport:
         prepared = prepare_project_events(project)
         base = prepared.attributed
         _require(
-            (base.project_sha256, base.model_sha256, base.source_file_hashes)
-            == (self.project_sha256, self.base_model_sha256, self.source_file_hashes),
+            (base.project_sha256, base.model_sha256, base.source_file_hashes, prepared.effective)
+            == (self.project_sha256, self.base_model_sha256, self.source_file_hashes, self.selection),
             "Calibration project changed",
         )
         selected = resolve_effective_model(prepared.loaded.run, row.event())
@@ -364,6 +364,7 @@ def _score_chunk(job: tuple[PreparedProjectEvents, Target, tuple[Trial, ...]]) -
         return tuple(_evaluate(t, target, outcome) for t, outcome in zip(chunk, outcomes, strict=True))
     finally:
         prepared.cmd_cache.clear()
+        prepared.python_cache.clear()
 
 
 def search(
@@ -375,14 +376,21 @@ def search(
     workers: int = 1,
     cmd_implementation: CmdImplementation = "reference",
 ) -> SearchReport:
-    """Score independent chunks of a single validated snapshot in deterministic input order."""
+    """Score independent chunks using the admitted saved engine, in deterministic input order."""
     _require(cmd_implementation in ("reference", "numba"), "Unknown CMD implementation")
     _check_count(budget)
     _check_count(len(trials), budget)
     _require(len(set(trials)) == len(trials), "Duplicate trial")
     prepared = prepare_project_events(project, cmd_implementation=cmd_implementation, _detailed_cmd_diagnostics=False)
     run = prepared.loaded.run
-    _require(prepared.effective == EngineSelection.for_engine("python-cmd"), "Requires saved python-cmd/cmd-6.44")
+    _require(
+        prepared.effective in (EngineSelection.for_engine("python-cmd"), EngineSelection.for_engine("python")),
+        "Requires saved python-cmd/cmd-6.44 or python/engineering-v1",
+    )
+    _require(
+        prepared.effective.engine == "python-cmd" or cmd_implementation == "reference",
+        "Compiled CMD implementation requires python-cmd",
+    )
     _require(run.storm.mode == "DESIGN" and not run.storm.observations, "Requires DESIGN with independent targets")
     parameters = run.parameters
     _require(
