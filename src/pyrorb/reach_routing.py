@@ -6,7 +6,7 @@ No file parsing, random draws, network traversal or process behaviour belongs he
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
 from itertools import chain, pairwise
@@ -38,6 +38,17 @@ def reach_implementation_identity(implementation: ReachImplementation) -> dict[s
         except PackageNotFoundError:
             identity[f"reach_{distribution}_version"] = "unavailable"
     return identity
+
+
+@dataclass(frozen=True, slots=True)
+class ReachRuntimeIdentity:
+    """Immutable distribution identity captured for one prepared execution context."""
+
+    implementation: ReachImplementation
+    entries: tuple[tuple[str, str], ...] = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "entries", tuple(reach_implementation_identity(self.implementation).items()))
 
 
 def validate_reach_implementation(implementation: ReachImplementation) -> None:
