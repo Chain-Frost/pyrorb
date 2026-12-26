@@ -109,3 +109,10 @@ changed Python files and strict focused Pyright 1.1.414 passed. No native
 executions, new independent scientific acceptance, final integrated wheel
 qualification or remote CI result is claimed here; ENG2-H owns final exact
 integration source/wheel checks.
+
+Independent review identified an evaluated inner `array[float]` annotation
+in the optional network path incompatible with Python 3.11. Quote the
+annotation (no runtime subscript), and remove an incidental unused import
+inside the disabled-JIT test script. Rechecked the 81 compiled tests,
+Ruff and strict focused Pyright on Python 3.12; the local runtime has no
+Python 3.11 interpreter. The ordinary PR 3.11 lane remains necessary.

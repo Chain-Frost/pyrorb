@@ -289,7 +289,6 @@ def test_reference_is_lazy_and_disabled_runtime_refuses() -> None:
     # A fresh subprocess is necessary: Numba binds DISABLE_JIT at import time.
     script = """
 import sys
-from array import array
 from pyrorb.reach_routing import ReachImplementationUnavailableError, route_reach
 
 assert route_reach((0.0, 1.0), coefficient_k=1.0, exponent_m=1.0, time_step_hours=0.1)

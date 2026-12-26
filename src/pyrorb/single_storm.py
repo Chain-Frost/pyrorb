@@ -847,7 +847,7 @@ def _route_compiled_network(
 
     from ._engineering_compiled import combine_arrays, route_array  # noqa: PLC0415 -- optional dependency is lazy
 
-    def route(incoming: array[float], coefficient: float, exponent: float) -> array[float]:
+    def route(incoming: "array[float]", coefficient: float, exponent: float) -> "array[float]":
         return route_array(
             incoming,
             coefficient_k=coefficient,
