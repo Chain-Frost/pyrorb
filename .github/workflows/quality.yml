@@ -286,7 +286,7 @@ jobs:
           }
 
       # Opt in only for PRs that require compiled source/installed-wheel qualification.
-      - name: Qualify opt-in compiled CMD source and installed wheel
+      - name: Qualify opt-in compiled CMD and engineering source and installed wheel
         if: matrix.python-version == '3.11' && github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[compiled check]')
         shell: pwsh
         run: |
@@ -298,6 +298,8 @@ jobs:
           $source = (Resolve-Path 'src').Path
           $target = Join-Path $env:RUNNER_TEMP 'runoff-wheel-smoke'
           $kernel = (Resolve-Path 'tests/test_cmd_compiled.py').Path
+          $engineeringKernel = (Resolve-Path 'tests/test_engineering_compiled.py').Path
+          $engineeringMC = (Resolve-Path 'tests/test_monte_carlo_integration.py').Path
           $storage = (Resolve-Path 'tests/test_cmd_prescribed_storage.py').Path
           $extendedReaches = (Resolve-Path 'tests/test_cmd_extended_reaches.py').Path
           $mc = (Resolve-Path 'tests/test_monte_carlo_execution.py').Path
@@ -305,6 +307,11 @@ jobs:
           $checks = @(
             "${kernel}::test_multireach_full_state_and_loss_equivalence",
             "${kernel}::test_existing_public_cmd_corpus",
+            $engineeringKernel,
+            "${engineeringMC}::test_engineering_mc_compiled_ledger_replay_and_process_order",
+            "${engineeringMC}::test_engineering_mc_compiled_runtime_refusals",
+            "${engineeringMC}::test_engineering_mc_compiled_simulate_extend_and_representative",
+            "${engineeringMC}::test_engineering_mc_compiled_failure_is_not_fallback",
             $storage,
             $extendedReaches,
             "${mc}::test_compiled_mc_serial_spawn_resume_and_frequency",
