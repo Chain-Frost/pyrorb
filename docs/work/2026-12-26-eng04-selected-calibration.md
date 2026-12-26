@@ -27,3 +27,13 @@ Use the single [CMD feature matrix](../CMD_FEATURE_MATRIX.md) and existing issue
 6. #118 unqualified DCIA/ICIA and advanced impervious modes; ordinary per-source fractions and source identity under #96 are distinct.
 
 Native replay and broader evidence remain separately held under #451 and #5. A working synthetic calibration is not evidence of native FIT equivalence, parameter identifiability or full physical accuracy.
+
+**Review follow-up.** Added a 257-wet-trial engineering-v1 source control:
+two chunks (256 and one trial), actual spawn-safe process pool (`workers=2`) versus
+serial `workers=1`, byte-identical complete JSON and CSV, identical ranking,
+input-order trial identities, unique effective-model hashes and all successful
+scores. The CLI report matches API JSON and omits all CMD-prefixed metadata;
+explicit Numba selection is rejected. The expanded five-module source suite
+passes 49 tests, and both added controls pass against the previously tested
+isolated wheel (no package bytes changed by the test-only follow-up). Ruff
+lint/format and strict Pyright pass on the changed test file.

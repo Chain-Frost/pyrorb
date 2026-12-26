@@ -248,6 +248,58 @@ def test_parallel_order_and_failures(project: Path) -> None:
             search(project, PEAK, (TRUE,), budget=1, workers=bad)
 
 
+def test_engineering_parallel_order_and_provenance(project: Path) -> None:
+    stored = EngineSelection.for_engine("python")
+    engineering = project.with_name("engineering.json")
+    write_project(engineering, replace(load_project(project).project, engine=stored))
+    # 257 distinct wet trials force two independently scheduled chunks.
+    trials = tuple(Trial(0.5 + i / 1000, 1, 0.1, 1) for i in range(257))
+    serial = search(engineering, PEAK, trials, budget=len(trials), workers=1)
+    parallel = search(engineering, PEAK, trials, budget=len(trials), workers=2)
+    assert parallel.selection == serial.selection == stored
+    assert serial.to_json() == parallel.to_json()
+    assert serial.to_csv() == parallel.to_csv()
+    assert parallel.ranked("peak_error_m3_s") == serial.ranked("peak_error_m3_s")
+    assert tuple(row.trial for row in parallel.results) == trials
+    assert tuple(row.trial_id for row in parallel.results) == tuple(trial.event().event_id for trial in trials)
+    assert all(row.status == "computed_unvalidated" and row.scores is not None for row in parallel.results)
+    assert all(row.model_sha256 is not None for row in parallel.results)
+    assert len({row.model_sha256 for row in parallel.results}) == 257
+    data = json.loads(parallel.to_json())
+    assert data["selection"] == {"engine": "python", "numerical_profile": "engineering-v1"}
+    assert not any(key.startswith("cmd_") for key in data)
+
+
+def test_engineering_cli_provenance(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    stored = EngineSelection.for_engine("python")
+    engineering = project.with_name("engineering.json")
+    write_project(engineering, replace(load_project(project).project, engine=stored))
+    args = [
+        str(engineering),
+        "--event",
+        "storm",
+        "--site",
+        "print_1",
+        "--peak",
+        "10",
+        "--budget",
+        "1",
+        "--trial",
+        ".5",
+        "1",
+        ".1",
+        "1",
+    ]
+    assert main(args) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data == json.loads(search(engineering, PEAK, (TRUE,), budget=1).to_json())
+    assert data["selection"] == {"engine": "python", "numerical_profile": "engineering-v1"}
+    assert not any(key.startswith("cmd_") for key in data)
+    with pytest.raises(SystemExit) as rejected:
+        main([*args, "--cmd-implementation", "numba"])
+    assert rejected.value.code == 2
+
+
 def test_compiled_search(project: Path) -> None:
     pytest.importorskip("numba")
     trials = (TRUE, Trial(1, 21, 0, 1), Trial(0.6, 0.1, 0.3, 0.8))
