@@ -813,7 +813,11 @@ def calculate_prepared_storm(
             requested = transfer_grid[position]
         else:
             a, b, c, d = formula
-            requested = tuple(a + c * max(q - b, 0.0) ** d for q in incoming)
+            try:
+                requested = tuple(a + c * max(q - b, 0.0) ** d for q in incoming)
+            except OverflowError as exc:
+                message = "Channel I/O formula overflowed."
+                raise RoutingNumericalError(message) from exc
             if any(not math.isfinite(value) for value in requested):
                 message = "Channel I/O formula overflowed."
                 raise RoutingNumericalError(message)

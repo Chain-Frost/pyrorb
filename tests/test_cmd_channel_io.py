@@ -21,9 +21,19 @@ from pyrorb.integration import RunResult, parse_run_bytes, prepare_run_model, ru
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_batch import BatchConfigError, prepare_project_events
 from pyrorb.project_json import import_rorb_project, write_project
+from pyrorb.reach_routing import RoutingNumericalError
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import ChannelIOFormula, RunModel, from_json, to_json
-from pyrorb.single_storm import ChannelTransferDiagnostic, PreparedCatchment
+from pyrorb.single_storm import (
+    Catchment,
+    ChannelTransferDiagnostic,
+    Control,
+    Losses,
+    PreparedCatchment,
+    Storm,
+    calculate_prepared_storm,
+    prepare_catchment,
+)
 
 
 class NativeCase(TypedDict):
@@ -254,6 +264,18 @@ def test_engineering_refuses_signed_or_negative_exponent_formula(formula: str) -
     a, b, c, d = map(Decimal, formula.split(","))
     with pytest.raises(ValueError, match="Channel I/O formula"):
         ChannelIOFormula(a, b, c, d)
+
+
+@pytest.mark.parametrize("formula", [(0.0, -2.0, 1.0, 1024.0), (0.0, -1.0, 1e308, 2.0)])
+def test_engineering_formula_overflow_refuses_without_fallback(formula: tuple[float, float, float, float]) -> None:
+    catchment = Catchment(
+        (Control(1, 1), Control(19, channel_io_type=1, channel_io_formula=formula), Control(7)),
+        (1.0,),
+    )
+    prepared = prepare_catchment(catchment, kc=0.0, m=0.8)
+    storm = Storm(0.25, 4, (100.0,), (3.6,))
+    with pytest.raises(RoutingNumericalError, match="Channel I/O formula overflowed"):
+        calculate_prepared_storm(prepared, storm, losses=Losses(0, 0))
 
 
 def test_engineering_code9_formula_is_silent_and_recomputed(tmp_path: Path) -> None:
