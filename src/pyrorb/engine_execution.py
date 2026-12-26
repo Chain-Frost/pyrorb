@@ -156,13 +156,13 @@ def _python(
                 loaded.run.storm.observations
                 or loaded.run.interstation_boundaries
                 or loaded.run.catchment.storages
-                or loaded.run.storm.prescribed_hydrographs
+                or any(step.code in (9, 19) for step in loaded.run.catchment.controls)
             ):
                 return _failure(
                     base,
                     "unsupported_feature",
                     "prepared_network",
-                    "Gauging, storage and prescribed channel I/O require the supplied storm workflow",
+                    "Gauging, storage and channel I/O require the supplied storm workflow",
                 )
             if prepared is None:
                 return _failure(

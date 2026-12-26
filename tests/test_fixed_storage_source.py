@@ -95,12 +95,14 @@ def test_uncharacterised_or_invalid_storage_is_explicit(old: str, new: str, stat
     assert error.value.status == status
 
 
-def _storage_project(path: Path, source: str) -> None:
+def _storage_project(path: Path, source: str, *, timestep: Decimal | None = None) -> None:
     example = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
     run = from_json(example.read_text(encoding="utf-8"))
     assert isinstance(run, RunModel)
     catchment = parse_catg(source.encode()).model
     assert len(run.catchment.subareas) == len(catchment.subareas)
+    if timestep is not None:
+        run = replace(run, storm=replace(run.storm, timestep_hours=timestep))
     project = Project("storage", "legacy-rorb", EmbeddedRun(replace(run, catchment=catchment)))
     write_project(path, project)
 
@@ -293,9 +295,52 @@ def test_engineering_linear_storage_against_cmd_and_balance(tmp_path: Path, code
         assert outgoing[1:] == pytest.approx(tuple((left + right) / 2 for left, right in pairwise(incoming)))
 
 
+@pytest.mark.parametrize("code", [6, 16])
+@pytest.mark.parametrize("ks", ["2", "4"])
+def test_engineering_nonlinear_storage_against_proxy_and_balance(tmp_path: Path, code: int, ks: str) -> None:
+    path = tmp_path / "nonlinear-engineering.json"
+    source = _LINEAR.replace("4,1,-99", f"{ks},0.8,-99").replace("16,Fixed", f"7\nInlet\n{code},Fixed")
+    _storage_project(path, source)
+    engineering = run_engine_project(path, selection=EngineSelection.for_engine("python"))
+    proxy = run_engine_project(path, selection=EngineSelection.for_engine("python-cmd"))
+    assert engineering.status == proxy.status == "computed_unvalidated"
+    assert engineering.physical_time_hours == proxy.physical_time_hours
+    assert engineering.requested_print_ids == proxy.requested_print_ids
+    assert engineering.control_order == proxy.control_order
+    assert engineering.python_diagnostics is not None
+    (state,) = cast("tuple[dict[str, tuple[float, ...]], ...]", engineering.python_diagnostics["fixed_storages"])
+    incoming, outgoing, volume = (state[key] for key in ("inflow_m3_s", "outflow_m3_s", "storage_m3"))
+    assert incoming == engineering.hydrographs[0].discharge_m3_s
+    assert outgoing == engineering.hydrographs[1].discharge_m3_s
+    assert volume == pytest.approx(tuple(3600 * float(ks) * q**0.8 for q in outgoing))
+    assert incoming[0] == outgoing[0] == volume[0] == 0
+    for (i0, i1), (o0, o1), (s0, s1) in zip(pairwise(incoming), pairwise(outgoing), pairwise(volume), strict=True):
+        assert s1 - s0 == pytest.approx(900 * (i0 + i1 - o0 - o1), abs=1e-7, rel=0)
+    assert tuple(series.quantity_kind for series in engineering.diagnostic_flows) == (
+        ("storage_outflow", "storage_inflow") if code == 16 else ()
+    )
+    for actual, proxy_values in zip(
+        [item.discharge_m3_s for item in engineering.hydrographs]
+        + [item.flow_m3_s for item in engineering.diagnostic_flows],
+        [item.discharge_m3_s for item in proxy.hydrographs] + [item.flow_m3_s for item in proxy.diagnostic_flows],
+        strict=True,
+    ):
+        metrics = assess_cmd_deviation(actual, proxy_values, timestep_hours=0.5)
+        assert metrics.sample_count == 6
+        assert metrics.peak_index_offset == 0
+        assert metrics.max_absolute_ordinate_difference_pct_cmd_peak is not None
+        assert metrics.max_absolute_ordinate_difference_pct_cmd_peak < 2.0
+        assert metrics.rms_ordinate_difference_pct_cmd_peak is not None
+        assert metrics.rms_ordinate_difference_pct_cmd_peak < 1.0
+        assert metrics.peak_difference_pct is not None
+        assert abs(metrics.peak_difference_pct) < 2.0
+        assert metrics.volume_difference_pct is not None
+        assert abs(metrics.volume_difference_pct) < 2.0
+
+
 @pytest.mark.parametrize(
     "replacement",
-    ["0,0,0.1,1,-99", "0,0,4,0.8,-99", "0,-100,4,1,-99", "1,0,3\n0,0,12000,3,200000,60,-99"],
+    ["0,0,0.1,1,-99", "0,0,4,0.7,-99", "0,0,1,0.8,-99", "0,-100,4,1,-99", "1,0,3\n0,0,12000,3,200000,60,-99"],
 )
 def test_engineering_unqualified_storage_profiles_refused(tmp_path: Path, replacement: str) -> None:
     path = tmp_path / "unsupported-engineering.json"
@@ -308,10 +353,20 @@ def test_engineering_unqualified_storage_profiles_refused(tmp_path: Path, replac
     assert result.hydrographs == result.diagnostic_flows == ()
 
 
+def test_engineering_nonlinear_storage_coarse_step_refused(tmp_path: Path) -> None:
+    path = tmp_path / "coarse-storage.json"
+    _storage_project(path, _LINEAR.replace("4,1,-99", "2,0.8,-99"), timestep=Decimal(1))
+    result = run_engine_project(path, selection=EngineSelection.for_engine("python"))
+    assert result.status == "unsupported_feature"
+    assert result.diagnostics[0].code == "unsupported_s2_profile"
+    assert not result.hydrographs
+
+
 @pytest.mark.parametrize("profile", ["conservative-theta-64-v1", "engineering-v1"])
-def test_engineering_linear_storage_alternate_implementations_refused(tmp_path: Path, profile: str) -> None:
+@pytest.mark.parametrize("ms", ["1", "0.8"])
+def test_engineering_storage_alternate_implementations_refused(tmp_path: Path, profile: str, ms: str) -> None:
     path = tmp_path / "alternate-engineering.json"
-    _storage_project(path, _LINEAR)
+    _storage_project(path, _LINEAR.replace("4,1,-99", f"4,{ms},-99"))
     selection = EngineSelection.for_engine("python", profile)
     result = run_engine_project(
         path, selection=selection, reach_implementation="numba" if profile == "engineering-v1" else "reference"

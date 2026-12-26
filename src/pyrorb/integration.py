@@ -255,6 +255,7 @@ def _validated_solver_inputs(
         error = RunInputError("unsupported", "control_code", message, role="catchment")
         raise error
     translations = dict(payload.translations)
+    formulas = dict(payload.formula_transfers)
     profiles = iter(payload.reach_profiles)
     storages = {storage.identifier: storage for storage in model.catchment.storages}
     controls: list[Control] = []
@@ -270,6 +271,7 @@ def _validated_solver_inputs(
                 slope,
                 storage,
                 cast("Literal[0, 1] | None", step.channel_io_type),
+                formulas.get(index),
             )
         )
     catchment = Catchment(
@@ -408,13 +410,14 @@ def run_model(
     storages: list[FixedStorageResult] = []
 
     def route_storage(storage: Storage, incoming: tuple[float, ...], position: int) -> tuple[float, ...]:
-        if storage.kind == "parametric" and storage.ks is not None:
-            # The S2 boundary admits the linear, no-deficit profile only.
+        if storage.kind == "parametric" and storage.ks is not None and storage.ms is not None:
+            # The S2 boundary admits only bounded no-deficit parametric profiles.
             coefficient = float(storage.ks)
+            exponent = float(storage.ms)
             outgoing = route_reach(
-                incoming, coefficient_k=coefficient, exponent_m=1.0, time_step_hours=storm.timestep_hours
+                incoming, coefficient_k=coefficient, exponent_m=exponent, time_step_hours=storm.timestep_hours
             )
-            volumes = tuple(storage_volume(q, coefficient_k=coefficient, exponent_m=1.0) for q in outgoing)
+            volumes = tuple(storage_volume(q, coefficient_k=coefficient, exponent_m=exponent) for q in outgoing)
             result = FixedStorageResult(position, incoming, outgoing, volumes)
         else:
             result = route_tabulated_free_weir(storage, incoming, model.storm.timestep_hours, position)
