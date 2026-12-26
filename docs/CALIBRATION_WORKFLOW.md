@@ -9,6 +9,17 @@ python examples/calibration_workflow.py alternate --candidate kc1.0_shift1
 
 The example minimises equally weighted hydrograph RMSE at `print_1` on two synthetic storms. Four candidates combine Kc of 0.5 or 1.0 with a shared extra initial loss of 0 or 1 mm. The exponent m stays at 1. The caller names a candidate explicitly, even if it ranks poorly. The example runs with `python-cmd/cmd-6.44` and requires no native executable.
 
+For a single supplied DESIGN event, `pyrorb.calibration.search` and
+`python -m pyrorb.calibration` also accept a project explicitly stored as
+`python/engineering-v1`. Use the existing project engine selection; neither
+the project default nor the calibration API selects a different engine.
+Single-event [multi-site trials](MULTI_SITE.md) accept the same saved profile.
+The current engineering input guards, fixed IL/CL scope, independent target
+and exact physical-clock requirements remain unchanged. The compiled CMD
+option is CMD-only. This does not implement native FIT or TEST. Multi-event
+calibration and holdout validation continue to require `python-cmd/cmd-6.44`
+for their effective-forcing identity checks.
+
 | Stage | Rainfall | IL (mm) | CL (mm/h) | Purpose |
 | --- | --- | ---: | ---: | --- |
 | Storm A | 20 mm | 1 + shift | 0.1 | Calibration |

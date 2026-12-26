@@ -150,10 +150,11 @@ class Report:
         prepared = prepare_project_events(project)
         base = prepared.attributed
         model = row.candidate.apply(prepared.loaded.run)
-        if (base.project_sha256, base.model_sha256, base.source_file_hashes) != (
+        if (base.project_sha256, base.model_sha256, base.source_file_hashes, prepared.effective) != (
             self.project_sha256,
             self.base_model_sha256,
             self.source_file_hashes,
+            self.selection,
         ) or hashlib.sha256(to_json(model).encode()).hexdigest() != row.model_sha256:
             message = "Project or selection changed"
             raise ValueError(message)
@@ -193,8 +194,8 @@ def search(project: Path, targets: tuple[Target, ...], candidates: tuple[Candida
     ):
         message = "Select unique physical prints for one event"
         raise ValueError(message)
-    if prepared.effective != EngineSelection.for_engine("python-cmd"):
-        message = "Requires saved python-cmd/cmd-6.44"
+    if prepared.effective not in (EngineSelection.for_engine("python-cmd"), EngineSelection.for_engine("python")):
+        message = "Requires saved python-cmd/cmd-6.44 or python/engineering-v1"
         raise ValueError(message)
     results: list[Result] = []
     for candidate in candidates:
@@ -204,6 +205,8 @@ def search(project: Path, targets: tuple[Target, ...], candidates: tuple[Candida
         results.append(_evaluate(candidate, targets, outcome))
         if len(prepared.cmd_cache) >= 256:
             prepared.cmd_cache.clear()
+        if len(prepared.python_cache) >= 256:
+            prepared.python_cache.clear()
     return Report(
         base.project_sha256,
         base.model_sha256,
@@ -213,5 +216,5 @@ def search(project: Path, targets: tuple[Target, ...], candidates: tuple[Candida
         prepared.effective,
         targets,
         tuple(results),
-        forcing_identity(prepared.loaded.run.storm),
+        forcing_identity(prepared.loaded.run.storm) if prepared.effective.engine == "python-cmd" else None,
     )
