@@ -223,7 +223,9 @@ def _checked_positive(value: float, field: str, role: InputRole) -> None:
 
 def _validated_solver_inputs(
     model: RunModel,
-) -> tuple[Catchment, Storm | PreparedRainfallStorm, Losses, float, float]:
+) -> tuple[
+    Catchment, Storm | PreparedRainfallStorm, Losses, float, float, tuple[tuple[int, int, tuple[float, ...]], ...]
+]:
     """One normalization boundary: source Decimal -> S1 payload -> pure S2 classes."""
     try:
         payload = to_s2_payload(model)
@@ -248,7 +250,7 @@ def _validated_solver_inputs(
         message = "Loss values cannot be represented at the finite float boundary"
         error = RunInputError("unsupported", "float_boundary", message, role="parameters")
         raise error
-    if any(code not in (1, 2, 3, 4, 5, 6, 7, 8, 16, 18) for code, _ in payload.controls):
+    if any(code not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 18, 19) for code, _ in payload.controls):
         message = "An uncharacterised control code reached the S2 input boundary"
         error = RunInputError("unsupported", "control_code", message, role="catchment")
         raise error
@@ -259,7 +261,17 @@ def _validated_solver_inputs(
     for index, ((code, length), step) in enumerate(zip(payload.controls, model.catchment.controls, strict=True)):
         reach_type, slope = next(profiles) if code in (1, 2, 5) else (ReachType.NATURAL, None)
         storage = storages[step.storage_id] if step.storage_id is not None else None
-        controls.append(Control(cast("ControlCode", code), length, translations.get(index), reach_type, slope, storage))
+        controls.append(
+            Control(
+                cast("ControlCode", code),
+                length,
+                translations.get(index),
+                reach_type,
+                slope,
+                storage,
+                cast("Literal[0, 1] | None", step.channel_io_type),
+            )
+        )
     catchment = Catchment(
         tuple(controls),
         payload.areas_km2,
@@ -274,7 +286,7 @@ def _validated_solver_inputs(
     else:
         storm = _weighted_solver_storm(model.storm, payload)
     losses = Losses(payload.initial_loss_mm, payload.continuing_loss_mm_h, payload.runoff_coefficient)
-    return catchment, storm, losses, payload.kc, payload.m
+    return catchment, storm, losses, payload.kc, payload.m, payload.prescribed_transfers
 
 
 def _weighted_solver_storm(model: StormModel, payload: S2Payload) -> Storm:
@@ -355,7 +367,7 @@ def prepare_model_gross_rainfall(model: RunModel) -> tuple[tuple[tuple[float, ..
         message = "A single loss pair cannot represent interstation rainfall preparation."
         error = RunInputError("unsupported", "interstation_rainfall", message, role="parameters")
         raise error
-    catchment, storm, losses, _kc, _m = _validated_solver_inputs(model)
+    catchment, storm, losses, _kc, _m, _transfers = _validated_solver_inputs(model)
     return represented_storm_rainfalls(catchment, storm), losses
 
 
@@ -366,7 +378,7 @@ def prepare_run_model(model: RunModel) -> PreparedCatchment:
     hydrograph state are never cached; supported event validation remains in
     run_model, including when a prepared catchment is supplied.
     """
-    catchment, _storm, _losses, kc, m = _validated_solver_inputs(model)
+    catchment, _storm, _losses, kc, m, _transfers = _validated_solver_inputs(model)
     try:
         return prepare_catchment(catchment, kc=kc, m=m)
     except (RoutingNumericalError, ArithmeticError) as exc:
@@ -389,7 +401,7 @@ def run_model(
     Printed identities follow S1 control order; no native output associations,
     print-time offsets or hidden routing conventions are guessed.
     """
-    catchment, storm, losses, kc, m = _validated_solver_inputs(model)
+    catchment, storm, losses, kc, m, transfers = _validated_solver_inputs(model)
     if prepared is not None and (prepared.catchment != catchment or prepared.kc != kc or prepared.m != m):
         error = RunInputError("invalid", "prepared_mismatch", "Prepared geometry or routing parameters differ")
         raise error
@@ -417,6 +429,7 @@ def run_model(
             losses=losses,
             route_storage=route_storage if model.catchment.storages else None,
             reach_implementation=reach_implementation,
+            prescribed_transfers=transfers,
         )
     except (RoutingNumericalError, ArithmeticError, CmdBoundaryError, UnsupportedNumericPath) as exc:
         error = RunInputError("unsupported", "solver_numerical", str(exc))
@@ -452,7 +465,7 @@ def run_conservative_model(
     This API does not change persisted engineering-v1 or CMD engine selections.
     The returned numerical diagnostics contain actual interval volumes and storage.
     """
-    catchment, storm, losses, kc, m = _validated_solver_inputs(model)
+    catchment, storm, losses, kc, m, _transfers = _validated_solver_inputs(model)
     if prepared is not None and (prepared.catchment != catchment or prepared.kc != kc or prepared.m != m):
         error = RunInputError("invalid", "prepared_mismatch", "Prepared geometry or routing parameters differ")
         raise error

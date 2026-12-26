@@ -151,12 +151,17 @@ def _python(
             horizon = loaded.run.storm.calculation_increments + 1
             clock = tuple(str(index * loaded.run.storm.timestep_hours) for index in range(horizon))
         else:
-            if loaded.run.storm.observations or loaded.run.interstation_boundaries or loaded.run.catchment.storages:
+            if (
+                loaded.run.storm.observations
+                or loaded.run.interstation_boundaries
+                or loaded.run.catchment.storages
+                or loaded.run.storm.prescribed_hydrographs
+            ):
                 return _failure(
                     base,
                     "unsupported_feature",
                     "prepared_network",
-                    "Gauging and fixed storage require the supplied storm workflow",
+                    "Gauging, storage and prescribed channel I/O require the supplied storm workflow",
                 )
             if prepared is None:
                 return _failure(
@@ -217,6 +222,44 @@ def _python_translation_flows(
     return tuple(translation_flows)
 
 
+def _python_channel_flows(
+    loaded: LoadedProject, result: RunResult, horizon: int
+) -> tuple[EngineDiagnosticFlow, ...] | None:
+    """Match all exchange records, exporting code-19 taps only."""
+    expected = tuple(index for index, step in enumerate(loaded.run.catchment.controls, 1) if step.code in (9, 19))
+    if tuple(record.control_index_one_based for record in result.numerical.channel_transfers) != expected:
+        return None
+    flows: list[EngineDiagnosticFlow] = []
+    for record in result.numerical.channel_transfers:
+        index = record.control_index_one_based
+        if any(
+            len(series) != horizon for series in (record.upstream, record.requested, record.downstream, record.transfer)
+        ):
+            return None
+        if loaded.run.catchment.controls[index - 1].code == 19:
+            flows.extend(
+                (
+                    EngineDiagnosticFlow(
+                        f"code19:{index}:channel_io_downstream_flow",
+                        "channel_io_downstream_flow",
+                        index,
+                        None,
+                        None,
+                        record.downstream,
+                    ),
+                    EngineDiagnosticFlow(
+                        f"code19:{index}:channel_io_transfer_flow",
+                        "channel_io_transfer_flow",
+                        index,
+                        None,
+                        None,
+                        record.transfer,
+                    ),
+                )
+            )
+    return tuple(flows)
+
+
 def _python_outcome(
     loaded: LoadedProject, base: EngineOutcome, result: RunResult, clock: tuple[str, ...], horizon: int
 ) -> EngineOutcome:
@@ -240,6 +283,11 @@ def _python_outcome(
     if translation_flows is None:
         return _failure(
             base, "incomplete_output", "python_translation_grid", "Code-18 diagnostic order or grid differs"
+        )
+    channel_flows = _python_channel_flows(loaded, result, horizon)
+    if channel_flows is None:
+        return _failure(
+            base, "incomplete_output", "python_channel_grid", "Channel I/O diagnostic order or grid differs"
         )
     storage_flows: list[EngineDiagnosticFlow] = []
     if result.storages:
@@ -270,7 +318,7 @@ def _python_outcome(
         base,
         status="computed_unvalidated",
         hydrographs=hydrographs,
-        diagnostic_flows=translation_flows + tuple(storage_flows),
+        diagnostic_flows=translation_flows + tuple(storage_flows) + channel_flows,
         physical_time_hours=clock,
         internal_quantities="python_available",
         python_diagnostics=diagnostics,

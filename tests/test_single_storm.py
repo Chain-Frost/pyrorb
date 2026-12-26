@@ -9,6 +9,7 @@ from pyrorb.reach_routing import RoutingDomainError
 from pyrorb.rorb_model import PatternBasis
 from pyrorb.single_storm import (
     Catchment,
+    ChannelTransferDiagnostic,
     Control,
     Losses,
     Storm,
@@ -166,16 +167,21 @@ def test_storm_diagnostics_preserve_mapping_and_isolate_mutable_records() -> Non
         0.5,
         (0.0, 1.0),
         (TranslationDiagnostic(2, (0.0, 2.0), (0.0, 1.0)),),
+        (ChannelTransferDiagnostic(3, True, (0.0, 1.0), (0.0, 1.0), (0.0, 2.0), (0.0, 1.0)),),
     )
     first = result.to_diagnostics()
     assert first == asdict(result)
     translations = first["translations"]
     assert isinstance(translations, tuple)
     translations[0]["before"] = ()
+    transfers = first["channel_transfers"]
+    assert isinstance(transfers, tuple)
+    transfers[0]["upstream"] = ()
     first["route_factors"] = ()
     assert result.to_diagnostics() == asdict(result)
     ordinary = StormResult(((0.0, 1.0),), ((2.0,),), ((0.0, 2.0),), 1.0, (1.0,), 0.5)
     expected = asdict(ordinary)
     del expected["unprinted_outlet_m3_s"]
     del expected["translations"]
+    del expected["channel_transfers"]
     assert ordinary.to_diagnostics() == expected

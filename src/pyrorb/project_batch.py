@@ -950,6 +950,9 @@ def prepare_project_events(
     loaded = load_project(project_path) if _loaded_project is None else _loaded_project
     effective = loaded.project.engine if selection is None else selection
     run = loaded.run
+    if effective.engine == "python" and run.storm.prescribed_hydrographs:
+        message = "Engineering prescribed channel I/O requires an individual supplied storm; generated and ordered batches are unsupported"
+        raise BatchConfigError(message)
     if run.storm.observations and not (
         run.storm.mode == "FIT"
         and len(run.storm.observations) == 1
