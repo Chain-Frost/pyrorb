@@ -14,6 +14,7 @@ import pytest
 from pyrorb import reach_routing
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineSelection
+from pyrorb.project_batch import PreparedProjectEvent, ProjectEvent, run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.reach_routing import ReachImplementationUnavailableError, RoutingDomainError, route_reach
 from pyrorb.rorb_model import RunModel, from_json
@@ -181,13 +182,38 @@ def test_translation_unsupported_by_compiled_selection() -> None:
         calculate_storm(catchment, storm, losses=losses, kc=1.0, m=1.0, reach_implementation="numba")
 
 
-def test_direct_rainfall_not_admitted_by_compiled_selection() -> None:
+def test_direct_rainfall_compiled_same_forcing() -> None:
+    _require_compiled()
     catchment = Catchment((Control(1, 2.0), Control(7)), (1.0,))
     storm = PreparedRainfallStorm(0.1, 30, (5.0,), 1)
     losses = Losses(0.0, 0.0)
-    assert calculate_storm(catchment, storm, losses=losses, kc=1.0, m=1.0).outlets_m3_s
-    with pytest.raises(RoutingDomainError, match="supplied storm"):
-        calculate_storm(catchment, storm, losses=losses, kc=1.0, m=1.0, reach_implementation="numba")
+    reference = calculate_storm(catchment, storm, losses=losses, kc=1.0, m=1.0)
+    assert calculate_storm(catchment, storm, losses=losses, kc=1.0, m=1.0, reach_implementation="numba") == reference
+
+
+def test_batch_selected_runtime_and_unavailable_direct_rainfall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(tmp_path)
+    reference = run_project_events(project, (ProjectEvent("one"),)).outcomes[0]
+    assert reference.status == "computed_unvalidated"
+    if reach_routing.reach_implementation_identity("numba")["reach_numba_version"] != "unavailable":
+        actual = run_project_events(project, (ProjectEvent("one"),), reach_implementation="numba").outcomes[0]
+        assert actual.status == "computed_unvalidated"
+        assert actual.hydrographs == reference.hydrographs
+    assert reference.model_sha256 is not None
+    direct = PreparedProjectEvent("direct", reference.model_sha256, "0" * 64, 30, 5, 1, (12.0, 8.0), 1.0, 0.1)
+    assert run_project_events(project, (direct,)).succeeded
+
+    def unavailable(_name: str, _package: str | None = None) -> None:
+        raise ImportError
+
+    monkeypatch.setattr(reach_routing, "import_module", unavailable)
+    failed = run_project_events(project, (direct,), reach_implementation="numba").outcomes[0]
+    assert failed.status == "unavailable_engine"
+    assert failed.diagnostics[0].code == "reach_implementation_unavailable"
+    assert not failed.hydrographs
+    assert failed.effective_inputs["reach_implementation"] == "numba"
 
 
 @pytest.mark.parametrize("step", [0.002, 0.08, 1.25])

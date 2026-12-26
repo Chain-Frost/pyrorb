@@ -163,7 +163,14 @@ def _python(
                     base, "invalid_input", "prepared_required", "Direct rainfall requires prepared geometry"
                 )
             storm, losses, timestep_min = direct_rainfall
-            result = run_prepared_rainfall(loaded.run, prepared, storm, losses, routing_substeps=substeps)
+            result = run_prepared_rainfall(
+                loaded.run,
+                prepared,
+                storm,
+                losses,
+                routing_substeps=substeps,
+                reach_implementation=reach_implementation,
+            )
             horizon = storm.calculation_increments + 1
             clock = direct_clock_hours(timestep_min, horizon)
     except ReachImplementationUnavailableError as exc:
@@ -285,9 +292,7 @@ def _attribute_cmd_implementation(base: EngineOutcome, implementation: CmdImplem
     return attributed
 
 
-def _attribute_reach_implementation(
-    base: EngineOutcome, implementation: ReachImplementation, *, direct: bool
-) -> EngineOutcome:
+def _attribute_reach_implementation(base: EngineOutcome, implementation: ReachImplementation) -> EngineOutcome:
     if implementation == "reference":
         return base
     attributed = replace(
@@ -300,10 +305,6 @@ def _attribute_reach_implementation(
     if base.effective_selection.engine != "python" or base.effective_selection.conservative_substeps is not None:
         return _failure(
             attributed, "invalid_input", "unused_reach_implementation", "Compiled reaches require python/engineering-v1"
-        )
-    if direct:
-        return _failure(
-            attributed, "unsupported_feature", "compiled_reach_direct", "Compiled reaches require supplied storm inputs"
         )
     return attributed
 
@@ -329,7 +330,7 @@ def execute_loaded_engine(
     The native adapter always receives the real original project path.
     """
     base = _attribute_cmd_implementation(base, cmd_implementation)
-    base = _attribute_reach_implementation(base, reach_implementation, direct=direct_rainfall is not None)
+    base = _attribute_reach_implementation(base, reach_implementation)
     if base.diagnostics:
         return base
     effective = base.effective_selection

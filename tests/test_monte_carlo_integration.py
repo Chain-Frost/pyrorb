@@ -1410,3 +1410,38 @@ def _check_reordered_case_plans(
     for row in index:
         for key in ("plan", "samples"):
             assert (directory / row[key]).read_bytes() == (reordered / row[key]).read_bytes()
+
+
+def test_compiled_batch_routes_identical_generated_mc_schema5_events(tmp_path: Path) -> None:
+    pytest.importorskip("numba")
+    project, spec, ifd, patterns = _fixture(tmp_path)
+    selection = EngineSelection.for_engine("python")
+    plan, samples = mc_execution.create_saved_sample_plan(spec, tmp_path / "saved")
+    request = tmp_path / "effective.jsonl"
+    prepare_saved_sample_plan(
+        project,
+        plan,
+        samples,
+        request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+        selection=selection,
+    )
+    request_bytes = request.read_bytes()
+    events = tuple(record.project_event() for record in iter_effective_events(request))
+    assert all(isinstance(event, PreparedProjectEvent) for event in events)
+    reference = run_project_events(project, events, selection=selection)
+    candidate = run_project_events(project, events, selection=selection, reach_implementation="numba")
+    assert reference.succeeded
+    assert candidate.succeeded
+    assert len(candidate.outcomes) == len(events) == 2
+    for expected, actual in zip(reference.outcomes, candidate.outcomes, strict=True):
+        assert actual.event_id == expected.event_id
+        assert actual.model_sha256 == expected.model_sha256
+        assert actual.physical_time_hours == expected.physical_time_hours
+        assert actual.hydrographs == expected.hydrographs
+        assert actual.python_diagnostics == expected.python_diagnostics
+        assert actual.effective_inputs["reach_implementation"] == "numba"
+    assert request.read_bytes() == request_bytes

@@ -476,3 +476,33 @@ def test_spatial_rounded_written_pattern_boundary(tmp_path: Path, last_weight: s
     assert actual.succeeded
     assert actual.outcomes[0].hydrographs == run_engine_project(project, selection=selection).hydrographs
     assert event.build_tuflow_rainfall().time_edges_seconds == (0, 1800, 3600, 5400)
+
+
+def test_compiled_prepared_spatial_keeps_physical_grid_and_sources(tmp_path: Path) -> None:
+    pytest.importorskip("numba")
+    project = tmp_path / "spatial.json"
+    selection = EngineSelection.for_engine("python")
+    write_project(project, Project("spatial", "explicit", EmbeddedRun(_model()), engine=selection))
+    event = PreparedProjectEvent.from_spatial_project(load_project(project), "spatial")
+    reference = run_project_events(project, (event,), selection=selection).outcomes[0]
+    compiled = run_project_events(project, (event,), selection=selection, reach_implementation="numba").outcomes[0]
+    assert compiled.status == reference.status == "computed_unvalidated"
+    assert compiled.hydrographs == reference.hydrographs
+    assert compiled.physical_time_hours == reference.physical_time_hours
+    assert compiled.python_diagnostics == reference.python_diagnostics
+    assert compiled.model_sha256 == reference.model_sha256
+    assert compiled.effective_inputs["subarea_ids_json"] == reference.effective_inputs["subarea_ids_json"]
+    assert compiled.effective_inputs["reach_implementation"] == "numba"
+    for rejected in (
+        run_project_events(
+            project, (event,), selection=EngineSelection.for_engine("python-cmd"), reach_implementation="numba"
+        ).outcomes[0],
+        run_project_events(
+            project,
+            (event,),
+            selection=EngineSelection.for_engine("python", "conservative-theta-64-v1"),
+            reach_implementation="numba",
+        ).outcomes[0],
+    ):
+        assert rejected.status in ("invalid_input", "unsupported_feature")
+        assert not rejected.hydrographs
