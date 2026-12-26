@@ -71,6 +71,38 @@ jobs:
         run: python -m pytest -q -s tests/test_python96_original_deviation.py
       - name: Build wheel and sdist
         run: python -m build
+      - name: Verify restricted pure-Python base installation and source/wheel smoke
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'pyrorb-restricted-base'
+          if (Test-Path $target) { throw 'Restricted test target must be fresh' }
+          $wheelFiles = @(Get-ChildItem 'dist/*.whl')
+          if ($wheelFiles.Count -ne 1) { throw 'Expected exactly one checked wheel' }
+          $wheel = $wheelFiles[0].FullName
+          $smoke = (Resolve-Path 'tests/corporate_smoke.py').Path
+          $examples = (Resolve-Path 'examples').Path
+          $source = (Resolve-Path 'src/pyrorb').Path
+          $cleanSource = Join-Path $env:RUNNER_TEMP 'pyrorb-restricted-source'
+          # Source tests above may have written caches; stage only the source bytes
+          # and verify their fingerprint against the wheel without using those caches.
+          python -B -c "import shutil,sys; from pathlib import Path; shutil.copytree(sys.argv[1], Path(sys.argv[2])/'pyrorb', ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.pyo'))" $source $cleanSource
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m pip install --no-compile --only-binary=:all: --target "$target" "$wheel"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $env:RUNNER_TEMP
+          try {
+            python -I -B -S "$smoke" "$cleanSource" "$target" "$examples" "$wheel" > restricted-source.json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -I -B -S "$smoke" "$target" "$target" "$examples" "$wheel" > restricted-wheel.json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ((Get-FileHash restricted-source.json).Hash -ne (Get-FileHash restricted-wheel.json).Hash) {
+              throw 'Restricted base source and installed-wheel results differ'
+            }
+            Write-Host 'Restricted base source and wheel agree; both compilers absent and refused explicitly'
+            Get-FileHash restricted-wheel.json
+          } finally {
+            Pop-Location
+          }
       - name: Verify package namespace in source distribution
         shell: pwsh
         run: |
