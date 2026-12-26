@@ -2,6 +2,7 @@
 
 import json
 import math
+from dataclasses import replace
 from decimal import Decimal
 from hashlib import sha256
 from itertools import pairwise
@@ -13,10 +14,12 @@ import pytest
 from pyrorb._cmd644.models import DischargeTable
 from pyrorb._cmd644.precision import UnsupportedNumericPath
 from pyrorb._cmd644.routing import interpolate_channel_io
+from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import EngineOutcome, EngineSelection
-from pyrorb.integration import parse_run_bytes
+from pyrorb.engine_types import CONSERVATIVE_THETA_PROFILE, EngineOutcome, EngineSelection
+from pyrorb.integration import parse_run_bytes, prepare_run_model, run_model
 from pyrorb.parity_metrics import assess_printed_parity
+from pyrorb.project_batch import BatchConfigError, prepare_project_events
 from pyrorb.project_json import import_rorb_project, write_project
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import from_json, to_json
@@ -119,18 +122,108 @@ def test_invalid_prescribed_input(old: bytes, new: bytes) -> None:
         parse_design_stm(native_input.replace(old, new))
 
 
-def test_other_backends_explicitly_refuse_channel_io(tmp_path: Path) -> None:
-    case = NATIVE["inflow"]
-    for name in case["inputs"]:
-        (tmp_path / name).write_bytes(_original(case, name))
+@pytest.mark.parametrize("case_id", tuple(_native_data("prescribed")))
+def test_engineering_concentrated_prescribed_flow(case_id: str, tmp_path: Path) -> None:
+    case = NATIVE[case_id]
+    reference = _run_native_case(case_id, case, tmp_path)
     project_file = tmp_path / "project.json"
-    project = import_rorb_project(
-        project_file, identifier="inflow", rainfall_profile="legacy-rorb", parameters=tmp_path / "run.par"
+    actual = run_engine_project(project_file, selection=EngineSelection.for_engine("python"))
+    assert actual.status == reference.status == "computed_unvalidated"
+    assert actual.physical_time_hours == reference.physical_time_hours
+    assert actual.control_order == reference.control_order
+    assert tuple(item.print_id for item in actual.hydrographs) == tuple(item.print_id for item in reference.hydrographs)
+    assert tuple(item.series_id for item in actual.diagnostic_flows) == tuple(
+        item.series_id for item in reference.diagnostic_flows
     )
-    write_project(project_file, project)
-    output = run_engine_project(project_file, selection=EngineSelection.for_engine("python"))
-    assert output.status == "unsupported_feature"
+    for actual_values, reference_values in zip(
+        [item.flow_m3_s for item in actual.diagnostic_flows] + [item.discharge_m3_s for item in actual.hydrographs],
+        [item.flow_m3_s for item in reference.diagnostic_flows]
+        + [item.discharge_m3_s for item in reference.hydrographs],
+        strict=True,
+    ):
+        # Regression guard on the already supported secondary proxy cases.
+        # These are not scientific acceptance bounds or native-print budgets.
+        metrics = assess_cmd_deviation(actual_values, reference_values, timestep_hours=0.25)
+        assert metrics.sample_count == 17
+        assert metrics.peak_index_offset == 0
+        assert metrics.peak_difference_pct is not None
+        assert abs(metrics.peak_difference_pct) < 0.3
+        assert metrics.volume_difference_pct is not None
+        assert abs(metrics.volume_difference_pct) < 0.25
+        assert metrics.max_absolute_ordinate_difference_pct_cmd_peak is not None
+        assert metrics.max_absolute_ordinate_difference_pct_cmd_peak < 0.3
+        assert metrics.rms_ordinate_difference_pct_cmd_peak is not None
+        assert metrics.rms_ordinate_difference_pct_cmd_peak < 0.08
+
+    model = parse_run_bytes(
+        _original(case, "run.par"), _original(case, "catchment.catg"), _original(case, "storm.stm")
+    ).model
+    fresh = run_model(model)
+    prepared = prepare_run_model(model)
+    assert run_model(model, prepared=prepared) == fresh
+    zero_transfer = replace(
+        model.storm.prescribed_hydrographs[0],
+        discharge_m3_s=(Decimal(0),) * len(model.storm.prescribed_hydrographs[0].discharge_m3_s),
+    )
+    edited = replace(model, storm=replace(model.storm, prescribed_hydrographs=(zero_transfer,)))
+    zero_result = run_model(edited, prepared=prepared)
+    assert zero_result == run_model(edited)
+    assert zero_result.numerical.channel_transfers[0].transfer == (0.0,) * 17
+    assert run_model(model, prepared=prepared) == fresh
+    (record,) = fresh.numerical.channel_transfers
+    prescribed = model.storm.prescribed_hydrographs[0]
+    expected = (0.0,) * prescribed.start_increment + tuple(map(float, prescribed.discharge_m3_s))
+    expected += (0.0,) * (17 - len(expected))
+    assert record.control_index_one_based == 2
+    assert record.requested == expected
+    assert record.inflow_to_channel == (model.catchment.controls[1].channel_io_type == 1)
+    for upstream, requested, downstream, transfer in zip(
+        record.upstream, record.requested, record.downstream, record.transfer, strict=True
+    ):
+        assert transfer == (requested if record.inflow_to_channel else min(upstream, requested))
+        assert downstream == (upstream + transfer if record.inflow_to_channel else upstream - transfer)
+        assert downstream >= 0
+
+    sign = 1 if record.inflow_to_channel else -1
+    assert _physical_volume(record.downstream) == pytest.approx(
+        _physical_volume(record.upstream) + sign * _physical_volume(record.transfer), rel=1e-14
+    )
+    if case_id == "excess-out":
+        assert record.downstream[3] == 0
+        assert record.transfer[3] == record.upstream[3] < 200
+    if case_id == "zero-clock":
+        assert record.transfer[0] == 1
+        # Physical horizon volume does not include a fictitious interval before t=0.
+        assert _physical_volume(record.transfer) == 4050
+        assert math.fsum(record.transfer) * 900 == 4500
+
+
+def test_other_backends_explicitly_refuse_channel_io(tmp_path: Path) -> None:
+    _run_native_case("inflow", NATIVE["inflow"], tmp_path)
+    project_file = tmp_path / "project.json"
+    assert (
+        run_engine_project(
+            project_file, selection=EngineSelection.for_engine("python", CONSERVATIVE_THETA_PROFILE)
+        ).status
+        == "unsupported_feature"
+    )
+    assert (
+        run_engine_project(
+            project_file, selection=EngineSelection.for_engine("python"), reach_implementation="numba"
+        ).status
+        == "unsupported_feature"
+    )
     assert run_engine_project(project_file, cmd_implementation="numba").status == "unsupported_feature"
+    with pytest.raises(BatchConfigError, match="individual supplied storm"):
+        prepare_project_events(project_file, selection=EngineSelection.for_engine("python"))
+
+
+@pytest.mark.parametrize("case_id", tuple(_native_data("formula") | _native_data("table")))
+def test_engineering_refuses_unqualified_exchange_definitions(case_id: str, tmp_path: Path) -> None:
+    _run_native_case(case_id, NATIVE[case_id], tmp_path)
+    actual = run_engine_project(tmp_path / "project.json", selection=EngineSelection.for_engine("python"))
+    assert actual.status == "unsupported_feature"
+    assert not actual.hydrographs
 
 
 def test_channel_io_table_requires_strict_input_discharge_order() -> None:
@@ -190,6 +283,15 @@ def test_flag_two_requires_prior_source_identity() -> None:
 
 
 LATERAL = _native_data("distributed")
+
+
+@pytest.mark.parametrize("case_id", ["diversion-0", "diversion--1", "lateral-prescribed", "lateral-outflow"])
+def test_engineering_refuses_distributed_and_stored_transfers(case_id: str, tmp_path: Path) -> None:
+    _run_native_case(case_id, (DIVERSION | LATERAL)[case_id], tmp_path)
+    actual = run_engine_project(tmp_path / "project.json", selection=EngineSelection.for_engine("python"))
+    assert actual.status == "unsupported_feature"
+    assert not actual.hydrographs
+    assert "concentrated prescribed" in actual.diagnostics[0].message
 
 
 def _physical_volume(values: tuple[float, ...]) -> float:

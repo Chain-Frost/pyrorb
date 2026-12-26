@@ -37,6 +37,7 @@ class S2Payload:
     interval_depths_mm: tuple[float, ...] = ()
     translations: tuple[tuple[int, int], ...] = ()
     reach_profiles: tuple[tuple[ReachType, float | None], ...] = ()
+    prescribed_transfers: tuple[tuple[int, int, tuple[float, ...]], ...] = ()
 
 
 def _as_float(value: Decimal) -> float:
@@ -84,9 +85,6 @@ def _check_s2_controls(catchment: CatchmentModel, *, observed: bool, dummy_inter
     if any(step.code == 18 for step in catchment.controls) and (observed or dummy_interstation):
         message = "The independent Python engine does not implement translation diagnostics with gauging"
         raise ValueError(message)
-    if any(step.code in (9, 19) for step in catchment.controls):
-        message = "The independent Python engine does not implement channel I/O"
-        raise ValueError(message)
     if any(step.code in (11, 12, 14, 15) for step in catchment.controls):
         message = "The independent Python engine does not implement code-11 or extended routing diagnostic output"
         raise ValueError(message)
@@ -97,6 +95,41 @@ def _check_s2_controls(catchment: CatchmentModel, *, observed: bool, dummy_inter
     if gauge_codes and not (observed or (dummy_interstation and set(gauge_codes) == {"7.2"})):
         message = "The independent Python engine does not implement fractional gauging controls"
         raise ValueError(message)
+
+
+def _transfer_inputs(model: RunModel) -> tuple[tuple[int, int, tuple[float, ...]], ...]:
+    """Only independent concentrated prescribed exchanges on the supplied DESIGN grid."""
+    catchment, storm = model.catchment, model.storm
+    controls = tuple((index, step) for index, step in enumerate(catchment.controls) if step.code in (9, 19))
+    if not controls:
+        return ()
+    if (
+        len(controls) != 1
+        or storm.mode != "DESIGN"
+        or storm.observations
+        or storm.interval_depths_mm
+        or model.interstation_boundaries
+        or not catchment.subareas
+        or catchment.unprinted_outlet_node is not None
+        or any(step.code not in (1, 2, 3, 4, 5, 7, 9, 19) for step in catchment.controls)
+        or any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
+        or any(
+            not step.requires_prescribed_hydrograph
+            or step.channel_io_type not in (0, 1)
+            or step.channel_io_id
+            or step.channel_io_reaches
+            for _, step in controls
+        )
+    ):
+        message = (
+            "Engineering channel I/O supports only one concentrated prescribed exchange in ordinary natural-reach "
+            "supplied DESIGN with rainfall, without stored/reused flows, diversions, gauges, storage or translation"
+        )
+        raise ValueError(message)
+    return tuple(
+        (index, prescribed.start_increment, tuple(_as_float(value) for value in prescribed.discharge_m3_s))
+        for (index, _), prescribed in zip(controls, storm.prescribed_hydrographs, strict=True)
+    )
 
 
 def to_s2_payload(model: RunModel) -> S2Payload:
@@ -110,6 +143,7 @@ def to_s2_payload(model: RunModel) -> S2Payload:
     )
     dummy_interstation = storm.mode == "DESIGN" and bool(model.interstation_boundaries)
     observed_interstation = storm.mode == "TEST" and bool(model.interstation_boundaries) and bool(storm.observations)
+    prescribed_transfers = _transfer_inputs(model)
     _check_s2_controls(
         catchment, observed=terminal_observation or observed_interstation, dummy_interstation=dummy_interstation
     )
@@ -166,4 +200,5 @@ def to_s2_payload(model: RunModel) -> S2Payload:
             (ReachType(reach.reach_type), None if reach.slope_percent is None else _as_float(reach.slope_percent))
             for reach in catchment.reaches
         ),
+        prescribed_transfers,
     )

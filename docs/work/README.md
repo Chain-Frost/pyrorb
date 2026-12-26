@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [Engineering concentrated prescribed channel exchanges](2026-12-26-eng-channel-exchange.md) — bounded supplied DESIGN and retained secondary proxy cases.
+
 - [PYR10 maintenance and verification](2026-12-22-pyr10-maintenance.md)
 
 - [PYR9 deterministic reporting and calibration safeguards](2026-12-20-pyr9-integrity.md)
