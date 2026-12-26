@@ -27,11 +27,13 @@ from ._mc_ledger import (
     event_row,
     existing_prefix,
     mc_cmd_runtime_identity,
+    mc_reach_runtime_identity,
     new_ledger,
     read_ledger,
     summarise_ledger,
     truncate_partial_tail,
     validate_fixed_parameters,
+    validate_mc_reach_selection,
     validate_project_subset,
 )
 from ._mc_workers import (
@@ -65,6 +67,7 @@ from .project_batch import (
     write_batch_results,
 )
 from .project_json import load_project
+from .reach_routing import ReachImplementation
 
 if TYPE_CHECKING:
     from .monte_carlo_native_frequency import NativeFrequencyMetadata
@@ -208,6 +211,7 @@ def simulate_mc(
     workers: int = 1,
     chunk_size: int = 64,
     cmd_implementation: CmdImplementation = "reference",
+    reach_implementation: ReachImplementation = "reference",
     worker_mode: MCWorkerMode = "process",
     retain_request: Path | None = None,
 ) -> dict[str, object]:
@@ -218,7 +222,9 @@ def simulate_mc(
     if selected.engine == "rorb-cmd" or (selected.engine == "python" and cmd_implementation != "reference"):
         message = "In-memory simulation requires a compatible Python engine and implementation"
         raise MCRunError(message)
-    validate_execution_options(workers, chunk_size, 1, worker_mode, cmd_implementation)
+    validate_mc_reach_selection(selected, cmd_implementation, reach_implementation)
+    validate_execution_options(workers, chunk_size, 1, worker_mode, cmd_implementation, reach_implementation)
+    reach_runtime = mc_reach_runtime_identity(reach_implementation)
     plan = read_plan_spec(spec_path)
     header, events = prepare_mc_stream(
         loaded,
@@ -239,6 +245,7 @@ def simulate_mc(
         "package_version": identity.package_version,
         "wheel_sha256": None,
         "cmd_runtime": runtime,
+        **({"reach_runtime": reach_runtime} if reach_runtime else {}),
     }
     sites = tuple(item.identifier for item in loaded.run.catchment.print_locations)
     counts: Counter[str] = Counter()
@@ -265,6 +272,7 @@ def simulate_mc(
                         chunk_size,
                         worker_mode,
                         retain_chunk=retain_chunk,
+                        reach_implementation=reach_implementation,
                     )
                 )
             )
@@ -291,6 +299,8 @@ def simulate_mc(
         cmd_runtime=runtime,
         preparation=header.to_dict(),
     )
+    if reach_runtime:
+        report["reach_runtime"] = reach_runtime
     return report
 
 
@@ -309,6 +319,7 @@ def execute_mc_request(
     timings: MCRunTimings | None = None,
     native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
+    reach_implementation: ReachImplementation = "reference",
     required_print_window: tuple[Decimal, ...] | None = None,
     worker_mode: MCWorkerMode = "process",
 ) -> MCRunSummary:
@@ -327,7 +338,9 @@ def execute_mc_request(
     workers with independent Decimal contexts and prepared caches. Worker mode
     is scheduling only, not a new numerical implementation or ledger identity.
     """
-    validate_execution_options(workers, chunk_size, checkpoint_batch_size, worker_mode, cmd_implementation)
+    validate_execution_options(
+        workers, chunk_size, checkpoint_batch_size, worker_mode, cmd_implementation, reach_implementation
+    )
     validate_required_print_window(required_print_window)
     if recover_partial_tail and not resume:
         message = "Partial-tail recovery requires resume"
@@ -349,6 +362,7 @@ def execute_mc_request(
         request_header=request_header,
         native_config=native_config,
         cmd_implementation=cmd_implementation,
+        reach_implementation=reach_implementation,
     )
     if native_config is not None:
         validate_native_event_source(loaded, native_config)
@@ -387,6 +401,7 @@ def execute_mc_request(
             worker_mode,
             required_print_window,
             native_config,
+            reach_implementation=reach_implementation,
         )
     ) as results:
         counts, zeros = _checkpoint_chunks(
@@ -422,6 +437,7 @@ def iter_verified_mc_results(
     wheel_artifact: Path | None = None,
     native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
+    reach_implementation: ReachImplementation = "reference",
     validate_record: Callable[[EffectiveMCEvent], None] | None = None,
 ) -> Iterator[dict[str, object]]:
     """Yield verified rows; exhaust before reporting, including optional effective-record checks."""
@@ -439,6 +455,7 @@ def iter_verified_mc_results(
         request_header=request_header,
         native_config=native_config,
         cmd_implementation=cmd_implementation,
+        reach_implementation=reach_implementation,
     )
     before = sha256_file(ledger_path)
     request_digest = hashlib.sha256()
@@ -480,6 +497,7 @@ def replay_mc_event(
     wheel_artifact: Path | None = None,
     native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
+    reach_implementation: ReachImplementation = "reference",
 ) -> ProjectBatchReport:
     """Replay an actual retained event; None returns the checked report without writing."""
     _, request_hash = validate_effective_request(request_path)
@@ -494,6 +512,7 @@ def replay_mc_event(
         request_path=request_path,
         native_config=native_config,
         cmd_implementation=cmd_implementation,
+        reach_implementation=reach_implementation,
     )
     existing_prefix(ledger_path, expected, request_path)
     match: EffectiveMCEvent | None = None
@@ -519,6 +538,7 @@ def replay_mc_event(
         _loaded_project=loaded,
         native_config=native_config,
         cmd_implementation=cmd_implementation,
+        reach_implementation=reach_implementation,
     )
     outcome = report.outcomes[0]
     replayed = event_row(match, outcome)

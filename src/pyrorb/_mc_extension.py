@@ -39,6 +39,7 @@ from .project_batch import (
     iter_project_events,
 )
 from .project_json import load_project
+from .reach_routing import ReachImplementation
 
 
 def _check_extended_plan(old: MCRequestHeader, new: MCRequestHeader) -> None:
@@ -144,6 +145,7 @@ def extend_mc_execution(
     wheel_artifact: Path | None = None,
     native_config: NativeConfiguration | None = None,
     cmd_implementation: CmdImplementation = "reference",
+    reach_implementation: ReachImplementation = "reference",
 ) -> MCRunSummary:
     """Reuse an exact unchanged B sample under an explicit extended plan revision.
 
@@ -167,6 +169,7 @@ def extend_mc_execution(
         request_path=old_request_path,
         native_config=native_config,
         cmd_implementation=cmd_implementation,
+        reach_implementation=reach_implementation,
     )
     new_header = build_ledger_header(
         loaded,
@@ -176,6 +179,7 @@ def extend_mc_execution(
         request_path=new_request_path,
         native_config=native_config,
         cmd_implementation=cmd_implementation,
+        reach_implementation=reach_implementation,
     )
     if native_config is not None:
         validate_native_event_source(loaded, native_config)
@@ -199,6 +203,7 @@ def extend_mc_execution(
             _detailed_cmd_diagnostics=False,
             native_config=native_config,
             cmd_implementation=cmd_implementation,
+            reach_implementation=reach_implementation,
         )
         for event in iter_effective_events(new_request_path):
             matched = db.execute("SELECT outcome_json FROM cached WHERE sample_id = ?", (event.sample_id,)).fetchone()
