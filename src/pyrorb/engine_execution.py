@@ -42,6 +42,7 @@ from .native_cmd import (
 )
 from .preparation_profile import direct_clock_hours
 from .project_json import LoadedProject, load_project
+from .reach_routing import ReachImplementation, ReachImplementationUnavailableError, reach_implementation_identity
 from .rorb_model import to_json
 from .single_storm import Losses, PreparedCatchment, PreparedRainfallStorm
 
@@ -123,6 +124,7 @@ def _python(
     *,
     prepared: PreparedCatchment | None = None,
     direct_rainfall: tuple[PreparedRainfallStorm, Losses, int] | None = None,
+    reach_implementation: ReachImplementation = "reference",
 ) -> EngineOutcome:
     if loaded.project.rainfall_profile == "arr-2026v1":
         return _failure(
@@ -142,7 +144,7 @@ def _python(
     try:
         if direct_rainfall is None:
             result = (
-                run_model(loaded.run, prepared=prepared)
+                run_model(loaded.run, prepared=prepared, reach_implementation=reach_implementation)
                 if substeps is None
                 else run_conservative_model(loaded.run, routing_substeps=substeps, prepared=prepared)
             )
@@ -164,6 +166,8 @@ def _python(
             result = run_prepared_rainfall(loaded.run, prepared, storm, losses, routing_substeps=substeps)
             horizon = storm.calculation_increments + 1
             clock = direct_clock_hours(timestep_min, horizon)
+    except ReachImplementationUnavailableError as exc:
+        return _failure(base, "unavailable_engine", "reach_implementation_unavailable", str(exc))
     except RunInputError as exc:
         state: EngineStatus = (
             "invalid_input"
@@ -281,6 +285,29 @@ def _attribute_cmd_implementation(base: EngineOutcome, implementation: CmdImplem
     return attributed
 
 
+def _attribute_reach_implementation(
+    base: EngineOutcome, implementation: ReachImplementation, *, direct: bool
+) -> EngineOutcome:
+    if implementation == "reference":
+        return base
+    attributed = replace(
+        base, effective_inputs={**base.effective_inputs, **reach_implementation_identity(implementation)}
+    )
+    if base.diagnostics:
+        return attributed
+    if implementation != "numba":
+        return _failure(attributed, "invalid_input", "reach_implementation", "Unknown engineering reach implementation")
+    if base.effective_selection.engine != "python" or base.effective_selection.conservative_substeps is not None:
+        return _failure(
+            attributed, "invalid_input", "unused_reach_implementation", "Compiled reaches require python/engineering-v1"
+        )
+    if direct:
+        return _failure(
+            attributed, "unsupported_feature", "compiled_reach_direct", "Compiled reaches require supplied storm inputs"
+        )
+    return attributed
+
+
 def execute_loaded_engine(
     loaded: LoadedProject,
     base: EngineOutcome,
@@ -293,6 +320,7 @@ def execute_loaded_engine(
     direct_rainfall: tuple[PreparedRainfallStorm, Losses, int] | None = None,
     detailed_cmd_diagnostics: bool = True,
     cmd_implementation: CmdImplementation = "reference",
+    reach_implementation: ReachImplementation = "reference",
 ) -> EngineOutcome:
     """Dispatch an already verified, in-memory S1 event using its attributed outcome.
 
@@ -301,6 +329,7 @@ def execute_loaded_engine(
     The native adapter always receives the real original project path.
     """
     base = _attribute_cmd_implementation(base, cmd_implementation)
+    base = _attribute_reach_implementation(base, reach_implementation, direct=direct_rainfall is not None)
     if base.diagnostics:
         return base
     effective = base.effective_selection
@@ -309,7 +338,13 @@ def execute_loaded_engine(
     if effective.engine == "python":
         if native_config is not None:
             return _failure(base, "invalid_input", "unused_native_config", "Native configuration requires rorb-cmd")
-        return _python(loaded, base, prepared=prepared_python, direct_rainfall=direct_rainfall)
+        return _python(
+            loaded,
+            base,
+            prepared=prepared_python,
+            direct_rainfall=direct_rainfall,
+            reach_implementation=reach_implementation,
+        )
     if effective.engine == "python-cmd":
         return _python_cmd(
             loaded,
@@ -411,6 +446,7 @@ def run_engine_project(
     wheel_artifact: Path | None = None,
     cmd_implementation: CmdImplementation = "reference",
     detailed_cmd_diagnostics: bool = True,
+    reach_implementation: ReachImplementation = "reference",
 ) -> EngineOutcome:
     """Verify a project once, then use the shared in-memory event dispatcher.
 
@@ -428,6 +464,7 @@ def run_engine_project(
         native_config=native_config,
         cmd_implementation=cmd_implementation,
         detailed_cmd_diagnostics=detailed_cmd_diagnostics,
+        reach_implementation=reach_implementation,
     )
 
 

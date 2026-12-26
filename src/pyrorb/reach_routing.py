@@ -7,7 +7,12 @@ No file parsing, random draws, network traversal or process behaviour belongs he
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from importlib import import_module
+from importlib.metadata import PackageNotFoundError, version
 from itertools import chain, pairwise
+from typing import Literal
+
+ReachImplementation = Literal["reference", "numba"]
 
 
 class RoutingDomainError(ValueError):
@@ -16,6 +21,37 @@ class RoutingDomainError(ValueError):
 
 class RoutingNumericalError(RoutingDomainError):
     """A finite input reached an unstable/nonconvergent numerical operation."""
+
+
+class ReachImplementationUnavailableError(RuntimeError):
+    """The explicitly selected optional compiled reach implementation is unavailable."""
+
+
+def reach_implementation_identity(implementation: ReachImplementation) -> dict[str, str]:
+    """Record explicit runtime identity without importing optional packages."""
+    if implementation == "reference":
+        return {}
+    identity = {"reach_implementation": implementation}
+    for distribution in ("numba", "numpy", "llvmlite"):
+        try:
+            identity[f"reach_{distribution}_version"] = version(distribution)
+        except PackageNotFoundError:
+            identity[f"reach_{distribution}_version"] = "unavailable"
+    return identity
+
+
+def validate_reach_implementation(implementation: ReachImplementation) -> None:
+    """Check the explicit selection before routing, including no-storage inputs."""
+    if implementation == "reference":
+        return
+    if implementation != "numba":
+        message = "Unknown engineering reach implementation"
+        raise RoutingDomainError(message)
+    try:
+        import_module("._engineering_compiled", __package__)
+    except ImportError as exc:
+        message = "Numba engineering reach requires the available pyrorb[compiled] dependencies"
+        raise ReachImplementationUnavailableError(message) from exc
 
 
 def translate_hydrograph(incoming: tuple[float, ...], increments: int) -> tuple[float, ...]:
@@ -70,12 +106,11 @@ def _storage_term(discharge: float, coefficient_k: float, exponent_m: float) -> 
     return value
 
 
-def _residual(outflow: float, *, coefficient_k: float, exponent_m: float, half_step: float, target: float) -> float:
+def _residual(outflow: float, coefficient_k: float, exponent_m: float, half_step: float, target: float) -> float:
     return _storage_term(outflow, coefficient_k, exponent_m) + half_step * outflow - target
 
 
 def _bracket_upper_bound(
-    *,
     coefficient_k: float,
     exponent_m: float,
     half_step: float,
@@ -103,7 +138,6 @@ def _bracket_upper_bound(
 
 
 def _nonlinear_root(
-    *,
     coefficient_k: float,
     exponent_m: float,
     half_step: float,
@@ -156,7 +190,6 @@ def _nonlinear_root(
 
 
 def _next_outflow(
-    *,
     previous_inflow: float,
     current_inflow: float,
     previous_outflow: float,
@@ -196,6 +229,7 @@ def route_reach(
     exponent_m: float,
     time_step_hours: float,
     recession_floor: bool = False,
+    implementation: ReachImplementation = "reference",
 ) -> tuple[float, ...]:
     """Route one prescribed hydrograph with trapezoidal storage continuity.
 
@@ -216,8 +250,19 @@ def route_reach(
         if not math.isfinite(value) or value < 0.0:
             message = f"Inflow ordinate {index} must be finite and nonnegative."
             raise RoutingDomainError(message)
+    validate_reach_implementation(implementation)
     if coefficient_k == 0.0:
         return tuple(inflow_m3_s)
+    if implementation == "numba":
+        from ._engineering_compiled import route  # noqa: PLC0415 -- optional dependency is lazy
+
+        return route(
+            inflow_m3_s,
+            coefficient_k=coefficient_k,
+            exponent_m=exponent_m,
+            time_step_hours=time_step_hours,
+            recession_floor=recession_floor,
+        )
     half_step = 0.5 * time_step_hours
     output = [inflow_m3_s[0]]
     for previous_inflow, current_inflow in pairwise(inflow_m3_s):

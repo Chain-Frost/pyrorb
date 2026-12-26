@@ -16,6 +16,7 @@ from typing import Literal, TypeVar
 
 from pyrorb.reach_routing import (
     ConservativeFlow,
+    ReachImplementation,
     RoutingDomainError,
     RoutingNumericalError,
     linear_source_flow,
@@ -23,6 +24,7 @@ from pyrorb.reach_routing import (
     route_reach,
     storage_volume,
     translate_hydrograph,
+    validate_reach_implementation,
 )
 from pyrorb.rorb_model import PatternBasis, ReachType, Storage, matches_filtered_dry_burst
 
@@ -406,10 +408,18 @@ def prepare_catchment(catchment: Catchment, *, kc: float, m: float) -> PreparedC
 
 
 def calculate_storm(
-    catchment: Catchment, storm: Storm | PreparedRainfallStorm, *, losses: Losses, kc: float, m: float
+    catchment: Catchment,
+    storm: Storm | PreparedRainfallStorm,
+    *,
+    losses: Losses,
+    kc: float,
+    m: float,
+    reach_implementation: ReachImplementation = "reference",
 ) -> StormResult:
     """Readable single-event path; perform fresh preparation and fresh routing."""
-    return calculate_prepared_storm(prepare_catchment(catchment, kc=kc, m=m), storm, losses=losses)
+    return calculate_prepared_storm(
+        prepare_catchment(catchment, kc=kc, m=m), storm, losses=losses, reach_implementation=reach_implementation
+    )
 
 
 def _validate_temporal_basis(storm: Storm, total_percent: float) -> None:
@@ -632,8 +642,20 @@ def calculate_prepared_storm(
     *,
     losses: Losses,
     route_storage: Callable[[Storage, tuple[float, ...], int], tuple[float, ...]] | None = None,
+    reach_implementation: ReachImplementation = "reference",
 ) -> StormResult:
     """Execute engineering-v1 with immutable geometry and fresh local state."""
+    if reach_implementation != "reference":
+        if isinstance(storm, PreparedRainfallStorm):
+            message = "Compiled engineering reaches require supplied storm inputs."
+            raise RoutingDomainError(message)
+        if any(
+            command.code not in (1, 2, 3, 4, 5, 7) or command.reach_type != ReachType.NATURAL
+            for command in prepared.catchment.controls
+        ):
+            message = "Compiled engineering reaches require ordinary natural-reach controls 1/2/3/4/5/7."
+            raise RoutingDomainError(message)
+        validate_reach_implementation(reach_implementation)
     excesses, sources = _prepare_sources(prepared, storm, losses)
 
     def route(incoming: tuple[float, ...], coefficient: float, exponent: float) -> tuple[float, ...]:
@@ -644,6 +666,7 @@ def calculate_prepared_storm(
             time_step_hours=storm.timestep_hours,
             # Use the witnessed CMD target bound at half-hour and finer horizons.
             recession_floor=storm.timestep_hours <= 0.5,
+            implementation=reach_implementation,
         )
 
     outputs, terminal = _route_network(
