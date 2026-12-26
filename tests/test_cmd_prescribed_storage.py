@@ -19,6 +19,7 @@ from pyrorb._cmd644.routing import (
     _midpoint_requires_halving,  # pyright: ignore[reportPrivateUsage] -- observe rejected subdivisions
     _one_step,  # pyright: ignore[reportPrivateUsage] -- observe candidate and accepted-step operands
 )
+from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.cmd_engine import CmdImplementation
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome
@@ -26,7 +27,7 @@ from pyrorb.integration import parse_run_bytes
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_batch import main as project_batch_main
 from pyrorb.project_json import EmbeddedRun, Project, import_rorb_project, write_project
-from pyrorb.reach_routing import route_reach, storage_volume
+from pyrorb.reach_routing import RoutingNumericalError, route_reach, storage_volume
 from pyrorb.regression_metrics import token_interval
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import Storage, from_json, to_json
@@ -103,6 +104,8 @@ def test_prescribed_fixed_storage_matches_native(
     assert outflow.flow_m3_s == result.hydrographs[1].discharge_m3_s
     _assert_native_outflow(case, outflow.flow_m3_s)
     _assert_engineering_wet_linear(name, implementation, expected_inlet, outflow.flow_m3_s)
+    if name in ("nonlinear", "wet-nonlinear") and implementation == "reference":
+        _assert_engineering_nonlinear(expected_inlet, outflow.flow_m3_s, 4.0 if name == "nonlinear" else 2.0)
     if name in ("combined", "combined-holdout"):
         assert result.python_diagnostics is not None
         state = cast("dict[str, tuple[float, ...]]", result.python_diagnostics["fixed_storage"])
@@ -167,6 +170,37 @@ def _assert_engineering_wet_linear(
             pairwise(expected_inlet), pairwise(engineering), pairwise(volume), strict=True
         ):
             assert s1 - s0 == pytest.approx(900 * (i0 + i1 - o0 - o1), abs=1e-10, rel=0)
+
+
+def _assert_engineering_nonlinear(incoming: tuple[float, ...], proxy: tuple[float, ...], ks: float) -> None:
+    # Both retained no-deficit parametric cases are already checked against
+    # native printed tokens above. Compare the secondary proxy without
+    # requiring a native print match or changing any native tolerance.
+    actual = route_reach(incoming, coefficient_k=ks, exponent_m=0.8, time_step_hours=0.5)
+    metrics = assess_cmd_deviation(actual, proxy, timestep_hours=0.5)
+    assert metrics.sample_count == 49
+    assert metrics.peak_index_offset == 0
+    assert metrics.peak_difference_pct is not None
+    assert abs(metrics.peak_difference_pct) < 0.27
+    assert metrics.max_absolute_ordinate_difference_pct_cmd_peak is not None
+    assert metrics.max_absolute_ordinate_difference_pct_cmd_peak < 0.91
+    assert metrics.rms_ordinate_difference_pct_cmd_peak is not None
+    assert metrics.rms_ordinate_difference_pct_cmd_peak < 0.24
+    assert metrics.volume_difference_pct is not None
+    assert abs(metrics.volume_difference_pct) < 0.033
+    volumes = tuple(storage_volume(q, coefficient_k=ks, exponent_m=0.8) for q in actual)
+    assert actual[0] == incoming[0]
+    assert all(q >= 0 for q in actual)
+    for (i0, i1), (o0, o1), (s0, s1) in zip(pairwise(incoming), pairwise(actual), pairwise(volumes), strict=True):
+        assert s1 - s0 == pytest.approx(900 * (i0 + i1 - o0 - o1), abs=1e-7, rel=0)
+
+
+def test_nonlinear_storage_extreme_recession_without_floor_refused() -> None:
+    # The parameter gate alone cannot ensure a nonnegative trapezoid target:
+    # a finite very large equilibrium inlet followed by abrupt shutoff can
+    # produce a negative target even at ks=2, ms=.8, dt=.5.
+    with pytest.raises(RoutingNumericalError, match="negative/non-finite routing target"):
+        route_reach((1e9, 0.0, 0.0), coefficient_k=2.0, exponent_m=0.8, time_step_hours=0.5)
 
 
 def _assert_native_outflow(case: NativeStorageCase, outflow: tuple[float, ...]) -> None:

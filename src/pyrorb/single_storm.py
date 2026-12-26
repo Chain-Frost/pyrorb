@@ -43,6 +43,7 @@ class Control:
     slope: float | None = None
     storage: Storage | None = None
     channel_io_type: Literal[0, 1] | None = None
+    channel_io_formula: tuple[float, float, float, float] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,12 +292,7 @@ def _check_control(command: Control) -> None:
     ):
         message = "Only codes 8 and 18 accept an integer translation increment count."
         raise RoutingDomainError(message)
-    direction = command.channel_io_type
-    if (command.code in (9, 19)) != (direction is not None) or (
-        direction is not None and (type(direction) is not int or direction not in (0, 1))
-    ):
-        message = "Only codes 9 and 19 require a prescribed channel transfer direction (0 or 1)."
-        raise RoutingDomainError(message)
+    _check_channel_transfer(command)
     _check_finite_nonnegative(command.reach_length_km, "Reach length")
     if command.code not in {1, 2, 5} and (command.reach_length_km != 0 or command.reach_type != ReachType.NATURAL):
         message = "Only control codes 1, 2 and 5 may specify reach geometry."
@@ -310,6 +306,22 @@ def _check_control(command: Control) -> None:
     if (command.code in (6, 16)) != (command.storage is not None):
         message = "A fixed-storage control requires exactly one storage relation."
         raise RoutingDomainError(message)
+
+
+def _check_channel_transfer(command: Control) -> None:
+    direction = command.channel_io_type
+    if (command.code in (9, 19)) != (direction is not None) or (
+        direction is not None and (type(direction) is not int or direction not in (0, 1))
+    ):
+        message = "Only codes 9 and 19 require a channel transfer direction (0 or 1)."
+        raise RoutingDomainError(message)
+    if command.channel_io_formula is not None:
+        a, b, c, d = command.channel_io_formula
+        if direction is None or not math.isfinite(b):
+            message = "Channel I/O formula requires a transfer control and finite threshold."
+            raise RoutingDomainError(message)
+        for value in (a, c, d):
+            _check_finite_nonnegative(value, "Channel I/O formula a, c and d")
 
 
 def _effective_length(reach: Control) -> float:
@@ -704,7 +716,7 @@ def _sum_series(left: tuple[float, ...], right: tuple[float, ...], message: str)
     return summed
 
 
-def _apply_prescribed_transfer(
+def _apply_channel_transfer(
     incoming: tuple[float, ...], requested: tuple[float, ...], *, inflow: bool, position: int
 ) -> ChannelTransferDiagnostic:
     """Apply a zero-storage exchange at existing sample times, with no legacy precision casts."""
@@ -725,7 +737,10 @@ def _prescribed_transfer_grid(
     transfer_positions = tuple(
         index for index, command in enumerate(prepared.catchment.controls) if command.code in (9, 19)
     )
-    if tuple(item[0] for item in prescribed_transfers) != transfer_positions:
+    prescribed_positions = tuple(
+        index for index in transfer_positions if prepared.catchment.controls[index].channel_io_formula is None
+    )
+    if tuple(item[0] for item in prescribed_transfers) != prescribed_positions:
         message = "Prescribed transfer definitions must match channel I/O controls in order."
         raise RoutingDomainError(message)
     if transfer_positions and (
@@ -738,7 +753,7 @@ def _prescribed_transfer_grid(
             for command in prepared.catchment.controls
         )
     ):
-        message = "Prescribed channel transfer requires one concentrated exchange in ordinary supplied DESIGN."
+        message = "Channel transfer requires one concentrated exchange in ordinary supplied DESIGN."
         raise RoutingDomainError(message)
     transfer_grid: dict[int, tuple[float, ...]] = {}
     count = storm.calculation_increments + 1
@@ -793,9 +808,20 @@ def calculate_prepared_storm(
     transfers: list[ChannelTransferDiagnostic] = []
 
     def route_transfer(incoming: tuple[float, ...], command: Control, position: int) -> tuple[float, ...]:
-        record = _apply_prescribed_transfer(
-            incoming, transfer_grid[position], inflow=command.channel_io_type == 1, position=position
-        )
+        formula = command.channel_io_formula
+        if formula is None:
+            requested = transfer_grid[position]
+        else:
+            a, b, c, d = formula
+            try:
+                requested = tuple(a + c * max(q - b, 0.0) ** d for q in incoming)
+            except OverflowError as exc:
+                message = "Channel I/O formula overflowed."
+                raise RoutingNumericalError(message) from exc
+            if any(not math.isfinite(value) for value in requested):
+                message = "Channel I/O formula overflowed."
+                raise RoutingNumericalError(message)
+        record = _apply_channel_transfer(incoming, requested, inflow=command.channel_io_type == 1, position=position)
         transfers.append(record)
         return record.downstream
 
@@ -851,7 +877,7 @@ def calculate_prepared_conservative_storm(
     for engineering-v1 or persisted project/MC selection is made.
     """
     if any(command.code in (9, 19) for command in prepared.catchment.controls):
-        message = "Conservative routing does not implement prescribed channel I/O interval fluxes."
+        message = "Conservative routing does not implement channel I/O interval fluxes."
         raise RoutingDomainError(message)
     excesses, sources = _prepare_sources(prepared, storm, losses)
     flows = tuple(linear_source_flow(source, substeps=routing_substeps) for source in sources)
