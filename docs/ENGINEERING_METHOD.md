@@ -15,7 +15,7 @@ the historical candidate snapshot is not a fresh current computation.
 ## Adaptive conservative candidate
 
 Select `python/conservative-adaptive-v1` or use
-`run_conservative_model(..., adaptive=True)`. The adaptive solver compares a
+`run_conservative_model(..., routing_substeps=None, adaptive=True)`. The adaptive solver compares a
 coarse conservative step with two half steps and subdivides intervals requiring
 additional accuracy or stability. A local relative difference target of 0.001
 and a maximum of 64 dyadic subdivisions bound the work; capped implicit steps
