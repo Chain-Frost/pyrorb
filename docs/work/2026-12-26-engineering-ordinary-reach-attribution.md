@@ -28,9 +28,9 @@ A second engineering computation substitutes the stored CMD input operands
 and exponent while retaining its original Illinois root. Its difference
 from the first engineering run is at most 0.000044060 m³/s; also storing its
 emitted ordinates increases the maximum perturbation to 0.000209466 m³/s
-(0.000002162% of the unrounded engineering peak). This does **not** remove
-or measure all CMD internal rounding effects. It isolates input and output
-rounding, and shows those alone cannot explain this paired discrepancy.
+(0.000002162% of the unrounded engineering peak). This isolates only input rounding and final emitted-discharge rounding;
+it does **not** remove or measure internal CMD rounding effects, nor prove
+which internal mechanism caused the paired discrepancy.
 
 For each actual accepted CMD step, independently calculate the raw target
 (T_0=S_0/h+(I_0+I_1-Q_0)/2), clamped target T and root residual r.
@@ -51,8 +51,8 @@ CMD residuals have the ordinary accepted-state discharge-rate budget,
 not a physical conservation tolerance; the absolute difference between
 its stored S and (3600 k Q^m) (using stored coefficient and exponent)
 is at most 0.058530 m³ in this example. The engineering balance is
-reconstructed against its own unfloored target; its positive deficit in
-continuity is due to the opt-in ordinary recession floor. Since both end
+reconstructed against its own unfloored target; its positive excess accounted water is due to the opt-in ordinary
+recession floor. Since both end
 samples are zero, the inclusive sample integral happens to equal the
 physical trapezoid in this example, but the two statistics remain distinct.
 Neither proxy balance nor synthetic data establishes a native physical defect.
