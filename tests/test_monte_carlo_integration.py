@@ -20,7 +20,7 @@ from pathlib import Path
 from shutil import copytree
 from statistics import NormalDist
 from threading import Event
-from typing import Any, cast
+from typing import Any, Never, cast
 
 import pytest
 
@@ -70,7 +70,8 @@ from pyrorb.project_json import (
     load_project,
     write_project,
 )
-from pyrorb.rorb_model import RunModel, from_json
+from pyrorb.reach_routing import ReachImplementationUnavailableError, RoutingNumericalError
+from pyrorb.rorb_model import ControlStep, PrintLocation, Reach, RunModel, from_json
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 
@@ -1445,3 +1446,267 @@ def test_compiled_batch_routes_identical_generated_mc_schema5_events(tmp_path: P
         assert actual.python_diagnostics == expected.python_diagnostics
         assert actual.effective_inputs["reach_implementation"] == "numba"
     assert request.read_bytes() == request_bytes
+
+
+def _engineering_mc_fixture(root: Path) -> tuple[Path, Path, Path, Path, Path, Path, Path]:
+    project, spec, ifd, patterns = _fixture(root)
+    loaded = load_project(project)
+    catchment = replace(
+        loaded.run.catchment,
+        controls=(
+            *loaded.run.catchment.controls,
+            ControlStep(5, reach_id="reach_2"),
+            ControlStep(7, print_id="print_2"),
+        ),
+        reaches=(*loaded.run.catchment.reaches, Reach("reach_2", Decimal(2))),
+        print_locations=(*loaded.run.catchment.print_locations, PrintLocation("print_2")),
+    )
+    model = replace(
+        loaded.run,
+        catchment=catchment,
+        parameters=replace(
+            loaded.run.parameters, routing=(replace(loaded.run.parameters.routing[0], m=Decimal("0.8")),)
+        ),
+    )
+    selected_project = root / "engineering-project.json"
+    write_project(
+        selected_project,
+        replace(loaded.project, model_source=EmbeddedRun(model), engine=EngineSelection.for_engine("python")),
+    )
+    config = json.loads(spec.read_text(encoding="utf-8"))
+    config["fixed_parameters"][1]["value"] = "0.8"
+    spec.write_text(json.dumps(config), encoding="utf-8")
+    plan, samples = mc_execution.create_saved_sample_plan(spec, root / "engineering-plan")
+    request = root / "engineering-request.jsonl"
+    header = prepare_saved_sample_plan(
+        selected_project,
+        plan,
+        samples,
+        request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+    )
+    assert header.schema_version == 5
+    return selected_project, spec, ifd, patterns, plan, samples, request
+
+
+def test_engineering_mc_compiled_ledger_replay_and_process_order(tmp_path: Path) -> None:
+    pytest.importorskip("numba")
+    project, _, _, _, _, _, request = _engineering_mc_fixture(tmp_path)
+    request_bytes = request.read_bytes()
+    reference, serial, parallel = (tmp_path / name for name in ("reference.jsonl", "serial.jsonl", "parallel.jsonl"))
+    assert execute_mc_request(project, request, reference).complete
+    assert execute_mc_request(project, request, serial, reach_implementation="numba").complete
+    assert execute_mc_request(
+        project, request, parallel, workers=2, chunk_size=1, reach_implementation="numba"
+    ).complete
+    assert parallel.read_bytes() == serial.read_bytes()
+    original = serial.read_bytes()
+    header = json.loads(original.splitlines()[0])
+    reference_header = json.loads(reference.read_bytes().splitlines()[0])
+    runtime = mc_execution.mc_reach_runtime_identity("numba")
+    assert header == {**reference_header, "reach_runtime": runtime}
+    assert header["schema_version"] == mc_execution.ENGINEERING_LEDGER_VERSION == 4
+    assert runtime["reach_implementation"] == "numba"
+    assert set(runtime) == {
+        "reach_implementation",
+        "reach_numba_version",
+        "reach_numpy_version",
+        "reach_llvmlite_version",
+        "python",
+        "platform",
+        "machine",
+    }
+    assert "unavailable" not in runtime.values()
+    expected = list(mc_execution.iter_verified_mc_results(project, request, reference))
+    actual = list(mc_execution.iter_verified_mc_results(project, request, serial, reach_implementation="numba"))
+    assert len(actual) == len(expected) == 2
+    for left, right in zip(expected, actual, strict=True):
+        # The chain binds each header; all other fields, including site peaks/times,
+        # effective event/model IDs, weights and ordered original TP are invariant.
+        assert {k: v for k, v in left.items() if k not in ("record_sha256", "previous_record_sha256")} == {
+            k: v for k, v in right.items() if k not in ("record_sha256", "previous_record_sha256")
+        }
+        assert right["requested_print_ids"] == ["print_1", "print_2"]
+        sample_id = cast("str", right["sample_id"])
+        ref = mc_execution.replay_mc_event(project, request, reference, sample_id, None).outcomes[0]
+        compiled = mc_execution.replay_mc_event(
+            project, request, serial, sample_id, None, reach_implementation="numba"
+        ).outcomes[0]
+        assert compiled.hydrographs == ref.hydrographs
+        assert compiled.physical_time_hours == ref.physical_time_hours
+        assert compiled.python_diagnostics == ref.python_diagnostics
+        assert compiled.effective_inputs["reach_implementation"] == "numba"
+    parallel.write_bytes(b"".join(original.splitlines(keepends=True)[:2]))
+    assert execute_mc_request(
+        project, request, parallel, workers=2, chunk_size=1, resume=True, reach_implementation="numba"
+    ).complete
+    assert parallel.read_bytes() == original
+    assert main(["inspect", str(project), str(request), str(serial), "--reach-implementation", "numba"]) == 0
+    assert main(["inspect", str(project), str(request), str(serial)]) == 2
+    # The authored stratum covers only 0.01 probability mass, so the existing
+    # annual frequency CLI conservatively reports incompleteness for both.
+    for ledger, name, extra in (
+        (reference, "ref-frequency", []),
+        (serial, "frequency", ["--reach-implementation", "numba"]),
+    ):
+        assert (
+            main(["frequency", str(project), str(request), str(ledger), str(tmp_path / name), "--aep", "0.01", *extra])
+            == 2
+        )
+    ref_frequency = json.loads((tmp_path / "ref-frequency.json").read_bytes())
+    numba_frequency = json.loads((tmp_path / "frequency.json").read_bytes())
+    assert ref_frequency["frequency_scopes"] == numba_frequency["frequency_scopes"]
+    assert request.read_bytes() == request_bytes
+
+
+def test_engineering_mc_compiled_runtime_refusals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("numba")
+    project, _, _, _, _, _, request = _engineering_mc_fixture(tmp_path)
+    ledger = tmp_path / "compiled.jsonl"
+    assert execute_mc_request(project, request, ledger, reach_implementation="numba").complete
+    original = ledger.read_bytes()
+    with pytest.raises(MCRunError, match="different"):
+        execute_mc_request(project, request, ledger, resume=True)
+    with pytest.raises(MCRunError, match="different"):
+        tuple(mc_execution.iter_verified_mc_results(project, request, ledger))
+    sample_id = next(iter_effective_events(request)).sample_id
+    with pytest.raises(MCRunError, match="different"):
+        mc_execution.replay_mc_event(project, request, ledger, sample_id, None)
+    with pytest.raises(MCRunError, match="requires process workers"):
+        execute_mc_request(
+            project, request, tmp_path / "thread.jsonl", reach_implementation="numba", worker_mode="thread"
+        )
+    for selection in (
+        EngineSelection.for_engine("python-cmd"),
+        EngineSelection.for_engine("rorb-cmd"),
+        EngineSelection.for_engine("python", "conservative-theta-64-v1"),
+    ):
+        with pytest.raises(MCRunError, match="requires python/engineering-v1"):
+            execute_mc_request(
+                project, request, tmp_path / "wrong.jsonl", selection=selection, reach_implementation="numba"
+            )
+    assert not (tmp_path / "wrong.jsonl").exists()
+    assert not (tmp_path / "thread.jsonl").exists()
+    runtime = mc_execution.mc_reach_runtime_identity("numba")
+
+    def changed(_impl: object) -> dict[str, str]:
+        return {**runtime, "reach_numba_version": "changed"}
+
+    def missing(_impl: object) -> dict[str, str]:
+        return {**runtime, "reach_numba_version": "unavailable"}
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "pyrorb._mc_ledger.reach_implementation_identity",
+            changed,
+        )
+        with pytest.raises(MCRunError, match="different"):
+            execute_mc_request(project, request, ledger, resume=True, reach_implementation="numba")
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "pyrorb._mc_ledger.reach_implementation_identity",
+            missing,
+        )
+        with pytest.raises(MCRunError, match="requires installed"):
+            execute_mc_request(project, request, tmp_path / "absent.jsonl", reach_implementation="numba")
+    assert not (tmp_path / "absent.jsonl").exists()
+    assert ledger.read_bytes() == original
+
+
+def test_engineering_mc_compiled_simulate_extend_and_representative(tmp_path: Path) -> None:
+    pytest.importorskip("numba")
+    project, spec, ifd, patterns, plan, samples, request = _engineering_mc_fixture(tmp_path)
+    retained = tmp_path / "retained.jsonl"
+    actual = mc_execution.simulate_mc(
+        project,
+        spec,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+        target_aeps=(0.01,),
+        reach_implementation="numba",
+        retain_request=retained,
+        workers=2,
+        chunk_size=1,
+    )
+    expected = mc_execution.simulate_mc(
+        project,
+        spec,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+        target_aeps=(0.01,),
+    )
+    assert actual == {**expected, "reach_runtime": mc_execution.mc_reach_runtime_identity("numba")}
+    assert retained.read_bytes() == request.read_bytes()
+    ledger = tmp_path / "compiled.jsonl"
+    assert main(["run", str(project), str(request), str(ledger), "--reach-implementation", "numba"]) == 0
+    report = write_mc_representative(
+        project,
+        plan,
+        samples,
+        request,
+        ledger,
+        tmp_path / "representative",
+        site_id="print_1",
+        adopt="upper",
+        reach_implementation="numba",
+    )
+    assert report.paths
+    new_plan, new_samples = write_sample_plan(tmp_path / "extended", read_sample_plan(plan).extend({"h1": 4}))
+    new_request = tmp_path / "new-request.jsonl"
+    prepare_saved_sample_plan(
+        project,
+        new_plan,
+        new_samples,
+        new_request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+    )
+    new_ledger, fresh = tmp_path / "extended.jsonl", tmp_path / "fresh.jsonl"
+    with pytest.raises(MCRunError, match="different"):
+        extend_mc_execution(project, request, ledger, new_request, new_ledger)
+    assert extend_mc_execution(project, request, ledger, new_request, new_ledger, reach_implementation="numba").complete
+    assert execute_mc_request(project, new_request, fresh, reach_implementation="numba").complete
+    assert new_ledger.read_bytes() == fresh.read_bytes()
+
+
+def test_engineering_mc_compiled_failure_is_not_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("numba")
+    project, _, _, _, _, _, request = _engineering_mc_fixture(tmp_path)
+
+    def disabled(_impl: object) -> Never:
+        message = "injected disabled JIT"
+        raise ReachImplementationUnavailableError(message)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("pyrorb._mc_ledger.validate_reach_implementation", disabled)
+        with pytest.raises(MCRunError, match="runtime is unavailable"):
+            execute_mc_request(project, request, tmp_path / "disabled.jsonl", reach_implementation="numba")
+    assert not (tmp_path / "disabled.jsonl").exists()
+
+    def fail(*_args: object, **_kwargs: object) -> Never:
+        message = "injected compiled numerical failure"
+        raise RoutingNumericalError(message)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("pyrorb._engineering_compiled.route", fail)
+        ledger = tmp_path / "failed.jsonl"
+        result = execute_mc_request(project, request, ledger, reach_implementation="numba")
+        assert not result.complete
+        assert result.status_counts == {"numerical_error": 2}
+        rows = list(mc_execution.iter_verified_mc_results(project, request, ledger, reach_implementation="numba"))
+        assert len(rows) == 2
+        assert all(row["sites"] == [] and row["status"] == "numerical_error" for row in rows)
+        assert [row["sample_id"] for row in rows] == [item.sample_id for item in iter_effective_events(request)]
+        with pytest.raises(MCRunError, match="successfully checkpointed"):
+            mc_execution.replay_mc_event(
+                project, request, ledger, cast("str", rows[0]["sample_id"]), None, reach_implementation="numba"
+            )

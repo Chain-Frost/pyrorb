@@ -15,7 +15,14 @@ from pathlib import Path
 from threading import local
 from typing import Literal
 
-from ._mc_ledger import STATUS_OK, MCRunError, event_row, mc_cmd_runtime_identity, validate_fixed_parameters
+from ._mc_ledger import (
+    STATUS_OK,
+    MCRunError,
+    event_row,
+    mc_cmd_runtime_identity,
+    mc_reach_runtime_identity,
+    validate_fixed_parameters,
+)
 from .cmd_engine import CmdImplementation
 from .engine_types import EngineOutcome, EngineSelection
 from .monte_carlo_effective import (
@@ -28,6 +35,7 @@ from .project_batch import (
     prepare_project_events,
 )
 from .project_json import LoadedProject
+from .reach_routing import ReachImplementation
 
 MCWorkerMode = Literal["process", "thread"]
 
@@ -48,6 +56,7 @@ def _prepare_mc_worker(
     header: dict[str, object],
     cmd_implementation: CmdImplementation,
     native_config: NativeConfiguration | None = None,
+    reach_implementation: ReachImplementation = "reference",
 ) -> PreparedProjectEvents:
     prepared = prepare_project_events(
         project_path,
@@ -57,6 +66,7 @@ def _prepare_mc_worker(
         _detailed_cmd_diagnostics=False,
         native_config=native_config,
         cmd_implementation=cmd_implementation,
+        reach_implementation=reach_implementation,
     )
     attributed = prepared.attributed
     if (
@@ -65,6 +75,7 @@ def _prepare_mc_worker(
         or attributed.package_version != header["package_version"]
         or attributed.verified_wheel_sha256 != header["wheel_sha256"]
         or mc_cmd_runtime_identity(cmd_implementation) != header.get("cmd_runtime", {})
+        or mc_reach_runtime_identity(reach_implementation) != header.get("reach_runtime", {})
     ):
         message = "MC worker implementation/wheel identity differs from the ledger header"
         raise MCRunError(message)
@@ -84,11 +95,12 @@ def _init_mc_worker(
     decimal_context: Context,
     cmd_implementation: CmdImplementation,
     native_config: NativeConfiguration | None = None,
+    reach_implementation: ReachImplementation = "reference",
 ) -> None:
     global _worker_batch  # noqa: PLW0603 - process-local initializer, not shared state
     setcontext(decimal_context)
     _worker_batch = _prepare_mc_worker(
-        project_path, loaded, selected, wheel_artifact, header, cmd_implementation, native_config
+        project_path, loaded, selected, wheel_artifact, header, cmd_implementation, native_config, reach_implementation
     )
 
 
@@ -196,6 +208,7 @@ def _parallel_chunks(
     native_config: NativeConfiguration | None = None,
     required_print_window: tuple[Decimal, ...] | None,
     worker_mode: MCWorkerMode = "process",
+    reach_implementation: ReachImplementation = "reference",
 ) -> Generator[ChunkResult, None, None]:
     """Use one worker pool and one ordered result consumer for either mode."""
     decimal_context = getcontext().copy()
@@ -207,7 +220,14 @@ def _parallel_chunks(
             # Only the already validated immutable project snapshot is shared.
             setcontext(decimal_context.copy())
             state.prepared = _prepare_mc_worker(
-                project_path, loaded, selected, wheel_artifact, header, cmd_implementation, native_config
+                project_path,
+                loaded,
+                selected,
+                wheel_artifact,
+                header,
+                cmd_implementation,
+                native_config,
+                reach_implementation,
             )
 
         def route_thread(chunk: tuple[EffectiveMCEvent, ...], expected: tuple[Decimal, ...] | None) -> ChunkResult:
@@ -229,6 +249,7 @@ def _parallel_chunks(
             decimal_context,
             cmd_implementation,
             native_config,
+            reach_implementation,
         ),
     ) as pool:
         yield from _ordered_chunks(pool, _worker_chunk, chunks, workers, required_print_window)
@@ -240,12 +261,16 @@ def validate_execution_options(
     checkpoint_batch_size: int,
     worker_mode: MCWorkerMode,
     cmd_implementation: CmdImplementation,
+    reach_implementation: ReachImplementation = "reference",
 ) -> None:
     if any(type(value) is not int or value < 1 for value in (workers, chunk_size, checkpoint_batch_size)):
         message = "MC worker count, chunk size and checkpoint batch size must be positive integers"
         raise MCRunError(message)
     if worker_mode not in ("process", "thread"):
         message = "Unknown MC worker mode"
+        raise MCRunError(message)
+    if worker_mode == "thread" and reach_implementation != "reference":
+        message = "Compiled engineering MC requires process workers; thread mode is not supported"
         raise MCRunError(message)
     if worker_mode == "thread" and cmd_implementation != "numba":
         message = "MC thread workers require explicit compiled CMD implementation (numba)"
@@ -281,11 +306,19 @@ def route_mc_chunks(
     required_print_window: tuple[Decimal, ...] | None = None,
     native_config: NativeConfiguration | None = None,
     retain_chunk: Callable[[tuple[EffectiveMCEvent, ...]], None] | None = None,
+    reach_implementation: ReachImplementation = "reference",
 ) -> Generator[ChunkResult, None, None]:
     chunks = _event_chunks(events, chunk_size, retain_chunk)
     if workers == 1:
         prepared = _prepare_mc_worker(
-            project_path, loaded, selected, wheel_artifact, header, cmd_implementation, native_config
+            project_path,
+            loaded,
+            selected,
+            wheel_artifact,
+            header,
+            cmd_implementation,
+            native_config,
+            reach_implementation,
         )
         for chunk in chunks:
             yield _route_chunk(prepared, chunk, required_print_window)
@@ -299,6 +332,7 @@ def route_mc_chunks(
             wheel_artifact=wheel_artifact,
             header=header,
             cmd_implementation=cmd_implementation,
+            reach_implementation=reach_implementation,
             native_config=native_config,
             required_print_window=required_print_window,
             worker_mode=worker_mode,
