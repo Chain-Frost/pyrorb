@@ -43,7 +43,13 @@ from .native_cmd import (
 )
 from .preparation_profile import direct_clock_hours, model_clock_hours
 from .project_json import LoadedProject, load_project
-from .reach_routing import ReachImplementation, ReachImplementationUnavailableError, ReachRuntimeIdentity
+from .reach_routing import (
+    ADAPTIVE_LOCAL_RELATIVE_TOLERANCE,
+    MAX_ADAPTIVE_SUBSTEPS,
+    ReachImplementation,
+    ReachImplementationUnavailableError,
+    ReachRuntimeIdentity,
+)
 from .rorb_model import to_json
 from .single_storm import Losses, PreparedCatchment, PreparedRainfallStorm
 
@@ -62,7 +68,13 @@ def create_engine_outcome_base(
         "num_isa": model.parameters.num_isa,
         "num_bursts": model.parameters.num_bursts,
     }
-    if (substeps := selection.conservative_substeps) is not None:
+    if selection.adaptive_routing:
+        settings.update(
+            routing_method="conservative-adaptive/1",
+            max_routing_substeps=MAX_ADAPTIVE_SUBSTEPS,
+            routing_local_relative_tolerance=str(ADAPTIVE_LOCAL_RELATIVE_TOLERANCE),
+        )
+    elif (substeps := selection.conservative_substeps) is not None:
         settings.update(routing_method="conservative-theta/1", routing_substeps=substeps)
     if model.storm.interval_depths_mm:
         settings.update(
@@ -142,12 +154,13 @@ def _python(
             "External rainfall, temporal pattern and curve assets are unprocessed",
         )
     substeps = base.effective_selection.conservative_substeps
+    adaptive = base.effective_selection.adaptive_routing
     try:
         if direct_rainfall is None:
             result = (
                 run_model(loaded.run, prepared=prepared, reach_implementation=reach_implementation)
-                if substeps is None
-                else run_conservative_model(loaded.run, routing_substeps=substeps, prepared=prepared)
+                if not adaptive and substeps is None
+                else run_conservative_model(loaded.run, routing_substeps=substeps, prepared=prepared, adaptive=adaptive)
             )
             horizon = loaded.run.storm.calculation_increments + 1
             clock = model_clock_hours(loaded.run.storm.timestep_hours, horizon)
@@ -175,6 +188,7 @@ def _python(
                 storm,
                 losses,
                 routing_substeps=substeps,
+                adaptive=adaptive,
                 reach_implementation=reach_implementation,
             )
             horizon = storm.calculation_increments + 1
@@ -391,7 +405,7 @@ def _attribute_reach_implementation(
         return attributed
     if implementation != "numba":
         return _failure(attributed, "invalid_input", "reach_implementation", "Unknown engineering reach implementation")
-    if base.effective_selection.engine != "python" or base.effective_selection.conservative_substeps is not None:
+    if base.effective_selection.engine != "python" or base.effective_selection.conservative_routing:
         return _failure(
             attributed, "invalid_input", "unused_reach_implementation", "Compiled reaches require python/engineering-v1"
         )

@@ -35,7 +35,7 @@ def exercise(package_root: Path, examples: Path, wheel: Path, work: Path) -> dic
     from pyrorb.arr_design_batch import run_design_batch  # noqa: PLC0415
     from pyrorb.engine_execution import run_engine_project  # noqa: PLC0415
     from pyrorb.engine_provenance import verify_installed_wheel  # noqa: PLC0415
-    from pyrorb.engine_types import EngineSelection  # noqa: PLC0415
+    from pyrorb.engine_types import CONSERVATIVE_ADAPTIVE_PROFILE, EngineSelection  # noqa: PLC0415
     from pyrorb.project_batch import ProjectBatchReport  # noqa: PLC0415
     from pyrorb.project_json import EmbeddedRun, Project, write_project  # noqa: PLC0415
     from pyrorb.rorb_model import RunModel, from_json  # noqa: PLC0415
@@ -97,6 +97,14 @@ def exercise(package_root: Path, examples: Path, wheel: Path, work: Path) -> dic
             "supplied": ProjectBatchReport((supplied,)).to_json(),
             "generated": generated.routed.to_json(),
         }
+    adaptive_selection = EngineSelection.for_engine("python", CONSERVATIVE_ADAPTIVE_PROFILE)
+    adaptive = run_engine_project(project, selection=adaptive_selection, wheel_artifact=wheel)
+    compatible = run_engine_project(project, selection=EngineSelection.for_engine("python"), wheel_artifact=wheel)
+    assert adaptive.status == "computed_unvalidated"
+    assert adaptive.effective_selection == adaptive_selection
+    assert adaptive.physical_time_hours == compatible.physical_time_hours
+    assert len(adaptive.hydrographs[0].discharge_m3_s) == len(adaptive.physical_time_hours)
+    receipts["adaptive"] = ProjectBatchReport((adaptive,)).to_json()
     check_optional_absence()
     cmd = run_engine_project(project, cmd_implementation="numba", detailed_cmd_diagnostics=False)
     engineering = run_engine_project(

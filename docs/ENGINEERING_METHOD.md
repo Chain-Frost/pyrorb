@@ -12,6 +12,25 @@ print-site/time attribution. The earlier prospective controls were recorded
 against `main` `c789c58` on 2026-11-15, before examining residuals;
 the historical candidate snapshot is not a fresh current computation.
 
+## Adaptive conservative candidate
+
+Select `python/conservative-adaptive-v1` or use
+`run_conservative_model(..., adaptive=True)`. The adaptive solver compares a
+coarse conservative step with two half steps and subdivides intervals requiring
+additional accuracy or stability. A local relative difference target of 0.001
+and a maximum of 64 dyadic subdivisions bound the work; capped implicit steps
+and binary64 precision-limited steps are counted separately. This is not a
+global error guarantee. Accepted integrated interval flux is transferred through
+the network without reconstructing it from sampled discharges. The output
+hydrograph retains the original model clock, including time zero.
+
+Only bounded ordinary reaches are supported; translations, storage structures
+and external channel exchanges are explicitly refused. The adaptive profile is
+source Python only; an explicit compiled request does not silently fall back.
+See the [qualification and performance receipt](work/2026-12-27-adaptive-conservative-routing.md).
+The fixed conservative and engineering-v1 profiles retain their existing
+meaning; no CMD compatibility or native acceptance is inferred.
+
 ## Explicit conservative candidate (held, not an admitted engine profile)
 
 [#321](https://github.com/Chain-Frost/pyrorb/pull/321) exposes `run_conservative_model(..., routing_substeps=...)` and `calculate_prepared_conservative_storm` for a declared routing subdivision without changing rainfall/output clocks. The theta method transfers actual integrated interval flux through the existing topology, with separate reach storage and unprinted physical-terminal diagnostics. Use the [method and adverse-evidence receipt](work/2026-12-02-issue4-conservative-routing.md); 64 subdivisions are not a universal recommendation. The existing engineering-v1 and CMD contracts, stored selections and default are unchanged. Explicit candidate-specific matched CMD and real-project comparisons remain necessary before production method admission. Integrated gross rainfall, source flux, reported volume and sampled-Q trapezoids are different quantities. See the [held integration receipt](work/2026-12-03-practical-engineering-integration.md).

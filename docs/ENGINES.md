@@ -12,6 +12,12 @@ or launched for normal Python use, inspection, installation or CI.
 
 The bounded [#119 CLI/text-file MVP](https://github.com/Chain-Frost/pyrorb/issues/119) was **delivered by merged #128** with five original seeds / 1,805 printed ordinates and full selected-engine JSON/CSV/text event/batch output; deterministic #136 ARR software uses the same runner. Original upstream PR16 producer, code-11/physical sites, default-engine scientific and generated-storm native claims remain separately open, not hidden by delivered software. Advanced #114–#118 are post-MVP; #96 is the current ordinary PyRomb target. No GUI or general native investigation is in scope.
 
+The independent engine also offers the explicit `python/conservative-adaptive-v1`
+profile for bounded ordinary reaches. Select it deliberately; neither the default
+nor existing saved selections change. Internal subdivisions are invisible in
+the hydrograph reporting clock. See the [adaptive qualification receipt](work/2026-12-27-adaptive-conservative-routing.md)
+for its limitations and measured performance.
+
 ## Workflow rules by stage and engine
 
 **CMD rule precedence.** Use a documented `rorb-cmd` rule where one exists. Otherwise

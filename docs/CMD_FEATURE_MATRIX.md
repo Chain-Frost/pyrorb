@@ -1,5 +1,7 @@
 # CMD 6.44 capability and acceptance matrix — single maintained inventory
 
+**Adaptive independent candidate (27 December 2026, #103).** The explicit `python/conservative-adaptive-v1` profile retains the original reporting grid and conserves actual integrated reach flux on bounded ordinary networks. It does not extend CMD compatibility or native qualification. [Controlled M17 and performance receipt](work/2026-12-27-adaptive-conservative-routing.md).
+
 **Published reader coverage (20 December 2026).** [Gauges](work/2026-12-09-issue414-ge652-editor-gauges.md) · [Translated links](work/2026-12-09-issue436-mixed-translated-links.md) · [Transfers](work/2026-12-09-issue437-ge652-transfers.md) · [Storage](work/2026-12-09-issue438-ge-storage-layouts.md). See the [PYR8 calibration and release assessment](work/2026-12-20-pyr8-integration.md) for the writer versions checked. #96 remains open for physical identity and native adapter limits.
 
 **Engineering original CATG follow-up (6 December 2026, #197).** The independent `python/engineering-v1` selection executes all 46 runnable original locators under the retained controlled wet inputs. Compared with the qualified `python-cmd` reference, the largest discharge error is 0.542% of reference peak, the largest physical-volume difference is 0.636%, and the peak sample agrees at every checked site. [Engineering work record](work/2026-12-06-original-catg-engineering.md).
