@@ -698,10 +698,17 @@ def _fit_interstation_continuing_loss(
 
 
 def _sum_series(left: tuple[float, ...], right: tuple[float, ...], message: str) -> tuple[float, ...]:
-    summed = tuple(a + b for a, b in zip(left, right, strict=True))
-    if any(not math.isfinite(value) for value in summed):
+    summed: list[float] = []
+    finite = True
+    for a, b in zip(left, right, strict=True):
+        value = a + b
+        if not math.isfinite(value):
+            finite = False
+        summed.append(value)
+    # Finish the strict zip before refusing overflow, as in the reference path.
+    if not finite:
         raise RoutingNumericalError(message)
-    return summed
+    return tuple(summed)
 
 
 def _apply_prescribed_transfer(
@@ -773,6 +780,17 @@ def calculate_prepared_storm(
         validate_reach_implementation(reach_implementation)
     transfer_grid = _prescribed_transfer_grid(prepared, storm, prescribed_transfers)
     excesses, sources = _prepare_sources(prepared, storm, losses)
+    if reach_implementation == "numba":
+        outputs, terminal = _route_compiled_network(prepared, sources, storm.timestep_hours)
+        return StormResult(
+            outputs,
+            excesses,
+            sources,
+            prepared.average_distance_km,
+            prepared.route_factors,
+            storm.timestep_hours,
+            terminal if prepared.catchment.unprinted_outlet_node is not None else None,
+        )
 
     def route(incoming: tuple[float, ...], coefficient: float, exponent: float) -> tuple[float, ...]:
         return route_reach(
@@ -782,7 +800,6 @@ def calculate_prepared_storm(
             time_step_hours=storm.timestep_hours,
             # Use the witnessed CMD target bound at half-hour and finer horizons.
             recession_floor=storm.timestep_hours <= 0.5,
-            implementation=reach_implementation,
         )
 
     translations: list[TranslationDiagnostic] = []
@@ -820,6 +837,32 @@ def calculate_prepared_storm(
         tuple(translations),
         tuple(transfers),
     )
+
+
+def _route_compiled_network(
+    prepared: PreparedCatchment, sources: tuple[tuple[float, ...], ...], timestep_hours: float
+) -> tuple[tuple[tuple[float, ...], ...], tuple[float, ...] | None]:
+    """Keep binary64 buffers across ordinary controls; retain the shared stack machine."""
+    from array import array  # noqa: PLC0415 -- buffers are only needed on the optional path
+
+    from ._engineering_compiled import combine_arrays, route_array  # noqa: PLC0415 -- optional dependency is lazy
+
+    def route(incoming: array[float], coefficient: float, exponent: float) -> array[float]:
+        return route_array(
+            incoming,
+            coefficient_k=coefficient,
+            exponent_m=exponent,
+            time_step_hours=timestep_hours,
+            recession_floor=timestep_hours <= 0.5,
+        )
+
+    outputs, terminal = _route_network(
+        prepared,
+        tuple(array("d", source) for source in sources),
+        route=route,
+        combine=combine_arrays,
+    )
+    return tuple(tuple(output) for output in outputs), None if terminal is None else tuple(terminal)
 
 
 def _interval_volumes(flow: ConservativeFlow, substeps: int, step: float) -> tuple[float, ...]:

@@ -5,7 +5,7 @@ from dataclasses import asdict
 
 import pytest
 
-from pyrorb.reach_routing import RoutingDomainError
+from pyrorb.reach_routing import RoutingDomainError, RoutingNumericalError
 from pyrorb.rorb_model import PatternBasis
 from pyrorb.single_storm import (
     Catchment,
@@ -15,6 +15,7 @@ from pyrorb.single_storm import (
     Storm,
     StormResult,
     TranslationDiagnostic,
+    _sum_series,  # pyright: ignore[reportPrivateUsage] -- direct numerical edge checks
     calculate_storm,
     distance_analysis,
     rainfall_excess,
@@ -185,3 +186,12 @@ def test_storm_diagnostics_preserve_mapping_and_isolate_mutable_records() -> Non
     del expected["translations"]
     del expected["channel_transfers"]
     assert ordinary.to_diagnostics() == expected
+
+
+def test_sum_series_preserves_order_and_strict_length_precedence() -> None:
+
+    assert _sum_series((1.0, -0.0), (2.0, -0.0), "overflow")[1].hex() == "-0x0.0p+0"
+    with pytest.raises(RoutingNumericalError, match="overflow"):
+        _sum_series((1e308,), (1e308,), "overflow")
+    with pytest.raises(ValueError, match=r"zip\(\) argument 2 is shorter"):
+        _sum_series((1e308, 0.0), (1e308,), "overflow")

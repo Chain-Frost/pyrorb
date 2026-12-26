@@ -233,6 +233,18 @@ def _next_outflow(
     )
 
 
+def _validate_reach_shape(
+    inflow_m3_s: Sequence[float], coefficient_k: float, exponent_m: float, time_step_hours: float
+) -> None:
+    _check_parameters(coefficient_k, exponent_m)
+    if not math.isfinite(time_step_hours) or time_step_hours <= 0.0:
+        message = "Timestep must be finite and positive, in hours."
+        raise RoutingDomainError(message)
+    if len(inflow_m3_s) == 0:
+        message = "At least one inflow ordinate is required."
+        raise RoutingDomainError(message)
+
+
 def route_reach(
     inflow_m3_s: Sequence[float],
     *,
@@ -250,13 +262,7 @@ def route_reach(
     This solves the *documented* relationship, but the exact RORB time-step,
     convergence and reporting conventions still require native acceptance.
     """
-    _check_parameters(coefficient_k, exponent_m)
-    if not math.isfinite(time_step_hours) or time_step_hours <= 0.0:
-        message = "Timestep must be finite and positive, in hours."
-        raise RoutingDomainError(message)
-    if len(inflow_m3_s) == 0:
-        message = "At least one inflow ordinate is required."
-        raise RoutingDomainError(message)
+    _validate_reach_shape(inflow_m3_s, coefficient_k, exponent_m, time_step_hours)
     for index, value in enumerate(inflow_m3_s):
         if not math.isfinite(value) or value < 0.0:
             message = f"Inflow ordinate {index} must be finite and nonnegative."
@@ -277,6 +283,11 @@ def route_reach(
     half_step = 0.5 * time_step_hours
     output = [inflow_m3_s[0]]
     for previous_inflow, current_inflow in pairwise(inflow_m3_s):
+        # For a fully dry interval the validated recurrence has exactly zero
+        # target and returns positive zero, regardless of k, m or timestep.
+        if previous_inflow == current_inflow == output[-1] == 0.0:
+            output.append(0.0)
+            continue
         output.append(
             _next_outflow(
                 previous_inflow=previous_inflow,
