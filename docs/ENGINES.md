@@ -6,7 +6,7 @@ or launched for normal Python use, inspection, installation or CI.
 
 | Engine | Selection | Availability / numerical qualification | Supported inputs | Outputs |
 | --- | --- | --- | --- | --- |
-| `python` | Explicit for now; intended future default; `engineering-v1` | Accepted bounded method and explicit-event batches (#6 closed, #97/#99/#101/#102); deferred residual #103, not full scientific qualification | Embedded or original file-backed S1 model, explicit DESIGN storm, supported one-ISA/pervious domain | Full ordered discharge, model-elapsed physical hours (starting 0), available Python numerical diagnostics |
+| `python` | Explicit for now; intended future default; `engineering-v1` | Accepted bounded method and explicit-event batches (#6 closed, #97/#99/#101/#102); deferred residual #103, not full scientific qualification | Bounded supplied DESIGN and interstation TEST; ordinary typed reaches, IL/CL or IL/RoC, ordinary impervious fractions, reference translations/storage/concentrated exchange and bounded generated rainfall/calibration; see feature matrix | Full ordered discharge, model-elapsed physical hours (starting 0), available Python numerical diagnostics |
 | `python-cmd` | **Temporary default**; `cmd-6.44` | Merged #132/#135/#108/#111/#113/#120; latest reviewed source/installed-wheel original 50 Q / 19,550 ordinates, 48 scalar pass/two undefined zero-time incomplete; full feature/site/physical #5 open | Supported admitted original DESIGN including historical graphical code-2/FI, bounded mode-2 and ordered ordinary code-7 | Complete source/site/clock Q outcomes for qualified profiles, not universal CMD/physical equivalence |
 | `rorb-cmd` | Explicit; `cmd-6.44` | User-installed executable; conditional native capture, not scientific approval | Original hash-verified `.par/.catg/.stm` project, DESIGN one ISA/burst/pluviograph, lumped kc, IL/CL | Complete validated native HydNNN discharges, exact raw native clocks/tokens and executable evidence; internal states unavailable |
 
@@ -126,14 +126,17 @@ the unchanged Illinois root iteration and convergence budget and no fast-math.
 The default remains `reference`, independently of the unchanged persisted
 engine/profile, and the existing `cmd_implementation` option remains separate.
 A selected but unavailable compiler returns `unavailable_engine`; unsupported
-controls and profiles refuse explicitly. No implicit fallback, CLI change,
-conservative-theta acceleration, or Monte Carlo ledger runtime selection is
-included. Ordinary direct gross-bin rainfall (uniform or ordered spatial)
+controls and profiles refuse explicitly. No implicit fallback or conservative-theta
+acceleration is included. Ordinary direct gross-bin rainfall (uniform or ordered spatial)
 and supplied events can explicitly select the same backend through
 `prepare_project_events`, `iter_project_events` and `run_project_events`
 using `reach_implementation="numba"`. Existing generated requests can be
-replayed without changing their schema or preparation; saved MC execution
-and its ledger still use the reference implementation. The project report records
+replayed without changing their schema or preparation. Saved/streamed MC
+execution uses the same solver: explicit `--reach-implementation numba`
+(or the API keyword) records runtime identity in the ledger and requires
+the same selection for resume, inspection, frequency, extension and replay.
+Only serial or process workers are admitted for compiled engineering; the
+reference default is unchanged. The project report records
 the requested implementation and versions of Numba, NumPy and llvmlite.
 Low-level `route_reach(..., implementation="numba")`, `calculate_storm`,
 `calculate_prepared_storm` and `run_model` expose the bounded option as well
@@ -142,7 +145,11 @@ Low-level `route_reach(..., implementation="numba")`, `calculate_storm`,
 See the [ENG-03 receipt](work/2026-12-26-eng03-compiled-reach.md) for bounded
 implementation agreement and measured, warmed synthetic speed. Neither
 implementation agreement nor speed establishes new native/physical/Monte
-Carlo acceptance.
+Carlo acceptance. See the [three-size benchmark](work/2026-12-26-eng05-matched-performance.md)
+for workloads where compiled CMD remains faster. The bounded independent
+linear fixed-storage profile is documented [here](work/2026-12-26-engineering-linear-storage.md).
+The [concentrated prescribed exchange](work/2026-12-26-eng-channel-exchange.md)
+is supplied individual DESIGN only (not compiled, generated or ordered batch).
 
 ## Reproducible command-line project example
 
