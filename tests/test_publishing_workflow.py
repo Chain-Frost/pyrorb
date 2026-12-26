@@ -133,20 +133,22 @@ def test_all_actions_expressions_are_closed() -> None:
         assert "}" not in without_expressions, f"Stray GitHub expression brace: {line}"
 
 
-def test_activation_requires_read_only_live_configuration_preflight() -> None:
+def test_quality_requires_every_matrix_lane_and_has_no_publication_permissions() -> None:
     quality = WORKFLOW.with_name("quality.yml").read_text(encoding="utf-8")
-    preflight = quality.split("  release-configuration:\n", 1)[1].split("  windows-python-313:\n", 1)[0]
-    assert "github.event.pull_request.number == 220" in preflight
-    assert "github.event.pull_request.head.repo.full_name == github.repository" in preflight
-    assert "vars.PYPI_ONE_SHOT_ENABLED" in preflight
-    assert "id-token:" not in preflight
-    assert "actions: write" not in preflight
-    assert "contents: write" not in preflight
-    assert "actions: read" in preflight
-    assert "environment:" not in preflight
-    assert "deployment-branch-policies?per_page=100" in preflight
-    assert "gh api" in preflight
+    assert "github.event.pull_request.number == 220" not in quality
+    assert "release-configuration" not in quality
+    assert "PYPI_ONE_SHOT_ENABLED" not in quality
+    assert "id-token:" not in quality
+    assert "actions: write" not in quality
+    assert "contents: write" not in quality
+    assert "environment:" not in quality
+    assert """github.event_name == 'pull_request' && '["3.11"]' || '["3.11","3.14"]'""" in quality
+    assert "tests/installed_wheel.py" in quality
+    assert 'python -m pytest -q --import-mode=importlib "$wheelSmoke"' in quality
+    assert "Source and installed-wheel CMD reports differ" in quality
     aggregate = quality.split("  windows-python-313:\n", 1)[1]
-    assert "needs: [windows-python-versions, release-configuration]" in aggregate
-    assert "$env:CONFIG_RESULT -ne 'success'" in aggregate
-    assert "$env:CONFIG_RESULT -ne 'skipped'" in aggregate
+    assert "needs: windows-python-versions" in aggregate
+    assert "if: ${{ always() }}" in aggregate
+    assert "MATRIX_RESULT: ${{ needs.windows-python-versions.result }}" in aggregate
+    assert "if ($env:MATRIX_RESULT -ne 'success') {" in aggregate
+    assert "throw 'All Python compatibility quality lanes must pass.'" in aggregate
