@@ -58,6 +58,7 @@ from .single_storm import (
     PreparedRainfallStorm,
     Storm,
     StormResult,
+    calculate_prepared_adaptive_storm,
     calculate_prepared_conservative_storm,
     calculate_prepared_storm,
     prepare_catchment,
@@ -461,13 +462,16 @@ def _require_conservative_system_balance(numerical: ConservativeStormResult) -> 
 
 
 def run_conservative_model(
-    model: RunModel, *, routing_substeps: int, prepared: PreparedCatchment | None = None
+    model: RunModel, *, routing_substeps: int | None, prepared: PreparedCatchment | None = None, adaptive: bool = False
 ) -> RunResult:
     """Explicit candidate routing on a declared subgrid, retaining source and print identities.
 
     This API does not change persisted engineering-v1 or CMD engine selections.
     The returned numerical diagnostics contain actual interval volumes and storage.
     """
+    if adaptive == (routing_substeps is not None):
+        error = RunInputError("invalid", "routing_profile", "Select either fixed substeps or adaptive routing")
+        raise error
     catchment, storm, losses, kc, m, _transfers = _validated_solver_inputs(model)
     if prepared is not None and (prepared.catchment != catchment or prepared.kc != kc or prepared.m != m):
         error = RunInputError("invalid", "prepared_mismatch", "Prepared geometry or routing parameters differ")
@@ -475,9 +479,13 @@ def run_conservative_model(
     try:
         if prepared is None:
             prepared = prepare_catchment(catchment, kc=kc, m=m)
-        numerical = calculate_prepared_conservative_storm(
-            prepared, storm, losses=losses, routing_substeps=routing_substeps
-        )
+        numerical: ConservativeStormResult
+        if routing_substeps is None:
+            numerical = calculate_prepared_adaptive_storm(prepared, storm, losses=losses)
+        else:
+            numerical = calculate_prepared_conservative_storm(
+                prepared, storm, losses=losses, routing_substeps=routing_substeps
+            )
         _require_conservative_system_balance(numerical)
     except (RoutingNumericalError, ArithmeticError) as exc:
         error = RunInputError("unsupported", "solver_numerical", str(exc))
@@ -495,6 +503,7 @@ def run_prepared_rainfall(
     losses: Losses,
     *,
     routing_substeps: int | None = None,
+    adaptive: bool = False,
     reach_implementation: ReachImplementation = "reference",
 ) -> RunResult:
     """Route admitted direct forcing against its verified prepared source geometry.
@@ -505,12 +514,19 @@ def run_prepared_rainfall(
     A declared subdivision selects the explicit conservative candidate;
     the historical default remains engineering-v1.
     """
-    if routing_substeps is not None and reach_implementation != "reference":
+    if adaptive and routing_substeps is not None:
+        error = RunInputError("invalid", "routing_profile", "Select either fixed substeps or adaptive routing")
+        raise error
+    if (adaptive or routing_substeps is not None) and reach_implementation != "reference":
         error = RunInputError("invalid", "unused_reach_implementation", "Compiled reaches require engineering-v1")
         raise error
     try:
         numerical: StormResult
-        if routing_substeps is None:
+        if adaptive:
+            adaptive_result = calculate_prepared_adaptive_storm(prepared, storm, losses=losses)
+            _require_conservative_system_balance(adaptive_result)
+            numerical = adaptive_result
+        elif routing_substeps is None:
             numerical = calculate_prepared_storm(
                 prepared, storm, losses=losses, reach_implementation=reach_implementation
             )

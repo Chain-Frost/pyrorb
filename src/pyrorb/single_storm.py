@@ -15,11 +15,18 @@ from itertools import pairwise
 from typing import Literal, TypeVar
 
 from pyrorb.reach_routing import (
+    ADAPTIVE_LOCAL_RELATIVE_TOLERANCE,
+    MAX_ADAPTIVE_SUBSTEPS,
+    AdaptiveFlow,
     ConservativeFlow,
     ReachImplementation,
     RoutingDomainError,
     RoutingNumericalError,
+    adaptive_interval_volumes,
+    adaptive_source_flow,
+    combine_adaptive_flows,
     linear_source_flow,
+    route_adaptive_reach,
     route_conservative_reach,
     route_reach,
     storage_volume,
@@ -214,11 +221,29 @@ class ConservativeReachBalance:
 class ConservativeStormResult(StormResult):
     """Explicit candidate method; endpoint trapezoids are not its integrated flux."""
 
-    routing_substeps: int
+    routing_substeps: int | None
     outlet_interval_volumes_m3: tuple[tuple[float, ...], ...]
     reach_balances: tuple[ConservativeReachBalance, ...]
     unprinted_outlet_interval_volumes_m3: tuple[float, ...] | None = None
-    routing_method: Literal["conservative-theta/1"] = "conservative-theta/1"
+    routing_method: Literal["conservative-theta/1", "conservative-adaptive/1"] = "conservative-theta/1"
+
+
+@dataclass(frozen=True, slots=True)
+class AdaptiveReachBalance(ConservativeReachBalance):
+    """Local work counts in addition to actual interval volumes."""
+
+    accepted_steps: int
+    split_steps: int
+    max_segments: int
+    precision_steps: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AdaptiveStormResult(ConservativeStormResult):
+    """Explicit adaptively refined flux; no uniform subgrid is implied."""
+
+    max_routing_substeps: int = MAX_ADAPTIVE_SUBSTEPS
+    local_relative_tolerance: float = ADAPTIVE_LOCAL_RELATIVE_TOLERANCE
 
 
 @dataclass(frozen=True, slots=True)
@@ -964,6 +989,60 @@ def calculate_prepared_conservative_storm(
         unprinted_outlet_interval_volumes_m3=(
             None if unprinted is None else _interval_volumes(unprinted, routing_substeps, step)
         ),
+    )
+
+
+def calculate_prepared_adaptive_storm(
+    prepared: PreparedCatchment, storm: Storm | PreparedRainfallStorm, *, losses: Losses
+) -> AdaptiveStormResult:
+    """Stability-driven dyadic subdivision with actual flux passed downstream."""
+    if any(command.code not in (1, 2, 3, 4, 5, 7) for command in prepared.catchment.controls):
+        message = "Adaptive routing supports only ordinary source/reach/confluence/print controls."
+        raise RoutingDomainError(message)
+    if not math.isfinite(storm.timestep_hours) or storm.timestep_hours / MAX_ADAPTIVE_SUBSTEPS <= 0.0:
+        message = "Adaptive routing timestep is not representable."
+        raise RoutingDomainError(message)
+    excesses, sources = _prepare_sources(prepared, storm, losses)
+    flows = tuple(adaptive_source_flow(source) for source in sources)
+    balances: list[ConservativeReachBalance] = []
+    hours = storm.timestep_hours
+
+    def route(incoming: AdaptiveFlow, coefficient: float, exponent: float) -> AdaptiveFlow:
+        outgoing, work = route_adaptive_reach(
+            incoming, coefficient_k=coefficient, exponent_m=exponent, time_step_hours=hours
+        )
+        storage = tuple(
+            storage_volume(value, coefficient_k=coefficient, exponent_m=exponent) for value in outgoing.samples_m3_s
+        )
+        balances.append(
+            AdaptiveReachBalance(
+                adaptive_interval_volumes(incoming, hours),
+                adaptive_interval_volumes(outgoing, hours),
+                storage,
+                work.implicit,
+                work.accepted,
+                work.splits,
+                work.max_segments,
+                work.precision_steps,
+            )
+        )
+        return outgoing
+
+    outputs, terminal = _route_network(prepared, flows, route=route, combine=combine_adaptive_flows)
+    unprinted = terminal if prepared.catchment.unprinted_outlet_node is not None else None
+    return AdaptiveStormResult(
+        tuple(flow.samples_m3_s for flow in outputs),
+        excesses,
+        sources,
+        prepared.average_distance_km,
+        prepared.route_factors,
+        hours,
+        unprinted_outlet_m3_s=None if unprinted is None else unprinted.samples_m3_s,
+        routing_substeps=None,
+        outlet_interval_volumes_m3=tuple(adaptive_interval_volumes(flow, hours) for flow in outputs),
+        reach_balances=tuple(balances),
+        unprinted_outlet_interval_volumes_m3=None if unprinted is None else adaptive_interval_volumes(unprinted, hours),
+        routing_method="conservative-adaptive/1",
     )
 
 

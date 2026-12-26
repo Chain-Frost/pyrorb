@@ -12,7 +12,7 @@ import pytest
 from pyrorb.arr_design_batch import run_design_batch
 from pyrorb.arr_result_summary import summarize_deterministic_results
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import CONSERVATIVE_THETA_PROFILE, EngineSelection
+from pyrorb.engine_types import CONSERVATIVE_ADAPTIVE_PROFILE, CONSERVATIVE_THETA_PROFILE, EngineSelection
 from pyrorb.integration import run_conservative_model
 from pyrorb.project_batch import load_event_request, run_project_events
 from pyrorb.project_execution import run_project
@@ -247,11 +247,12 @@ def test_explicit_workflow_profile_does_not_fallback_on_wet_refusal(tmp_path: Pa
     assert EngineSelection().engine == "python-cmd"
 
 
-def test_conservative_design_dispatch_and_prepared_event_replay(tmp_path: Path) -> None:
+@pytest.mark.parametrize("profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE])
+def test_conservative_design_dispatch_and_prepared_event_replay(tmp_path: Path, profile: str) -> None:
     examples = Path(__file__).parents[1] / "examples"
     model = from_json((examples / "synthetic-run.json").read_text(encoding="utf-8"))
     assert isinstance(model, RunModel)
-    selected = EngineSelection.for_engine("python", CONSERVATIVE_THETA_PROFILE)
+    selected = EngineSelection.for_engine("python", profile)
     project = tmp_path / "project.json"
     write_project(project, Project("design_candidate", "explicit", EmbeddedRun(model), engine=selected))
     config = tmp_path / "design.json"
@@ -271,7 +272,7 @@ def test_conservative_design_dispatch_and_prepared_event_replay(tmp_path: Path) 
                 "aep_labels": ["1%"],
                 "dry_tail_min": 120,
                 "engine": "python",
-                "numerical_profile": CONSERVATIVE_THETA_PROFILE,
+                "numerical_profile": profile,
                 "loss": {"mode": "project_il_cl"},
             }
         ),
@@ -283,9 +284,13 @@ def test_conservative_design_dispatch_and_prepared_event_replay(tmp_path: Path) 
     for outcome in result.routed.outcomes:
         assert outcome.status == "computed_unvalidated"
         assert outcome.effective_selection == selected
-        assert outcome.effective_inputs["routing_substeps"] == 64
         assert outcome.python_diagnostics is not None
-        assert outcome.python_diagnostics["routing_method"] == "conservative-theta/1"
+        if profile == CONSERVATIVE_ADAPTIVE_PROFILE:
+            assert outcome.effective_inputs["max_routing_substeps"] == 64
+            assert outcome.python_diagnostics["routing_method"] == "conservative-adaptive/1"
+        else:
+            assert outcome.effective_inputs["routing_substeps"] == 64
+            assert outcome.python_diagnostics["routing_method"] == "conservative-theta/1"
     request = tmp_path / "events.json"
     request.write_text(json.dumps(result.event_request), encoding="utf-8")
     events = load_event_request(request)
@@ -294,4 +299,4 @@ def test_conservative_design_dispatch_and_prepared_event_replay(tmp_path: Path) 
     assert replay.outcomes[0] == result.routed.outcomes[0]
     summary = summarize_deterministic_results(result.effective, json.loads(result.routed.to_json()))
     assert summary.data["engine"] == "python"
-    assert summary.data["numerical_profile"] == CONSERVATIVE_THETA_PROFILE
+    assert summary.data["numerical_profile"] == profile
