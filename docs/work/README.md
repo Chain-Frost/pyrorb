@@ -32,6 +32,7 @@ also preserves records that were never indexed.
 - [Single test-machine handoff](2026-12-20-pyr7-local.md) and
   [issue #451](https://github.com/Chain-Frost/pyrorb/issues/451): deferred local reference and
   offline ARR donor work. Do not restart native execution during the pause.
+- [Standard RORB input project (#459)](2026-12-27-issue459-standard-project.md) — synthetic three-approach native CMD handoff, stable input identities and isolated operator preparation.
 - [Explicit Datapack ARR consumer #407](2026-12-06-issue407-datapack-arr-patterns.md) and
   [bounded MVP acceptance](2026-12-06-pyr6-mvp-acceptance.md); final scientific/engineering
   acceptance remains separate from preliminary publication.
