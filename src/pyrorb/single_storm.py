@@ -9,6 +9,7 @@ The time/phase and independently selected loss-crossing rules are not CMD parity
 """
 
 import math
+from bisect import bisect_left
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from itertools import pairwise
@@ -50,8 +51,12 @@ class Control:
     reach_type: ReachType = ReachType.NATURAL
     slope: float | None = None
     storage: Storage | None = None
-    channel_io_type: Literal[0, 1] | None = None
+    channel_io_type: Literal[-1, 0, 1] | None = None
     channel_io_formula: tuple[float, float, float, float] | None = None
+    channel_io_table: tuple[tuple[float, float], ...] = ()
+    channel_io_id: int = 0
+    reuse_channel_io: bool = False
+    channel_io_reaches: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +144,14 @@ class ChannelTransferDiagnostic:
 
 
 @dataclass(frozen=True, slots=True)
+class LateralChannelTransferDiagnostic(ChannelTransferDiagnostic):
+    """One physical end of a distributed channel exchange on an identified reach."""
+
+    reach_index_one_based: int
+    at_reach_outlet: bool
+
+
+@dataclass(frozen=True, slots=True)
 class StormResult:
     """Pure calculation output, with no implied native numeric equivalence."""
 
@@ -184,18 +197,24 @@ class StormResult:
                 for item in self.translations
             )
         if self.channel_transfers:
-            data["channel_transfers"] = tuple(
-                {
-                    "control_index_one_based": item.control_index_one_based,
-                    "inflow_to_channel": item.inflow_to_channel,
-                    "upstream": item.upstream,
-                    "requested": item.requested,
-                    "downstream": item.downstream,
-                    "transfer": item.transfer,
-                }
-                for item in self.channel_transfers
-            )
+            data["channel_transfers"] = tuple(_channel_transfer_diagnostics(item) for item in self.channel_transfers)
         return data
+
+
+def _channel_transfer_diagnostics(item: ChannelTransferDiagnostic) -> dict[str, object]:
+    """Expose immutable vectors without recursively copying every ordinate."""
+    result: dict[str, object] = {
+        "control_index_one_based": item.control_index_one_based,
+        "inflow_to_channel": item.inflow_to_channel,
+        "upstream": item.upstream,
+        "requested": item.requested,
+        "downstream": item.downstream,
+        "transfer": item.transfer,
+    }
+    if isinstance(item, LateralChannelTransferDiagnostic):
+        result["reach_index_one_based"] = item.reach_index_one_based
+        result["at_reach_outlet"] = item.at_reach_outlet
+    return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,6 +268,12 @@ class AdaptiveStormResult(ConservativeStormResult):
 
 
 @dataclass(frozen=True, slots=True)
+class _LateralShare:
+    control_index_one_based: int
+    half_share: float
+
+
+@dataclass(frozen=True, slots=True)
 class PreparedCatchment:
     """Only immutable event-independent geometry, ordering and coefficients.
 
@@ -263,6 +288,7 @@ class PreparedCatchment:
     route_factors: tuple[float, ...]
     reach_coefficients: tuple[float, ...]
     reach_exponents: tuple[float, ...] = ()
+    lateral_plan: tuple[_LateralShare | None, ...] = ()
 
 
 def _check_finite_nonnegative(value: float, label: str) -> None:
@@ -291,8 +317,8 @@ def _check_outlet(catchment: Catchment) -> None:
 
 
 def _check_catchment(catchment: Catchment) -> None:
-    if not catchment.areas_km2:
-        message = "At least one subarea is required."
+    if not catchment.areas_km2 and catchment.interstation:
+        message = "Interstation routing requires rainfall subareas for local flow distances."
         raise RoutingDomainError(message)
     for area in catchment.areas_km2:
         _check_finite_nonnegative(area, "Subarea area")
@@ -338,9 +364,9 @@ def _check_control(command: Control) -> None:
 def _check_channel_transfer(command: Control) -> None:
     direction = command.channel_io_type
     if (command.code in (9, 19)) != (direction is not None) or (
-        direction is not None and (type(direction) is not int or direction not in (0, 1))
+        direction is not None and (type(direction) is not int or direction not in (-1, 0, 1))
     ):
-        message = "Only codes 9 and 19 require a channel transfer direction (0 or 1)."
+        message = "Only codes 9 and 19 require a channel transfer direction (-1, 0 or 1)."
         raise RoutingDomainError(message)
     if command.channel_io_formula is not None:
         a, b, c, d = command.channel_io_formula
@@ -349,6 +375,46 @@ def _check_channel_transfer(command: Control) -> None:
             raise RoutingDomainError(message)
         for value in (a, c, d):
             _check_finite_nonnegative(value, "Channel I/O formula a, c and d")
+
+    if command.channel_io_table:
+        pairs = command.channel_io_table
+        if direction is None or command.channel_io_formula is not None or len(pairs) < 2 or pairs[0][1] != 0:
+            message = "Channel I/O table requires a transfer control, two knots and zero first transfer."
+            raise RoutingDomainError(message)
+        for q, transfer in pairs:
+            _check_finite_nonnegative(q, "Channel I/O table discharge")
+            _check_finite_nonnegative(transfer, "Channel I/O table transfer")
+        if any(left[0] >= right[0] for left, right in pairwise(pairs)):
+            message = "Channel I/O table discharges must strictly increase at the float boundary."
+            raise RoutingDomainError(message)
+    _check_channel_transfer_membership(command)
+
+
+def _check_channel_transfer_membership(command: Control) -> None:
+    direction = command.channel_io_type
+    if type(command.channel_io_id) is not int or type(command.reuse_channel_io) is not bool:
+        message = "Channel I/O storage requires an integer ID and boolean reuse indicator."
+        raise RoutingDomainError(message)
+    if type(command.channel_io_reaches) is not int or command.channel_io_reaches < -1:
+        message = "Channel I/O reach count must be zero, positive or -1."
+        raise RoutingDomainError(message)
+    if direction is None and (command.channel_io_id or command.reuse_channel_io or command.channel_io_reaches):
+        message = "Only channel I/O controls can specify storage or distribution."
+        raise RoutingDomainError(message)
+    if command.reuse_channel_io and (
+        not command.channel_io_id
+        or direction == -1
+        or command.channel_io_formula is not None
+        or command.channel_io_table
+    ):
+        message = "Recovery requires a prior hydrograph ID and no other transfer definition."
+        raise RoutingDomainError(message)
+    if direction == -1 and not command.channel_io_id:
+        message = "Effluent-first diversion requires a hydrograph ID."
+        raise RoutingDomainError(message)
+    if command.channel_io_reaches and (direction == -1 or (command.channel_io_id and not command.reuse_channel_io)):
+        message = "Distributed channel I/O cannot store a hydrograph or continue onto effluent."
+        raise RoutingDomainError(message)
 
 
 def _effective_length(reach: Control) -> float:
@@ -412,7 +478,22 @@ def _distance_analysis(  # noqa: C901 -- stack machine
                     raise RoutingDomainError(message)
                 running = {index: distance + command.reach_length_km for index, distance in running.items()}
                 reaches.append(_effective_length(command))
-            case 6 | 7 | 8 | 9 | 16 | 18 | 19:
+            case 9 | 19:
+                if running is None and not command.channel_io_reaches:
+                    if command.channel_io_type == 1 and (
+                        command.reuse_channel_io
+                        or (
+                            not catchment.areas_km2
+                            and command.channel_io_formula is None
+                            and not command.channel_io_table
+                        )
+                    ):
+                        # Prescribed/recovered flows introduce no rainfall area or source distance.
+                        running = {}
+                    else:
+                        message = "Concentrated exchange requires a running hydrograph."
+                        raise RoutingDomainError(message)
+            case 6 | 7 | 8 | 16 | 18:
                 if running is None:
                     message = "Cannot print or translate an uninitialised hydrograph."
                     raise RoutingDomainError(message)
@@ -427,6 +508,10 @@ def _distance_analysis(  # noqa: C901 -- stack machine
     if running is None or set(running) != set(range(source_index)):
         message = "Final computational outlet must contain each subarea once."
         raise RoutingDomainError(message)
+    if not catchment.areas_km2:
+        # Area-free flood routing uses relative delay F*L (R1 Eq. 2-4).
+        # No average source distance exists; 0.0 is the numerical sentinel.
+        return 0.0, tuple(reaches), ()
     total_area = math.fsum(catchment.areas_km2)
     dav = math.fsum(area * running[index] for index, area in enumerate(catchment.areas_km2)) / total_area
     if not math.isfinite(dav) or dav <= 0:
@@ -494,6 +579,66 @@ def rainfall_excess(
     return tuple(excess)
 
 
+def _validate_saved_channel_reuse(catchment: Catchment) -> None:
+    """Do not reintroduce the same physical diverted volume more than once.
+
+    A saved positive inflow is a reusable external forcing template (each
+    application is a separate external exchange). A saved diversion instead
+    represents a physical separated branch, not a source of additional water.
+    """
+    definitions: dict[int, Literal[-1, 0, 1]] = {}
+    recovered: set[int] = set()
+    for command in catchment.controls:
+        identifier = command.channel_io_id
+        direction = command.channel_io_type
+        if not identifier or direction is None:
+            continue
+        if not command.reuse_channel_io:
+            if identifier in definitions:
+                message = f"Duplicate stored channel I/O hydrograph ID {identifier}."
+                raise RoutingDomainError(message)
+            definitions[identifier] = direction
+            continue
+        if identifier not in definitions:
+            message = f"Unresolved channel I/O hydrograph ID {identifier}."
+            raise RoutingDomainError(message)
+        if definitions[identifier] != 1:
+            if direction != 1 or identifier in recovered:
+                message = "A physical diverted hydrograph can be recovered as inflow only once."
+                raise RoutingDomainError(message)
+            recovered.add(identifier)
+
+
+def _prepare_lateral_plan(catchment: Catchment) -> tuple[_LateralShare | None, ...]:
+    """Allocate half-length shares using physical reaches in computational order."""
+    if not any(command.channel_io_reaches for command in catchment.controls):
+        return ()
+    lengths = tuple(command.reach_length_km for command in catchment.controls if command.code in (1, 2, 5))
+    shares: list[_LateralShare | None] = [None] * len(lengths)
+    reached = end = 0
+    for position, command in enumerate(catchment.controls, start=1):
+        if command.code in (1, 2, 5):
+            reached += 1
+        count = command.channel_io_reaches
+        if not count:
+            continue
+        if reached < end:
+            message = "Distributed channel I/O reach populations overlap."
+            raise RoutingDomainError(message)
+        end = len(lengths) if count == -1 else min(reached + count, len(lengths))
+        total = math.fsum(lengths[reached:end])
+        if reached >= end or not math.isfinite(total) or total <= 0:
+            message = "Distributed channel I/O requires a positive remaining reach population."
+            raise RoutingDomainError(message)
+        for index in range(reached, end):
+            share = lengths[index] / total / 2
+            if lengths[index] > 0 and share <= 0:
+                message = "Distributed channel I/O reach share underflowed."
+                raise RoutingNumericalError(message)
+            shares[index] = _LateralShare(position, share)
+    return tuple(shares)
+
+
 def prepare_catchment(catchment: Catchment, *, kc: float, m: float) -> PreparedCatchment:
     """Validate and compute event-independent natural-reach coefficients once."""
     _check_finite_nonnegative(kc, "kc")
@@ -501,6 +646,7 @@ def prepare_catchment(catchment: Catchment, *, kc: float, m: float) -> PreparedC
         message = "m must be finite and positive."
         raise RoutingDomainError(message)
     dav, factors, means = _distance_analysis(catchment)
+    _validate_saved_channel_reuse(catchment)
     local_routing = {
         reach: (area.kc * (dav / mean), area.m)
         for area, mean in zip(catchment.interstation, means, strict=True)
@@ -511,7 +657,16 @@ def prepare_catchment(catchment: Catchment, *, kc: float, m: float) -> PreparedC
     if any(not math.isfinite(value) or value < 0.0 for value in coefficients):
         message = "Prepared reach coefficient overflowed or became negative."
         raise RoutingDomainError(message)
-    return PreparedCatchment(catchment, kc, m, dav, factors, coefficients, tuple(exponent for _, exponent in routing))
+    return PreparedCatchment(
+        catchment,
+        kc,
+        m,
+        dav,
+        factors,
+        coefficients,
+        tuple(exponent for _, exponent in routing),
+        _prepare_lateral_plan(catchment),
+    )
 
 
 def calculate_storm(
@@ -612,12 +767,25 @@ def _prepared_storm_rainfalls(catchment: Catchment, storm: PreparedRainfallStorm
     return (storm.rainfall_mm,) * storm.subarea_count
 
 
+def _area_free_rainfall(storm: Storm) -> tuple[tuple[float, ...], ...]:
+    if storm.percentages or storm.depths_mm or storm.preburst_bins or storm.pattern_basis != "percent_of_depth":
+        message = "Area-free routing requires an empty rainfall representation."
+        raise RoutingDomainError(message)
+    return ()
+
+
 def represented_storm_rainfalls(
     catchment: Catchment, storm: Storm | PreparedRainfallStorm
 ) -> tuple[tuple[float, ...], ...]:
     """Materialise gross interval rainfall in catchment source order."""
     if isinstance(storm, PreparedRainfallStorm):
         return _prepared_storm_rainfalls(catchment, storm)
+    if not catchment.areas_km2:
+        return _area_free_rainfall(storm)
+    return _weighted_storm_rainfalls(catchment, storm)
+
+
+def _weighted_storm_rainfalls(catchment: Catchment, storm: Storm) -> tuple[tuple[float, ...], ...]:
     if len(storm.depths_mm) != len(catchment.areas_km2):
         message = "Each subarea must have one rainfall depth."
         raise RoutingDomainError(message)
@@ -763,6 +931,76 @@ def _apply_channel_transfer(
     return ChannelTransferDiagnostic(position, inflow, incoming, requested, downstream, actual)
 
 
+def _requested_channel_transfer(
+    incoming: tuple[float, ...],
+    command: Control,
+    position: int,
+    transfer_grid: dict[int, tuple[float, ...]],
+    saved: dict[int, tuple[float, ...]],
+) -> tuple[float, ...]:
+    """Resolve a fresh request on the existing physical grid."""
+    if command.reuse_channel_io:
+        try:
+            return saved[command.channel_io_id]
+        except KeyError as exc:
+            message = "Unresolved channel I/O hydrograph ID."
+            raise RoutingDomainError(message) from exc
+    if (formula := command.channel_io_formula) is not None:
+        a, b, c, d = formula
+        try:
+            requested = tuple(a + c * max(q - b, 0.0) ** d for q in incoming)
+        except OverflowError as exc:
+            message = "Channel I/O formula overflowed."
+            raise RoutingNumericalError(message) from exc
+        if any(not math.isfinite(value) for value in requested):
+            message = "Channel I/O formula overflowed."
+            raise RoutingNumericalError(message)
+        return requested
+    if pairs := command.channel_io_table:
+        discharges = tuple(q for q, _ in pairs)
+        requested_list: list[float] = []
+        for q in incoming:
+            if q <= discharges[0]:
+                requested_list.append(0.0)
+                continue
+            upper = bisect_left(discharges, q)
+            if upper == len(pairs):
+                message = f"Discharge {q} m3/s is outside the channel I/O table range."
+                raise RoutingDomainError(message)
+            q0, y0 = pairs[upper - 1]
+            q1, y1 = pairs[upper]
+            fraction = (q - q0) / (q1 - q0)
+            requested_list.append(y0 + fraction * (y1 - y0))
+        return tuple(requested_list)
+    return transfer_grid[position]
+
+
+def _concentrated_channel_transfer(
+    incoming: tuple[float, ...] | None,
+    command: Control,
+    position: int,
+    transfer_grid: dict[int, tuple[float, ...]],
+    saved: dict[int, tuple[float, ...]],
+    horizon: int,
+) -> ChannelTransferDiagnostic:
+    """Execute a concentrated operation and retain its identified stored branch."""
+    if incoming is None:
+        if command.channel_io_type != 1 or (
+            not command.reuse_channel_io and (command.channel_io_formula is not None or command.channel_io_table)
+        ):
+            message = "Channel I/O needs a running hydrograph or a prescribed/recovered inflow."
+            raise RoutingDomainError(message)
+        incoming = (0.0,) * horizon
+    requested = _requested_channel_transfer(incoming, command, position, transfer_grid, saved)
+    record = _apply_channel_transfer(incoming, requested, inflow=command.channel_io_type == 1, position=position)
+    if command.channel_io_id and not command.reuse_channel_io:
+        if command.channel_io_id in saved:
+            message = f"Duplicate stored channel I/O hydrograph ID {command.channel_io_id}."
+            raise RoutingDomainError(message)
+        saved[command.channel_io_id] = record.downstream if command.channel_io_type == -1 else record.transfer
+    return record
+
+
 def _prescribed_transfer_grid(
     prepared: PreparedCatchment,
     storm: Storm | PreparedRainfallStorm,
@@ -772,22 +1010,17 @@ def _prescribed_transfer_grid(
         index for index, command in enumerate(prepared.catchment.controls) if command.code in (9, 19)
     )
     prescribed_positions = tuple(
-        index for index in transfer_positions if prepared.catchment.controls[index].channel_io_formula is None
+        index
+        for index in transfer_positions
+        if prepared.catchment.controls[index].channel_io_formula is None
+        and not prepared.catchment.controls[index].channel_io_table
+        and not prepared.catchment.controls[index].reuse_channel_io
     )
     if tuple(item[0] for item in prescribed_transfers) != prescribed_positions:
         message = "Prescribed transfer definitions must match channel I/O controls in order."
         raise RoutingDomainError(message)
-    if transfer_positions and (
-        not isinstance(storm, Storm)
-        or len(transfer_positions) != 1
-        or prepared.catchment.interstation
-        or prepared.catchment.unprinted_outlet_node is not None
-        or any(
-            command.code not in (1, 2, 3, 4, 5, 7, 9, 19) or command.reach_type != ReachType.NATURAL
-            for command in prepared.catchment.controls
-        )
-    ):
-        message = "Channel transfer requires one concentrated exchange in ordinary supplied DESIGN."
+    if transfer_positions and not isinstance(storm, Storm):
+        message = "Channel transfer requires a supplied DESIGN storm."
         raise RoutingDomainError(message)
     transfer_grid: dict[int, tuple[float, ...]] = {}
     count = storm.calculation_increments + 1
@@ -802,6 +1035,39 @@ def _prescribed_transfer_grid(
     return transfer_grid
 
 
+def _validate_area_free_event(
+    prepared: PreparedCatchment,
+    storm: Storm | PreparedRainfallStorm,
+    losses: Losses,
+    transfer_grid: dict[int, tuple[float, ...]],
+) -> None:
+    if prepared.catchment.areas_km2:
+        return
+    # The empty rainfall sequence validates losses without creating sources.
+    rainfall_excess((), losses=losses, timestep_hours=storm.timestep_hours)
+    if prepared.route_factors and (losses != Losses(0, 0) or any(values[0] for values in transfer_grid.values())):
+        message = "Area-free channel routing requires zero first-sample inflow and zero IL/CL losses."
+        raise RoutingDomainError(message)
+
+
+def _validate_engineering_reach_backend(prepared: PreparedCatchment, reach_implementation: ReachImplementation) -> bool:
+    """Refuse unsupported selections without silently changing reach kernels."""
+    has_transfers = any(command.code in (9, 19) for command in prepared.catchment.controls)
+    if reach_implementation != "reference":
+        if has_transfers:
+            if any(command.code not in (1, 2, 3, 4, 5, 7, 9, 19) for command in prepared.catchment.controls):
+                message = "Compiled transfer reaches do not yet support storage or translations."
+                raise RoutingDomainError(message)
+        elif any(
+            command.code not in (1, 2, 3, 4, 5, 7) or command.reach_type != ReachType.NATURAL
+            for command in prepared.catchment.controls
+        ):
+            message = "Compiled engineering reaches require ordinary natural-reach controls 1/2/3/4/5/7."
+            raise RoutingDomainError(message)
+        validate_reach_implementation(reach_implementation)
+    return has_transfers
+
+
 def calculate_prepared_storm(
     prepared: PreparedCatchment,
     storm: Storm | PreparedRainfallStorm,
@@ -812,17 +1078,11 @@ def calculate_prepared_storm(
     reach_implementation: ReachImplementation = "reference",
 ) -> StormResult:
     """Execute engineering-v1 with immutable geometry and fresh local state."""
-    if reach_implementation != "reference":
-        if any(
-            command.code not in (1, 2, 3, 4, 5, 7) or command.reach_type != ReachType.NATURAL
-            for command in prepared.catchment.controls
-        ):
-            message = "Compiled engineering reaches require ordinary natural-reach controls 1/2/3/4/5/7."
-            raise RoutingDomainError(message)
-        validate_reach_implementation(reach_implementation)
+    has_transfers = _validate_engineering_reach_backend(prepared, reach_implementation)
     transfer_grid = _prescribed_transfer_grid(prepared, storm, prescribed_transfers)
+    _validate_area_free_event(prepared, storm, losses, transfer_grid)
     excesses, sources = _prepare_sources(prepared, storm, losses)
-    if reach_implementation == "numba":
+    if reach_implementation == "numba" and not has_transfers:
         outputs, terminal = _route_compiled_network(prepared, sources, storm.timestep_hours)
         return StormResult(
             outputs,
@@ -835,6 +1095,9 @@ def calculate_prepared_storm(
         )
 
     def route(incoming: tuple[float, ...], coefficient: float, exponent: float) -> tuple[float, ...]:
+        if not prepared.catchment.areas_km2 and incoming[0] != 0:
+            message = "Area-free channel routing requires zero effective first-sample reach inflow."
+            raise RoutingDomainError(message)
         return route_reach(
             incoming,
             coefficient_k=coefficient,
@@ -842,6 +1105,7 @@ def calculate_prepared_storm(
             time_step_hours=storm.timestep_hours,
             # Use the witnessed CMD target bound at half-hour and finer horizons.
             recession_floor=storm.timestep_hours <= 0.5,
+            implementation=reach_implementation,
         )
 
     translations: list[TranslationDiagnostic] = []
@@ -850,23 +1114,35 @@ def calculate_prepared_storm(
         translations.append(TranslationDiagnostic(position, before, after))
 
     transfers: list[ChannelTransferDiagnostic] = []
+    saved: dict[int, tuple[float, ...]] = {}
 
-    def route_transfer(incoming: tuple[float, ...], command: Control, position: int) -> tuple[float, ...]:
-        formula = command.channel_io_formula
-        if formula is None:
-            requested = transfer_grid[position]
-        else:
-            a, b, c, d = formula
-            try:
-                requested = tuple(a + c * max(q - b, 0.0) ** d for q in incoming)
-            except OverflowError as exc:
-                message = "Channel I/O formula overflowed."
-                raise RoutingNumericalError(message) from exc
-            if any(not math.isfinite(value) for value in requested):
-                message = "Channel I/O formula overflowed."
-                raise RoutingNumericalError(message)
-        record = _apply_channel_transfer(incoming, requested, inflow=command.channel_io_type == 1, position=position)
+    def route_transfer(incoming: tuple[float, ...] | None, command: Control, position: int) -> tuple[float, ...]:
+        record = _concentrated_channel_transfer(
+            incoming, command, position, transfer_grid, saved, storm.calculation_increments + 1
+        )
         transfers.append(record)
+        return record.transfer if command.channel_io_type == -1 else record.downstream
+
+    def route_lateral(
+        incoming: tuple[float, ...], share: _LateralShare, reach_index: int, at_outlet: bool
+    ) -> tuple[float, ...]:
+        position = share.control_index_one_based
+        command = prepared.catchment.controls[position - 1]
+        requested = _requested_channel_transfer(incoming, command, position, transfer_grid, saved)
+        half = tuple(q * share.half_share for q in requested)
+        record = _apply_channel_transfer(incoming, half, inflow=command.channel_io_type == 1, position=position)
+        transfers.append(
+            LateralChannelTransferDiagnostic(
+                position,
+                record.inflow_to_channel,
+                record.upstream,
+                record.requested,
+                record.downstream,
+                record.transfer,
+                reach_index,
+                at_outlet,
+            )
+        )
         return record.downstream
 
     outputs, terminal = _route_network(
@@ -878,6 +1154,7 @@ def calculate_prepared_storm(
         route_storage=route_storage,
         record_translation=record_translation,
         route_transfer=route_transfer,
+        route_lateral=route_lateral,
     )
     return StormResult(
         outputs,
@@ -1101,7 +1378,8 @@ def _route_network(  # noqa: C901 -- ordered source/control stack
     translate: Callable[[_Flow, int], _Flow] | None = None,
     route_storage: Callable[[Storage, _Flow, int], _Flow] | None = None,
     record_translation: Callable[[int, _Flow, _Flow], None] | None = None,
-    route_transfer: Callable[[_Flow, Control, int], _Flow] | None = None,
+    route_transfer: Callable[[_Flow | None, Control, int], _Flow] | None = None,
+    route_lateral: Callable[[_Flow, _LateralShare, int, bool], _Flow] | None = None,
 ) -> tuple[tuple[_Flow, ...], _Flow | None]:
     catchment = prepared.catchment
     coefficients = prepared.reach_coefficients
@@ -1120,9 +1398,8 @@ def _route_network(  # noqa: C901 -- ordered source/control stack
                 incoming = sources[source_index]
                 if routed is not None:
                     incoming = combine(routed, incoming, "Source-addition discharge overflowed.")
-                routed = route(incoming, coefficients[factor_index], exponents[factor_index])
+                routed = incoming
                 source_index += 1
-                factor_index += 1
             case 3:
                 if routed is None:
                     message = "No running hydrograph to store."
@@ -1136,11 +1413,7 @@ def _route_network(  # noqa: C901 -- ordered source/control stack
                 previous = stack.pop()
                 routed = combine(previous, routed, "Confluence discharge overflowed.")
             case 5:
-                if routed is None:
-                    message = "No running hydrograph to route."
-                    raise RoutingDomainError(message)
-                routed = route(routed, coefficients[factor_index], exponents[factor_index])
-                factor_index += 1
+                pass  # Shared reach routing below follows any source addition.
             case 7:
                 if routed is None:
                     message = "No running hydrograph to print."
@@ -1158,17 +1431,28 @@ def _route_network(  # noqa: C901 -- ordered source/control stack
                         raise RoutingDomainError(message)
                     record_translation(position, before, routed)
             case 9 | 19:
-                if route_transfer is None:
-                    message = "Channel I/O requires reference engineering-v1 routing."
-                    raise RoutingDomainError(message)
-                if routed is None:
-                    message = "Channel I/O requires a running hydrograph."
-                    raise RoutingDomainError(message)
-                transfer_callback: Callable[[_Flow, Control, int], _Flow] = route_transfer
-                routed = transfer_callback(routed, command, position)
+                if not command.channel_io_reaches:
+                    if route_transfer is None:
+                        message = "Channel I/O requires engineering-v1 transfer routing."
+                        raise RoutingDomainError(message)
+                    routed = route_transfer(routed, command, position)
             case 6 | 16:
                 if routed is None or route_storage is None or command.storage is None:
                     message = "Fixed storage requires a running hydrograph and the engineering-v1 routing method."
                     raise RoutingDomainError(message)
                 routed = route_storage(command.storage, routed, position)
+        if command.code in (1, 2, 5):
+            if routed is None:
+                message = "No running hydrograph to route."
+                raise RoutingDomainError(message)
+            share = prepared.lateral_plan[factor_index] if prepared.lateral_plan else None
+            if share is not None:
+                if route_lateral is None:
+                    message = "Distributed channel I/O requires engineering-v1 transfer routing."
+                    raise RoutingDomainError(message)
+                routed = route_lateral(routed, share, factor_index + 1, False)
+            routed = route(routed, coefficients[factor_index], exponents[factor_index])
+            if share is not None and route_lateral is not None:
+                routed = route_lateral(routed, share, factor_index + 1, True)
+            factor_index += 1
     return tuple(outputs), routed

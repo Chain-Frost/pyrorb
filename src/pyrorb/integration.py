@@ -257,6 +257,7 @@ def _validated_solver_inputs(
         raise error
     translations = dict(payload.translations)
     formulas = dict(payload.formula_transfers)
+    tables = dict(payload.table_transfers)
     profiles = iter(payload.reach_profiles)
     storages = {storage.identifier: storage for storage in model.catchment.storages}
     controls: list[Control] = []
@@ -271,8 +272,12 @@ def _validated_solver_inputs(
                 reach_type,
                 slope,
                 storage,
-                cast("Literal[0, 1] | None", step.channel_io_type),
+                step.channel_io_type,
                 formulas.get(index),
+                channel_io_table=tables.get(index, ()),
+                channel_io_id=step.channel_io_id,
+                reuse_channel_io=step.reuse_channel_io,
+                channel_io_reaches=step.channel_io_reaches,
             )
         )
     catchment = Catchment(
@@ -293,6 +298,9 @@ def _validated_solver_inputs(
 
 
 def _weighted_solver_storm(model: StormModel, payload: S2Payload) -> Storm:
+    if not payload.areas_km2:
+        # The typed DESIGN grammar binds prescribed-only events without rainfall.
+        return Storm(payload.timestep_hours, payload.calculation_increments, (), ())
     try:
         total_weights = math.fsum(payload.percentages)
     except OverflowError as exc:

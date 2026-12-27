@@ -4,6 +4,8 @@
 
 ## Engineering workflows
 
+- [ENG6 transfer execution](work/2026-12-27-eng6-transfer-qualification.md): independent supplied DESIGN candidate computes all 13 authored witnesses, with 11 applicable compiled-reach cases exact against reference. Native validation remains paused; general scientific qualification, adaptive transfer routing and generated transfer workflows remain separate.
+
 - [Calibration](CALIBRATION_WORKFLOW.md) supports multiple events and sites. The [PYR9 review](work/2026-12-20-pyr9-integrity.md) records holdout checks, physical site weights and deterministic report safeguards.
 - [Deterministic design reports](ARR_DETERMINISTIC_RESULTS.md) support independent choices of peak statistic, representative event and duration ranking. Native selection remains unqualified under #152.
 - [Source-backed CATG editing](RORB_GE_AUTHORING.md#editing-an-existing-catg) retains verified drawings and station records for supported edits. [Network inspection](CATG_NETWORK.md) and [static result plots](RESULT_PLOTS.md) provide read-only views. Plotting is optional.

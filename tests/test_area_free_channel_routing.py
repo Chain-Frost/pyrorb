@@ -13,9 +13,10 @@ import pytest
 from pyrorb.cmd_engine import CmdImplementation
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineSelection
-from pyrorb.integration import parse_run_bytes
+from pyrorb.integration import RunResult, parse_run_bytes, prepare_run_model, run_model
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_json import import_rorb_project, write_project
+from pyrorb.reach_routing import storage_volume
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import from_json, to_json
 
@@ -93,9 +94,24 @@ def test_linear_channel_full_horizon(tmp_path: Path) -> None:
         )
 
 
-def test_unsupported_independent_area_free_engine(tmp_path: Path) -> None:
+def test_independent_area_free_linear_engine(tmp_path: Path) -> None:
     target = _project(tmp_path)
-    assert run_engine_project(target, selection=EngineSelection.for_engine("python")).status == "unsupported_feature"
+    result = run_engine_project(target, selection=EngineSelection.for_engine("python"))
+    assert result.status == "computed_unvalidated", result.diagnostics
+    assert tuple(map(Decimal, result.physical_time_hours)) == tuple(map(Decimal, range(49)))
+    inlet, outlet = (item.discharge_m3_s for item in result.hydrographs)
+    assert inlet == (0.0, 8.0, 16.0, 8.0, 0.0) + (0.0,) * 44
+    expected = [0.0]
+    for previous, current in pairwise(inlet):
+        expected.append(0.6 * expected[-1] + 0.2 * (previous + current))
+    assert outlet == pytest.approx(expected, rel=0, abs=1e-12)
+    diagnostics = result.python_diagnostics
+    assert diagnostics is not None
+    assert diagnostics["source_hydrographs_m3_s"] == diagnostics["rainfall_excess_mm"] == ()
+    # Zero is the existing float interface's sentinel for absent area-weighted distance.
+    assert diagnostics["average_distance_km"] == 0.0
+    assert diagnostics["route_factors"] == (4.0,)
+    assert _physical_volume(inlet) - _physical_volume(outlet) == pytest.approx(7200 * outlet[-1], abs=1e-8)
 
 
 def test_missing_prescribed_ordinate_refused() -> None:
@@ -110,9 +126,10 @@ def test_area_free_unbalanced_branch_refused() -> None:
 
 def test_area_free_channel_wet_start_refused(tmp_path: Path) -> None:
     target = _project(tmp_path, stm=STM.replace(b"0,8,16,8,0,-99", b"1,8,16,8,0,-99"))
-    result = run_engine_project(target)
-    assert result.status == "unsupported_feature"
-    assert not result.hydrographs
+    for engine in ("python-cmd", "python"):
+        result = run_engine_project(target, selection=EngineSelection.for_engine(engine))
+        assert result.status == "unsupported_feature"
+        assert not result.hydrographs
 
 
 class NativeNetworkCase(TypedDict):
@@ -193,3 +210,71 @@ def _assert_native_network_series(case: NativeNetworkCase, series: dict[str, tup
         volume = Decimal(reported_volume)
         precision = Decimal(1).scaleb(int(volume.as_tuple().exponent))
         assert abs(Decimal(1800 * math.fsum(values)) - volume) <= precision / 2
+
+
+@pytest.mark.parametrize("name", tuple(_NATIVE_NETWORKS))
+def test_engineering_area_free_networks(tmp_path: Path, name: str) -> None:
+    case = _NATIVE_NETWORKS[name]
+    par = PAR.replace(b"0.5,1", f"0.5,{case['m']}".encode())
+    catg, stm = case["catchment"].encode(), case["storm"].encode()
+    model = parse_run_bytes(par, catg, stm).model
+    prepared = prepare_run_model(model)
+    assert prepared.average_distance_km == 0.0
+    fresh = run_model(model)
+    assert run_model(model, prepared=prepared) == fresh
+    assert fresh.numerical.source_hydrographs_m3_s == fresh.numerical.rainfall_excess_mm == ()
+    path = _project(tmp_path, par, stm, catg)
+    output = run_engine_project(path, selection=EngineSelection.for_engine("python"))
+    assert output.status == "computed_unvalidated", output.diagnostics
+    assert output.control_order == tuple(case["order"])
+    assert tuple(map(Decimal, output.physical_time_hours)) == tuple(
+        Decimal(raw) - Decimal("0.5") for raw in case["native_clock"]
+    )
+    assert tuple(item.discharge_m3_s for item in output.hydrographs) == fresh.numerical.outlets_m3_s
+    if name == "area-free-nonlinear":
+        _assert_independent_area_free_nonlinear(fresh)
+    elif name == "area-free-branches":
+        _assert_independent_area_free_branches(fresh)
+    elif name == "two-storages":
+        first, second = fresh.storages
+        incoming, intermediate, terminal = fresh.numerical.outlets_m3_s
+        assert first.inflow == incoming
+        assert second.inflow == intermediate
+        assert second.outflow == terminal
+        assert (first.control_index_one_based, second.control_index_one_based) == (3, 6)
+    else:
+        factors = (4.0, 5 / (3 * 0.15**0.25), 3 / (9 * math.sqrt(0.1)), 0.0)
+        assert prepared.route_factors == pytest.approx(factors)
+        if name.endswith("translation"):
+            (translation,) = fresh.numerical.translations
+            assert translation.after == (0.0, *translation.before[:-1])
+            assert translation.after == fresh.numerical.outlets_m3_s[-1]
+        else:
+            assert fresh.numerical.outlets_m3_s[-1] == fresh.numerical.outlets_m3_s[-2]
+
+
+def _assert_independent_area_free_nonlinear(result: RunResult) -> None:
+    inlet, first, terminal = result.numerical.outlets_m3_s
+    assert inlet == (0.0, 1.0, 3.0, 8.0, 10.0, 8.0, 4.0, 1.0, 0.0, 0.0, 3.0, 0.0) + (0.0,) * 37
+    assert result.numerical.route_factors == (4.0, 7.0)
+    for incoming, outgoing, coefficient in ((inlet, first, 2.0), (first, terminal, 3.5)):
+        storage = tuple(storage_volume(q, coefficient_k=coefficient, exponent_m=0.8) for q in outgoing)
+        for (i0, i1), (o0, o1), (s0, s1) in zip(pairwise(incoming), pairwise(outgoing), pairwise(storage), strict=True):
+            assert s1 - s0 == pytest.approx(900 * (i0 + i1 - o0 - o1), abs=1e-7, rel=0)
+
+
+def _assert_independent_area_free_branches(result: RunResult) -> None:
+    inlet_a, routed_a, inlet_b, routed_b, joined, terminal = result.numerical.outlets_m3_s
+    assert inlet_b == (0.0, 0.0, 2.0, 5.0, 12.0, 6.0, 2.0, 0.0) + (0.0,) * 41
+    (storage,) = result.storages
+    assert storage.control_index_one_based == 8
+    assert storage.inflow == inlet_b
+    assert storage.outflow == routed_b
+    assert joined == tuple(a + b for a, b in zip(routed_a, routed_b, strict=True))
+
+    def physical_volume(flow: tuple[float, ...]) -> float:
+        return 900 * math.fsum(a + b for a, b in pairwise(flow))
+
+    residual = physical_volume(inlet_a) + physical_volume(inlet_b) - physical_volume(terminal)
+    # Both independent linear reaches and storage start at zero and retain their final volume.
+    assert residual == pytest.approx(5400 * routed_a[-1] + storage.volume[-1] + 7200 * terminal[-1], abs=1e-7)

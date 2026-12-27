@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [ENG6 independent transfer and network control execution (#116)](2026-12-27-eng6-transfer-qualification.md) — retained authored/native evidence, full matched series metrics and explicit capability boundaries.
+
 Current decisions and ownership belong in [STATUS](../STATUS.md), [BACKLOG](../BACKLOG.md),
 [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) and the
 [single CMD feature matrix](../CMD_FEATURE_MATRIX.md). Dated receipts describe an exact historical

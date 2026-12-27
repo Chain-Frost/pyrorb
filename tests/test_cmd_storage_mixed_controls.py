@@ -111,7 +111,7 @@ def test_explicit_distributed_storage_still_refuses_unqualified_shifts(
     [
         ("storage-extended-shift", "fixed, tabulated free-weir storage"),
         ("storage-backward", "fixed, tabulated free-weir storage"),
-        ("explicit-storage-formula-forward-backward", "channel I/O"),
+        ("explicit-storage-formula-forward-backward", "fixed, tabulated free-weir storage"),
     ],
 )
 def test_engineering_translation_does_not_admit_unimplemented_mixed_controls(

@@ -1,6 +1,7 @@
 """Bounded original CMD comparison from a synthetic, source-bound gauge."""
 
 import json
+import math
 from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
@@ -12,11 +13,12 @@ import pytest
 from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineHydrograph, EngineSelection
-from pyrorb.integration import RunInputError, parse_run_bytes
+from pyrorb.integration import RunInputError, parse_run_bytes, prepare_run_model, run_model
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_batch import BatchConfigError, ProjectEvent, run_project_events
 from pyrorb.project_json import EmbeddedRun, LegacyRunFiles, Project, import_rorb_project, load_project, write_project
+from pyrorb.reach_routing import route_reach
 from pyrorb.regression_metrics import token_interval
 from pyrorb.rorb_codec import RorbFormatError, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_documents import RorbSource
@@ -861,3 +863,60 @@ def test_engineering_translated_gauges_follow_the_cmd_grid(tmp_path: Path, varia
         assert metrics.peak_index_offset == 0
         assert metrics.max_absolute_ordinate_difference_pct_cmd_peak is not None
         assert metrics.max_absolute_ordinate_difference_pct_cmd_peak < 1.0
+
+
+def test_independent_cross_boundary_inflow_once_per_reach(tmp_path: Path) -> None:
+    model = _interstation_control_model(_ISA_CONTROLS["isa-cross-boundary-inflow"])
+    prepared = prepare_run_model(model)
+    assert tuple(area.source_ids for area in prepared.catchment.interstation) == ((1, 2), (3,))
+    assert tuple(area.reach_ids for area in prepared.catchment.interstation) == ((1, 2), (3, 4))
+    coefficients = (2 * 2 / 3.75, 2 * (3 / (3 * 0.15**0.25)) / 3.75, 8 * 6 / 10, 8 * 4 / (9 * math.sqrt(0.2)) / 10)
+    exponents = (0.8, 0.8, 0.9, 0.9)
+    assert prepared.reach_coefficients == pytest.approx(coefficients)
+    assert prepared.reach_exponents == exponents
+    result = run_model(model, prepared=prepared)
+    assert result == run_model(model)
+    sources = result.numerical.source_hydrographs_m3_s
+    # Distinct interstation losses are applied only to each original local rainfall source.
+    expected_source_bins = ((1.5, 11.5, 15.5, 7.5), (2.5, 14.5, 19.5, 9.5), (0.0, 12.0, 24.0, 11.0))
+    for flow, bins, area_km2 in zip(sources, expected_source_bins, (3, 5, 7), strict=True):
+        expected = (0.0, *(depth * area_km2 / 1.8 for depth in bins), *((0.0,) * 16))
+        assert flow == pytest.approx(expected)
+    # A 3 km and a 6 km reach share the prescribed flow by physical length,
+    # with half of each share before routing and half afterwards. The first
+    # reach is unlined, but its share uses length, not hydraulic delay.
+    external = (0.0, 0.0, 0.0, 2.0, 1.0, *((0.0,) * 16))
+    first_half = tuple(q / 6 for q in external)
+    second_half = tuple(q / 3 for q in external)
+
+    def route(flow: tuple[float, ...], reach: int) -> tuple[float, ...]:
+        return route_reach(
+            flow,
+            coefficient_k=coefficients[reach],
+            exponent_m=exponents[reach],
+            time_step_hours=0.5,
+            recession_floor=True,
+        )
+
+    first = route(sources[0], 0)
+    second_in = tuple(q + local + transfer for q, local, transfer in zip(first, sources[1], first_half, strict=True))
+    gauge = tuple(q + transfer for q, transfer in zip(route(second_in, 1), first_half, strict=True))
+    third_in = tuple(q + local + transfer for q, local, transfer in zip(gauge, sources[2], second_half, strict=True))
+    third = tuple(q + transfer for q, transfer in zip(route(third_in, 2), second_half, strict=True))
+    assert result.numerical.outlets_m3_s[0] == pytest.approx(gauge)
+    assert result.numerical.outlets_m3_s[1] == pytest.approx(route(third, 3))
+    path = tmp_path / "cross-boundary-transfer.json"
+    write_project(path, Project("cross-boundary", "explicit", EmbeddedRun(model)))
+    actual = run_engine_project(path, selection=EngineSelection.for_engine("python"))
+    reference = run_engine_project(path)
+    assert actual.status == reference.status == "computed_unvalidated", actual.diagnostics
+    assert actual.physical_time_hours == reference.physical_time_hours
+    assert tuple(flow.series_id for flow in actual.diagnostic_flows) == tuple(
+        flow.series_id for flow in reference.diagnostic_flows
+    )
+    downstream_a, transfer_a, downstream_b, transfer_b = (flow.flow_m3_s for flow in actual.diagnostic_flows)
+    assert downstream_a == pytest.approx(gauge)
+    assert downstream_b == pytest.approx(third)
+    assert transfer_a == pytest.approx(tuple(q / 3 for q in external))
+    assert transfer_b == pytest.approx(tuple(q * 2 / 3 for q in external))
+    assert tuple(a + b for a, b in zip(transfer_a, transfer_b, strict=True)) == pytest.approx(external)

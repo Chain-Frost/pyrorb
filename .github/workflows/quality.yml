@@ -307,6 +307,8 @@ jobs:
           $engineeringMC = (Resolve-Path 'tests/test_monte_carlo_integration.py').Path
           $storage = (Resolve-Path 'tests/test_cmd_prescribed_storage.py').Path
           $extendedReaches = (Resolve-Path 'tests/test_cmd_extended_reaches.py').Path
+          $transferControls = (Resolve-Path 'tests/test_cmd_channel_io.py').Path
+          $transferBalances = (Resolve-Path 'tests/test_engineering_transfer_network.py').Path
           $mc = (Resolve-Path 'tests/test_monte_carlo_execution.py').Path
           $completeStorm = (Resolve-Path 'tests/test_mc_complete_storm_controls.py').Path
           $checks = @(
@@ -324,6 +326,8 @@ jobs:
             "${engineeringMC}::test_engineering_mc_compiled_failure_is_not_fallback",
             $storage,
             $extendedReaches,
+            $transferControls,
+            $transferBalances,
             "${mc}::test_compiled_mc_serial_spawn_resume_and_frequency",
             "${mc}::test_threaded_compiled_preserves_failure_order_and_resume",
             "${mc}::test_threaded_compiled_worker_initialisation_failure_is_resumable",
