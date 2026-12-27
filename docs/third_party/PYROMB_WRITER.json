@@ -1,0 +1,37 @@
+{
+  "repository": "https://github.com/Chain-Frost/pyromb",
+  "revision": "704180abd4a4b10f746f413ad4b6f74db2f964d8",
+  "snapshot_sha256": {
+    "__init__.py": "de3353eeb3761333277f85eb085ac72fb340fc6b6cb799c49fda0340debbbf5a",
+    "core/__init__.py": "de3353eeb3761333277f85eb085ac72fb340fc6b6cb799c49fda0340debbbf5a",
+    "core/attributes/__init__.py": "de3353eeb3761333277f85eb085ac72fb340fc6b6cb799c49fda0340debbbf5a",
+    "core/attributes/reach.py": "4ceba402ff084607f44a847bbdbb8200eca92282b8d764eb964c7acb43a845ed",
+    "models/__init__.py": "de3353eeb3761333277f85eb085ac72fb340fc6b6cb799c49fda0340debbbf5a",
+    "models/_catg_rules.py": "0111a1b2de1afe2e3d2f5ab8037d3758423a5db7ff4a5fd0730b90d7becf30f6",
+    "models/catg_transfers.py": "e87362a24ceb1a268eeddbbf9ece0a354b88154e240cbae4727774deaa9b5011",
+    "models/ge_format.py": "45ee09ab7c0a8075a2827f09d816b6d8e56b066047be9fa80744deee214c1d0f",
+    "models/output_selection.py": "f3565fc6101698e345623fb48052b0ff97d7d598ea4f26e1b18b40e79b29e16a",
+    "models/rorb.py": "f40d83c9fae815d973afc7df933d626181fd2fb82afbae4b02753ba008b9187e",
+    "models/storage.py": "4e2744d1092ffcf35836fd355870509fb62c1f0deef8d148b642b65c99dbf3c9",
+    "models/storage_graphics.py": "c946dbfbde539e9fea61a449c8c85053b9b980c5d8fa72bfdb3be13613dc7cad",
+    "models/transfer_graphics.py": "c55273dd3a03f34df3d13b658541acc8f000326bcdb3d719d58dd5844869e8ea",
+    "resources/__init__.py": "48c7330e16e9f5d96c26a0dc65900694eff0d495e4cae15755d830abb4faa449",
+    "resources/formatting.py": "57a27b1f9bb734b2709a917a98c37705d69a0ff3139ba849632f7cbe5af39e75",
+    "resources/rorb.py": "5c51b6b0346aa18a138b0f4cda8533722b1552356b5344c363dbde4cf40c549a"
+  },
+  "source_sha256": {
+    "LICENSE": "21fabd8a0e5675c49c1f051c0a4616bcf23877001d8a04ca7347e145df74584e",
+    "core/attributes/reach.py": "37a57f0aacc51068962f15ba48c37a27cabc8575af293d32cc0de58fe2a45705",
+    "models/_catg_rules.py": "46e21554c8e5640e087975c329ebb1198374e42b5e15591ce36a101f0f6f2d13",
+    "models/catg_transfers.py": "ffa9ab9e22a7d04822c66e97a4a21c9f964f5a899d13d66ab92283abcaa09b9d",
+    "models/ge_format.py": "cd0493e22c173f0e43ab264f1e1e0ff45096c7705fcf9115286cd37203b8ff15",
+    "models/output_selection.py": "d43d86a85b2f556bc2a185b7d07ba6dc327f1675255e2bf469d9a51283c8daa2",
+    "models/rorb.py": "6ab078a4e045bc60fe5f27c47c3cfb3c006d5f07b5eb4060cd7e70a6791db7f4",
+    "models/storage.py": "9160c0a023aa013db9427aa045d7c052ec6a4c48acdfd941ef01f0b5c5b149b0",
+    "models/storage_graphics.py": "f341acd41e32378aa9d15d88db85ad2ad8b56f3b9f33377fd95ce7f13d60aceb",
+    "models/transfer_graphics.py": "7fb12edb06e707ab84d5e98d9edd01c5e0255015596cfabea7f41bc715b84ef3",
+    "resources/__init__.py": "e5c11dd50c52a227a02d7be7be3c1e9d1582205db43ba23e0ceebe54dc907c5d",
+    "resources/formatting.json": "c52bf422b2788409c891d5a9269633b6653cddc0c712dd3d24e5ad97d0d17cd2",
+    "resources/rorb.py": "3b15732f4dda55fcf44cc0f44d8033d3a873dc54bb4a174c62446e71d195ebd6"
+  }
+}

@@ -679,7 +679,7 @@ class CatgWriterLossError(ValueError):
 
 
 # The writer's public ordered-record API is deliberately loaded only on export.
-# Ordinary source parsing and routing never import PyRomb or its GIS dependencies.
+# Ordinary source parsing and routing do not load the private vendored writer.
 _GraphNode = tuple[int, str, float, float, int, bool, bool, Decimal, Decimal]
 _GraphReach = tuple[int, str, int, int, float, float, Decimal]
 
@@ -723,9 +723,9 @@ def render_catg_with_graphics(
     _check_catg_renderability(model)
     canonical_ids(model)
     try:
-        writer = importlib.import_module("pyromb.models.rorb")
+        writer = importlib.import_module("pyrorb._vendor.pyromb.models.rorb")
     except ImportError as exc:
-        message = "PyRomb CATG writing requires the pinned optional dependency: install -r requirements-catg.txt"
+        message = "The bundled PyRomb CATG writer is missing; reinstall a complete PyRORB distribution"
         raise ValueError(message) from exc
     control_factory = cast("Callable[[int, Decimal | None, str, str], object]", writer.OrderedControl)
     node_factory = cast("Callable[..., object]", writer.OrderedNode)

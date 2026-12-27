@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import importlib.util
 import json
 import math
@@ -144,23 +145,22 @@ def test_smoke_writes_immutable_replay_receipts(tmp_path: Path) -> None:
 
 
 def test_archived_negative_and_positive_confirmation_first_run_replays() -> None:
-    """Original receipts retain their historical SHA, not today's source SHA."""
+    """Replay a complete archived replication for each population; never regenerate the goldens."""
     mc = _research()
     repo_data = Path(__file__).parents[1] / "docs" / "research" / "issue148"
-    local_data = Path(__file__).parent
-    for stage, directory in (
-        ("confirmation", "confirmation"),
-        ("stable-independent-confirmation", "stable_confirmation"),
+    for stage, directory, prefix_sha256 in (
+        ("confirmation", "confirmation", "dd966e430f47f3448aef9a712007884c4e6d69c89069a0baf020c66e802107ae"),
+        (
+            "stable-independent-confirmation",
+            "stable_confirmation",
+            "25397510814f893b6caf6cee68cf9abbcadcc379c9917cf30d8869d19f0cd87d",
+        ),
     ):
-        receipt = repo_data / directory if repo_data.is_dir() else local_data / f"receipt-{stage}"
-        if not receipt.exists():
-            receipt = local_data / f"receipt-{directory}"
-        if not receipt.exists() and stage == "stable-independent-confirmation":
-            receipt = local_data / "receipt-stable-independent-confirmation"
+        receipt = repo_data / directory
         manifest = json.loads((receipt / "manifest.json").read_text(encoding="utf-8"))
         assert manifest["stage"] == stage
-        first_variant = mc.STAGE_VARIANTS[stage][0]
-        strata, count, tp, method = first_variant
+        strata, count, tp, method = mc.STAGE_VARIANTS[stage][0]
+        assert manifest["variants"][0] == [strata, count, tp, method]
         expected = mc.one_trial(
             root=manifest["root_seed"],
             stage=stage,
@@ -171,11 +171,21 @@ def test_archived_negative_and_positive_confirmation_first_run_replays() -> None
             quantile_method=method,
             responses=mc.response_population(stage),
         )
-        with (receipt / "raw.csv").open(newline="", encoding="utf-8") as stream:
-            first = next(csv.DictReader(stream))
-        assert first["site"] == expected[0]["site"]
-        assert float(first["estimate"]) == pytest.approx(expected[0]["estimate"])
-        assert float(first["exact"]) == pytest.approx(expected[0]["exact"])
+        extract = receipt / "first_replication.csv"
+        assert hashlib.sha256(extract.read_bytes()).hexdigest() == prefix_sha256
+        with extract.open(newline="", encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        assert len(rows) == len(expected) == 24
+        for row, target in zip(rows, expected, strict=True):
+            assert row["variant"] == f"h{strata}-n{count}-{tp}-{method}"
+            assert row["replication"] == "0"
+            for identity in ("site", "duration", "critical_duration", "exact_critical_duration"):
+                assert row[identity] == (target[identity] or "")
+            for value in ("aep", "estimate", "exact", "error", "zero_probability"):
+                if target[value] is None:
+                    assert row[value] == ""
+                else:
+                    assert float(row[value]) == pytest.approx(target[value])
         assert manifest["total_evaluations"] > 0
 
 
