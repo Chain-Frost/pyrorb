@@ -12,13 +12,14 @@ import pytest
 
 from pyrorb.cmd_engine import CmdImplementation
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import EngineSelection
-from pyrorb.integration import RunResult, parse_run_bytes, prepare_run_model, run_model
+from pyrorb.engine_types import CONSERVATIVE_ADAPTIVE_PROFILE, CONSERVATIVE_THETA_PROFILE, EngineSelection
+from pyrorb.integration import RunResult, parse_run_bytes, prepare_run_model, run_conservative_model, run_model
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_json import import_rorb_project, write_project
 from pyrorb.reach_routing import storage_volume
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import from_json, to_json
+from pyrorb.single_storm import ConservativeStormResult
 
 CATG = b"Linear channel test\nC RORB_GE 002\nC END RORB_GE\n1\n9,0,0,1,0,-99\n7\nInlet\n5,4,-99\n7\nOutlet\n0\n"
 STM = b"Test hydrograph\nDESIGN\n1,48,-99\n0,4,-99\nInlet pulse\n0,8,16,8,0,-99\n"
@@ -278,3 +279,37 @@ def _assert_independent_area_free_branches(result: RunResult) -> None:
     residual = physical_volume(inlet_a) + physical_volume(inlet_b) - physical_volume(terminal)
     # Both independent linear reaches and storage start at zero and retain their final volume.
     assert residual == pytest.approx(5400 * routed_a[-1] + storage.volume[-1] + 7200 * terminal[-1], abs=1e-7)
+
+
+@pytest.mark.parametrize("profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE])
+def test_conservative_area_free_nonlinear_actual_volume_and_sites(profile: str, tmp_path: Path) -> None:
+    name = "area-free-nonlinear"
+    case = _NATIVE_NETWORKS[name]
+    par = PAR.replace(b"0.5,1", f"0.5,{case['m']}".encode())
+    catg, stm = case["catchment"].encode(), case["storm"].encode()
+    model = parse_run_bytes(par, catg, stm).model
+    path = _project(tmp_path, par, stm, catg)
+    selection = EngineSelection.for_engine("python", profile)
+    output = run_engine_project(path, selection=selection)
+    reference = run_engine_project(path)
+    assert output.status == reference.status == "computed_unvalidated"
+    assert output.physical_time_hours == reference.physical_time_hours
+    assert output.control_order == reference.control_order
+    assert tuple((g.print_id, g.label) for g in output.hydrographs) == tuple(
+        (g.print_id, g.label) for g in reference.hydrographs
+    )
+    actual = run_conservative_model(
+        model, routing_substeps=selection.conservative_substeps, adaptive=selection.adaptive_routing
+    )
+    numerical = actual.numerical
+    assert isinstance(numerical, ConservativeStormResult)
+    assert numerical.source_hydrographs_m3_s == ()
+    assert math.fsum(v for b in numerical.channel_transfer_balances for v in b.transfer_volume_m3) == 68400
+    if selection.adaptive_routing:
+        pytest.importorskip("numba")
+        compiled = run_engine_project(path, selection=selection, reach_implementation="numba")
+        assert compiled.status == output.status
+        assert compiled.hydrographs == output.hydrographs
+        assert compiled.physical_time_hours == output.physical_time_hours
+        assert compiled.diagnostic_flows == output.diagnostic_flows
+        assert compiled.python_diagnostics == output.python_diagnostics

@@ -122,6 +122,8 @@ python -m pyrorb.project_batch cmd-example-project.json .local/mvp-results --eve
 python -m pyrorb.project_batch cmd-example-project.json .local/eng-results --events examples/mvp-events.json --engine python --numerical-profile engineering-v1
 ```
 
+For deliberately supplied, ordinary single-ISA `python/engineering-v1` projects with channel transfers, use `--allow-supplied-transfer-batch` (Python API: `allow_supplied_transfer_batch=True`). The source must already define every prescribed inlet; an override may change rainfall, supported losses/routing and a compatible horizon but cannot change the physical timestep of inherited prescribed hydrographs. This is not generation of event-local inlet hydrographs. Storage, translation, gauged interstation, conservative/adaptive, generated direct-rainfall and Monte Carlo transfer batches remain unsupported. Without the explicit opt-in, the previous batch refusal remains.
+
 With no override, the temporary default is `python-cmd/cmd-6.44`. Choose unused prefixes for each run. `examples/mvp-events-with-failure.json` is a deliberate failure-isolation/non-success aggregate example; it preserves the other event outcomes rather than aborting the batch.
 
 The [merged #136 design workflow](ARR_DESIGN_BATCH.md) produces replayable explicit-event requests for the same #119 runner:

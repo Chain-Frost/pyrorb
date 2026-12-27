@@ -462,6 +462,50 @@ def _require_conservative_system_balance(numerical: ConservativeStormResult) -> 
         for series in numerical.source_hydrographs_m3_s
         for left, right in pairwise(series)
     )
+    if numerical.channel_transfer_balances:
+        # Each local transfer record is one physical injection: lateral print
+        # diagnostics aggregate two operations and must never be counted again.
+        external_volume = math.fsum(
+            value for balance in numerical.channel_transfer_balances for value in balance.transfer_volume_m3
+        )
+        source_volume = math.fsum((source_volume, external_volume))
+        for index, outgoing in enumerate(terminal):
+            rainfall = math.fsum(
+                (series[index] / 2 + series[index + 1] / 2) * 3600 * numerical.dt_hours
+                for series in numerical.source_hydrographs_m3_s
+            )
+            external = math.fsum(balance.transfer_volume_m3[index] for balance in numerical.channel_transfer_balances)
+            incoming = math.fsum((rainfall, external))
+            reach_changes = tuple(
+                reach.storage_m3[index + 1] - reach.storage_m3[index] for reach in numerical.reach_balances
+            )
+            change = math.fsum(reach_changes)
+            interval_residual = math.fsum((incoming, -outgoing, -change))
+            # Compose the existing local continuity budgets. Large opposite
+            # storage changes can cancel while each reach remains at its
+            # independently enforced relative precision; net system flow
+            # alone is not a sound interval error scale.
+            scale = math.fsum(
+                (
+                    max(incoming, outgoing, abs(change), 1e-12),
+                    *(
+                        max(abs(delta), reach.inflow_volume_m3[index], reach.outflow_volume_m3[index], 1e-12)
+                        for reach, delta in zip(numerical.reach_balances, reach_changes, strict=True)
+                    ),
+                    *(
+                        max(
+                            balance.upstream_volume_m3[index],
+                            balance.downstream_volume_m3[index],
+                            balance.transfer_volume_m3[index],
+                            1e-12,
+                        )
+                        for balance in numerical.channel_transfer_balances
+                    ),
+                )
+            )
+            if not math.isfinite(interval_residual) or abs(interval_residual) > 1e-9 * scale:
+                message = "Conservative whole-system source-interval flux/storage continuity exceeds the tolerance."
+                raise RoutingNumericalError(message)
     storage_change = math.fsum(reach.storage_m3[-1] - reach.storage_m3[0] for reach in numerical.reach_balances)
     residual = math.fsum((source_volume, -math.fsum(terminal), -storage_change))
     if not math.isfinite(residual) or abs(residual) > 1e-9 * source_volume:
@@ -490,7 +534,7 @@ def run_conservative_model(
             "invalid", "unused_reach_implementation", "Fixed conservative routing requires reference reaches"
         )
         raise error
-    catchment, storm, losses, kc, m, _transfers = _validated_solver_inputs(model)
+    catchment, storm, losses, kc, m, transfers = _validated_solver_inputs(model)
     if prepared is not None and (prepared.catchment != catchment or prepared.kc != kc or prepared.m != m):
         error = RunInputError("invalid", "prepared_mismatch", "Prepared geometry or routing parameters differ")
         raise error
@@ -500,11 +544,15 @@ def run_conservative_model(
         numerical: ConservativeStormResult
         if routing_substeps is None:
             numerical = calculate_prepared_adaptive_storm(
-                prepared, storm, losses=losses, reach_implementation=reach_implementation
+                prepared,
+                storm,
+                losses=losses,
+                reach_implementation=reach_implementation,
+                prescribed_transfers=transfers,
             )
         else:
             numerical = calculate_prepared_conservative_storm(
-                prepared, storm, losses=losses, routing_substeps=routing_substeps
+                prepared, storm, losses=losses, routing_substeps=routing_substeps, prescribed_transfers=transfers
             )
         _require_conservative_system_balance(numerical)
     except (RoutingNumericalError, ArithmeticError) as exc:

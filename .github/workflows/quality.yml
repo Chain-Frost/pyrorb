@@ -309,6 +309,9 @@ jobs:
           $extendedReaches = (Resolve-Path 'tests/test_cmd_extended_reaches.py').Path
           $transferControls = (Resolve-Path 'tests/test_cmd_channel_io.py').Path
           $transferBalances = (Resolve-Path 'tests/test_engineering_transfer_network.py').Path
+          $conservativeTransfers = (Resolve-Path 'tests/test_conservative_external_inflows.py').Path
+          $areaFreeTransfers = (Resolve-Path 'tests/test_area_free_channel_routing.py').Path
+          $crossIsaTransfers = (Resolve-Path 'tests/test_cmd_gauging.py').Path
           $mc = (Resolve-Path 'tests/test_monte_carlo_execution.py').Path
           $completeStorm = (Resolve-Path 'tests/test_mc_complete_storm_controls.py').Path
           $checks = @(
@@ -328,6 +331,9 @@ jobs:
             $extendedReaches,
             $transferControls,
             $transferBalances,
+            $conservativeTransfers,
+            "${areaFreeTransfers}::test_conservative_area_free_nonlinear_actual_volume_and_sites",
+            "${crossIsaTransfers}::test_conservative_cross_isa_inflows_actual_volumes_and_sites",
             "${mc}::test_compiled_mc_serial_spawn_resume_and_frequency",
             "${mc}::test_threaded_compiled_preserves_failure_order_and_resume",
             "${mc}::test_threaded_compiled_worker_initialisation_failure_is_resumable",

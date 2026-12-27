@@ -725,6 +725,17 @@ def _event_failure(base: EngineOutcome, status: EngineStatus, code: str, message
     return replace(base, status=status, diagnostics=(EngineDiagnostic(code, message),))
 
 
+def _validate_inherited_transfer_grid(base: RunModel, model: RunModel, selection: EngineSelection) -> None:
+    """Do not reinterpret a source-bound hydrograph's physical sample times."""
+    if (
+        selection.engine == "python"
+        and base.storm.prescribed_hydrographs
+        and model.storm.timestep_hours != base.storm.timestep_hours
+    ):
+        message = "Inherited prescribed channel hydrographs require the source storm timestep"
+        raise EventConfigError(_INVALID_INPUT, "prescribed_transfer_grid", message)
+
+
 def _event_preparation(
     loaded: LoadedProject,
     selection: EngineSelection,
@@ -822,6 +833,10 @@ class PreparedProjectEvents:
             return _event_failure(
                 base, "invalid_input", "prepared_source_order", "Spatial rainfall source IDs/order differ"
             )
+        if any(step.code in (9, 19) for step in self.loaded.run.catchment.controls):
+            return _event_failure(
+                base, "unsupported_feature", "prepared_network", "Channel I/O requires the supplied storm workflow"
+            )
         if not self._direct_source_supported(event):
             return _event_failure(
                 base, "unsupported_feature", "prepared_subset", "Direct rainfall requires pervious single-ISA IL/CL"
@@ -888,6 +903,7 @@ class PreparedProjectEvents:
             try:
                 resolved = resolve_effective_model(loaded.run, cast("ProjectEvent | dict[str, object]", item))
                 model, override = resolved.run, resolved.override_label
+                _validate_inherited_transfer_grid(loaded.run, model, effective)
             except EventConfigError as exc:
                 yield _event_failure(event_base, exc.status, exc.code, str(exc))
                 continue
@@ -947,13 +963,26 @@ def prepare_project_events(
     _detailed_cmd_diagnostics: bool = True,
     cmd_implementation: CmdImplementation = "reference",
     reach_implementation: ReachImplementation = "reference",
+    allow_supplied_transfer_batch: bool = False,
 ) -> PreparedProjectEvents:
     loaded = load_project(project_path) if _loaded_project is None else _loaded_project
     effective = loaded.project.engine if selection is None else selection
     run = loaded.run
     if effective.engine == "python" and any(step.code in (9, 19) for step in run.catchment.controls):
-        message = "Engineering channel I/O requires an individual supplied storm; generated and ordered batches are unsupported"
-        raise BatchConfigError(message)
+        if not allow_supplied_transfer_batch:
+            message = "Engineering channel I/O requires an individual supplied storm or explicit supplied-storm batch"
+            raise BatchConfigError(message)
+        if (
+            effective.conservative_routing
+            or run.storm.mode != "DESIGN"
+            or run.parameters.num_isa != 1
+            or run.interstation_boundaries
+            or any(step.code not in (1, 2, 3, 4, 5, 7, 9, 19) for step in run.catchment.controls)
+        ):
+            message = (
+                "Engineering transfer batches require ordinary single-ISA engineering-v1 without storage or translation"
+            )
+            raise BatchConfigError(message)
     if run.storm.observations and not (
         run.storm.mode == "FIT"
         and len(run.storm.observations) == 1
@@ -1016,6 +1045,7 @@ def iter_project_events(
     _detailed_cmd_diagnostics: bool = True,
     cmd_implementation: CmdImplementation = "reference",
     reach_implementation: ReachImplementation = "reference",
+    allow_supplied_transfer_batch: bool = False,
 ) -> Iterator[EngineOutcome]:
     """Execute requested events in order, with one result per input and no file-per-event.
 
@@ -1028,6 +1058,9 @@ def iter_project_events(
     iterator, so routing cannot independently reopen a changed model.
     _detailed_cmd_diagnostics is internal-only: compact MC consumers can omit
     report-only data without changing the calculation or physical output checks.
+    Explicitly opt in with allow_supplied_transfer_batch for source-bound ordinary
+    transfer events. Generated-storm consumers retain the default refusal: their
+    event-local channel forcing is not defined by the generation contracts.
     """
     prepared = prepare_project_events(
         project_path,
@@ -1039,6 +1072,7 @@ def iter_project_events(
         _detailed_cmd_diagnostics=_detailed_cmd_diagnostics,
         cmd_implementation=cmd_implementation,
         reach_implementation=reach_implementation,
+        allow_supplied_transfer_batch=allow_supplied_transfer_batch,
     )
     yield from prepared.iter_events(events)
 
@@ -1249,6 +1283,7 @@ def run_project_events(
     _loaded_project: LoadedProject | None = None,
     cmd_implementation: CmdImplementation = "reference",
     reach_implementation: ReachImplementation = "reference",
+    allow_supplied_transfer_batch: bool = False,
 ) -> ProjectBatchReport:
     """Materialise the streaming results; never hide failed/unsupported events."""
     outcomes = tuple(
@@ -1263,6 +1298,7 @@ def run_project_events(
             _detailed_cmd_diagnostics=cmd_implementation == "reference",
             cmd_implementation=cmd_implementation,
             reach_implementation=reach_implementation,
+            allow_supplied_transfer_batch=allow_supplied_transfer_batch,
         )
     )
     if not outcomes:
@@ -1294,6 +1330,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("project", type=Path, help="validated versioned project JSON")
     parser.add_argument("output_prefix", type=Path, help="exclusive new .json/.csv/.txt report prefix")
     parser.add_argument("--events", type=Path, help="versioned JSON explicit-event request; default: stored event")
+    parser.add_argument(
+        "--allow-supplied-transfer-batch",
+        action="store_true",
+        help="opt in to ordinary engineering-v1 supplied channel-transfer events on their source grid",
+    )
     parser.add_argument("--engine", choices=("python", "python-cmd", "rorb-cmd"))
     parser.add_argument("--numerical-profile")
     parser.add_argument("--cmd-implementation", choices=("reference", "numba"), default="reference")
@@ -1336,6 +1377,7 @@ def main(argv: list[str] | None = None) -> int:
             native_config=native,
             wheel_artifact=options.wheel_artifact,
             cmd_implementation=options.cmd_implementation,
+            allow_supplied_transfer_batch=options.allow_supplied_transfer_batch,
         )
         write_batch_results(prefix, report)
     except (BatchConfigError, ProjectError, OSError, ValueError, TypeError) as exc:
