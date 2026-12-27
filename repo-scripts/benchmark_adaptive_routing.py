@@ -8,9 +8,11 @@ same host/interpreter/revision with an explicit implementation selection.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import platform
+from dataclasses import asdict
 from importlib.metadata import PackageNotFoundError, version
 from itertools import pairwise
 from statistics import median
@@ -133,6 +135,7 @@ def _case(
         "median_s": median(times),
         "times_s": times,
         "closure_m3": _closure(initial),
+        "complete_result_sha256": hashlib.sha256(json.dumps(asdict(initial), allow_nan=False).encode()).hexdigest(),
         "steps": sum(b.accepted_steps for b in initial.reach_balances if isinstance(b, AdaptiveReachBalance)),
         "peak_m3_s": tuple(max(q) for q in initial.outlets_m3_s),
     }
