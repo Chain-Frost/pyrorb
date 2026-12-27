@@ -35,3 +35,18 @@ must qualify an exact compatible wheel and preserve event/area/provenance
 in its own receipt. A native check is only warranted for a new convention
 not covered by prior evidence. Nonuniform timing and other model variants
 remain unsupported in this API.
+
+## Declared units for the prepared exchange (#496)
+
+The [prepared PMP exchange contract](../TUFLOW_RAINFALL_EXPORT.md#prepared-pmp-exchange-with-declared-units)
+adds exact conversion of declared gross interval depths, physical subarea areas
+and elapsed clocks before invoking the existing TUFLOW and DESIGN STM writers.
+It preserves the caller's evidence reference and original quantities alongside
+canonical values. Tests compare canonical output with the existing writer,
+prove equivalent declared representations, read both STM variants back through
+the original parsers and close gross precipitation volume by independent SI
+arithmetic. The reference unit families follow [Ryan Tools' reference](https://github.com/Chain-Frost/ryan-tools/blob/9f240b117fe0be5a4e7b18c416438963cfc30e01/ryan_library/functions/engineering_units.py).
+The exchange can qualify representation and arithmetic. Physical mapping,
+PMP methodology and native solver behaviour require their own evidence.
+See [issue #496](https://github.com/Chain-Frost/pyrorb/issues/496) for exact
+branch and validation results.
