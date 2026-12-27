@@ -14,6 +14,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
+from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 from typing import Literal, cast
@@ -389,9 +390,23 @@ def prepare_run_model(model: RunModel) -> PreparedCatchment:
     hydrograph state are never cached; supported event validation remains in
     run_model, including when a prepared catchment is supplied.
     """
-    catchment, _storm, _losses, kc, m, _transfers = _validated_solver_inputs(model)
+    return prepare_routing_source(model).geometry
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedRoutingSource:
+    """One immutable source binding. Never store generated event state here."""
+
+    model: RunModel
+    geometry: PreparedCatchment
+    transfers: tuple[tuple[int, int, tuple[float, ...]], ...]
+
+
+def prepare_routing_source(model: RunModel) -> PreparedRoutingSource:
+    """Normalise fixed model operands once per prepared transfer worker."""
+    catchment, _storm, _losses, kc, m, transfers = _validated_solver_inputs(model)
     try:
-        return prepare_catchment(catchment, kc=kc, m=m)
+        return PreparedRoutingSource(model, prepare_catchment(catchment, kc=kc, m=m), transfers)
     except (RoutingNumericalError, ArithmeticError) as exc:
         error = RunInputError("unsupported", "solver_numerical", str(exc))
         raise error from exc
@@ -564,12 +579,45 @@ def run_conservative_model(
     return _bind_result(model, numerical)
 
 
+def _generated_transfers(
+    model: RunModel,
+    prepared: PreparedCatchment,
+    storm: PreparedRainfallStorm,
+    timestep_min: int | None,
+    transfer_source: PreparedRoutingSource | None,
+) -> tuple[tuple[int, int, tuple[float, ...]], ...]:
+    """Keep the fixed external series on its exact original clock for every draw."""
+    transfers: tuple[tuple[int, int, tuple[float, ...]], ...] = ()
+    if transfer_source is not None:
+        if transfer_source.model is not model or transfer_source.geometry is not prepared:
+            message = "Generated transfer geometry differs from the source"
+            error = RunInputError("invalid", "prepared_geometry", message)
+            raise error
+        transfers = transfer_source.transfers
+        if model.storm.prescribed_hydrographs and (
+            type(timestep_min) is not int
+            or Fraction(model.storm.timestep_hours) * 60 != timestep_min
+            or storm.timestep_hours != timestep_min / 60
+            or any(item.finish_increment > storm.calculation_increments for item in model.storm.prescribed_hydrographs)
+        ):
+            message = "Generated storm must retain the complete prescribed series on its exact source grid"
+            error = RunInputError("invalid", "prescribed_transfer_grid", message)
+            raise error
+    elif any(step.code in (9, 19) for step in model.catchment.controls):
+        message = "Generated routing requires a verified channel transfer source"
+        error = RunInputError("unsupported", "prepared_network", message)
+        raise error
+    return transfers
+
+
 def run_prepared_rainfall(
     model: RunModel,
     prepared: PreparedCatchment,
     storm: PreparedRainfallStorm,
     losses: Losses,
     *,
+    timestep_min: int | None = None,
+    transfer_source: PreparedRoutingSource | None = None,
     routing_substeps: int | None = None,
     adaptive: bool = False,
     reach_implementation: ReachImplementation = "reference",
@@ -590,21 +638,30 @@ def run_prepared_rainfall(
             "invalid", "unused_reach_implementation", "Fixed conservative routing requires reference reaches"
         )
         raise error
+    transfers = _generated_transfers(model, prepared, storm, timestep_min, transfer_source)
     try:
         numerical: StormResult
         if adaptive:
             adaptive_result = calculate_prepared_adaptive_storm(
-                prepared, storm, losses=losses, reach_implementation=reach_implementation
+                prepared,
+                storm,
+                losses=losses,
+                prescribed_transfers=transfers,
+                reach_implementation=reach_implementation,
             )
             _require_conservative_system_balance(adaptive_result)
             numerical = adaptive_result
         elif routing_substeps is None:
             numerical = calculate_prepared_storm(
-                prepared, storm, losses=losses, reach_implementation=reach_implementation
+                prepared,
+                storm,
+                losses=losses,
+                prescribed_transfers=transfers,
+                reach_implementation=reach_implementation,
             )
         else:
             conservative = calculate_prepared_conservative_storm(
-                prepared, storm, losses=losses, routing_substeps=routing_substeps
+                prepared, storm, losses=losses, prescribed_transfers=transfers, routing_substeps=routing_substeps
             )
             _require_conservative_system_balance(conservative)
             numerical = conservative

@@ -66,6 +66,7 @@ def _prepare_mc_worker(
         _detailed_cmd_diagnostics=False,
         native_config=native_config,
         cmd_implementation=cmd_implementation,
+        allow_generated_transfer_batch=selected.engine == "python",
         reach_implementation=reach_implementation,
     )
     attributed = prepared.attributed

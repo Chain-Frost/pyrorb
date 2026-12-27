@@ -33,7 +33,14 @@ from .engine_types import (
     EngineStatus,
     bind_observed_output,
 )
-from .integration import RunInputError, RunResult, run_conservative_model, run_model, run_prepared_rainfall
+from .integration import (
+    PreparedRoutingSource,
+    RunInputError,
+    RunResult,
+    run_conservative_model,
+    run_model,
+    run_prepared_rainfall,
+)
 from .native_cmd import (
     NativeBoundaryError,
     NativeConfiguration,
@@ -145,6 +152,7 @@ def _python(
     *,
     prepared: PreparedCatchment | None = None,
     direct_rainfall: tuple[PreparedRainfallStorm, Losses, int] | None = None,
+    transfer_source: PreparedRoutingSource | None = None,
     reach_implementation: ReachImplementation = "reference",
 ) -> EngineOutcome:
     if loaded.project.rainfall_profile == "arr-2026v1":
@@ -179,17 +187,12 @@ def _python(
             horizon = loaded.run.storm.calculation_increments + 1
             clock = model_clock_hours(loaded.run.storm.timestep_hours, horizon)
         else:
-            if (
-                loaded.run.storm.observations
-                or loaded.run.interstation_boundaries
-                or loaded.run.catchment.storages
-                or any(step.code in (9, 19) for step in loaded.run.catchment.controls)
-            ):
+            if loaded.run.storm.observations or loaded.run.interstation_boundaries or loaded.run.catchment.storages:
                 return _failure(
                     base,
                     "unsupported_feature",
                     "prepared_network",
-                    "Gauging, storage and channel I/O require the supplied storm workflow",
+                    "Gauging and storage require the supplied storm workflow",
                 )
             if prepared is None:
                 return _failure(
@@ -201,6 +204,8 @@ def _python(
                 prepared,
                 storm,
                 losses,
+                timestep_min=timestep_min,
+                transfer_source=transfer_source,
                 routing_substeps=substeps,
                 adaptive=adaptive,
                 reach_implementation=reach_implementation,
@@ -509,6 +514,7 @@ def execute_loaded_engine(
     prepared_cmd: PreparedCmdModel | None = None,
     materialize_native_event: bool = False,
     direct_rainfall: tuple[PreparedRainfallStorm, Losses, int] | None = None,
+    transfer_source: PreparedRoutingSource | None = None,
     detailed_cmd_diagnostics: bool = True,
     cmd_implementation: CmdImplementation = "reference",
     reach_implementation: ReachImplementation = "reference",
@@ -535,6 +541,7 @@ def execute_loaded_engine(
             base,
             prepared=prepared_python,
             direct_rainfall=direct_rainfall,
+            transfer_source=transfer_source,
             reach_implementation=reach_implementation,
         )
     if effective.engine == "python-cmd":

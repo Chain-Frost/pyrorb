@@ -538,6 +538,7 @@ def replay_mc_event(
         _loaded_project=loaded,
         native_config=native_config,
         cmd_implementation=cmd_implementation,
+        allow_generated_transfer_batch=selected.engine == "python",
         reach_implementation=reach_implementation,
     )
     outcome = report.outcomes[0]

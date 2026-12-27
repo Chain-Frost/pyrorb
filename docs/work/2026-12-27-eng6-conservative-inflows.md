@@ -95,3 +95,35 @@ CPython 3.12. Strict targeted Pyright and Ruff passed. Hosted integration with
 current main and source/installed package equivalence remain pending.
 
 The integration candidate reconciles with ENG7 via ENG6 head `65139ff29c3b04b57d1f2a695a70c56b88281d17`; the measured table above preserves the original component evidence.
+
+## Generated events and engineering MC follow-up (#494)
+
+For independent Python prepared rainfall, pass
+`allow_generated_transfer_batch=True` to `run_project_events` or its streaming
+equivalent. Supply only `PreparedProjectEvent` records for a transfer network.
+The engineering schema-5 MC worker, extension and representative replay paths
+select this binding for their verified prepared events. The separate supplied
+storm option is mutually exclusive and now admits the same single-ISA
+batch layout with fixed or adaptive conservative routing. Each event remains
+subject to the selected solver’s individual control restrictions. CMD execution and existing schemas are unchanged.
+
+The source model hash binds one ordered set of channel series, including
+their starts and all discharge values. The event hash also binds the rainfall,
+losses, timestep and horizon. Each event applies the same prescribed forcing
+from model time zero, with zeros outside its defined samples. There is no
+random sampling, storm-relative shift, interpolation onto another reporting
+grid or rainfall scaling of prescribed discharge. Select this workflow only
+when a fixed external boundary across the rainfall population is appropriate.
+Use a separate model and request for a different external forcing scenario.
+A changed grid, truncated series or mismatched source is an event failure.
+For example, 0.083333333333333 decimal hours cannot establish an exact
+five-minute clock. Each worker prepares immutable channel definitions and
+geometry once. It creates fresh flow state for every event.
+
+Scope is pervious, single-ISA, single-burst IL/CL with ordinary reaches and
+the selected solver's supported transfer controls. Gauges, storage, translation
+and area-free generated rainfall are outside this admission. The two-event
+synthetic check covers ordered serial and spawned ledgers, full replay, fixed
+and adaptive transfer diagnostics, and successful routing after three distinct
+failures. This checks reproducibility and execution only. It supplies no new
+native evidence, frequency inference or science acceptance.
