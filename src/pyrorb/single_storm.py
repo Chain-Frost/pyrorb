@@ -16,6 +16,7 @@ from typing import Literal, TypeVar
 
 from pyrorb.reach_routing import (
     ADAPTIVE_LOCAL_RELATIVE_TOLERANCE,
+    ADAPTIVE_NEGLIGIBLE_FLOW_RATIO,
     MAX_ADAPTIVE_SUBSTEPS,
     AdaptiveFlow,
     ConservativeFlow,
@@ -244,6 +245,7 @@ class AdaptiveStormResult(ConservativeStormResult):
 
     max_routing_substeps: int = MAX_ADAPTIVE_SUBSTEPS
     local_relative_tolerance: float = ADAPTIVE_LOCAL_RELATIVE_TOLERANCE
+    negligible_flow_ratio: float = ADAPTIVE_NEGLIGIBLE_FLOW_RATIO
 
 
 @dataclass(frozen=True, slots=True)

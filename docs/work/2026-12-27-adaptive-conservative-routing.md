@@ -24,7 +24,7 @@ case: 49 samples at 30 min for nonlinear and linear, 97 at 15 min for refined
 nonlinear, all spanning 0–24 h. All adaptive peak sample indices also matched
 fixed-64 conservative routing (not a claim of native agreement).
 
-## Controlled comparisons and performance
+## Initial controlled comparisons and performance (before optimisation)
 
 Frozen original CATG and artificial controlled storm/parameters from the private
 research plan; not observed original event calibration or native validation.
@@ -56,3 +56,55 @@ Adaptive is not uniformly faster than fixed-64 and remains substantially slower
 than engineering-v1. It is a candidate for explicit use, not an unconditional
 replacement. Further profiling and convergence studies are needed before
 default admission; no native speed comparison is available.
+
+## Follow-up optimisation on PR #487
+
+Compared with the initial adaptive candidate (PR head
+`fea96d9166ec71afa42ade4a1fbad49d0e8c5e7e`), the optimiser reuses calculated
+half-step trials only when their initial states match, avoids interpolation
+on aligned confluence grids, bypasses recursive dispatch on unit-width
+intervals and uses the linear storage relation directly. It also avoids
+further subdivision when all incoming endpoints and previous/trial outflows
+are at most 1e-10 of the reach's incoming reporting peak. This latter rule
+changes the numerical partition and is explicitly recorded as
+`routing_negligible_flow_ratio`. It does not set Q or storage to zero or
+discard integrated flux. Different upstream partitions can alter the
+downstream wet interval partition; the small local threshold is not a
+bound on the global resulting ordinate error.
+
+Same frozen M17 inputs, all hashes reverified, Linux CPython 3.12.16, median
+of three prepared warmed runs per candidate. No native execution.
+
+| M17 event | Initial adaptive s | Optimised s | Speed ratio | Accepted steps before / after | Max absolute Q difference (m³/s) | Max Q difference / site peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nonlinear 30 min | 0.872 | 1.049 | 0.83x | 72,195 / 71,822 | 0.02390 | 0.000800% |
+| Linear 30 min | 1.292 | 0.459 | 2.81x | 179,295 / 76,432 | 0.31384 | 0.010049% |
+| Nonlinear 15 min | 1.469 | 1.315 | 1.12x | 94,887 / 94,669 | 0.02865 | 0.001145% |
+
+Every print ID, reporting clock token and peak sample index agrees with
+the earlier adaptive run (clock independently checked against python-cmd).
+The nonlinear peak discharges are unchanged at every print; the largest
+linear peak difference is 0.16352 m³/s, with outlet peak 7276.16205 to
+7276.25129 m³/s. Maximum per-site integrated volume changes are 0.2945,
+1724.8485 and 0.06884 m³ respectively; maximum relative site volume changes
+are 0.0000000853%, 0.001200% and 0.0000000199%. Whole-network closure remains
+below 0.004 m³ in all cases. The increased outlet volume is accompanied by
+reduced final storage, not a water-balance loss. Source volume remains
+345,410,850.425 m³.
+
+| Synthetic network | Exponent | Initial adaptive s | Optimised s | Speed ratio | Accepted steps before / after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3 reaches | 0.8 | 0.01462 | 0.016 | 0.9x | 454 / 454 |
+| 3 reaches | 1 | 0.02554 | 0.005 | 5.39x | 3,538 / 770 |
+| 17 reaches | 0.8 | 0.20943 | 0.205 | 1.02x | 15,237 / 15,234 |
+| 17 reaches | 1 | 1.17644 | 0.074 | 15.85x | 201,968 / 13,292 |
+| 90 reaches | 0.8 | 2.36141 | 2.347 | 1.01x | 267,083 / 265,231 |
+| 90 reaches | 1 | 13.51998 | 0.824 | 16.42x | 2,085,182 / 191,291 |
+
+Synthetic results retain all peak values and indices, with maximum
+peak-normalised ordinate difference 0.000300% and whole-network closure
+below 0.000001 m³. The synthetic baseline used three warmed repeats;
+optimised 90-reach cases used two, other optimised cases three. Shared-host
+timings are variable; no general nonlinear speedup is claimed. The
+linear-tail performance gain is substantial but remains model-dependent.
+The adaptive profile is still opt-in and not a compiled implementation.

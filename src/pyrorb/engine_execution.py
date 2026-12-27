@@ -45,6 +45,7 @@ from .preparation_profile import direct_clock_hours, model_clock_hours
 from .project_json import LoadedProject, load_project
 from .reach_routing import (
     ADAPTIVE_LOCAL_RELATIVE_TOLERANCE,
+    ADAPTIVE_NEGLIGIBLE_FLOW_RATIO,
     MAX_ADAPTIVE_SUBSTEPS,
     ReachImplementation,
     ReachImplementationUnavailableError,
@@ -73,6 +74,7 @@ def create_engine_outcome_base(
             routing_method="conservative-adaptive/1",
             max_routing_substeps=MAX_ADAPTIVE_SUBSTEPS,
             routing_local_relative_tolerance=str(ADAPTIVE_LOCAL_RELATIVE_TOLERANCE),
+            routing_negligible_flow_ratio=str(ADAPTIVE_NEGLIGIBLE_FLOW_RATIO),
         )
     elif (substeps := selection.conservative_substeps) is not None:
         settings.update(routing_method="conservative-theta/1", routing_substeps=substeps)

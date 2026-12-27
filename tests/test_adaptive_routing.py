@@ -13,10 +13,12 @@ from pyrorb.project_batch import ProjectEvent, run_project_events
 from pyrorb.project_execution import run_project
 from pyrorb.project_json import EmbeddedRun, Project, ProjectError, write_project
 from pyrorb.reach_routing import (
+    ADAPTIVE_NEGLIGIBLE_FLOW_RATIO,
     MAX_ADAPTIVE_SUBSTEPS,
     AdaptiveFlow,
     FluxSegment,
     RoutingDomainError,
+    RoutingNumericalError,
     adaptive_interval_volumes,
     adaptive_source_flow,
     combine_adaptive_flows,
@@ -134,6 +136,7 @@ def test_adaptive_profile_dispatch_and_unchanged_explicit_legacy(tmp_path: Path)
     assert all(len(h.discharge_m3_s) == len(outcome.physical_time_hours) for h in outcome.hydrographs)
     assert outcome.effective_inputs["routing_method"] == "conservative-adaptive/1"
     assert outcome.effective_inputs["max_routing_substeps"] == MAX_ADAPTIVE_SUBSTEPS
+    assert outcome.effective_inputs["routing_negligible_flow_ratio"] == str(ADAPTIVE_NEGLIGIBLE_FLOW_RATIO)
     expected = run_conservative_model(model, routing_substeps=None, adaptive=True)
     assert outcome.python_diagnostics == expected.numerical.to_diagnostics()
     batch = run_project_events(path, (ProjectEvent("first"),), selection=selected)
@@ -165,3 +168,33 @@ def test_vanishing_dry_tail_propagates_actual_flux(k: float, forcing: float) -> 
     volume = adaptive_interval_volumes(q, step)[0]
     storage = storage_volume(q.samples_m3_s[-1], coefficient_k=k, exponent_m=0.8)
     assert (volume + storage) / adaptive_interval_volumes(source, step)[0] == pytest.approx(1.0, rel=1e-12)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-6, 1e6])
+def test_negligible_linear_recession_coarsens_without_losing_volume(scale: float) -> None:
+    # The entire input interval is dry, but the initial reach storage is wet.
+    # Refinement remains necessary until the actual state is negligible.
+    source = AdaptiveFlow((scale, *(0.0 for _ in range(16))), ((FluxSegment(64, 0.0, 0.0),),) * 16)
+    q, work = route_adaptive_reach(source, coefficient_k=0.3, exponent_m=1.0, time_step_hours=1.0)
+    assert len(q.intervals[0]) > 1
+    assert len(q.intervals[-1]) == 1
+    assert 0.0 < q.samples_m3_s[-1] < scale * ADAPTIVE_NEGLIGIBLE_FLOW_RATIO
+    assert work.implicit > 0
+    assert math.fsum(adaptive_interval_volumes(q, 1.0)) + storage_volume(
+        q.samples_m3_s[-1], coefficient_k=0.3, exponent_m=1.0
+    ) == pytest.approx(storage_volume(scale, coefficient_k=0.3, exponent_m=1.0), rel=1e-12)
+
+
+def test_aligned_full_grid_and_confluence_overflow() -> None:
+    left = AdaptiveFlow((0.0, 64.0), (tuple(FluxSegment(i, float(i - 1), float(i)) for i in range(1, 65)),))
+    right = AdaptiveFlow((64.0, 0.0), (tuple(FluxSegment(i, 65.0 - i, 64.0 - i) for i in range(1, 65)),))
+    combined = combine_adaptive_flows(left, right, "overflow")
+    assert combined.samples_m3_s == (64.0, 64.0)
+    assert all(s.left == s.right == 64.0 for s in combined.intervals[0])
+    result, work = route_adaptive_reach(combined, coefficient_k=1.0, exponent_m=1.0, time_step_hours=0.5)
+    assert result == combined
+    assert work.accepted == 64
+    assert work.splits == 0
+    large = AdaptiveFlow((0.0, 0.0), ((FluxSegment(64, 1e308, 1e308),),))
+    with pytest.raises(RoutingNumericalError, match="confluence flux overflowed"):
+        combine_adaptive_flows(large, large, "overflow")

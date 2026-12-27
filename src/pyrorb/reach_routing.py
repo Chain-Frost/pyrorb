@@ -356,13 +356,18 @@ def _adaptive_tiny_step(
 ) -> tuple[float, float, bool]:
     """Resolve a vanishing dry-tail root without losing unrepresentable water."""
     smallest = math.ulp(0.0)
-    if _storage_term(smallest, k, m) + weight * smallest > target:
-        outflow = 0.0
-    elif m == 1.0:
-        outflow = target / (k + weight)
+    if m == 1.0:
+        # The linear storage law needs neither the general power evaluation
+        # nor repeated calls through the nonlinear residual helper.
+        outflow = 0.0 if k * smallest + weight * smallest > target else target / (k + weight)
+        residual = k * outflow + weight * outflow - target
     else:
-        outflow = _nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow, stable_interpolation=True)
-    residual = _residual(outflow, k, m, weight, target)
+        outflow = (
+            0.0
+            if _storage_term(smallest, k, m) + weight * smallest > target
+            else _nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow, stable_interpolation=True)
+        )
+        residual = _residual(outflow, k, m, weight, target)
     if abs(residual) <= max(1e-12 * target, 8.0 * math.ulp(target)):
         return outflow, outflow if implicit else 0.5 * previous + 0.5 * outflow, implicit
     # The lower representable state keeps storage within available volume.
@@ -384,8 +389,15 @@ def _conservative_step(
     """
     if previous == mean_inflow:
         return previous, previous, False
-    stored = _storage_term(previous, k, m)
-    equilibrium = _storage_term(mean_inflow, k, m)
+    if adaptive_precision and m == 1.0:
+        stored = k * previous
+        equilibrium = k * mean_inflow
+        if not (math.isfinite(stored) and math.isfinite(equilibrium)):
+            message = "The storage-discharge relation returned a non-finite value."
+            raise RoutingNumericalError(message)
+    else:
+        stored = _storage_term(previous, k, m)
+        equilibrium = _storage_term(mean_inflow, k, m)
     half_step = 0.5 * step
     implicit = abs(equilibrium - stored) < half_step * abs(mean_inflow - previous)
     weight = step if implicit else half_step
@@ -452,6 +464,7 @@ def route_conservative_reach(
 
 MAX_ADAPTIVE_SUBSTEPS = 64
 ADAPTIVE_LOCAL_RELATIVE_TOLERANCE = 0.001
+ADAPTIVE_NEGLIGIBLE_FLOW_RATIO = 1e-10
 
 
 @dataclass(frozen=True, slots=True)
@@ -547,6 +560,14 @@ def _value(segment: FluxSegment, start: int, tick: int) -> float:
 def _join_interval(a: tuple[FluxSegment, ...], b: tuple[FluxSegment, ...]) -> tuple[FluxSegment, ...]:
     # The common refinement has at most MAX_ADAPTIVE_SUBSTEPS segments, not a
     # Cartesian product of the two independently refined partitions.
+    if len(a) == len(b) and all(x.end == y.end for x, y in zip(a, b, strict=True)):
+        # No interpolation is necessary on an identical grid, including
+        # the common fully refined dry-tail intervals.
+        aligned = tuple(FluxSegment(x.end, x.left + y.left, x.right + y.right) for x, y in zip(a, b, strict=True))
+        if any(not (math.isfinite(s.left) and math.isfinite(s.right)) for s in aligned):
+            message = "Adaptive confluence flux overflowed."
+            raise RoutingNumericalError(message)
+        return aligned
     i = j = start = a_start = b_start = 0
     combined: list[FluxSegment] = []
     while start < MAX_ADAPTIVE_SUBSTEPS:
@@ -578,15 +599,41 @@ def combine_adaptive_flows(left: AdaptiveFlow, right: AdaptiveFlow, message: str
     )
 
 
+def _route_unit_interval(
+    interval: tuple[FluxSegment, ...],
+    output: list[FluxSegment],
+    *,
+    previous: float,
+    k: float,
+    m: float,
+    tick_hours: float,
+) -> tuple[float, int, int]:
+    """Route a fully refined interval without recursive accuracy trials."""
+    implicit_count = precision_count = 0
+    for segment in interval:
+        current, routed_mean, implicit = _conservative_step(
+            previous, 0.5 * segment.left + 0.5 * segment.right, k=k, m=m, step=tick_hours, adaptive_precision=True
+        )
+        output.append(
+            FluxSegment(segment.end, routed_mean if implicit else previous, routed_mean if implicit else current)
+        )
+        precision = implicit and routed_mean != current
+        implicit_count += int(implicit and not precision)
+        precision_count += int(precision)
+        previous = current
+    return previous, implicit_count, precision_count
+
+
 def route_adaptive_reach(
     inflow: AdaptiveFlow, *, coefficient_k: float, exponent_m: float, time_step_hours: float
 ) -> tuple[AdaptiveFlow, AdaptiveSteps]:
     """Refine unstable or locally inaccurate trapezoidal steps.
 
     Compare a trial with two half steps against the local discharge scale.
-    At the bounded minimum step, use the existing conservative theta rule
-    instead of clipping storage or discharge. The local check is not a
-    guarantee of a global hydrograph accuracy tolerance.
+    At the minimum step or when all discharges are negligible relative to
+    the incoming reporting peak, use the conservative theta rule without
+    further refinement. Never clip storage or discharge. The local check
+    is not a guarantee of a global hydrograph accuracy tolerance.
     """
     _check_parameters(coefficient_k, exponent_m)
     if not math.isfinite(time_step_hours) or time_step_hours / MAX_ADAPTIVE_SUBSTEPS <= 0.0:
@@ -600,28 +647,41 @@ def route_adaptive_reach(
     splits = implicit_count = accepted = precision_count = 0
     previous = samples[0]
     tick_hours = time_step_hours / MAX_ADAPTIVE_SUBSTEPS
+    # Use a reach-relative discharge budget only to stop refinement once
+    # every endpoint is negligible. Never zero discharge or discard volume.
+    negligible_flow = max(inflow.samples_m3_s) * ADAPTIVE_NEGLIGIBLE_FLOW_RATIO
 
-    def route_segment(start: int, segment: FluxSegment, output: list[FluxSegment]) -> None:
+    def route_segment(
+        start: int, segment: FluxSegment, output: list[FluxSegment], trial: tuple[float, float, bool] | None = None
+    ) -> None:
         nonlocal previous, splits, implicit_count, accepted, precision_count
         width = segment.end - start
         step = tick_hours * width
         mean = 0.5 * segment.left + 0.5 * segment.right
-        current, routed_mean, implicit = _conservative_step(
-            previous, mean, k=k, m=m, step=step, adaptive_precision=True
+        current, routed_mean, implicit = (
+            _conservative_step(previous, mean, k=k, m=m, step=step, adaptive_precision=True) if trial is None else trial
         )
         precision = implicit and routed_mean != current
-        if width > 1 and not precision and not (previous == segment.left == segment.right):
+        if (
+            width > 1
+            and not precision
+            and not (previous == segment.left == segment.right)
+            and max(previous, segment.left, segment.right, current) > negligible_flow
+        ):
             middle = start + width // 2
-            middle_flux = _value(segment, start, middle)
+            middle_flux = 0.5 * segment.left + 0.5 * segment.right
             split = implicit
+            left_trial = right_trial = None
             if not split:
                 half = step * 0.5
-                half_q, _, first_implicit = _conservative_step(
+                left_trial = _conservative_step(
                     previous, 0.5 * segment.left + 0.5 * middle_flux, k=k, m=m, step=half, adaptive_precision=True
                 )
-                end_q, _, second_implicit = _conservative_step(
+                half_q, _, first_implicit = left_trial
+                right_trial = _conservative_step(
                     half_q, 0.5 * middle_flux + 0.5 * segment.right, k=k, m=m, step=half, adaptive_precision=True
                 )
+                end_q, _, second_implicit = right_trial
                 scale = max(previous, segment.left, segment.right, current, half_q, end_q)
                 split = (
                     first_implicit
@@ -630,8 +690,15 @@ def route_adaptive_reach(
                 )
             if split:
                 splits += 1
-                route_segment(start, FluxSegment(middle, segment.left, middle_flux), output)
-                route_segment(middle, FluxSegment(segment.end, middle_flux, segment.right), output)
+                route_segment(start, FluxSegment(middle, segment.left, middle_flux), output, left_trial)
+                # Refining the first child can change the right child's initial
+                # discharge. Reuse only when the actual half-step state agrees.
+                route_segment(
+                    middle,
+                    FluxSegment(segment.end, middle_flux, segment.right),
+                    output,
+                    right_trial if left_trial is not None and previous == left_trial[0] else None,
+                )
                 return
         output.append(
             FluxSegment(segment.end, routed_mean if implicit else previous, routed_mean if implicit else current)
@@ -644,9 +711,17 @@ def route_adaptive_reach(
     for interval in inflow.intervals:
         start = 0
         output: list[FluxSegment] = []
-        for segment in interval:
-            route_segment(start, segment, output)
-            start = segment.end
+        if len(interval) == MAX_ADAPTIVE_SUBSTEPS:
+            previous, implicit_steps, precision_steps = _route_unit_interval(
+                interval, output, previous=previous, k=k, m=m, tick_hours=tick_hours
+            )
+            implicit_count += implicit_steps
+            precision_count += precision_steps
+            accepted += MAX_ADAPTIVE_SUBSTEPS
+        else:
+            for segment in interval:
+                route_segment(start, segment, output)
+                start = segment.end
         intervals.append(tuple(output))
         samples.append(previous)
     return AdaptiveFlow(tuple(samples), tuple(intervals)), AdaptiveSteps(

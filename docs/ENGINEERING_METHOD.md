@@ -18,9 +18,13 @@ Select `python/conservative-adaptive-v1` or use
 `run_conservative_model(..., routing_substeps=None, adaptive=True)`. The adaptive solver compares a
 coarse conservative step with two half steps and subdivides intervals requiring
 additional accuracy or stability. A local relative difference target of 0.001
-and a maximum of 64 dyadic subdivisions bound the work; capped implicit steps
-and binary64 precision-limited steps are counted separately. This is not a
-global error guarantee. Accepted integrated interval flux is transferred through
+and a maximum of 64 dyadic subdivisions bound the work. Intervals whose
+incoming endpoints and previous/trial outflows are all no greater than
+`1e-10` times the peak incoming reporting discharge need no further
+subdivision. This is a reach-relative refinement budget, not a discharge
+cutoff: the conservative theta step still transfers its actual flux.
+Implicit and binary64 precision-limited steps are counted separately.
+These local criteria do not guarantee a global error bound. Accepted integrated interval flux is transferred through
 the network without reconstructing it from sampled discharges. The output
 hydrograph retains the original model clock, including time zero.
 
