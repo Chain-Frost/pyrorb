@@ -120,6 +120,13 @@ def exercise(package_root: Path, examples: Path, wheel: Path, work: Path) -> dic
         assert rejected.effective_inputs[key] == "numba"
         assert rejected.diagnostics[0].code == diagnostic
         receipts[f"{engine}_compiled_refusal"] = diagnostic
+    adaptive_compiled = run_engine_project(project, selection=adaptive_selection, reach_implementation="numba")
+    assert adaptive_compiled.status == "unavailable_engine"
+    assert adaptive_compiled.effective_selection == adaptive_selection
+    assert not adaptive_compiled.hydrographs
+    assert adaptive_compiled.effective_inputs["reach_implementation"] == "numba"
+    assert adaptive_compiled.diagnostics[0].code == "reach_implementation_unavailable"
+    receipts["adaptive_compiled_refusal"] = adaptive_compiled.diagnostics[0].code
     return receipts
 
 

@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 
-from pyrorb.reach_routing import RoutingDomainError, storage_volume
+from pyrorb.reach_routing import RoutingDomainError, RoutingNumericalError, storage_volume
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,3 +155,57 @@ def audit_reach_balance(
         closure_residual_m3=closure,
         maximum_step_residual_m3=max((abs(step.residual_m3) for step in steps), default=0.0),
     )
+
+
+_RAMP_SERIES = tuple(1.0 / math.factorial(n + 2) for n in range(10, -1, -1))
+_MEAN_RIGHT_SERIES = tuple(1.0 / math.factorial(n + 3) for n in range(10, -1, -1))
+
+
+def affine_linear_step(
+    previous: float, left: float, right: float, *, coefficient_k: float, step_hours: float
+) -> tuple[float, float]:
+    """Analytical endpoint and interval-mean Q; not a deployed routing method.
+
+    Discharges are in m³/s and k and the duration are in hours. Multiply the
+    returned mean by the duration in seconds for the integrated volume in m³.
+    For k=0, the inflow passes through the reach directly.
+    """
+    if any(not math.isfinite(value) or value < 0.0 for value in (previous, left, right, coefficient_k)):
+        message = "Linear segment discharges and coefficient must be finite and nonnegative."
+        raise RoutingDomainError(message)
+    if not math.isfinite(step_hours) or step_hours <= 0.0:
+        message = "Linear segment duration must be finite and positive."
+        raise RoutingDomainError(message)
+    if coefficient_k == 0.0:
+        return right, 0.5 * left + 0.5 * right if left != right else left
+    if previous == left == right:
+        return previous, previous
+
+    ratio = step_hours / coefficient_k
+    if ratio == 0.0:
+        message = "Linear segment duration divided by coefficient underflowed."
+        raise RoutingNumericalError(message)
+    decay = math.exp(-ratio)
+    stored_weight = -math.expm1(-ratio) / ratio
+    if ratio <= 0.125:
+        # Ramp weights for the endpoint and the mean. At this threshold the
+        # omitted alternating terms are smaller than binary64 rounding error.
+        ramp = mean_right = 0.0
+        for ramp_term, mean_term in zip(_RAMP_SERIES, _MEAN_RIGHT_SERIES, strict=True):
+            ramp = ramp_term - ratio * ramp
+            mean_right = mean_term - ratio * mean_right
+        ramp *= ratio
+        mean_right *= ratio
+        endpoint_left = -math.expm1(-ratio) - ramp
+        mean_left = ramp - mean_right
+    else:
+        ramp = 1.0 - stored_weight
+        endpoint_left = stored_weight - decay
+        mean_right = 0.5 - ramp / ratio
+        mean_left = ramp - mean_right
+    endpoint = decay * previous + endpoint_left * left + ramp * right
+    mean = stored_weight * previous + mean_left * left + mean_right * right
+    if not math.isfinite(endpoint) or not math.isfinite(mean):
+        message = "Linear segment produced nonrepresentable discharge."
+        raise RoutingNumericalError(message)
+    return endpoint, mean

@@ -142,7 +142,6 @@ def test_adaptive_profile_dispatch_and_unchanged_explicit_legacy(tmp_path: Path)
     batch = run_project_events(path, (ProjectEvent("first"),), selection=selected)
     assert batch.succeeded
     assert batch.outcomes[0].hydrographs == outcome.hydrographs
-    assert run_engine_project(path, reach_implementation="numba").status == "invalid_input"
     with pytest.raises(ProjectError, match="requires engineering-v1"):
         run_project(path)
     assert EngineSelection.for_engine("python").numerical_profile == "engineering-v1"

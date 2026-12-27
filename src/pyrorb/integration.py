@@ -462,7 +462,12 @@ def _require_conservative_system_balance(numerical: ConservativeStormResult) -> 
 
 
 def run_conservative_model(
-    model: RunModel, *, routing_substeps: int | None, prepared: PreparedCatchment | None = None, adaptive: bool = False
+    model: RunModel,
+    *,
+    routing_substeps: int | None,
+    prepared: PreparedCatchment | None = None,
+    adaptive: bool = False,
+    reach_implementation: ReachImplementation = "reference",
 ) -> RunResult:
     """Explicit candidate routing on a declared subgrid, retaining source and print identities.
 
@@ -471,6 +476,11 @@ def run_conservative_model(
     """
     if adaptive == (routing_substeps is not None):
         error = RunInputError("invalid", "routing_profile", "Select either fixed substeps or adaptive routing")
+        raise error
+    if routing_substeps is not None and reach_implementation != "reference":
+        error = RunInputError(
+            "invalid", "unused_reach_implementation", "Fixed conservative routing requires reference reaches"
+        )
         raise error
     catchment, storm, losses, kc, m, _transfers = _validated_solver_inputs(model)
     if prepared is not None and (prepared.catchment != catchment or prepared.kc != kc or prepared.m != m):
@@ -481,7 +491,9 @@ def run_conservative_model(
             prepared = prepare_catchment(catchment, kc=kc, m=m)
         numerical: ConservativeStormResult
         if routing_substeps is None:
-            numerical = calculate_prepared_adaptive_storm(prepared, storm, losses=losses)
+            numerical = calculate_prepared_adaptive_storm(
+                prepared, storm, losses=losses, reach_implementation=reach_implementation
+            )
         else:
             numerical = calculate_prepared_conservative_storm(
                 prepared, storm, losses=losses, routing_substeps=routing_substeps
@@ -517,13 +529,17 @@ def run_prepared_rainfall(
     if adaptive and routing_substeps is not None:
         error = RunInputError("invalid", "routing_profile", "Select either fixed substeps or adaptive routing")
         raise error
-    if (adaptive or routing_substeps is not None) and reach_implementation != "reference":
-        error = RunInputError("invalid", "unused_reach_implementation", "Compiled reaches require engineering-v1")
+    if routing_substeps is not None and reach_implementation != "reference":
+        error = RunInputError(
+            "invalid", "unused_reach_implementation", "Fixed conservative routing requires reference reaches"
+        )
         raise error
     try:
         numerical: StormResult
         if adaptive:
-            adaptive_result = calculate_prepared_adaptive_storm(prepared, storm, losses=losses)
+            adaptive_result = calculate_prepared_adaptive_storm(
+                prepared, storm, losses=losses, reach_implementation=reach_implementation
+            )
             _require_conservative_system_balance(adaptive_result)
             numerical = adaptive_result
         elif routing_substeps is None:
