@@ -12,7 +12,7 @@ There is no GUI deliverable.
 The original files remain byte-exact in staged project copies. Edited
 effective models are independently resolved, and exported PAR/CATG/STM
 are reparsed with relative self-contained dependencies. Changed CATG
-requires a supported graphical drawing and the pinned external PyRomb
+requires a supported graphical drawing and the pinned bundled PyRomb
 writer; unsupported changes fail closed. The merged native adapter
 rejects original CATG/STM execution when these do not match edited
 effective catchment/storm data. No engine is silently substituted.

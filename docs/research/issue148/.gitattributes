@@ -1,0 +1,3 @@
+# Exact prefixes of historical Git blobs, hashed by the offline confirmation test.
+/confirmation/first_replication.csv -text
+/stable_confirmation/first_replication.csv -text

@@ -285,7 +285,7 @@ release is included.
 A copyable, bounded local agent prompt, example **PowerShell-only**
 direct execution, stop rules, exact native input/output hash expectations,
 and evidence-return schema are in
-[the Windows RORB CMD acceptance handoff](2026-11-16-issue143-windows-rorbcmd-handoff.md).
+[the Windows RORB CMD acceptance handoff](https://github.com/Chain-Frost/pyrorb/blob/ace6cfb5efc9e13dd4fd546e8f04debc2aa31f4b/docs/work/2026-11-16-issue143-windows-rorbcmd-handoff.md).
 The executable is deliberately not bundled or invoked in hosted CI.
 Native testing is still **not_run** until that handoff is actually executed.
 

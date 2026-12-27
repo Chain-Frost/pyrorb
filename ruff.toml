@@ -7,7 +7,8 @@ preview = false
 fix = false
 unsafe-fixes = false
 force-exclude = true
-extend-exclude = [".local", "build", "dist"]
+# Do not reformat the generated MIT donor snapshot; verify its pinned bytes instead.
+extend-exclude = [".local", "build", "dist", "src/pyrorb/_vendor/pyromb"]
 
 [lint]
 select = [
