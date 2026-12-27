@@ -91,7 +91,8 @@ Windows 10 AMD64 / **Python 3.14.6**. The pinned `11c3adc` main baseline and ext
 `cmd_public_probe.py` and produced identical complete case objects: **50 printed passes / 19,550 Q**,
 **45 scalar passes / five incompletes**. Full reports:
 [source](2026-11-15-native-closeout/main-source-50.json) and
-[installed wheel](2026-11-15-native-closeout/main-wheel-50.json).
+[installed wheel](https://github.com/Chain-Frost/pyrorb/blob/ace6cfb5efc9e13dd4fd546e8f04debc2aa31f4b/docs/work/2026-11-15-native-closeout/main-wheel-50.json).
+The wheel report is retained at its immutable historical path and is byte-identical to the active source report (SHA-256 `71d87bb28eb9e262839d419420a0a6cd47bb903ee19f24dc7a2a475de01aebaf`). The original validation hash manifest continues to describe both historical report paths; no observation or manifest was regenerated.
 Main wheel SHA `65aa2e3b69809bfb084b0bf5241d7a6762ed224f43ad3019d78aa55f19ee29b6`;
 package fingerprint `package-code-v1-sha256:bbca03ba5a9f073bf172d94783673ed050ce8597327564d3a767eebff5750004`.
 The five retained incompletes are H2, N4, `pyromb-novel-storm` source-to-stored time, and the
