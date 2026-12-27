@@ -52,7 +52,7 @@ from .reach_routing import (
     ReachRuntimeIdentity,
 )
 from .rorb_model import to_json
-from .single_storm import Losses, PreparedCatchment, PreparedRainfallStorm
+from .single_storm import LateralChannelTransferDiagnostic, Losses, PreparedCatchment, PreparedRainfallStorm
 
 SelectionSource = Literal["project", "api_override", "cli_override"]
 
@@ -245,42 +245,86 @@ def _python_translation_flows(
     return tuple(translation_flows)
 
 
+def _expected_channel_records(loaded: LoadedProject) -> tuple[tuple[int, int | None], ...]:
+    """Identify every concentrated operation and every physical lateral reach in order."""
+    expected: list[tuple[int, int | None]] = []
+    lateral: dict[int, int] = {}
+    reach = 0
+    controls = loaded.run.catchment.controls
+    for index, step in enumerate(controls, 1):
+        if step.channel_io_reaches:
+            count = len(loaded.run.catchment.reaches)
+            end = count if step.channel_io_reaches == -1 else min(count, reach + step.channel_io_reaches)
+            lateral.update((number, index) for number in range(reach + 1, end + 1))
+        elif step.code in (9, 19):
+            expected.append((index, None))
+        if step.code in (1, 2, 5):
+            reach += 1
+            if reach in lateral:
+                expected.append((lateral[reach], reach))
+    return tuple(expected)
+
+
 def _python_channel_flows(
     loaded: LoadedProject, result: RunResult, horizon: int
 ) -> tuple[EngineDiagnosticFlow, ...] | None:
-    """Match all exchange records, exporting code-19 taps only."""
-    expected = tuple(index for index, step in enumerate(loaded.run.catchment.controls, 1) if step.code in (9, 19))
-    if tuple(record.control_index_one_based for record in result.numerical.channel_transfers) != expected:
-        return None
+    """Match internal local exchanges and export one code-19 pair per affected reach."""
+    records = iter(result.numerical.channel_transfers)
     flows: list[EngineDiagnosticFlow] = []
-    for record in result.numerical.channel_transfers:
-        index = record.control_index_one_based
-        if any(
-            len(series) != horizon for series in (record.upstream, record.requested, record.downstream, record.transfer)
-        ):
+    for index, reach in _expected_channel_records(loaded):
+        record = next(records, None)
+        if record is None or record.control_index_one_based != index:
             return None
-        if loaded.run.catchment.controls[index - 1].code == 19:
-            flows.extend(
-                (
-                    EngineDiagnosticFlow(
-                        f"code19:{index}:channel_io_downstream_flow",
-                        "channel_io_downstream_flow",
-                        index,
-                        None,
-                        None,
-                        record.downstream,
-                    ),
-                    EngineDiagnosticFlow(
-                        f"code19:{index}:channel_io_transfer_flow",
-                        "channel_io_transfer_flow",
-                        index,
-                        None,
-                        None,
-                        record.transfer,
-                    ),
+        quantities = (record.upstream, record.requested, record.downstream, record.transfer)
+        if any(len(series) != horizon for series in quantities):
+            return None
+        actual = record.transfer
+        downstream = record.downstream
+        if reach is not None:
+            after = next(records, None)
+            if (
+                not isinstance(record, LateralChannelTransferDiagnostic)
+                or not isinstance(after, LateralChannelTransferDiagnostic)
+                or record.reach_index_one_based != reach
+                or after.reach_index_one_based != reach
+                or record.at_reach_outlet
+                or not after.at_reach_outlet
+                or after.control_index_one_based != index
+                or any(
+                    len(series) != horizon
+                    for series in (after.upstream, after.requested, after.downstream, after.transfer)
                 )
+            ):
+                return None
+            actual = tuple(a + b for a, b in zip(actual, after.transfer, strict=True))
+            downstream = after.downstream
+        elif isinstance(record, LateralChannelTransferDiagnostic):
+            return None
+        if loaded.run.catchment.controls[index - 1].code != 19:
+            continue
+        reach_id = None if reach is None else loaded.run.catchment.reaches[reach - 1].identifier
+        prefix = f"code19:{index}" if reach_id is None else f"code19:{index}:{reach_id}"
+        flows.extend(
+            (
+                EngineDiagnosticFlow(
+                    f"{prefix}:channel_io_downstream_flow",
+                    "channel_io_downstream_flow",
+                    index,
+                    None,
+                    reach_id,
+                    downstream,
+                ),
+                EngineDiagnosticFlow(
+                    f"{prefix}:channel_io_transfer_flow",
+                    "channel_io_transfer_flow",
+                    index,
+                    None,
+                    reach_id,
+                    actual,
+                ),
             )
-    return tuple(flows)
+        )
+    return tuple(flows) if next(records, None) is None else None
 
 
 def _python_outcome(

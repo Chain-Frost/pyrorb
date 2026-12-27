@@ -16,11 +16,11 @@ from pyrorb._cmd644.precision import UnsupportedNumericPath
 from pyrorb._cmd644.routing import interpolate_channel_io
 from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import CONSERVATIVE_THETA_PROFILE, EngineOutcome, EngineSelection
+from pyrorb.engine_types import CONSERVATIVE_THETA_PROFILE, EngineDiagnosticFlow, EngineOutcome, EngineSelection
 from pyrorb.integration import RunResult, parse_run_bytes, prepare_run_model, run_model
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_batch import BatchConfigError, prepare_project_events
-from pyrorb.project_json import import_rorb_project, write_project
+from pyrorb.project_json import EmbeddedRun, Project, import_rorb_project, write_project
 from pyrorb.reach_routing import RoutingNumericalError
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import ChannelIOFormula, RunModel, from_json, to_json
@@ -226,18 +226,12 @@ def _assert_channel_balance(case_id: str, record: ChannelTransferDiagnostic, dir
 
 
 @pytest.mark.parametrize("name", ["inflow", "formula"])
-def test_other_backends_explicitly_refuse_channel_io(tmp_path: Path, name: str) -> None:
+def test_unqualified_backends_explicitly_refuse_channel_io(tmp_path: Path, name: str) -> None:
     _run_native_case(name, NATIVE[name], tmp_path)
     project_file = tmp_path / "project.json"
     assert (
         run_engine_project(
             project_file, selection=EngineSelection.for_engine("python", CONSERVATIVE_THETA_PROFILE)
-        ).status
-        == "unsupported_feature"
-    )
-    assert (
-        run_engine_project(
-            project_file, selection=EngineSelection.for_engine("python"), reach_implementation="numba"
         ).status
         == "unsupported_feature"
     )
@@ -247,11 +241,82 @@ def test_other_backends_explicitly_refuse_channel_io(tmp_path: Path, name: str) 
 
 
 @pytest.mark.parametrize("case_id", tuple(_native_data("table")))
-def test_engineering_refuses_unqualified_exchange_definitions(case_id: str, tmp_path: Path) -> None:
-    _run_native_case(case_id, NATIVE[case_id], tmp_path)
+def test_engineering_tabulated_exchange(case_id: str, tmp_path: Path) -> None:
+    case = NATIVE[case_id]
+    reference = _run_native_case(case_id, case, tmp_path)
     actual = run_engine_project(tmp_path / "project.json", selection=EngineSelection.for_engine("python"))
-    assert actual.status == "unsupported_feature"
+    _assert_engineering_site_alignment(actual, reference)
+    model = _parsed_transfer_case(case)
+    fresh = run_model(model)
+    assert run_model(model, prepared=prepare_run_model(model)) == fresh
+    (record,) = fresh.numerical.channel_transfers
+    # Exact interpolation of the immutable fixture's three pairs; low flows
+    # have zero transfer, endpoints are inclusive, and no extrapolation.
+    assert record.requested == pytest.approx(
+        tuple(0 if q <= 2 else (q - 2) / 2 if q <= 4 else 1 + (q - 4) * 49 / 36 for q in record.upstream)
+    )
+    assert max(record.upstream) <= 40
+    _assert_channel_balance(case_id, record, model.catchment.controls[1].channel_io_type)
+
+
+def _parsed_transfer_case(case: NativeCase) -> RunModel:
+    return parse_run_bytes(
+        _original(case, "run.par"), _original(case, "catchment.catg"), _original(case, "storm.stm")
+    ).model
+
+
+def _assert_engineering_site_alignment(actual: EngineOutcome, reference: EngineOutcome) -> None:
+    """Physical grids and site identities must agree before the CMD comparison."""
+    assert actual.status == reference.status == "computed_unvalidated", actual.diagnostics
+    assert actual.physical_time_hours == reference.physical_time_hours
+    assert actual.control_order == reference.control_order
+    assert tuple((g.print_id, g.label) for g in actual.hydrographs) == tuple(
+        (g.print_id, g.label) for g in reference.hydrographs
+    )
+    assert tuple(_flow_identity(f) for f in actual.diagnostic_flows) == tuple(
+        _flow_identity(f) for f in reference.diagnostic_flows
+    )
+    for values in [g.discharge_m3_s for g in actual.hydrographs] + [f.flow_m3_s for f in actual.diagnostic_flows]:
+        assert len(values) == len(actual.physical_time_hours)
+        assert all(math.isfinite(q) and q >= 0 for q in values)
+
+
+def _flow_identity(flow: EngineDiagnosticFlow) -> tuple[str, str, int, str | None]:
+    return (flow.series_id, flow.quantity_kind, flow.control_index_one_based, flow.reach_id)
+
+
+def test_engineering_table_above_maximum_refuses(tmp_path: Path) -> None:
+    case = NATIVE["table-valid-in"]
+    model = parse_run_bytes(
+        _original(case, "run.par"),
+        _original(case, "catchment.catg").replace(b"2,0,4,1,40,50,-99", b"0,0,0.1,0.1,0.2,0.2,-99"),
+        _original(case, "storm.stm"),
+    ).model
+    target = tmp_path / "table-overflow.json"
+    write_project(target, Project("table-overflow", "explicit", EmbeddedRun(model)))
+    actual = run_engine_project(target, selection=EngineSelection.for_engine("python"))
+    assert actual.status != "computed_unvalidated"
     assert not actual.hydrographs
+
+
+def test_engineering_multiple_concentrated_controls() -> None:
+    case = NATIVE["formula"]
+    model = parse_run_bytes(
+        _original(case, "run.par"),
+        _original(case, "catchment.catg").replace(
+            b"0.5,2,2,1,-99",
+            b"0.5,2,2,1,-99\n19,1,0,1,0\nSecond\n1,0,0,1,-99",
+        ),
+        _original(case, "storm.stm"),
+    ).model
+    fresh = run_model(model)
+    assert run_model(model, prepared=prepare_run_model(model)) == fresh
+    first, second = fresh.numerical.channel_transfers
+    assert (first.control_index_one_based, second.control_index_one_based) == (2, 3)
+    assert second.upstream == first.downstream
+    assert second.requested == (1.0,) * len(second.upstream)
+    _assert_channel_balance("formula", first, 0)
+    assert second.downstream == tuple(q + 1 for q in second.upstream)
 
 
 @pytest.mark.parametrize("formula", ["-0.5,2,2,1", "0.5,2,-2,1", "0.5,2,2,-1"])
@@ -359,13 +424,59 @@ def test_flag_two_requires_prior_source_identity() -> None:
 LATERAL = _native_data("distributed")
 
 
-@pytest.mark.parametrize("case_id", ["diversion-0", "diversion--1", "lateral-prescribed", "lateral-outflow"])
-def test_engineering_refuses_distributed_and_stored_transfers(case_id: str, tmp_path: Path) -> None:
-    _run_native_case(case_id, (DIVERSION | LATERAL)[case_id], tmp_path)
+@pytest.mark.parametrize("case_id", tuple(DIVERSION))
+def test_engineering_diversion_and_recovery(case_id: str, tmp_path: Path) -> None:
+    case = DIVERSION[case_id]
+    reference = _run_native_case(case_id, case, tmp_path)
     actual = run_engine_project(tmp_path / "project.json", selection=EngineSelection.for_engine("python"))
-    assert actual.status == "unsupported_feature"
-    assert not actual.hydrographs
-    assert "concentrated prescribed" in actual.diagnostics[0].message
+    _assert_engineering_site_alignment(actual, reference)
+    model = _parsed_transfer_case(case)
+    fresh = run_model(model)
+    assert run_model(model, prepared=prepare_run_model(model)) == fresh
+    split, recovery = fresh.numerical.channel_transfers
+    assert (split.control_index_one_based, recovery.control_index_one_based) == (2, 6)
+    main, effluent, recovered, reused = (item.flow_m3_s for item in actual.diagnostic_flows)
+    assert main == split.downstream
+    assert effluent == pytest.approx(tuple(0.25 * q for q in split.upstream))
+    assert main == pytest.approx(tuple(q - f for q, f in zip(split.upstream, effluent, strict=True)))
+    assert recovered == reused == (effluent if case_id == "diversion-0" else main)
+    assert recovery.transfer == reused
+    assert _physical_volume(main) + _physical_volume(effluent) == pytest.approx(_physical_volume(split.upstream))
+
+
+@pytest.mark.parametrize("case_id", tuple(LATERAL))
+def test_engineering_distributed_transfers(case_id: str, tmp_path: Path) -> None:
+    case = LATERAL[case_id]
+    reference = _run_native_case(case_id, case, tmp_path)
+    actual = run_engine_project(tmp_path / "project.json", selection=EngineSelection.for_engine("python"))
+    _assert_engineering_site_alignment(actual, reference)
+    model = _parsed_transfer_case(case)
+    fresh = run_model(model)
+    assert run_model(model, prepared=prepare_run_model(model)) == fresh
+    # Each half operation must independently preserve local mass and bound
+    # withdrawal. The diagnostics aggregate the two transfer vectors per reach.
+    for record in fresh.numerical.channel_transfers:
+        for upstream, requested, downstream, transfer in zip(
+            record.upstream, record.requested, record.downstream, record.transfer, strict=True
+        ):
+            assert transfer == pytest.approx(requested if record.inflow_to_channel else min(upstream, requested))
+            assert downstream == pytest.approx(upstream + (transfer if record.inflow_to_channel else -transfer))
+    if case_id in ("lateral-prescribed", "lateral-count-exceeds-remaining"):
+        # Both the -1 sentinel and count 4 resolve to two remaining lengths:
+        # 0.7 km / 2.1 and 1.4 km / 2.1, applied in halves at reach ends.
+        prescribed = model.storm.prescribed_hydrographs[0]
+        whole = (0.0,) * prescribed.start_increment + tuple(map(float, prescribed.discharge_m3_s))
+        whole += (0.0,) * (len(actual.physical_time_hours) - len(whole))
+        records = fresh.numerical.channel_transfers
+        assert len(records) == 4
+        for record, share in zip(records, (1 / 6, 1 / 6, 1 / 3, 1 / 3), strict=True):
+            assert record.transfer == pytest.approx(tuple(q * share for q in whole))
+        a, b = actual.diagnostic_flows[1], actual.diagnostic_flows[3]
+        assert a.reach_id == "reach_2"
+        assert b.reach_id == "reach_3"
+        assert a.flow_m3_s == pytest.approx(tuple(q / 3 for q in whole))
+        assert b.flow_m3_s == pytest.approx(tuple(2 * q / 3 for q in whole))
+        assert _physical_volume(a.flow_m3_s) + _physical_volume(b.flow_m3_s) == pytest.approx(_physical_volume(whole))
 
 
 def _physical_volume(values: tuple[float, ...]) -> float:
@@ -441,3 +552,20 @@ def test_compiled_distributed_transfer_matches_native(case_id: str, tmp_path: Pa
         case,
         [item.flow_m3_s for item in compiled.diagnostic_flows] + [compiled.hydrographs[0].discharge_m3_s],
     )
+
+
+@pytest.mark.parametrize("case_id", tuple(NATIVE | LATERAL | DIVERSION))
+def test_engineering_compiled_transfer_reach_equivalence(case_id: str, tmp_path: Path) -> None:
+    pytest.importorskip("numba")
+    _run_native_case(case_id, (NATIVE | LATERAL | DIVERSION)[case_id], tmp_path)
+    project = tmp_path / "project.json"
+    selection = EngineSelection.for_engine("python")
+    reference = run_engine_project(project, selection=selection)
+    compiled = run_engine_project(project, selection=selection, reach_implementation="numba")
+    _assert_engineering_site_alignment(compiled, reference)
+    # The selected compiled reach kernel has the same complete record
+    # contract as the established reference reach; no fallback is accepted.
+    assert compiled.effective_inputs["reach_implementation"] == "numba"
+    assert compiled.hydrographs == reference.hydrographs
+    assert compiled.diagnostic_flows == reference.diagnostic_flows
+    assert compiled.python_diagnostics == reference.python_diagnostics

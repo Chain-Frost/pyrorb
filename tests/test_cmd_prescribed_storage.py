@@ -22,8 +22,8 @@ from pyrorb._cmd644.routing import (
 from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.cmd_engine import CmdImplementation
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import EngineOutcome
-from pyrorb.integration import parse_run_bytes
+from pyrorb.engine_types import EngineOutcome, EngineSelection
+from pyrorb.integration import parse_run_bytes, prepare_run_model, run_model
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_batch import main as project_batch_main
 from pyrorb.project_json import EmbeddedRun, Project, import_rorb_project, write_project
@@ -564,3 +564,33 @@ def test_fixed_storage_continuity_receipt(
         "accepted_steps": [asdict(row) for row in steps],
     }
     (tmp_path / "continuity-audit.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+
+
+@pytest.mark.parametrize(("name", "ks", "ms"), [("wet-first", 2.0, 1.0), ("nonlinear", 4.0, 0.8)])
+def test_independent_prescribed_parametric_storage(name: str, ks: float, ms: float, tmp_path: Path) -> None:
+    case = CASES[name]
+    model = parse_run_bytes(PAR.encode(), case["catchment"].encode(), case["storm"].encode()).model
+    prepared = prepare_run_model(model)
+    assert prepared.average_distance_km == 0.0
+    assert prepared.route_factors == ()
+    result = run_model(model, prepared=prepared)
+    assert result == run_model(model)
+    assert result.numerical.rainfall_excess_mm == result.numerical.source_hydrographs_m3_s == ()
+    (storage,) = result.storages
+    inlet, outlet = result.numerical.outlets_m3_s
+    assert storage.control_index_one_based == 3
+    assert storage.inflow == inlet
+    assert storage.outflow == outlet
+    assert inlet[0] == outlet[0] == (3.0 if name == "wet-first" else 0.0)
+    expected_storage = tuple(storage_volume(q, coefficient_k=ks, exponent_m=ms) for q in outlet)
+    assert storage.volume == expected_storage
+    for (i0, i1), (o0, o1), (s0, s1) in zip(pairwise(inlet), pairwise(outlet), pairwise(storage.volume), strict=True):
+        assert s1 - s0 == pytest.approx(900 * (i0 + i1 - o0 - o1), abs=1e-7, rel=0)
+    path = tmp_path / "independent-storage.json"
+    write_project(path, Project(name, "explicit", EmbeddedRun(model)))
+    output = run_engine_project(path, selection=EngineSelection.for_engine("python"))
+    assert output.status == "computed_unvalidated", output.diagnostics
+    assert tuple(map(Decimal, output.physical_time_hours)) == tuple(Decimal(i) / 2 for i in range(49))
+    assert tuple(item.discharge_m3_s for item in output.hydrographs) == (inlet, outlet)
+    assert tuple(flow.quantity_kind for flow in output.diagnostic_flows) == ("storage_outflow", "storage_inflow")
+    assert tuple(flow.flow_m3_s for flow in output.diagnostic_flows) == (outlet, inlet)

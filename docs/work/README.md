@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [ENG6 independent transfer and network control execution (#116)](2026-12-27-eng6-transfer-qualification.md) — retained authored/native evidence, full matched series metrics and explicit capability boundaries.
+
 - [Adaptive conservative routing (#103)](2026-12-27-adaptive-conservative-routing.md) — controlled M17 clocks, continuity and performance; native validation paused.
 
 - [ENG2 independent engine refinement and restricted deployment](2026-12-26-eng2-engineering-qualification.md) — [restricted base verification](2026-12-26-eng2-a-restricted-base.md), [reference/compiled optimisation](2026-12-26-eng2-bc-performance.md), [bounded nonlinear storage and formula exchange](2026-12-26-eng2-independent-storage-exchange.md), [controlled network sensitivity](2026-12-26-eng2-fg-network-sensitivity.md). Native runs paused.

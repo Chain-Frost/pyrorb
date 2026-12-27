@@ -39,6 +39,7 @@ class S2Payload:
     reach_profiles: tuple[tuple[ReachType, float | None], ...] = ()
     prescribed_transfers: tuple[tuple[int, int, tuple[float, ...]], ...] = ()
     formula_transfers: tuple[tuple[int, tuple[float, float, float, float]], ...] = ()
+    table_transfers: tuple[tuple[int, tuple[tuple[float, float], ...]], ...] = ()
 
 
 def _as_float(value: Decimal) -> float:
@@ -70,14 +71,14 @@ def _check_engineering_storage_scope(catchment: CatchmentModel, *, timestep_hour
                 or (storage.ms == Decimal("0.8") and storage.ks >= 2 and timestep_hours <= Decimal("0.5"))
             )
             and not gauged
-            and len(catchment.storages) == 1
+            and (len(catchment.storages) == 1 or (not catchment.subareas and storage.ms == 1))
             and not any(step.code in (8, 18) for step in catchment.controls)
         ):
             _as_float(storage.ks)
             continue
         message = (
             "The independent Python engine supports only fixed, tabulated free-weir storage "
-            "or a single ungauged parametric storage (zero drawdown, no elevation relation, "
+            "or bounded ungauged parametric storage (zero drawdown, no elevation relation, "
             "no translations; ms=1 with timestep <= 2ks, or ms=0.8 with ks >= 2 and timestep <= 0.5 h)"
         )
         raise ValueError(message)
@@ -101,35 +102,28 @@ def _check_s2_controls(catchment: CatchmentModel, *, observed: bool, dummy_inter
 
 
 def _transfer_inputs(model: RunModel) -> tuple[tuple[int, int, tuple[float, ...]], ...]:
-    """Validate the concentrated exchange scope and bind event-local prescribed inputs."""
+    """Validate the supplied exchange scope and bind event-local prescribed inputs."""
     catchment, storm = model.catchment, model.storm
     controls = tuple((index, step) for index, step in enumerate(catchment.controls) if step.code in (9, 19))
     if not controls:
         return ()
     if (
-        len(controls) != 1
-        or storm.mode != "DESIGN"
+        storm.mode != "DESIGN"
         or storm.observations
         or storm.interval_depths_mm
-        or model.interstation_boundaries
-        or not catchment.subareas
         or catchment.unprinted_outlet_node is not None
-        or any(step.code not in (1, 2, 3, 4, 5, 7, 9, 19) for step in catchment.controls)
-        or any(reach.reach_type != ReachType.NATURAL for reach in catchment.reaches)
-        or any(
-            (not step.requires_prescribed_hydrograph and step.channel_io_formula is None)
-            or step.channel_io_type not in (0, 1)
-            or step.channel_io_id
-            or step.channel_io_reaches
-            or step.reuse_channel_io
-            for _, step in controls
-        )
+        or any(step.code not in (1, 2, 3, 4, 5, 6, 7, "7.2", 8, 9, 16, 18, 19) for step in catchment.controls)
     ):
-        message = (
-            "Engineering channel I/O supports only one concentrated prescribed or formula exchange in ordinary natural-reach "
-            "supplied DESIGN with rainfall, without stored/reused flows, diversions, gauges, storage or translation"
-        )
+        message = "Engineering channel I/O requires supplied DESIGN without observed gauges or an unprinted outlet"
         raise ValueError(message)
+    if not catchment.subareas and catchment.reaches:
+        if any(inlet.start_increment == 0 and inlet.discharge_m3_s[0] for inlet in storm.prescribed_hydrographs):
+            message = "Area-free channel routing requires zero inflow at the first sample"
+            raise ValueError(message)
+        loss = model.parameters.losses[0]
+        if model.parameters.loss_model != 1 or loss.initial_loss_mm != 0 or loss.continuing != 0:
+            message = "Area-free channel routing requires zero IL/CL losses"
+            raise ValueError(message)
     return tuple(
         (index, prescribed.start_increment, tuple(_as_float(value) for value in prescribed.discharge_m3_s))
         for (index, _), prescribed in zip(
@@ -156,6 +150,11 @@ def to_s2_payload(model: RunModel) -> S2Payload:
         (index, (_as_float(formula.a), _as_float(formula.b), _as_float(formula.c), _as_float(formula.d)))
         for index, step in enumerate(catchment.controls)
         if (formula := step.channel_io_formula) is not None
+    )
+    table_transfers = tuple(
+        (index, tuple((_as_float(q), _as_float(transfer)) for q, transfer in table.pairs))
+        for index, step in enumerate(catchment.controls)
+        if (table := step.channel_io_table) is not None
     )
     _check_s2_controls(
         catchment, observed=terminal_observation or observed_interstation, dummy_interstation=dummy_interstation
@@ -215,4 +214,5 @@ def to_s2_payload(model: RunModel) -> S2Payload:
         ),
         prescribed_transfers,
         formula_transfers,
+        table_transfers,
     )
