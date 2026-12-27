@@ -106,6 +106,53 @@ if not hasattr(_route, "nopython_signatures"):
     raise ImportError(message)
 
 
+@_compile
+def _interval_weights(segments: array[float], terms: array[float], offsets: array[int]) -> None:
+    """Form binary64 terms and interval boundaries, leaving summation to Python."""
+    start = interval = 0
+    for j in range(len(terms)):
+        i = 3 * j
+        raw_end = segments[i]
+        if not start < raw_end <= MAX_ADAPTIVE_SUBSTEPS:
+            boundary_message = "Adaptive flux segments must form a dyadic partition."
+            raise RoutingDomainError(boundary_message)
+        end = int(raw_end)
+        width = end - start
+        if end != raw_end or width & (width - 1) or start % width:
+            partition_message = "Adaptive flux segments must form a dyadic partition."
+            raise RoutingDomainError(partition_message)
+        terms[j] = width * (0.5 * segments[i + 1] + 0.5 * segments[i + 2])
+        start = end
+        if end == MAX_ADAPTIVE_SUBSTEPS:
+            interval += 1
+            if interval >= len(offsets):
+                capacity_message = "Adaptive flux exceeds the reporting grid."
+                raise RoutingDomainError(capacity_message)
+            offsets[interval] = j + 1
+            start = 0
+    if start or interval != len(offsets) - 1:
+        coverage_message = "Adaptive flux segments must cover the entire reporting interval."
+        raise RoutingDomainError(coverage_message)
+
+
+def _integrate_packed(segments: array[float], sample_count: int) -> tuple[float, ...]:
+    """Allocate exact-size temporary buffers; sum each interval in original order."""
+    ticks = (sample_count - 1) * MAX_ADAPTIVE_SUBSTEPS
+    count, remainder = divmod(len(segments), 3)
+    if remainder or not 0 <= ticks <= MAX_ADAPTIVE_TICKS or not sample_count - 1 <= count <= ticks:
+        message = "Adaptive flux exceeds the reporting grid."
+        raise RoutingDomainError(message)
+    terms = array("d", [0.0]) * count
+    offsets = array("q", [0]) * sample_count
+    try:
+        _interval_weights(segments, terms, offsets)
+    except _NUMBA_ERROR as exc:
+        message = "Numba adaptive interval weight compilation or execution failed"
+        raise ReachImplementationUnavailableError(message) from exc
+    view = memoryview(terms)
+    return tuple(math.fsum(view[a:b]) for a, b in pairwise(offsets))
+
+
 @dataclass(slots=True)
 class PackedFlow:
     """Internal owned buffers; no caller can mutate or retain the workspace scratch."""
@@ -153,18 +200,7 @@ class PackedFlow:
             raise RoutingDomainError(message)
         weights = self._volumes
         if weights is None:
-            integrated: list[float] = []
-            terms: list[float] = []
-            start = 0
-            for index in range(0, len(self.segments), 3):
-                end = int(self.segments[index])
-                terms.append((end - start) * (0.5 * self.segments[index + 1] + 0.5 * self.segments[index + 2]))
-                start = end
-                if end == MAX_ADAPTIVE_SUBSTEPS:
-                    integrated.append(math.fsum(terms))
-                    terms.clear()
-                    start = 0
-            weights = tuple(integrated)
+            weights = _integrate_packed(self.segments, len(self.samples_m3_s))
             self._volumes = weights
         factor = 3600.0 * hours / MAX_ADAPTIVE_SUBSTEPS
         volumes = tuple(factor * weight for weight in weights)

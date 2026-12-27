@@ -302,6 +302,7 @@ jobs:
           $adaptiveKernel = (Resolve-Path 'tests/test_adaptive_compiled.py').Path
           $adaptiveJoin = (Resolve-Path 'tests/test_adaptive_join_compiled.py').Path
           $adaptivePacked = (Resolve-Path 'tests/test_adaptive_packed.py').Path
+          $adaptiveWeights = (Resolve-Path 'tests/test_adaptive_compiled_weights.py').Path
           $adaptiveReference = (Resolve-Path 'tests/test_adaptive_reference_dispatch.py').Path
           $engineeringMC = (Resolve-Path 'tests/test_monte_carlo_integration.py').Path
           $storage = (Resolve-Path 'tests/test_cmd_prescribed_storage.py').Path
@@ -315,6 +316,7 @@ jobs:
             $adaptiveKernel,
             $adaptiveJoin,
             $adaptivePacked,
+            $adaptiveWeights,
             $adaptiveReference,
             "${engineeringMC}::test_engineering_mc_compiled_ledger_replay_and_process_order",
             "${engineeringMC}::test_engineering_mc_compiled_runtime_refusals",
