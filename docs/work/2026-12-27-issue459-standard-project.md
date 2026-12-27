@@ -11,14 +11,17 @@ export or preparation.
 
 The synthetic project exercises two unadjusted baseline members, two
 climate ensemble members and two climate conditional Monte Carlo event
-replays. The selected draws share fixed rainfall and one STM; an original
+replays. The selected draws share fixed rainfall and one STM. An original
 sample receives an effective IL of zero after the declared preburst
 deduction. Each event retains its rainfall cell, ARR identity and
 effective loss/input hashes. Publication stages only the registered source
 inputs and outputs no prior report or hydrograph. Source and prior-result
-hashes and relocation are checked by the focused tests.
+hashes and relocation are checked by the focused tests. The focused checks
+also cover exact duration and loss arithmetic under low Decimal precision,
+positive integer ordinals, preburst double-count rejection and consistent
+TP aliases across loss cases.
 
-Linux/Python 3.12 focused checks passed 89 tests with one existing
+Linux/Python 3.12 focused checks passed 97 tests with one existing
 Windows launcher skip. GDAL 3.10.3 independently reopened the five relocated
 synthetic GeoPackages read-only. The check compared their hashes and
 verified the EPSG:28350 CRS, valid features, subarea identity and point

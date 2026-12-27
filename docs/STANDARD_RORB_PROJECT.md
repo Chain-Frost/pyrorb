@@ -77,7 +77,10 @@ original draw ID and loss case for each selected conditional event.
 The whole-catchment ARF and subarea depths must be fixed across members of a
 cell. Keep the original storm IL, preburst deduction and effective
 continuing loss. The exporter checks that effective PAR initial loss equals
-storm IL less the stated deduction, floored at zero. An explicit deterministic
+storm IL less the stated deduction, floored at zero. If the STM includes
+preburst rainfall, the additional loss deduction must be zero. Within each
+rainfall cell, every TP alias identifies one original ARR ID and burst pattern
+across selected draws. An explicit deterministic
 selection rule and each selected member's export status go in the adopted
 input register. Compute selection and report status for the assessed
 population using the maintained [design report tools](ARR_DESIGN_BATCH.md)

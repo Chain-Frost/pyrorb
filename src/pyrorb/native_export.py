@@ -14,6 +14,7 @@ import re
 import sys
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -549,7 +550,8 @@ class NativeProjectMember:
         if not self.rainfall_aep_fraction.is_finite() or not 0 < self.rainfall_aep_fraction < 1:
             message = "Rainfall AEP must be a fraction strictly between zero and one"
             raise NativeExportError(message)
-        if self.duration_min <= 0 or self.tp_number <= 0 or not self.arr_tp_id.strip():
+        ordinals = (self.duration_min, self.tp_number)
+        if any(type(value) is not int or value <= 0 for value in ordinals) or not self.arr_tp_id.strip():
             message = "Native project members require a duration, TP ordinal and original ARR TP ID"
             raise NativeExportError(message)
         if any(
@@ -565,15 +567,18 @@ class NativeProjectMember:
             message = "Standard project export requires a supplied DESIGN storm without flow observations or inflows"
             raise NativeExportError(message)
         storm = model.storm
-        duration = storm.timestep_hours * 60 * (len(storm.percentages) - storm.preburst_bins)
+        duration = Fraction(storm.timestep_hours) * 60 * (len(storm.percentages) - storm.preburst_bins)
         if duration != self.duration_min:
             message = "Declared burst duration does not match the effective DESIGN storm"
             raise NativeExportError(message)
-        effective_il = max(Decimal(0), self.storm_initial_loss_mm - self.preburst_deduction_mm)
+        if storm.preburst_bins and self.preburst_deduction_mm:
+            message = "Preburst rainfall in the STM and a separate PAR loss deduction would double count preburst"
+            raise NativeExportError(message)
+        effective_il = max(Fraction(0), Fraction(self.storm_initial_loss_mm) - Fraction(self.preburst_deduction_mm))
         if model.parameters.loss_model != 1 or len(model.parameters.losses) != 1:
             message = "Standard project export supports one lumped IL/CL record per event"
             raise NativeExportError(message)
-        if model.parameters.losses[0].initial_loss_mm != effective_il:
+        if Fraction(model.parameters.losses[0].initial_loss_mm) != effective_il:
             message = "Effective PAR initial loss must equal storm initial loss minus preburst, floored at zero"
             raise NativeExportError(message)
 
@@ -665,12 +670,13 @@ def _validate_project_members(
         raise NativeExportError(message)
     for member in run.members:
         _component(member.event.event_id)
-        if monte_carlo and member.loss_case_id is not None and member.sample_id:
+        if monte_carlo and member.loss_case_id is not None and member.sample_id and member.sample_id.strip():
             _component(member.loss_case_id)
         elif monte_carlo or member.loss_case_id is not None or member.sample_id is not None:
             message = "Original sample IDs and loss cases are required for conditional Monte Carlo events only"
             raise NativeExportError(message)
     _validate_member_identities(run.members, monte_carlo=monte_carlo)
+    _validate_pattern_identities(run.members)
 
 
 def _validate_rainfall_sources(rainfall: NativeProjectRainfall, assets: tuple[NativeProjectAsset, ...]) -> None:
@@ -700,6 +706,20 @@ def _validate_member_identities(members: tuple[NativeProjectMember, ...], *, mon
             message = "Duplicate original sample or ensemble TP ordinal within the loss case and rainfall cell"
             raise NativeExportError(message)
         seen.add(identity)
+
+
+def _validate_pattern_identities(members: tuple[NativeProjectMember, ...]) -> None:
+    aliases: dict[tuple[int, Decimal, int], tuple[str, Decimal, tuple[Decimal, ...]]] = {}
+    originals: dict[tuple[int, Decimal, str], int] = {}
+    for member in members:
+        cell = (member.duration_min, member.rainfall_aep_fraction)
+        storm = member.event.run.storm
+        pattern = (member.arr_tp_id, storm.timestep_hours, storm.percentages[storm.preburst_bins :])
+        known_pattern = aliases.setdefault((*cell, member.tp_number), pattern)
+        known_alias = originals.setdefault((*cell, member.arr_tp_id), member.tp_number)
+        if known_pattern != pattern or known_alias != member.tp_number:
+            message = "TP aliases must uniquely bind the original ARR IDs and effective burst patterns within a cell"
+            raise NativeExportError(message)
 
 
 def _standard_asset_path(asset: NativeProjectAsset) -> Path:

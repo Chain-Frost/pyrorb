@@ -6,8 +6,9 @@ import hashlib
 import json
 import shutil
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path, PureWindowsPath
+from typing import cast
 
 import pytest
 
@@ -248,4 +249,75 @@ def test_conditional_replay_rejects_sampled_rainfall_depth(
         selection_rule=None,
     )
     with pytest.raises(NativeExportError, match="share design rainfall"):
+        export_standard_cmd_project(project, tmp_path / "wrong", target=TARGET, runs=(replay,))
+
+
+@pytest.mark.parametrize("value", [True, Decimal("1.5"), 0])
+def test_native_project_member_requires_positive_integer_ordinals(
+    synthetic_input: tuple[Path, NativeProjectRun], value: object
+) -> None:
+    _, run = synthetic_input
+    for field in ("duration_min", "tp_number"):
+        with pytest.raises(NativeExportError, match="require a duration, TP ordinal"):
+            replace(run.members[0], **{field: cast("int", value)})
+
+
+def test_native_project_member_checks_loss_and_duration_without_decimal_rounding(
+    synthetic_input: tuple[Path, NativeProjectRun],
+) -> None:
+    _, run = synthetic_input
+    member = run.members[0]
+    model = member.event.run
+    storm = replace(model.storm, timestep_hours=Decimal("0.25"), percentages=(Decimal(25),) * 4)
+    loss = replace(model.parameters.losses[0], initial_loss_mm=Decimal("1.131"))
+    event = replace(member.event, run=replace(model, storm=storm, parameters=replace(model.parameters, losses=(loss,))))
+    with localcontext() as context:
+        context.prec = 1
+        effective = replace(
+            member, event=event, storm_initial_loss_mm=Decimal("1.255"), preburst_deduction_mm=Decimal("0.124")
+        )
+    assert effective.event.run.parameters.losses[0].initial_loss_mm == Decimal("1.131")
+
+
+def test_native_project_member_refuses_double_counted_preburst(
+    synthetic_input: tuple[Path, NativeProjectRun],
+) -> None:
+    _, run = synthetic_input
+    member = run.members[0]
+    model = member.event.run
+    storm = replace(
+        model.storm,
+        percentages=(Decimal(10), *model.storm.percentages),
+        pattern_basis="combined_preburst_percent",
+        preburst_bins=1,
+    )
+    event = replace(member.event, run=replace(model, storm=storm))
+    with pytest.raises(NativeExportError, match="double count preburst"):
+        replace(member, event=event, storm_initial_loss_mm=Decimal(2), preburst_deduction_mm=Decimal(1))
+
+
+@pytest.mark.parametrize("conflict", ["arr_id", "increments", "ordinal"])
+def test_native_project_member_refuses_conflicting_tp_aliases_across_draw_cases(
+    tmp_path: Path, synthetic_input: tuple[Path, NativeProjectRun], conflict: str
+) -> None:
+    project, run = synthetic_input
+    first = replace(run.members[0], loss_case_id="loss-A", sample_id="sample-01")
+    model = first.event.run
+    if conflict == "increments":
+        model = replace(model, storm=replace(model.storm, percentages=(Decimal(70), Decimal(30))))
+    second = replace(
+        first,
+        event=NativeExportEvent("second", model),
+        loss_case_id="loss-B",
+        arr_tp_id="0002" if conflict == "arr_id" else first.arr_tp_id,
+        tp_number=2 if conflict == "ordinal" else first.tp_number,
+    )
+    replay = replace(
+        run,
+        approach="conditional_monte_carlo",
+        scenario_id="base",
+        members=(first, second),
+        selection_rule=None,
+    )
+    with pytest.raises(NativeExportError, match="TP aliases must uniquely bind"):
         export_standard_cmd_project(project, tmp_path / "wrong", target=TARGET, runs=(replay,))
