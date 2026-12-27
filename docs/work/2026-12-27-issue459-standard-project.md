@@ -19,9 +19,11 @@ inputs and outputs no prior report or hydrograph. Source and prior-result
 hashes and relocation are checked by the focused tests. The focused checks
 also cover exact duration and loss arithmetic under low Decimal precision,
 positive integer ordinals, preburst double-count rejection and consistent
-TP aliases across loss cases.
+TP aliases across loss cases. Combined preburst fixtures verify matching
+actual gross burst depths with different preceding rainfall and reject
+equal combined totals that would change the burst.
 
-Linux/Python 3.12 focused checks passed 97 tests with one existing
+Linux/Python 3.12 focused checks passed 100 tests with one existing
 Windows launcher skip. GDAL 3.10.3 independently reopened the five relocated
 synthetic GeoPackages read-only. The check compared their hashes and
 verified the EPSG:28350 CRS, valid features, subarea identity and point

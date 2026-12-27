@@ -321,3 +321,58 @@ def test_native_project_member_refuses_conflicting_tp_aliases_across_draw_cases(
     )
     with pytest.raises(NativeExportError, match="TP aliases must uniquely bind"):
         export_standard_cmd_project(project, tmp_path / "wrong", target=TARGET, runs=(replay,))
+
+
+@pytest.mark.parametrize(
+    ("second_prefix", "second_total", "accepted"),
+    [(20, 22, False), (20, 24, True), (0, 20, True)],
+)
+def test_conditional_replay_compares_burst_depth_before_preserving_preburst(
+    tmp_path: Path,
+    synthetic_input: tuple[Path, NativeProjectRun],
+    second_prefix: int,
+    second_total: int,
+    accepted: bool,
+) -> None:
+    project, run = synthetic_input
+    member = run.members[0]
+    template = member.event.run
+
+    def draw(event_id: str, prefix: int, total: int) -> NativeProjectMember:
+        storm = replace(template.storm, depths_mm=(Decimal(total),))
+        if prefix:
+            storm = replace(
+                storm,
+                percentages=(Decimal(prefix), *storm.percentages),
+                pattern_basis="combined_preburst_percent",
+                preburst_bins=1,
+            )
+        return replace(
+            member,
+            event=NativeExportEvent(event_id, replace(template, storm=storm)),
+            loss_case_id="loss-A",
+            sample_id=event_id,
+        )
+
+    first = draw("sample-first", 10, 22)
+    second = draw("sample-second", second_prefix, second_total)
+    replay = replace(
+        run,
+        approach="conditional_monte_carlo",
+        scenario_id="base",
+        members=(first, second),
+        selection_rule=None,
+    )
+    destination = tmp_path / "RORB"
+    if not accepted:
+        with pytest.raises(NativeExportError, match="share design rainfall"):
+            export_standard_cmd_project(project, destination, target=TARGET, runs=(replay,))
+        assert not destination.exists()
+        return
+
+    export_standard_cmd_project(project, destination, target=TARGET, runs=(replay,))
+    manifest = json.loads((destination / "manifest.json").read_bytes())
+    register = json.loads((destination / manifest["runs"][0]["input_register"]["path"]).read_bytes())
+    for member_output, original in zip(register["members"], (first, second), strict=True):
+        stm = parse_design_stm((destination / member_output["storm"]["path"]).read_bytes()).model
+        assert stm == original.event.run.storm

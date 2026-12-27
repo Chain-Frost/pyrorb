@@ -74,8 +74,10 @@ Use `bom-ifd-2016` for the unadjusted baseline run. A climate ensemble needs
 an explicit horizon, SSP and adjustment policy. For a climate Monte Carlo
 run, use its horizon-SSP as the scenario ID under `MonteCarlo`. Pass the
 original draw ID and loss case for each selected conditional event.
-The whole-catchment ARF and subarea depths must be fixed across members of a
-cell. Keep the original storm IL, preburst deduction and effective
+The whole-catchment ARF and gross subarea burst depths must be fixed
+across members of a cell. A combined DESIGN STM retains both preburst and
+burst in its total. The exporter compares the burst after applying the
+exact ratio of its burst weights to all storm weights. Keep the original storm IL, preburst deduction and effective
 continuing loss. The exporter checks that effective PAR initial loss equals
 storm IL less the stated deduction, floored at zero. If the STM includes
 preburst rainfall, the additional loss deduction must be zero. Within each

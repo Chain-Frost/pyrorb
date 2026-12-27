@@ -39,7 +39,7 @@ from .rorb_codec import (
     serialize_cmd_par,
     serialize_design_stm,
 )
-from .rorb_model import RunModel, to_json
+from .rorb_model import PatternBasis, RunModel, StormModel, to_json
 
 if TYPE_CHECKING:
     from .rorb_ge_authoring import GeDrawing
@@ -691,13 +691,21 @@ def _validate_rainfall_sources(rainfall: NativeProjectRainfall, assets: tuple[Na
             raise NativeExportError(message)
 
 
+def _effective_burst_depths(storm: StormModel) -> tuple[Decimal | Fraction, ...]:
+    """Recover exact gross burst depths from the DESIGN weight convention."""
+    if storm.pattern_basis != PatternBasis.COMBINED_PREBURST_PERCENT:
+        return storm.depths_mm
+    weights = tuple(map(Fraction, storm.percentages))
+    burst_share = sum(weights[storm.preburst_bins :], Fraction(0)) / sum(weights, Fraction(0))
+    return tuple(Fraction(depth) * burst_share for depth in storm.depths_mm)
+
+
 def _validate_member_identities(members: tuple[NativeProjectMember, ...], *, monte_carlo: bool) -> None:
     seen: set[tuple[str | None, str | int | None, int, Decimal]] = set()
-    fixed_rainfall: dict[tuple[int, Decimal], tuple[Decimal, tuple[Decimal, ...]]] = {}
+    fixed_rainfall: dict[tuple[int, Decimal], tuple[Decimal, tuple[Decimal | Fraction, ...]]] = {}
     for member in members:
         cell = (member.duration_min, member.rainfall_aep_fraction)
-        storm = member.event.run.storm
-        effective_rainfall = (member.arf, storm.depths_mm)
+        effective_rainfall = (member.arf, _effective_burst_depths(member.event.run.storm))
         if fixed_rainfall.setdefault(cell, effective_rainfall) != effective_rainfall:
             message = "All ensemble members and sampled replays must share design rainfall within an AEP/duration cell"
             raise NativeExportError(message)
