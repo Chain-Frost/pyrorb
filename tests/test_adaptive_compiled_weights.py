@@ -1,5 +1,7 @@
 """Preserve reference weighted summation and timestep scaling for packed fluxes."""
 
+from __future__ import annotations
+
 import math
 import random
 from array import array
