@@ -30,8 +30,10 @@ hydrograph retains the original model clock, including time zero.
 
 Only bounded ordinary reaches are supported; translations, storage structures
 and external channel exchanges are explicitly refused. The adaptive profile is
-source Python only; an explicit compiled request does not silently fall back.
-See the [qualification and performance receipt](work/2026-12-27-adaptive-conservative-routing.md).
+source Python by default, with optional explicit `reach_implementation="numba"`
+acceleration. An unavailable compiled implementation does not silently fall back.
+See the [initial qualification receipt](work/2026-12-27-adaptive-conservative-routing.md)
+and [ENG4 optimisation and review](work/2026-12-27-eng4-adaptive-performance.md).
 The fixed conservative and engineering-v1 profiles retain their existing
 meaning; no CMD compatibility or native acceptance is inferred.
 

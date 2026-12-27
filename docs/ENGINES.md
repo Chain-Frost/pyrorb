@@ -16,7 +16,7 @@ The independent engine also offers the explicit `python/conservative-adaptive-v1
 profile for bounded ordinary reaches. Select it deliberately; neither the default
 nor existing saved selections change. Internal subdivisions are invisible in
 the hydrograph reporting clock. See the [adaptive qualification receipt](work/2026-12-27-adaptive-conservative-routing.md)
-for its limitations and measured performance.
+for its initial limitations and measured performance, and the [ENG4 optimisation receipt](work/2026-12-27-eng4-adaptive-performance.md) for optional compiled routing and adverse timing cases.
 
 ## Workflow rules by stage and engine
 
@@ -134,8 +134,9 @@ the unchanged Illinois root iteration and convergence budget and no fast-math.
 The default remains `reference`, independently of the unchanged persisted
 engine/profile, and the existing `cmd_implementation` option remains separate.
 A selected but unavailable compiler returns `unavailable_engine`; unsupported
-controls and profiles refuse explicitly. No implicit fallback or conservative-theta
-acceleration is included. Ordinary direct gross-bin rainfall (uniform or ordered spatial)
+controls and profiles refuse explicitly. No implicit fallback is included. The
+adaptive conservative profile also supports explicit Numba reach acceleration
+for supplied events; fixed conservative routing remains reference-only. Ordinary direct gross-bin rainfall (uniform or ordered spatial)
 and supplied events can explicitly select the same backend through
 `prepare_project_events`, `iter_project_events` and `run_project_events`
 using `reach_implementation="numba"`. Existing generated requests can be

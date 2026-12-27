@@ -162,7 +162,13 @@ def _python(
             result = (
                 run_model(loaded.run, prepared=prepared, reach_implementation=reach_implementation)
                 if not adaptive and substeps is None
-                else run_conservative_model(loaded.run, routing_substeps=substeps, prepared=prepared, adaptive=adaptive)
+                else run_conservative_model(
+                    loaded.run,
+                    routing_substeps=substeps,
+                    prepared=prepared,
+                    adaptive=adaptive,
+                    reach_implementation=reach_implementation,
+                )
             )
             horizon = loaded.run.storm.calculation_increments + 1
             clock = model_clock_hours(loaded.run.storm.timestep_hours, horizon)
@@ -407,9 +413,12 @@ def _attribute_reach_implementation(
         return attributed
     if implementation != "numba":
         return _failure(attributed, "invalid_input", "reach_implementation", "Unknown engineering reach implementation")
-    if base.effective_selection.engine != "python" or base.effective_selection.conservative_routing:
+    if base.effective_selection.engine != "python" or base.effective_selection.conservative_substeps is not None:
         return _failure(
-            attributed, "invalid_input", "unused_reach_implementation", "Compiled reaches require python/engineering-v1"
+            attributed,
+            "invalid_input",
+            "unused_reach_implementation",
+            "Compiled reaches require python/engineering-v1 or python/conservative-adaptive-v1",
         )
     return attributed
 

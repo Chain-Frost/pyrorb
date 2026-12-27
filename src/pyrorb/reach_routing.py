@@ -51,7 +51,7 @@ class ReachRuntimeIdentity:
         object.__setattr__(self, "entries", tuple(reach_implementation_identity(self.implementation).items()))
 
 
-def validate_reach_implementation(implementation: ReachImplementation) -> None:
+def validate_reach_implementation(implementation: ReachImplementation, *, adaptive: bool = False) -> None:
     """Check the explicit selection before routing, including no-storage inputs."""
     if implementation == "reference":
         return
@@ -59,7 +59,7 @@ def validate_reach_implementation(implementation: ReachImplementation) -> None:
         message = "Unknown engineering reach implementation"
         raise RoutingDomainError(message)
     try:
-        import_module("._engineering_compiled", __package__)
+        import_module("._adaptive_compiled" if adaptive else "._engineering_compiled", __package__)
     except ImportError as exc:
         message = "Numba engineering reach requires the available pyrorb[compiled] dependencies"
         raise ReachImplementationUnavailableError(message) from exc
@@ -200,6 +200,41 @@ def _nonlinear_root(
     raise RoutingNumericalError(message)
 
 
+def _adaptive_newton_root(
+    coefficient_k: float,
+    exponent_m: float,
+    half_step: float,
+    target: float,
+    upper: float,
+    f_upper: float,
+    tolerance: float,
+) -> float | None:
+    """Try bounded Newton iterations without changing the Illinois bracket."""
+    if f_upper <= tolerance:
+        return upper
+    candidate = upper * (target / (f_upper + target))
+    for _ in range(6):
+        if not 0.0 < candidate < upper:
+            break
+        storage = _storage_term(candidate, coefficient_k, exponent_m)
+        flux = half_step * candidate
+        residual = storage + flux - target
+        if abs(residual) <= tolerance:
+            return candidate
+        # Compute Q * F'(Q) using the storage already evaluated.
+        slope_times_discharge = exponent_m * storage + flux
+        if slope_times_discharge <= 0.0:
+            break
+        candidate -= (residual / slope_times_discharge) * candidate
+    return None
+
+
+def _positive_ulp(value: float) -> float:
+    """Spacing for finite nonnegative targets, including zero and the largest float."""
+    upper = math.nextafter(value, math.inf)
+    return upper - value if math.isfinite(upper) else value - math.nextafter(value, 0.0)
+
+
 def _adaptive_nonlinear_root(
     coefficient_k: float,
     exponent_m: float,
@@ -209,7 +244,7 @@ def _adaptive_nonlinear_root(
     previous_inflow: float,
     current_inflow: float,
 ) -> float:
-    """Adaptive root with normalised interpolation and precision-boundary handling.
+    """Adaptive root with safeguarded Newton and precision-boundary handling.
 
     Keep the JIT-compatible legacy root unchanged: binary64 ulp/adjacency
     checks belong only to the independent adaptive candidate.
@@ -225,8 +260,21 @@ def _adaptive_nonlinear_root(
         previous_inflow=previous_inflow,
         current_inflow=current_inflow,
     )
+    tolerance = max(1e-12 * target, 8.0 * _positive_ulp(target))
+    # The Newton trial is for powers near one and stays away from the
+    # precision boundary. Near equilibrium, retain Illinois: reaching exact
+    # equality earlier can alter the downstream adaptive grid. The 1e-6
+    # algorithm-selection guard is the square root of the relative root
+    # residual budget, not a relaxed convergence tolerance.
+    if (
+        0.5 <= exponent_m <= 1.5
+        and 1e-150 <= target <= 1e150
+        and abs(previous_outflow - previous_inflow) > 1e-6 * max(previous_outflow, previous_inflow)
+    ):
+        root = _adaptive_newton_root(coefficient_k, exponent_m, half_step, target, upper, f_upper, tolerance)
+        if root is not None:
+            return root
     side = 0
-    tolerance = max(1e-12 * target, 8.0 * math.ulp(target))
     for _ in range(256):
         # Avoid products of tiny discharge and residual (which can underflow).
         candidate = lower + (upper - lower) * (-f_lower / (f_upper - f_lower))
@@ -398,7 +446,7 @@ def _adaptive_tiny_step(
     implicit: bool,
 ) -> tuple[float, float, bool]:
     """Resolve a vanishing dry-tail root without losing unrepresentable water."""
-    smallest = math.ulp(0.0)
+    smallest = _positive_ulp(0.0)
     if m == 1.0:
         # The linear storage law needs neither the general power evaluation
         # nor repeated calls through the nonlinear residual helper.
@@ -411,7 +459,7 @@ def _adaptive_tiny_step(
             else _adaptive_nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow)
         )
         residual = _residual(outflow, k, m, weight, target)
-    if abs(residual) <= max(1e-12 * target, 8.0 * math.ulp(target)):
+    if abs(residual) <= max(1e-12 * target, 8.0 * _positive_ulp(target)):
         return outflow, outflow if implicit else 0.5 * previous + 0.5 * outflow, implicit
     # The lower representable state keeps storage within available volume.
     # Explicitly forward its actual interval flux, even if endpoint Q is zero.
@@ -423,7 +471,7 @@ def _adaptive_tiny_step(
 
 
 def _conservative_step(
-    previous: float, mean_inflow: float, *, k: float, m: float, step: float, adaptive_precision: bool = False
+    previous: float, mean_inflow: float, k: float, m: float, step: float, adaptive_precision: bool = False
 ) -> tuple[float, float, bool]:
     """Use trapezoidal flux unless its constant-forcing step crosses equilibrium.
 
@@ -455,15 +503,10 @@ def _conservative_step(
     elif m == 1.0:
         outflow = target / (k + weight)
     else:
-        root = _adaptive_nonlinear_root if adaptive_precision else _nonlinear_root
-        outflow = root(
-            coefficient_k=k,
-            exponent_m=m,
-            half_step=weight,
-            target=target,
-            previous_outflow=previous,
-            previous_inflow=mean_inflow,
-            current_inflow=mean_inflow,
+        outflow = (
+            _adaptive_nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow)
+            if adaptive_precision
+            else _nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow)
         )
     mean_outflow = outflow if implicit else 0.5 * previous + 0.5 * outflow
     if not math.isfinite(outflow) or outflow < 0.0:
@@ -506,6 +549,7 @@ def route_conservative_reach(
 
 
 MAX_ADAPTIVE_SUBSTEPS = 64
+MAX_ADAPTIVE_TICKS = 1_000_000
 ADAPTIVE_LOCAL_RELATIVE_TOLERANCE = 0.001
 ADAPTIVE_NEGLIGIBLE_FLOW_RATIO = 1e-10
 
@@ -525,32 +569,61 @@ class AdaptiveFlow:
 
     samples_m3_s: tuple[float, ...]
     intervals: tuple[tuple[FluxSegment, ...], ...]
+    # A flow is immutable; cached integration weights are independent of the
+    # reporting timestep and are excluded from numerical identity/equality.
+    _integrated_ticks: tuple[float, ...] | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        if type(self.samples_m3_s) is not tuple or type(self.intervals) is not tuple:
+            message = "Adaptive forcing requires immutable tuples."
+            raise RoutingDomainError(message)
+        if len(self.intervals) * MAX_ADAPTIVE_SUBSTEPS > MAX_ADAPTIVE_TICKS:
+            message = "Adaptive routing requires a reporting grid within the bounded horizon."
+            raise RoutingDomainError(message)
         if not self.samples_m3_s or len(self.samples_m3_s) != len(self.intervals) + 1:
             message = "Adaptive forcing requires one flux interval between each pair of reporting samples."
             raise RoutingDomainError(message)
         for sample in self.samples_m3_s:
             _check_nonnegative_finite(sample, "Adaptive sample")
         for interval in self.intervals:
-            start = 0
-            for segment in interval:
-                width = segment.end - start
-                if (
-                    type(segment.end) is not int
-                    or not 0 < width <= MAX_ADAPTIVE_SUBSTEPS
-                    or width & (width - 1)
-                    or start % width
-                    or segment.end > MAX_ADAPTIVE_SUBSTEPS
-                ):
-                    message = "Adaptive flux segments must form a dyadic partition."
-                    raise RoutingDomainError(message)
-                _check_nonnegative_finite(segment.left, "Adaptive segment")
-                _check_nonnegative_finite(segment.right, "Adaptive segment")
-                start = segment.end
-            if start != MAX_ADAPTIVE_SUBSTEPS:
-                message = "Adaptive flux segments must cover the entire reporting interval."
+            self._validate_interval(interval)
+
+    @staticmethod
+    def _validate_interval(interval: tuple[FluxSegment, ...]) -> None:
+        if type(interval) is not tuple:
+            message = "Adaptive flux intervals require immutable tuples."
+            raise RoutingDomainError(message)
+        start = 0
+        for segment in interval:
+            if type(segment) is not FluxSegment:
+                message = "Adaptive flux intervals require FluxSegment values."
                 raise RoutingDomainError(message)
+            width = segment.end - start
+            if (
+                type(segment.end) is not int
+                or not 0 < width <= MAX_ADAPTIVE_SUBSTEPS
+                or width & (width - 1)
+                or start % width
+                or segment.end > MAX_ADAPTIVE_SUBSTEPS
+            ):
+                message = "Adaptive flux segments must form a dyadic partition."
+                raise RoutingDomainError(message)
+            _check_nonnegative_finite(segment.left, "Adaptive segment")
+            _check_nonnegative_finite(segment.right, "Adaptive segment")
+            start = segment.end
+        if start != MAX_ADAPTIVE_SUBSTEPS:
+            message = "Adaptive flux segments must cover the entire reporting interval."
+            raise RoutingDomainError(message)
+
+    @property
+    def integrated_ticks(self) -> tuple[float, ...]:
+        """Memoise the scale-independent sum of the flux weights."""
+        weights = self._integrated_ticks
+        if weights is None:
+            weights = tuple(_integrated_interval_ticks(interval) for interval in self.intervals)
+            # The frozen flux is immutable and this memo is deterministic.
+            object.__setattr__(self, "_integrated_ticks", weights)
+        return weights
 
 
 @dataclass(frozen=True, slots=True)
@@ -564,10 +637,23 @@ class AdaptiveSteps:
 
 def adaptive_source_flow(inflow: tuple[float, ...]) -> AdaptiveFlow:
     """Represent the original sampled source linearly, without changing volume."""
-    if not inflow or (len(inflow) - 1) * MAX_ADAPTIVE_SUBSTEPS > 1_000_000:
+    if not inflow or (len(inflow) - 1) * MAX_ADAPTIVE_SUBSTEPS > MAX_ADAPTIVE_TICKS:
         message = "Adaptive routing requires a nonempty reporting grid within the bounded horizon."
         raise RoutingDomainError(message)
     return AdaptiveFlow(inflow, tuple((FluxSegment(MAX_ADAPTIVE_SUBSTEPS, a, b),) for a, b in pairwise(inflow)))
+
+
+def _integrated_interval_ticks(interval: tuple[FluxSegment, ...]) -> float:
+    """Sum the exact existing dyadic flux weights in computational order."""
+    if len(interval) == MAX_ADAPTIVE_SUBSTEPS:
+        # Validated full grids have unit widths; no boundary list is needed.
+        return math.fsum(0.5 * segment.left + 0.5 * segment.right for segment in interval)
+    start = 0
+    weights: list[float] = []
+    for segment in interval:
+        weights.append((segment.end - start) * (0.5 * segment.left + 0.5 * segment.right))
+        start = segment.end
+    return math.fsum(weights)
 
 
 def adaptive_interval_volumes(flow: AdaptiveFlow, hours: float) -> tuple[float, ...]:
@@ -575,16 +661,8 @@ def adaptive_interval_volumes(flow: AdaptiveFlow, hours: float) -> tuple[float, 
     if not math.isfinite(hours) or hours <= 0.0:
         message = "Adaptive flux timestep must be finite and positive."
         raise RoutingDomainError(message)
-    volumes = tuple(
-        3600.0
-        * hours
-        / MAX_ADAPTIVE_SUBSTEPS
-        * math.fsum(
-            (segment.end - start) * (0.5 * segment.left + 0.5 * segment.right)
-            for start, segment in zip((0, *(s.end for s in interval[:-1])), interval, strict=True)
-        )
-        for interval in flow.intervals
-    )
+    factor = 3600.0 * hours / MAX_ADAPTIVE_SUBSTEPS
+    volumes = tuple(factor * weight for weight in flow.integrated_ticks)
     if any(not math.isfinite(value) for value in volumes):
         message = "Adaptive flux volume overflowed."
         raise RoutingNumericalError(message)
@@ -603,7 +681,7 @@ def _value(segment: FluxSegment, start: int, tick: int) -> float:
 def _join_interval(a: tuple[FluxSegment, ...], b: tuple[FluxSegment, ...]) -> tuple[FluxSegment, ...]:
     # The common refinement has at most MAX_ADAPTIVE_SUBSTEPS segments, not a
     # Cartesian product of the two independently refined partitions.
-    if len(a) == len(b) and all(x.end == y.end for x, y in zip(a, b, strict=True)):
+    if len(a) == len(b) and (len(a) == MAX_ADAPTIVE_SUBSTEPS or all(x.end == y.end for x, y in zip(a, b, strict=True))):
         # No interpolation is necessary on an identical grid, including
         # the common fully refined dry-tail intervals.
         aligned = tuple(FluxSegment(x.end, x.left + y.left, x.right + y.right) for x, y in zip(a, b, strict=True))
@@ -667,8 +745,31 @@ def _route_unit_interval(
     return previous, implicit_count, precision_count
 
 
+_Trial = tuple[float, float, bool]
+
+
+def _adaptive_trials(
+    previous: float, left: float, right: float, k: float, m: float, step: float, current: float, implicit: bool
+) -> tuple[bool, _Trial | None, _Trial | None]:
+    """Compare the accepted candidate against two half steps, retaining reusable states."""
+    if implicit:
+        return True, None, None
+    middle = 0.5 * left + 0.5 * right
+    half = step * 0.5
+    first = _conservative_step(previous, 0.5 * left + 0.5 * middle, k, m, half, True)
+    second = _conservative_step(first[0], 0.5 * middle + 0.5 * right, k, m, half, True)
+    scale = max(previous, left, right, current, first[0], second[0])
+    split = first[2] or second[2] or abs(current - second[0]) > ADAPTIVE_LOCAL_RELATIVE_TOLERANCE * scale
+    return split, first, second
+
+
 def route_adaptive_reach(
-    inflow: AdaptiveFlow, *, coefficient_k: float, exponent_m: float, time_step_hours: float
+    inflow: AdaptiveFlow,
+    *,
+    coefficient_k: float,
+    exponent_m: float,
+    time_step_hours: float,
+    implementation: ReachImplementation = "reference",
 ) -> tuple[AdaptiveFlow, AdaptiveSteps]:
     """Refine unstable or locally inaccurate trapezoidal steps.
 
@@ -682,8 +783,13 @@ def route_adaptive_reach(
     if not math.isfinite(time_step_hours) or time_step_hours / MAX_ADAPTIVE_SUBSTEPS <= 0.0:
         message = "Adaptive routing timestep is not representable."
         raise RoutingDomainError(message)
+    validate_reach_implementation(implementation, adaptive=True)
     if coefficient_k == 0.0:
         return inflow, AdaptiveSteps(0, 0, 0, max(map(len, inflow.intervals), default=0))
+    if implementation == "numba":
+        from ._adaptive_compiled import route  # noqa: PLC0415 -- load only on explicit selection
+
+        return route(inflow, coefficient_k, exponent_m, time_step_hours)
     k, m = coefficient_k, exponent_m
     samples = [inflow.samples_m3_s[0]]
     intervals: list[tuple[FluxSegment, ...]] = []
@@ -713,24 +819,9 @@ def route_adaptive_reach(
         ):
             middle = start + width // 2
             middle_flux = 0.5 * segment.left + 0.5 * segment.right
-            split = implicit
-            left_trial = right_trial = None
-            if not split:
-                half = step * 0.5
-                left_trial = _conservative_step(
-                    previous, 0.5 * segment.left + 0.5 * middle_flux, k=k, m=m, step=half, adaptive_precision=True
-                )
-                half_q, _, first_implicit = left_trial
-                right_trial = _conservative_step(
-                    half_q, 0.5 * middle_flux + 0.5 * segment.right, k=k, m=m, step=half, adaptive_precision=True
-                )
-                end_q, _, second_implicit = right_trial
-                scale = max(previous, segment.left, segment.right, current, half_q, end_q)
-                split = (
-                    first_implicit
-                    or second_implicit
-                    or abs(current - end_q) > ADAPTIVE_LOCAL_RELATIVE_TOLERANCE * scale
-                )
+            split, left_trial, right_trial = _adaptive_trials(
+                previous, segment.left, segment.right, k, m, step, current, implicit
+            )
             if split:
                 splits += 1
                 route_segment(start, FluxSegment(middle, segment.left, middle_flux), output, left_trial)

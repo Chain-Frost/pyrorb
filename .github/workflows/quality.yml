@@ -299,6 +299,7 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP 'runoff-wheel-smoke'
           $kernel = (Resolve-Path 'tests/test_cmd_compiled.py').Path
           $engineeringKernel = (Resolve-Path 'tests/test_engineering_compiled.py').Path
+          $adaptiveKernel = (Resolve-Path 'tests/test_adaptive_compiled.py').Path
           $engineeringMC = (Resolve-Path 'tests/test_monte_carlo_integration.py').Path
           $storage = (Resolve-Path 'tests/test_cmd_prescribed_storage.py').Path
           $extendedReaches = (Resolve-Path 'tests/test_cmd_extended_reaches.py').Path
@@ -308,6 +309,7 @@ jobs:
             "${kernel}::test_multireach_full_state_and_loss_equivalence",
             "${kernel}::test_existing_public_cmd_corpus",
             $engineeringKernel,
+            $adaptiveKernel,
             "${engineeringMC}::test_engineering_mc_compiled_ledger_replay_and_process_order",
             "${engineeringMC}::test_engineering_mc_compiled_runtime_refusals",
             "${engineeringMC}::test_engineering_mc_compiled_simulate_extend_and_representative",

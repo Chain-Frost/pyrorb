@@ -995,7 +995,11 @@ def calculate_prepared_conservative_storm(
 
 
 def calculate_prepared_adaptive_storm(
-    prepared: PreparedCatchment, storm: Storm | PreparedRainfallStorm, *, losses: Losses
+    prepared: PreparedCatchment,
+    storm: Storm | PreparedRainfallStorm,
+    *,
+    losses: Losses,
+    reach_implementation: ReachImplementation = "reference",
 ) -> AdaptiveStormResult:
     """Stability-driven dyadic subdivision with actual flux passed downstream."""
     if any(command.code not in (1, 2, 3, 4, 5, 7) for command in prepared.catchment.controls):
@@ -1004,6 +1008,7 @@ def calculate_prepared_adaptive_storm(
     if not math.isfinite(storm.timestep_hours) or storm.timestep_hours / MAX_ADAPTIVE_SUBSTEPS <= 0.0:
         message = "Adaptive routing timestep is not representable."
         raise RoutingDomainError(message)
+    validate_reach_implementation(reach_implementation, adaptive=True)
     excesses, sources = _prepare_sources(prepared, storm, losses)
     flows = tuple(adaptive_source_flow(source) for source in sources)
     balances: list[ConservativeReachBalance] = []
@@ -1011,7 +1016,11 @@ def calculate_prepared_adaptive_storm(
 
     def route(incoming: AdaptiveFlow, coefficient: float, exponent: float) -> AdaptiveFlow:
         outgoing, work = route_adaptive_reach(
-            incoming, coefficient_k=coefficient, exponent_m=exponent, time_step_hours=hours
+            incoming,
+            coefficient_k=coefficient,
+            exponent_m=exponent,
+            time_step_hours=hours,
+            implementation=reach_implementation,
         )
         storage = tuple(
             storage_volume(value, coefficient_k=coefficient, exponent_m=exponent) for value in outgoing.samples_m3_s
