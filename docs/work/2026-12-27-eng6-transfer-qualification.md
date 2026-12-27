@@ -63,3 +63,68 @@ These balance checks distinguish local exchange accounting and fixed storage con
 Use the pinned PyRomb checkout (separate dependency, no circular CI) and the public donor fixture directory. The existing `tests/test_transfer_witnesses.py` verifies native print budgets and authored-versus-donor semantic identity. Historical pinned-reader refusal expectations must remain intact. The updated fork-local explicit current-reader opt-in will cover all 13 independent cases after the new PyRORB revision is available. The compact report records full-series hashes for source/installed comparison without adding duplicate donor hydrographs or another production runner.
 
 No new native observations, installed-distribution qualification or independent engineering acceptance are claimed by this **source** receipt. Adaptive/fixed-profile exchange execution, unsupported compiled storage/translation combinations and event-generation applicability remain distinct from the supplied DESIGN transfer results.
+
+## Capability and execution boundary (ENG6)
+
+| Family | Before | ENG6 reference | ENG6 compiled reaches |
+| --- | --- | --- | --- |
+| Concentrated controls 9/19 | One prescribed or formula, rainfall-fed natural DESIGN | Multiple prescribed/formula/table, finite table domain | Supported without storage or translation |
+| Distributed transfer | Refused | Physical-length shares at both ends of each remaining reach; capped count, -1 all remaining; local withdrawal limits | Supported without storage or translation |
+| Diversion/recovery | Refused | Direction 0/-1, stored branch identities, prior-reference checks, one physical recovery per diverted ID; external inflow templates reusable and counted as separate external exchanges | Same supported subset |
+| Area-free and branched network | Refused | Empty rainfall sources; relative reach delay = effective length, reported average distance 0.0 is an internal no-area sentinel | Supported without storage or translation |
+| ISA and storage interactions | Transfers refused | Supplied dummy-gauge ISA layout; bounded parametric and free-weir storage; linear area-free mixed storage | ISA yes; storage refused |
+| Translation interactions | Transfers refused | Bounded source-admitted reference layouts; existing combined parametric storage/translation refusal retained | Refused |
+| Prepared individual supplied events | One exchange | Reused immutable geometry and lateral plan; fresh prescribed grids and saved flows | Same bounded scope |
+| Observed/FIT/TEST, generated/batch/MC, fixed/adaptive conservative routing with transfers | Refused | Refused (no silent fallback); proper interval-flux exchanges and accounting still require implementation | Refused |
+
+The distributed plan uses full physical length, not delay factors. The flag-2
+positive inflow template witness represents two separate external additions;
+a physically diverted branch (direction 0 or -1) cannot be reintroduced
+twice or used as a withdrawal template. Invalid table extrapolation, invalid
+or duplicate IDs, overlaps and empty lateral populations refuse explicitly.
+Native compatibility beyond the retained cases and general whole-system
+conservation are unassessed. Neither CMD arithmetic nor default selection changed.
+
+## Performance (shared cloud host, observational)
+
+CPython 3.12.16, AMD EPYC 9V74 reported, nine visible logical CPUs,
+Numba 0.65.1. Prepared chain, 3 or 90 unit-length reaches, kc = n/3,
+192 quarter-hour calculation increments, one 30-mm 10/30/40/20 storm,
+zero losses. Transfer variant adds one all-remaining distributed prescribed
+series (0,2,3,1,0 m³/s) immediately after the first source reach.
+Median of seven warmed complete numerical-result computations; setup and
+first-call JIT excluded from medians (first compiled call about 1.86 s in
+the nonlinear run). No end-to-end CLI or MC claim.
+
+| Exponent / reaches | Ordinary baseline reference / Numba (ms) | ENG6 ordinary reference / Numba (ms) | ENG6 transfer reference / Numba (ms) |
+| --- | ---: | ---: | ---: |
+| 1 / 3 | 0.381 / 0.079 | 0.388 / 0.055 | 0.360 / 0.181 |
+| 1 / 90 | 10.398 / 0.933 | 7.460 / 0.909 | 14.771 / 7.505 |
+| 0.8 / 3 | not timed | 2.795 / 0.232 | 2.896 / 0.450 |
+| 0.8 / 90 | not timed | explicit nonconvergence (both) | 85.025 / 15.722 |
+
+The larger ordinary nonlinear case was refused by both implementations;
+it is not treated as a throughput pass. Compiled transfer execution reuses
+the existing reach kernel with the shared reference control traversal;
+the ordinary packed fast path is unchanged, while tuple conversion at
+complex controls remains a potential optimisation. Timings are noisy
+shared-host observations, not a new performance gate.
+
+## Independent engineering review
+
+An independent high-reasoning review found and the integration corrected:
+(1) repeated physical diversion recovery might create water; (2) the
+direct low-level area-free API accepted invalid losses/wet-start channel
+forcing; (3) lateral diagnostic serialization copied immutable vectors.
+Additional adversarial zero-storage cases verified full 3,600 m³ conservation
+through a physical 1,080 m³ lateral recovery, a 6,480 m³ outlet with two
+disjoint lateral declarations, and separate accounting of reused positive
+inflow templates. Regression tests now enforce invalid duplicate recovery,
+area-free input constraints, nested IDs, local and whole-system manufactured
+balances. Existing storage-only wet-start equilibrium remains supported.
+
+The initial ENG6 PR #493 was based on ace6cfb5; PYR13 #491 merged during
+delivery. Its writer vendoring, history retirement, workflow and evidence
+index changes are retained in the reconciled candidate. ENG5 #492 was
+still open at the first reconciliation; its adaptive-only optimisation
+does not in itself qualify transfer interval-flux physics.

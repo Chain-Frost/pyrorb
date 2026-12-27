@@ -1,3 +1,0 @@
-# Optional canonical CATG writer, outside PyPI distribution metadata.
-# Fork PR #46 preserves legacy route annotations after the -99 terminator.
-pyromb @ git+https://github.com/Chain-Frost/pyromb.git@704180abd4a4b10f746f413ad4b6f74db2f964d8

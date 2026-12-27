@@ -12,7 +12,7 @@ python -m pip install pyrorb
 python -c "import pyrorb; print(pyrorb.__file__)"
 ```
 
-The distribution and sole import package are `pyrorb`. [v26.12.5.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.5.1) includes #322 and #355. The newer #400 main integration is not in that release. Use a matching release checkout, not arbitrary main examples, when validating the installed distribution. For a reproducible release check, install `pyrorb==26.12.5.1` rather than an unpinned package; see the [bounded MVP acceptance record](work/2026-12-06-pyr6-mvp-acceptance.md). The current project JSON module prints its usage with exit code 2 when invoked with `--help`; the import command above is the installation smoke check. Ordinary execution needs neither a private repository nor a native executable. Edited CATG writing uses the optional separately installed PyRomb writer; see [CATG authoring](RORB_GE_AUTHORING.md). For repository examples and developer/regression commands below, obtain the matching checkout; examples and test fixtures are not assumed to be installed with the wheel. See [naming](NAMING.md) and [status](STATUS.md).
+The distribution and sole import package are `pyrorb`. [v26.12.5.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.12.5.1) includes #322 and #355. The newer #400 main integration is not in that release. Use a matching release checkout, not arbitrary main examples, when validating the installed distribution. For a reproducible release check, install `pyrorb==26.12.5.1` rather than an unpinned package; see the [bounded MVP acceptance record](work/2026-12-06-pyr6-mvp-acceptance.md). The current project JSON module prints its usage with exit code 2 when invoked with `--help`; the import command above is the installation smoke check. Ordinary execution needs neither a private repository nor a native executable. Current source includes the reviewed internal PyRomb CATG writer; older matching releases may require the previously documented separate install. See [CATG authoring](RORB_GE_AUTHORING.md). For repository examples and developer/regression commands below, obtain the matching checkout; examples and test fixtures are not assumed to be installed with the wheel. See [naming](NAMING.md) and [status](STATUS.md).
 
 ### Restricted corporate environments
 
@@ -236,7 +236,7 @@ and numerical equivalence are not accepted. Keep #5 open.
 From the repository checkout, using any supported Python:
 
 ```sh
-python -m pip install -r requirements-catg.txt -e ".[dev]"
+python -m pip install -e ".[dev]"
 python repo-scripts/check_local.py
 ```
 

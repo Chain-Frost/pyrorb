@@ -109,10 +109,13 @@ def test_release_checks_exact_artifacts_and_installed_apis() -> None:
     source = WORKFLOW.read_text(encoding="utf-8")
     assert "check_release.py --tag=" in source
     assert "twine check --strict" in source
-    assert "-r requirements-catg.txt -e '.[dev]'" in source
+    assert "-m pip install -e '.[dev]'" in source
     assert 'pip install "${files[0]}"' in source
     assert 'pip install "${files[0]}[mcp,dev,research]"' in source
-    assert '-m pip install -r "$GITHUB_WORKSPACE/requirements-catg.txt"' in source
+    assert "requirements-catg.txt" not in source
+    assert 'pytest --import-mode=importlib "$GITHUB_WORKSPACE/tests/test_rorb_ge_authoring.py"' in source
+    assert "find_spec('pyromb') is None" in source
+    assert "assert parse_catg(serialize_catg(model)).model == model" in source
     assert "from pyrorb.rorb_readers.output_reader import bind_output_site_columns" in source
     assert "pyrorb.tuflow_rainfall --help" in source
     assert "from ryan_library" not in source

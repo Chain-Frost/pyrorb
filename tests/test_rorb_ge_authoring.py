@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib
+import importlib.util
+import json
 import subprocess
+import sys
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -433,28 +437,88 @@ def test_pyromb_writer_rejects_unrepresentable_reach_precision() -> None:
         serialize_catg_with_drawing(edited, drawing)
 
 
-def test_parsing_remains_available_without_pyromb(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_authoring_requires_no_external_pyromb(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An external PyRomb install cannot affect the reviewed authoring output."""
     model = _model()
-    original = parse_catg(
+    real_import = importlib.import_module
+
+    def no_external_writer(name: str, package: str | None = None) -> object:
+        if name == "pyromb" or name.startswith("pyromb."):
+            pytest.fail("The writer must not import external PyRomb")
+        return real_import(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", no_external_writer)
+    expected = serialize_catg_with_drawing(model, _drawing())
+    assert parse_catg(expected).model == model
+    assert parse_catg(serialize_catg(model)).model == model
+    assert "pyrorb._vendor.pyromb.models.rorb" in sys.modules
+
+
+def test_missing_bundle_fails_closed_but_parsing_still_works(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = _model()
+    original = serialize_catg(model)
+    real_import = importlib.import_module
+
+    def no_writer(name: str, package: str | None = None) -> object:
+        if name == "pyrorb._vendor.pyromb.models.rorb":
+            message = "bundled writer missing"
+            raise ImportError(message)
+        return real_import(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", no_writer)
+    assert parse_catg(original).model == model
+    legacy = parse_catg(
         b"Legacy\nC RORB_GE 002\nC #NODES\nC 0\nC #REACHES\nC 0\n"
         b"C #STORAGES\nC 0\nC #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n"
         b"1\n1, 2.5, -99, Reach Sub-area A\n7\nOutlet\n0\n"
         b"C Sub Area Data\n1, -99\nC Impervious Fraction Data\n0, -99\n"
     )
-    assert original.model.subareas[0].label == "A"
-    real_import = importlib.import_module
-
-    def no_writer(name: str, package: str | None = None) -> object:
-        if name == "pyromb.models.rorb":
-            message = "optional PyRomb unavailable"
-            raise ImportError(message)
-        return real_import(name, package)
-
-    monkeypatch.setattr(importlib, "import_module", no_writer)
-    assert parse_catg(original.source.data).model == original.model
-    with pytest.raises(ValueError, match="optional dependency") as caught:
+    assert legacy.model.subareas[0].label == "A"
+    with pytest.raises(ValueError, match="reinstall a complete PyRORB distribution"):
         serialize_catg(model)
-    assert "install -r requirements-catg.txt" in str(caught.value)
+
+
+def test_vendor_reproduces_original_pinned_writer_outputs() -> None:
+    """Complete byte hashes captured from the exact external PyRomb 704180a renderer."""
+    legacy, drawing = _model(), _drawing()
+    modern, modern_drawing = _modern_model_and_drawing()
+    bare = replace(legacy, controls=(*legacy.controls[:-1], replace(legacy.controls[-1], label="")))
+    comma = replace(
+        legacy,
+        reaches=(replace(legacy.reaches[0], label="Reach 1, Sub-area A"), *legacy.reaches[1:]),
+        controls=(replace(legacy.controls[0], label="Reach 1, Sub-area A"), *legacy.controls[1:]),
+    )
+    for data, expected in (
+        (serialize_catg(legacy), "8bb29121178568b72c02446f33d25d34ba4b3fa872fcd8e4933458451e6d275b"),
+        (
+            serialize_catg_with_drawing(legacy, drawing),
+            "fb45c9a7e69778cd01004a2f9b49d0a4828b4b99724ce9b838b24dd578dd7da9",
+        ),
+        (
+            serialize_catg_with_drawing(modern, modern_drawing),
+            "6fb7d315a029f390b2e62f57153fa798d4d044bdd1d89ab0ced4f496851c5202",
+        ),
+        (
+            serialize_catg_with_drawing(bare, drawing),
+            "16e214324086d1d9c570669af505473360fc04c51993b2da09937d3920f0d338",
+        ),
+        (serialize_catg(comma), "7a04028bafd6430e7af1796c77820c1345991f579ea9b95c84cc9a8a3a9ffee9"),
+    ):
+        assert hashlib.sha256(data).hexdigest() == expected
+
+
+def test_vendored_snapshot_has_exact_source_bytes() -> None:
+    """Check the source or installed closure against the reviewed donor manifest."""
+    origin = importlib.util.find_spec("pyrorb._vendor.pyromb")
+    assert origin is not None
+    assert origin.origin is not None
+    root = Path(origin.origin).parent
+    provenance = Path(__file__).parents[1] / "docs" / "third_party" / "PYROMB_WRITER.json"
+    expected = json.loads(provenance.read_text(encoding="utf-8"))["snapshot_sha256"]
+    observed = {
+        file.relative_to(root).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest() for file in root.rglob("*.py")
+    }
+    assert observed == expected
 
 
 def test_graphical_node_name_overwidth_fails_without_truncation() -> None:
