@@ -87,6 +87,62 @@ the new writer's numeric rows with the established control and check the
 recurring five-minute clock. No new native solver run is claimed. See
 [the work record](work/2026-11-29-issue257-prepared-tuflow-rainfall.md) for limits.
 
+### Prepared PMP exchange with declared units
+
+Use `pyrorb.rainfall_exchange.prepare_gross_rainfall` when the supplier can
+declare the units and physical area of each already-prepared rainfall column.
+The API retains the supplier's labels, numeric values, order and source
+reference alongside the converted inputs.
+
+| Quantity | Canonical | Accepted case-sensitive labels |
+| --- | --- | --- |
+| Gross depth accumulated in each interval | `mm` | `mm`, `millimetre`, `millimeter`, `cm`, `centimetre`, `centimeter`, `m`, `metre`, `meter` |
+| Physical area per ordered rainfall column | `km2` | `km2`, `km²`, `km^2`, `km**2`, `square kilometre`, `square kilometer`, `ha`, `hectare`, `m2`, `m²`, `m^2`, `m**2`, `square metre`, `square meter` |
+| Elapsed time at interval edges | `s` | `s`, `second`, `min`, `minute`, `h`, `hr`, `hour` |
+
+```python
+from decimal import Decimal
+from pathlib import Path
+
+from pyrorb.rainfall_exchange import GrossRainfallUnits, prepare_gross_rainfall
+
+receipt = prepare_gross_rainfall(
+    kind="gross",
+    columns=("A", "B"),
+    interval_depths=((Decimal(6), Decimal(0), Decimal(2)), (Decimal(3), Decimal(0), Decimal(1))),
+    areas=(Decimal(200), Decimal(300)),
+    time_edges=(0, Decimal("0.125"), Decimal("0.250"), Decimal("0.375")),
+    units=GrossRainfallUnits(depth="mm", area="ha", time="h"),
+    source_reference="PMP assessment E-03, rainfall and spatial allocation receipt",
+)
+assert receipt.time_edges_seconds == (0, 450, 900, 1350)
+assert receipt.gross_volume_m3 == 28_000
+receipt.tuflow_boundary.write_csv(Path("prepared-rain.csv"))
+stm = receipt.design_stm(title="PMP event E-03", calculation_increments=8, model_subarea_order=("B", "A"))
+with Path("prepared-rain.stm").open("xb") as stream:
+    stream.write(stm)
+```
+
+Area and rainfall magnitudes use finite `Decimal` values. Time edges declared
+in seconds use integers. Edges in minutes or hours may use integers or finite
+`Decimal` values and must convert to exact whole seconds. The zero-based
+physical grid must be uniform. Prepared values must meet the decimal precision
+limits of the existing rainfall writer. The output TUFLOW clock uses rounded
+absolute decimal hours, and the STM encodes a single rounded timestep, checked
+to one microsecond over its full calculation horizon in decimal and binary64.
+The input must identify gross interval depths. A rate tagged `mm/h` is
+rejected even on a one-hour grid.
+The gross precipitation volume is the exact sum of column area times interval
+depth, exposed as a `Fraction` in cubic metres.
+
+RORB requires the complete explicit computational subarea order. Uniform
+hyetographs use direct DESIGN. Spatially different depths require one exactly
+proportional temporal pattern and use weighted DESIGN. The calculation horizon
+may extend beyond the rainfall event and must cover it within 2,000 increments.
+Keep the receipt alongside the exported files to retain the source units, areas,
+provenance and exact integer-second clock. The caller verifies the source
+reference and whether the supplied physical mapping matches its model.
+
 ## Complete ARR storms shared with routing
 
 The [deterministic ARR design workflow](ARR_DESIGN_BATCH.md) resolves omitted

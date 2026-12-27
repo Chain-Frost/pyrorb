@@ -8,15 +8,27 @@ import io
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from decimal import ROUND_HALF_EVEN, Context, Decimal, DecimalException, Inexact, localcontext
-from fractions import Fraction
+from decimal import Context, Decimal, DecimalException, Inexact, localcontext
 from itertools import pairwise
 from pathlib import Path
 from typing import Literal
 
 from ._output import write_new_file
+from ._rainfall_units import RainfallExportError, bounded_nonnegative_decimal, prepared_decimal, seconds_to_hours
 from .rorb_readers.reader_types import RorbDocument, Section, exact_number
 from .rorb_readers.readers import read_rorb_file
+
+__all__ = [
+    "PreparedRainfallBoundary",
+    "RainfallBoundary",
+    "RainfallExportError",
+    "RainfallKind",
+    "RainfallRow",
+    "build_prepared_tuflow_rainfall",
+    "build_tuflow_rainfall",
+    "export_tuflow_rainfall",
+    "main",
+]
 
 RainfallKind = Literal["gross", "excess"]
 _HEADINGS = {
@@ -25,10 +37,6 @@ _HEADINGS = {
 }
 _TIME_COLUMN = "Time_hours"
 _ZERO = Decimal(0)
-
-
-class RainfallExportError(ValueError):
-    """Malformed, unsupported or ambiguous rainfall source or output selection."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,21 +106,12 @@ def _write_csv(output: Path, payload: str) -> None:
     write_new_file(output, payload)
 
 
-def _decimal(value: Decimal) -> Decimal:
-    """Bound printed decimals to an exactly representable working domain."""
-    exponent = value.as_tuple().exponent
-    if not isinstance(exponent, int) or abs(exponent) > 30 or value.adjusted() > 30 or value < 0:
-        msg = "Rainfall values must be nonnegative finite decimals within the supported precision"
-        raise RainfallExportError(msg)
-    return value
-
-
 def _metadata_decimal(document: RorbDocument, key: str) -> Decimal:
     token = document.metadata.get(key)
     if not isinstance(token, str):
         msg = f"Missing printed decimal: {key}"
         raise RainfallExportError(msg)
-    return _decimal(exact_number(token))
+    return bounded_nonnegative_decimal(exact_number(token))
 
 
 def _select_section(document: RorbDocument, kind: RainfallKind, section: int | None) -> str:
@@ -157,7 +156,7 @@ def _clock(document: RorbDocument, exact_step_hours: Decimal | None) -> tuple[De
     if reported <= 0 or not isinstance(start, int) or not isinstance(finish, int) or not 0 <= start < finish:
         msg = "Expected an unambiguous positive time increment and complete declared rainfall horizon"
         raise RainfallExportError(msg)
-    step = reported if exact_step_hours is None else _decimal(exact_step_hours)
+    step = reported if exact_step_hours is None else bounded_nonnegative_decimal(exact_step_hours)
     if step <= 0 or abs(step - reported) > _half_resolution(reported):
         msg = "Exact timestep is inconsistent with the printed timestep resolution"
         raise RainfallExportError(msg)
@@ -175,7 +174,7 @@ def _verify_printed_clock(document: RorbDocument, step: Decimal) -> int:
         if not table.name.startswith("hydrographs_"):
             continue
         for index, row in enumerate(table.rows):
-            observed = _decimal(table.source_decimal(index, "Time"))
+            observed = bounded_nonnegative_decimal(table.source_decimal(index, "Time"))
             increment = int(str(row["Inc"]))
             expected = step * increment
             if abs(expected - observed) > _half_resolution(observed):
@@ -212,7 +211,7 @@ def _collect_columns(
         page = document.section(name if index == 1 else f"{name}_page_{index}")
         _validate_page(page, start, finish)
         for column in page.columns[2:]:
-            depths = tuple(_decimal(page.source_decimal(i, column)) for i in range(len(page.rows)))
+            depths = tuple(bounded_nonnegative_decimal(page.source_decimal(i, column)) for i in range(len(page.rows)))
             total = _metadata_decimal(document, f"{page.name}_reported_total_{column}")
             if column == "Catchment_mm" and column in values:
                 if values[column] != depths or reported[column] != total:
@@ -259,13 +258,6 @@ def _prepared_column(value: object) -> bool:
     )
 
 
-def _prepared_decimal(value: object) -> Decimal:
-    if not isinstance(value, Decimal):
-        msg = "Prepared interval depths must be Decimal values in mm"
-        raise RainfallExportError(msg)
-    return _decimal(value)
-
-
 def _prepared_clock(edges: tuple[int, ...]) -> int:
     if (
         len(edges) < 2
@@ -280,17 +272,6 @@ def _prepared_clock(edges: tuple[int, ...]) -> int:
         msg = "Nonuniform prepared rainfall clock is not supported; no resampling"
         raise RainfallExportError(msg)
     return step
-
-
-def _seconds_to_hours(seconds: int) -> Decimal:
-    """Round each absolute edge, not the step; retain integer seconds in the receipt."""
-    with localcontext(Context(prec=100, rounding=ROUND_HALF_EVEN)):
-        hours = (Decimal(seconds) / Decimal(3600)).quantize(Decimal("0.000000000000001")).normalize()
-    # Guard binary64 consumption as well as decimal text precision.
-    if abs(Fraction(float(hours)) * 3600 - seconds) > Fraction(1, 1_000_000):
-        msg = "Prepared rainfall time cannot be represented within one microsecond"
-        raise RainfallExportError(msg)
-    return hours
 
 
 def build_prepared_tuflow_rainfall(
@@ -321,7 +302,7 @@ def build_prepared_tuflow_rainfall(
         raise RainfallExportError(msg)
     edges = tuple(time_edges_seconds)
     step = _prepared_clock(edges)
-    selected = tuple(tuple(_prepared_decimal(depth) for depth in series) for series in depths_mm)
+    selected = tuple(tuple(prepared_decimal(depth) for depth in series) for series in depths_mm)
     finish = len(edges) - 1
     if len(selected) != len(requested) or any(len(series) != finish for series in selected):
         msg = "Prepared rainfall depth dimensions must match columns and intervals"
@@ -329,7 +310,7 @@ def build_prepared_tuflow_rainfall(
     try:
         with localcontext(Context(prec=100)) as context:
             context.traps[Inexact] = True
-            rows, trailing = _boundary_rows(selected, lambda increment: _seconds_to_hours(step * increment), 0, finish)
+            rows, trailing = _boundary_rows(selected, lambda increment: seconds_to_hours(step * increment), 0, finish)
             totals = tuple(sum(series, _ZERO) for series in selected)
     except (DecimalException, OverflowError) as exc:
         msg = "Prepared rainfall totals or clock exceed supported decimal precision"
