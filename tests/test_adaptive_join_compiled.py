@@ -1,5 +1,7 @@
 """Packed confluence tests use the complete reference flux, not only sample Q."""
 
+from __future__ import annotations
+
 from array import array
 
 import pytest
