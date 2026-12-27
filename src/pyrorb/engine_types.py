@@ -42,6 +42,7 @@ EngineStatus = Literal[
     "native_execution_failed",
 ]
 CONSERVATIVE_THETA_PROFILE = "conservative-theta-64-v1"
+CONSERVATIVE_ADAPTIVE_PROFILE = "conservative-adaptive-v1"
 
 _DEFAULT_PROFILES: dict[EngineKind, str] = {
     EngineKind.PYTHON: "engineering-v1",
@@ -70,8 +71,12 @@ class EngineSelection:
         if self.engine == "python" and self.numerical_profile not in (
             _DEFAULT_PROFILES[EngineKind.PYTHON],
             CONSERVATIVE_THETA_PROFILE,
+            CONSERVATIVE_ADAPTIVE_PROFILE,
         ):
-            message = f"The current python backend implements engineering-v1 or {CONSERVATIVE_THETA_PROFILE}"
+            message = (
+                f"The current python backend implements engineering-v1, {CONSERVATIVE_THETA_PROFILE} "
+                f"or {CONSERVATIVE_ADAPTIVE_PROFILE}"
+            )
             raise ValueError(message)
         if self.engine != "python" and not self.numerical_profile.startswith("cmd-"):
             message = "CMD engine requires a named cmd-<version> numerical profile"
@@ -81,6 +86,14 @@ class EngineSelection:
     def conservative_substeps(self) -> int | None:
         """Return the fixed candidate resolution, never a legacy-engine fallback."""
         return 64 if self.numerical_profile == CONSERVATIVE_THETA_PROFILE else None
+
+    @property
+    def adaptive_routing(self) -> bool:
+        return self.numerical_profile == CONSERVATIVE_ADAPTIVE_PROFILE
+
+    @property
+    def conservative_routing(self) -> bool:
+        return self.adaptive_routing or self.conservative_substeps is not None
 
     @classmethod
     def for_engine(cls, engine: str, numerical_profile: str | None = None) -> EngineSelection:

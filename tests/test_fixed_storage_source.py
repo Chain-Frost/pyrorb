@@ -362,7 +362,7 @@ def test_engineering_nonlinear_storage_coarse_step_refused(tmp_path: Path) -> No
     assert not result.hydrographs
 
 
-@pytest.mark.parametrize("profile", ["conservative-theta-64-v1", "engineering-v1"])
+@pytest.mark.parametrize("profile", ["conservative-theta-64-v1", "conservative-adaptive-v1", "engineering-v1"])
 @pytest.mark.parametrize("ms", ["1", "0.8"])
 def test_engineering_storage_alternate_implementations_refused(tmp_path: Path, profile: str, ms: str) -> None:
     path = tmp_path / "alternate-engineering.json"
