@@ -13,6 +13,8 @@ from pyrorb.single_storm import (
     LateralChannelTransferDiagnostic,
     Losses,
     Storm,
+    calculate_prepared_adaptive_storm,
+    calculate_prepared_conservative_storm,
     calculate_prepared_storm,
     prepare_catchment,
 )
@@ -232,3 +234,22 @@ def test_area_free_channel_refuses_formula_generated_wet_start(lateral_reaches: 
             losses=Losses(0, 0),
             prescribed_transfers=((0, 0, (0.0, 1.0)),),
         )
+
+
+@pytest.mark.parametrize("lateral_reaches", [0, 1])
+@pytest.mark.parametrize("implementation", ["reference", "numba", "fixed"])
+def test_conservative_transfer_refusal_preserves_explicit_routing_mode(
+    lateral_reaches: int, implementation: Literal["reference", "numba", "fixed"]
+) -> None:
+    catchment = Catchment(
+        (Control(1, 1), Control(19, channel_io_type=1, channel_io_reaches=lateral_reaches), Control(5, 1), Control(7)),
+        (1.0,),
+    )
+    prepared = prepare_catchment(catchment, kc=1, m=1)
+    storm = Storm(1, 4, (100,), (3.6,))
+    if implementation == "fixed":
+        with pytest.raises(RoutingDomainError, match="does not implement channel I/O interval fluxes"):
+            calculate_prepared_conservative_storm(prepared, storm, losses=Losses(0, 0), routing_substeps=2)
+    else:
+        with pytest.raises(RoutingDomainError, match="Adaptive routing supports only ordinary"):
+            calculate_prepared_adaptive_storm(prepared, storm, losses=Losses(0, 0), reach_implementation=implementation)

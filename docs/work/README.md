@@ -13,6 +13,7 @@ also preserves records that were never indexed.
 
 ## Current engineering and deferred evidence
 
+- [ENG5 packed adaptive performance (#103)](2026-12-27-eng5-adaptive-performance.md) — exact synthetic and controlled M17 results, source/wheel and independent review; native validation paused.
 - [ENG4 adaptive performance and convergence](2026-12-27-eng4-adaptive-performance.md),
   [analytical linear reach investigation](2026-12-27-adaptive-linear-investigation.md) and
   [initial adaptive conservative routing](2026-12-27-adaptive-conservative-routing.md):

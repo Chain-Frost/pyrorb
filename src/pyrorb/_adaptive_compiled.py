@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from array import array
+from dataclasses import dataclass, field
+from itertools import pairwise
 
 from ._engineering_compiled import (
     _NUMBA_ERROR,  # pyright: ignore[reportPrivateUsage] -- shared optional JIT boundary
@@ -12,15 +15,19 @@ from ._engineering_compiled import (
 from .reach_routing import (
     ADAPTIVE_NEGLIGIBLE_FLOW_RATIO,
     MAX_ADAPTIVE_SUBSTEPS,
+    MAX_ADAPTIVE_TICKS,
     AdaptiveFlow,
     AdaptiveSteps,
     FluxSegment,
     ReachImplementationUnavailableError,
     RoutingDomainError,
+    RoutingNumericalError,
     _adaptive_newton_root,  # pyright: ignore[reportPrivateUsage] -- compile shared equations
     _adaptive_nonlinear_root,  # pyright: ignore[reportPrivateUsage] -- compile shared equations
     _adaptive_tiny_step,  # pyright: ignore[reportPrivateUsage] -- compile shared equations
     _adaptive_trials,  # pyright: ignore[reportPrivateUsage] -- compile shared equations
+    _check_nonnegative_finite,  # pyright: ignore[reportPrivateUsage] -- shared input validation
+    _check_parameters,  # pyright: ignore[reportPrivateUsage] -- shared input validation
     _conservative_step,  # pyright: ignore[reportPrivateUsage] -- compile shared equations
     _positive_ulp,  # pyright: ignore[reportPrivateUsage] -- compile shared equations
 )
@@ -45,10 +52,11 @@ def _route(
     m: float,
     tick_hours: float,
     negligible: float,
-) -> tuple[int, int, int]:
+) -> tuple[int, int, int, int]:
     """Traverse each dyadic tree left first. At most six right siblings wait on the stack."""
     previous = samples[0]
     start = accepted = implicit_count = precision_count = interval = 0
+    previous_count = max_segments = 0
     for offset in range(0, len(forcing), 3):
         end = int(forcing[offset])
         stack = [(start, end, forcing[offset + 1], forcing[offset + 2])]
@@ -84,10 +92,12 @@ def _route(
             precision_count += int(precision)
         start = end
         if end == MAX_ADAPTIVE_SUBSTEPS:
+            max_segments = max(max_segments, accepted - previous_count)
+            previous_count = accepted
             interval += 1
             samples[interval] = previous
             start = 0
-    return accepted, implicit_count, precision_count
+    return accepted, implicit_count, precision_count, max_segments
 
 
 if not hasattr(_route, "nopython_signatures"):
@@ -96,35 +106,119 @@ if not hasattr(_route, "nopython_signatures"):
     raise ImportError(message)
 
 
+@dataclass(slots=True)
+class PackedFlow:
+    """Internal owned buffers; no caller can mutate or retain the workspace scratch."""
+
+    samples_m3_s: array[float]
+    segments: array[float]
+    max_segments: int
+    _volumes: tuple[float, ...] | None = field(default=None, init=False, repr=False)
+
+    @classmethod
+    def source(cls, samples: tuple[float, ...]) -> PackedFlow:
+        if not samples or (len(samples) - 1) * MAX_ADAPTIVE_SUBSTEPS > MAX_ADAPTIVE_TICKS:
+            message = "Adaptive routing requires a nonempty reporting grid within the bounded horizon."
+            raise RoutingDomainError(message)
+        for sample in samples:
+            _check_nonnegative_finite(sample, "Adaptive sample")
+        segments = array("d")
+        for left, right in pairwise(samples):
+            segments.extend((MAX_ADAPTIVE_SUBSTEPS, left, right))
+        return cls(array("d", samples), segments, int(len(samples) > 1))
+
+    @classmethod
+    def pack(cls, inflow: AdaptiveFlow) -> PackedFlow:
+        segments = array("d")
+        for interval in inflow.intervals:
+            for segment in interval:
+                segments.extend((segment.end, segment.left, segment.right))
+        return cls(array("d", inflow.samples_m3_s), segments, max(map(len, inflow.intervals), default=0))
+
+    def unpack(self) -> AdaptiveFlow:
+        intervals: list[tuple[FluxSegment, ...]] = []
+        segments: list[FluxSegment] = []
+        for index in range(0, len(self.segments), 3):
+            end = int(self.segments[index])
+            segments.append(FluxSegment(end, self.segments[index + 1], self.segments[index + 2]))
+            if end == MAX_ADAPTIVE_SUBSTEPS:
+                intervals.append(tuple(segments))
+                segments.clear()
+        return AdaptiveFlow(tuple(self.samples_m3_s), tuple(intervals))
+
+    def volumes(self, hours: float) -> tuple[float, ...]:
+        """Retain the reference fsum order and scaling, caching only integrated ticks."""
+        if not math.isfinite(hours) or hours <= 0.0:
+            message = "Adaptive flux timestep must be finite and positive."
+            raise RoutingDomainError(message)
+        weights = self._volumes
+        if weights is None:
+            integrated: list[float] = []
+            terms: list[float] = []
+            start = 0
+            for index in range(0, len(self.segments), 3):
+                end = int(self.segments[index])
+                terms.append((end - start) * (0.5 * self.segments[index + 1] + 0.5 * self.segments[index + 2]))
+                start = end
+                if end == MAX_ADAPTIVE_SUBSTEPS:
+                    integrated.append(math.fsum(terms))
+                    terms.clear()
+                    start = 0
+            weights = tuple(integrated)
+            self._volumes = weights
+        factor = 3600.0 * hours / MAX_ADAPTIVE_SUBSTEPS
+        volumes = tuple(factor * weight for weight in weights)
+        if any(not math.isfinite(value) for value in volumes):
+            message = "Adaptive flux volume overflowed."
+            raise RoutingNumericalError(message)
+        return volumes
+
+
+class PackedWorkspace:
+    """One bounded scratch buffer per event; retained flows own compact accepted prefixes."""
+
+    def __init__(self, sample_count: int) -> None:
+        ticks = (sample_count - 1) * MAX_ADAPTIVE_SUBSTEPS
+        if not 0 <= ticks <= MAX_ADAPTIVE_TICKS:
+            message = "Adaptive routing requires a nonempty reporting grid within the bounded horizon."
+            raise RoutingDomainError(message)
+        self._scratch = array("d", [0.0]) * (3 * ticks)
+
+    def route(self, inflow: PackedFlow, k: float, m: float, hours: float) -> tuple[PackedFlow, AdaptiveSteps]:
+        _check_parameters(k, m)
+        if not math.isfinite(hours) or hours / MAX_ADAPTIVE_SUBSTEPS <= 0.0:
+            message = "Adaptive routing timestep is not representable."
+            raise RoutingDomainError(message)
+        if k == 0.0:
+            return inflow, AdaptiveSteps(0, 0, 0, inflow.max_segments)
+        samples = inflow.samples_m3_s[:]
+        try:
+            count, implicit, precision, max_segments = _route(
+                inflow.segments,
+                samples,
+                self._scratch,
+                float(k),
+                float(m),
+                hours / MAX_ADAPTIVE_SUBSTEPS,
+                max(samples) * ADAPTIVE_NEGLIGIBLE_FLOW_RATIO,
+            )
+        except _NUMBA_ERROR as exc:
+            message = "Numba adaptive reach compilation or execution failed"
+            raise ReachImplementationUnavailableError(message) from exc
+        output = PackedFlow(samples, self._scratch[: 3 * count], max_segments)
+        return output, AdaptiveSteps(count, count - len(inflow.segments) // 3, implicit, max_segments, precision)
+
+    def combine(self, left: PackedFlow, right: PackedFlow, message: str) -> PackedFlow:
+        from ._adaptive_join_compiled import join  # noqa: PLC0415 -- compiled-only dependency
+
+        samples = array("d", (a + b for a, b in zip(left.samples_m3_s, right.samples_m3_s, strict=True)))
+        if any(not math.isfinite(value) for value in samples):
+            raise RoutingNumericalError(message)
+        count, max_segments = join(left.segments, right.segments, self._scratch)
+        return PackedFlow(samples, self._scratch[: 3 * count], max_segments)
+
+
 def route(inflow: AdaptiveFlow, k: float, m: float, hours: float) -> tuple[AdaptiveFlow, AdaptiveSteps]:
-    """Pack validated end/left/right triples and reconstruct only accepted physical fluxes."""
-    forcing = array("d")
-    for interval in inflow.intervals:
-        for segment in interval:
-            forcing.extend((segment.end, segment.left, segment.right))
-    samples = array("d", inflow.samples_m3_s)
-    output = array("d", [0.0]) * (3 * MAX_ADAPTIVE_SUBSTEPS * len(inflow.intervals))
-    try:
-        count, implicit, precision = _route(
-            forcing,
-            samples,
-            output,
-            float(k),
-            float(m),
-            hours / MAX_ADAPTIVE_SUBSTEPS,
-            max(samples) * ADAPTIVE_NEGLIGIBLE_FLOW_RATIO,
-        )
-    except _NUMBA_ERROR as exc:
-        message = "Numba adaptive reach compilation or execution failed"
-        raise ReachImplementationUnavailableError(message) from exc
-    intervals: list[tuple[FluxSegment, ...]] = []
-    segments: list[FluxSegment] = []
-    for index in range(0, 3 * count, 3):
-        end = int(output[index])
-        segments.append(FluxSegment(end, output[index + 1], output[index + 2]))
-        if end == MAX_ADAPTIVE_SUBSTEPS:
-            intervals.append(tuple(segments))
-            segments.clear()
-    # Every split replaces one input leaf by two children.
-    work = AdaptiveSteps(count, count - len(forcing) // 3, implicit, max(map(len, intervals), default=0), precision)
-    return AdaptiveFlow(tuple(samples), tuple(intervals)), work
+    """The public reach API reconstructs immutable fluxes only at its API boundary."""
+    packed, work = PackedWorkspace(len(inflow.samples_m3_s)).route(PackedFlow.pack(inflow), k, m, hours)
+    return packed.unpack(), work

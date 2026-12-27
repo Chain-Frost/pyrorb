@@ -60,6 +60,8 @@ def validate_reach_implementation(implementation: ReachImplementation, *, adapti
         raise RoutingDomainError(message)
     try:
         import_module("._adaptive_compiled" if adaptive else "._engineering_compiled", __package__)
+        if adaptive:
+            import_module("._adaptive_join_compiled", __package__)
     except ImportError as exc:
         message = "Numba engineering reach requires the available pyrorb[compiled] dependencies"
         raise ReachImplementationUnavailableError(message) from exc
@@ -733,14 +735,14 @@ def _route_unit_interval(
     implicit_count = precision_count = 0
     for segment in interval:
         current, routed_mean, implicit = _conservative_step(
-            previous, 0.5 * segment.left + 0.5 * segment.right, k=k, m=m, step=tick_hours, adaptive_precision=True
+            previous, 0.5 * segment.left + 0.5 * segment.right, k, m, tick_hours, True
         )
         output.append(
             FluxSegment(segment.end, routed_mean if implicit else previous, routed_mean if implicit else current)
         )
         precision = implicit and routed_mean != current
-        implicit_count += int(implicit and not precision)
-        precision_count += int(precision)
+        implicit_count += implicit and not precision
+        precision_count += precision
         previous = current
     return previous, implicit_count, precision_count
 
@@ -801,46 +803,43 @@ def route_adaptive_reach(
     negligible_flow = max(inflow.samples_m3_s) * ADAPTIVE_NEGLIGIBLE_FLOW_RATIO
 
     def route_segment(
-        start: int, segment: FluxSegment, output: list[FluxSegment], trial: tuple[float, float, bool] | None = None
+        start: int, end: int, left: float, right: float, output: list[FluxSegment], trial: _Trial | None = None
     ) -> None:
         nonlocal previous, splits, implicit_count, accepted, precision_count
-        width = segment.end - start
+        width = end - start
         step = tick_hours * width
-        mean = 0.5 * segment.left + 0.5 * segment.right
         current, routed_mean, implicit = (
-            _conservative_step(previous, mean, k=k, m=m, step=step, adaptive_precision=True) if trial is None else trial
+            _conservative_step(previous, 0.5 * left + 0.5 * right, k, m, step, True) if trial is None else trial
         )
         precision = implicit and routed_mean != current
         if (
             width > 1
             and not precision
-            and not (previous == segment.left == segment.right)
-            and max(previous, segment.left, segment.right, current) > negligible_flow
+            and not (previous == left == right)
+            and max(previous, left, right, current) > negligible_flow
         ):
-            middle = start + width // 2
-            middle_flux = 0.5 * segment.left + 0.5 * segment.right
-            split, left_trial, right_trial = _adaptive_trials(
-                previous, segment.left, segment.right, k, m, step, current, implicit
-            )
+            split, left_trial, right_trial = _adaptive_trials(previous, left, right, k, m, step, current, implicit)
             if split:
                 splits += 1
-                route_segment(start, FluxSegment(middle, segment.left, middle_flux), output, left_trial)
+                middle = start + width // 2
+                middle_flux = 0.5 * left + 0.5 * right
+                route_segment(start, middle, left, middle_flux, output, left_trial)
                 # Refining the first child can change the right child's initial
                 # discharge. Reuse only when the actual half-step state agrees.
                 route_segment(
                     middle,
-                    FluxSegment(segment.end, middle_flux, segment.right),
+                    end,
+                    middle_flux,
+                    right,
                     output,
                     right_trial if left_trial is not None and previous == left_trial[0] else None,
                 )
                 return
-        output.append(
-            FluxSegment(segment.end, routed_mean if implicit else previous, routed_mean if implicit else current)
-        )
+        output.append(FluxSegment(end, routed_mean if implicit else previous, routed_mean if implicit else current))
         previous = current
         accepted += 1
-        implicit_count += int(implicit and not precision)
-        precision_count += int(precision)
+        implicit_count += implicit and not precision
+        precision_count += precision
 
     for interval in inflow.intervals:
         start = 0
@@ -854,7 +853,7 @@ def route_adaptive_reach(
             accepted += MAX_ADAPTIVE_SUBSTEPS
         else:
             for segment in interval:
-                route_segment(start, segment, output)
+                route_segment(start, segment.end, segment.left, segment.right, output)
                 start = segment.end
         intervals.append(tuple(output))
         samples.append(previous)

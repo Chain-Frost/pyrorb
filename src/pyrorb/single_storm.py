@@ -19,7 +19,7 @@ from pyrorb.reach_routing import (
     ADAPTIVE_LOCAL_RELATIVE_TOLERANCE,
     ADAPTIVE_NEGLIGIBLE_FLOW_RATIO,
     MAX_ADAPTIVE_SUBSTEPS,
-    AdaptiveFlow,
+    AdaptiveSteps,
     ConservativeFlow,
     ReachImplementation,
     RoutingDomainError,
@@ -1287,25 +1287,60 @@ def calculate_prepared_adaptive_storm(
         raise RoutingDomainError(message)
     validate_reach_implementation(reach_implementation, adaptive=True)
     excesses, sources = _prepare_sources(prepared, storm, losses)
-    flows = tuple(adaptive_source_flow(source) for source in sources)
-    balances: list[ConservativeReachBalance] = []
     hours = storm.timestep_hours
+    if reach_implementation == "numba":
+        from ._adaptive_compiled import PackedFlow, PackedWorkspace  # noqa: PLC0415 -- explicit optional path
 
-    def route(incoming: AdaptiveFlow, coefficient: float, exponent: float) -> AdaptiveFlow:
-        outgoing, work = route_adaptive_reach(
-            incoming,
-            coefficient_k=coefficient,
-            exponent_m=exponent,
-            time_step_hours=hours,
-            implementation=reach_implementation,
+        packed = tuple(PackedFlow.source(source) for source in sources)
+        workspace = PackedWorkspace(storm.calculation_increments + 1)
+        return _adaptive_network_result(
+            prepared,
+            excesses,
+            sources,
+            hours,
+            packed,
+            route_reach=lambda flow, k, m: workspace.route(flow, k, m, hours),
+            combine=workspace.combine,
+            samples=lambda flow: tuple(flow.samples_m3_s),
+            volumes=lambda flow: flow.volumes(hours),
         )
+    return _adaptive_network_result(
+        prepared,
+        excesses,
+        sources,
+        hours,
+        tuple(adaptive_source_flow(source) for source in sources),
+        route_reach=lambda flow, k, m: route_adaptive_reach(flow, coefficient_k=k, exponent_m=m, time_step_hours=hours),
+        combine=combine_adaptive_flows,
+        samples=lambda flow: flow.samples_m3_s,
+        volumes=lambda flow: adaptive_interval_volumes(flow, hours),
+    )
+
+
+def _adaptive_network_result(
+    prepared: PreparedCatchment,
+    excesses: tuple[tuple[float, ...], ...],
+    sources: tuple[tuple[float, ...], ...],
+    hours: float,
+    flows: tuple[_Flow, ...],
+    *,
+    route_reach: Callable[[_Flow, float, float], tuple[_Flow, AdaptiveSteps]],
+    combine: Callable[[_Flow, _Flow, str], _Flow],
+    samples: Callable[[_Flow], tuple[float, ...]],
+    volumes: Callable[[_Flow], tuple[float, ...]],
+) -> AdaptiveStormResult:
+    """Use the same ordered diagnostics and immutable reporting boundary for either representation."""
+    balances: list[ConservativeReachBalance] = []
+
+    def route(incoming: _Flow, coefficient: float, exponent: float) -> _Flow:
+        outgoing, work = route_reach(incoming, coefficient, exponent)
         storage = tuple(
-            storage_volume(value, coefficient_k=coefficient, exponent_m=exponent) for value in outgoing.samples_m3_s
+            storage_volume(value, coefficient_k=coefficient, exponent_m=exponent) for value in samples(outgoing)
         )
         balances.append(
             AdaptiveReachBalance(
-                adaptive_interval_volumes(incoming, hours),
-                adaptive_interval_volumes(outgoing, hours),
+                volumes(incoming),
+                volumes(outgoing),
                 storage,
                 work.implicit,
                 work.accepted,
@@ -1316,20 +1351,20 @@ def calculate_prepared_adaptive_storm(
         )
         return outgoing
 
-    outputs, terminal = _route_network(prepared, flows, route=route, combine=combine_adaptive_flows)
+    outputs, terminal = _route_network(prepared, flows, route=route, combine=combine)
     unprinted = terminal if prepared.catchment.unprinted_outlet_node is not None else None
     return AdaptiveStormResult(
-        tuple(flow.samples_m3_s for flow in outputs),
+        tuple(samples(flow) for flow in outputs),
         excesses,
         sources,
         prepared.average_distance_km,
         prepared.route_factors,
         hours,
-        unprinted_outlet_m3_s=None if unprinted is None else unprinted.samples_m3_s,
+        unprinted_outlet_m3_s=None if unprinted is None else samples(unprinted),
         routing_substeps=None,
-        outlet_interval_volumes_m3=tuple(adaptive_interval_volumes(flow, hours) for flow in outputs),
+        outlet_interval_volumes_m3=tuple(volumes(flow) for flow in outputs),
         reach_balances=tuple(balances),
-        unprinted_outlet_interval_volumes_m3=None if unprinted is None else adaptive_interval_volumes(unprinted, hours),
+        unprinted_outlet_interval_volumes_m3=None if unprinted is None else volumes(unprinted),
         routing_method="conservative-adaptive/1",
     )
 

@@ -128,3 +128,15 @@ delivery. Its writer vendoring, history retirement, workflow and evidence
 index changes are retained in the reconciled candidate. ENG5 #492 was
 still open at the first reconciliation; its adaptive-only optimisation
 does not in itself qualify transfer interval-flux physics.
+
+### Reconciliation with merged ENG5
+
+ENG5 #492 subsequently merged at `2ccc2513c4d121216b6800d3b8dec68a64628417`.
+The reviewed ENG6 head `9e8a7a01535c5f870cf14f11ed19ccd060ee70f1`
+merged cleanly with that main revision, retaining both sets of compiled
+checks and the explicit refusal of transfers in adaptive/conservative mode.
+Fresh execution of the same 13 authored witnesses at the combined tree
+produced the identical complete report SHA-256
+`553de9cb8c4a793ce102637f7f922b31135d7509eaba57f89899dca1a77d494d`.
+Ruff and targeted strict Pyright passed. Hosted quality and exact-head review
+are required on the reconciled candidate before merge. No native runs were made.
