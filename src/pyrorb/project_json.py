@@ -59,7 +59,7 @@ def _has_windows_reserved_component(path: str) -> bool:
     return False
 
 
-def _safe_relative(path: str) -> None:
+def validate_project_relative_path(path: str) -> None:
     """Portable slash paths only; absolute/drive/UNC/traversal paths fail closed."""
     if (
         not path
@@ -84,7 +84,7 @@ class SourceFile:
     sha256: str
 
     def __post_init__(self) -> None:
-        _safe_relative(self.path)
+        validate_project_relative_path(self.path)
         if _HASH.fullmatch(self.sha256) is None:
             message = f"Expected lowercase SHA-256 for {self.path}"
             raise ProjectError(message)
@@ -534,7 +534,7 @@ def read_bounded_source_bytes(path: Path) -> bytes:
 
 def validate_portable_source_path(path: str) -> None:
     """Reuse project portability and path rules at import/staging boundaries."""
-    _safe_relative(path)
+    validate_project_relative_path(path)
 
 
 def _source_bytes(directory: Path, reference: SourceFile) -> bytes:

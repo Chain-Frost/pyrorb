@@ -1,5 +1,7 @@
 # Practical engineering campaign organisation
 
+For the inputs-only native CATG/PAR handoff, see the [standard RORB project](STANDARD_RORB_PROJECT.md).
+
 The [public synthetic example](../examples/engineering_campaign.py) composes
 the maintained design and Monte Carlo APIs. It is not another engine, project
 schema or production campaign manager. It uses no client data, native process,
