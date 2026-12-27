@@ -215,6 +215,15 @@ def test_external_arr_is_hash_verified_but_not_interpreted(tmp_path: Path) -> No
         "a//file.json",
         "a/./file.json",
         r"a\b.csv",
+        # Windows device names and trailing dot/space must also be rejected on every host.
+        "CON",
+        "nul.txt",
+        "AUX.ifd",
+        "com1.csv",
+        "LPT9",
+        "COM³.dat",
+        "folder/data.",
+        "folder/data ",
     ],
 )
 def test_unsafe_relative_references_rejected(path: str) -> None:
@@ -521,15 +530,6 @@ def test_compare_and_export_fail_closed_on_bad_input_hash(tmp_path: Path) -> Non
     with pytest.raises(ProjectError, match="SHA-256"):
         export_run_json(source, tmp_path / "should_not_exist.json")
     assert not (tmp_path / "should_not_exist.json").exists()
-
-
-@pytest.mark.parametrize(
-    "path",
-    ["CON", "nul.txt", "AUX.ifd", "com1.csv", "LPT9", "COM³.dat", "folder/data.", "folder/data "],
-)
-def test_unportable_windows_device_and_trailing_dot_names_rejected(path: str) -> None:
-    with pytest.raises(ProjectError, match="Unsafe"):
-        SourceFile(path, "0" * 64)
 
 
 def test_identical_external_content_relocated_within_project_is_semantically_equal(tmp_path: Path) -> None:

@@ -8,7 +8,7 @@ version = "0.0.0.dev0"
 description = "PyRORB: an in-development Python rainfall-runoff routing implementation"
 readme = "README.md"
 license = "LicenseRef-SUL-1.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "docs/third_party/PYROMB_LICENSE.txt"]
 requires-python = ">=3.11"
 dependencies = [
   "typing_extensions>=4.12",
@@ -29,7 +29,8 @@ pyrorb = ["py.typed"]
 
 [tool.pyright]
 include = ["src", "repo-scripts", "tests"]
-exclude = [".local", "tests/fixtures", "build", "dist"]
+# The generated MIT donor snapshot is authenticated, not first-party source.
+exclude = [".local", "tests/fixtures", "build", "dist", "src/pyrorb/_vendor/pyromb"]
 pythonVersion = "3.11"
 pythonPlatform = "Windows"
 typeCheckingMode = "strict"

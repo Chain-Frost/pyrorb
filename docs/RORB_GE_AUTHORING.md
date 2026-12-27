@@ -57,27 +57,24 @@ directed edges. The source path never falls back to model-only rendering.
 See the [offline checks](work/2026-12-22-catg-source-edits.md).
 Native package export retains its separate profile and drawing requirements.
 
-## Optional canonical writer
+## Bundled canonical writer
 
-Parsing, routing and unchanged-source export require no PyRomb.
-Model-only rendering uses [PyRomb fork PR #46](https://github.com/Chain-Frost/pyromb/pull/46)
-at `704180abd4a4b10f746f413ad4b6f74db2f964d8`. This version preserves commas inside
-legacy route annotations after the -99 terminator. Canonical rendering
-still refuses any loss of typed names, controls or physical lengths.
+Model-only rendering uses the internal CATG writer extracted from
+[PyRomb fork PR #46](https://github.com/Chain-Frost/pyromb/pull/46)
+at `704180abd4a4b10f746f413ad4b6f74db2f964d8`. This retains the previously
+qualified dependency pin, including commas inside legacy route annotations
+after the -99 terminator. Canonical rendering still refuses any loss of typed
+names, controls or physical lengths. No external PyRomb installation is needed.
 
-From a PyRORB checkout, install the optional writer in the same environment:
+The private snapshot includes only the ordered writer and its pure dependency
+closure, with Traveller/GIS traversal removed and the formatting JSON represented
+as a checked Python string. The independent fork remains the canonical development
+source. See [snapshot maintenance](third_party/PYROMB_WRITER.md). The original
+MIT licence is retained and bundled in the source distribution and wheel.
 
-```sh
-python -m pip install -r requirements-catg.txt
-```
-
-For an installed distribution without a checkout, use the equivalent explicit source requirement:
-
-```sh
-python -m pip install "pyromb @ git+https://github.com/Chain-Frost/pyromb.git@704180abd4a4b10f746f413ad4b6f74db2f964d8"
-```
-
-PyPI distribution metadata intentionally contains no PyRomb source URL or `catg` extra. The writer's dependencies resolve only when the user explicitly installs it. GDAL/OGR is loaded when calling the optional `drawing_from_layers` GIS boundary under QGIS/OSGeo4W. No QGIS or GDAL packages are downloaded or installed automatically.
+GDAL/OGR is loaded only when calling the optional `drawing_from_layers` GIS
+boundary under QGIS/OSGeo4W. No GIS packages or PyRomb plotting/reporting
+dependencies are installed for ordinary CATG authoring.
 
 ## Pure authoring from an existing typed model
 

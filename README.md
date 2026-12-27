@@ -53,11 +53,11 @@ The examples are repository files; obtain the matching release checkout to run t
 From a checkout of [Chain-Frost/pyrorb](https://github.com/Chain-Frost/pyrorb), use any supported Python (3.14 preferred):
 
 ```sh
-python -m pip install -r requirements-catg.txt -e ".[dev]"
+python -m pip install -e ".[dev]"
 python repo-scripts/check_local.py
 ```
 
-A core editable install uses `python -m pip install -e .`; edited CATG export requires the optional separately installed PyRomb writer. See [CATG authoring](docs/RORB_GE_AUTHORING.md) and [development checks](docs/DEVELOPMENT.md). A virtual environment is optional.
+A core editable install uses `python -m pip install -e .`; edited CATG export uses the bundled, reviewed PyRomb CATG writer. See [CATG authoring](docs/RORB_GE_AUTHORING.md) and [development checks](docs/DEVELOPMENT.md). A virtual environment is optional.
 
 ## Three selectable product engines
 

@@ -51,9 +51,8 @@ jobs:
           cache: pip
           cache-dependency-path: |
             pyproject.toml
-            requirements-catg.txt
       - name: Install development dependencies
-        run: python -m pip install -r requirements-catg.txt -e ".[dev]"
+        run: python -m pip install -e ".[dev]"
       - name: Strict local quality checks (no native engines)
         env:
           PYRORB_MC_REPRESENTATIVE_RECEIPT: ${{ runner.temp }}/pyrorb-source-mc-representative.json
@@ -146,6 +145,7 @@ jobs:
           $reader645Tests = (Resolve-Path 'tests/test_original_645_readers.py').Path
           $reader652Tests = (Resolve-Path 'tests/test_original_652_readers.py').Path
           $rainfallExportTests = (Resolve-Path 'tests/test_tuflow_rainfall.py').Path
+          $catgAuthoringTests = (Resolve-Path 'tests/test_rorb_ge_authoring.py').Path
           $publicMCExecutionTests = (Resolve-Path 'tests/test_monte_carlo_execution.py').Path
           $publicMCBridgeTests = (Resolve-Path 'tests/test_monte_carlo_bridge.py').Path
           $publicMCIntegrationTests = (Resolve-Path 'tests/test_monte_carlo_integration.py').Path
@@ -218,7 +218,7 @@ jobs:
             if ((Get-FileHash $sourceMC).Hash -ne (Get-FileHash $wheelMC).Hash) { throw 'Source and installed-wheel MC representative reports differ' }
             Write-Host 'Exact source/installed-wheel representative report inventories and bytes agree'
             Get-Content -LiteralPath $wheelMC
-          python -m pytest "$readerContractTests" "$canonicalReaderTests" "$reader645Tests" "$reader652Tests" "$rainfallExportTests" -q --durations=10
+          python -m pytest "$readerContractTests" "$canonicalReaderTests" "$reader645Tests" "$reader652Tests" "$rainfallExportTests" "$catgAuthoringTests" -q --durations=10
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             python -c "from decimal import Decimal; from pyrorb.rorbwin_losses import calculate_rorbwin_652_excess; r=calculate_rorbwin_652_excess((Decimal(10),), timestep_min=60, initial_loss_mm=Decimal(0), continuing_loss_mm_per_hour=Decimal(0)); assert r.excess_increments_mm == (Decimal(10),); print('S6 experimental installed-wheel smoke OK')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -38,6 +38,7 @@ def exercise(package_root: Path, examples: Path, wheel: Path, work: Path) -> dic
     from pyrorb.engine_types import CONSERVATIVE_ADAPTIVE_PROFILE, EngineSelection  # noqa: PLC0415
     from pyrorb.project_batch import ProjectBatchReport  # noqa: PLC0415
     from pyrorb.project_json import EmbeddedRun, Project, write_project  # noqa: PLC0415
+    from pyrorb.rorb_codec import parse_catg, serialize_catg  # noqa: PLC0415
     from pyrorb.rorb_model import RunModel, from_json  # noqa: PLC0415
 
     assert Path(pyrorb.__file__).resolve().is_relative_to(package_root)
@@ -47,7 +48,12 @@ def exercise(package_root: Path, examples: Path, wheel: Path, work: Path) -> dic
     assert isinstance(model, RunModel)
     project = work / "project.json"
     write_project(project, Project("restricted-base", "explicit", EmbeddedRun(model)))
-    receipts: dict[str, object] = {"wheel_sha256": digest}
+    # The vendored writer must round-trip a typed model with no optional package,
+    # whether running from the isolated source tree or the installed wheel.
+    authored_catg = serialize_catg(model.catchment)
+    assert parse_catg(authored_catg).model == model.catchment
+    check_optional_absence()
+    receipts: dict[str, object] = {"wheel_sha256": digest, "authored_catg": authored_catg.decode("utf-8")}
     for engine in ("python-cmd", "python"):
         selection = EngineSelection.for_engine(engine)
         supplied = run_engine_project(project, selection=selection, wheel_artifact=wheel)
