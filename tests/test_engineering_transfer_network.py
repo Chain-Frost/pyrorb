@@ -242,14 +242,14 @@ def test_conservative_transfer_refusal_preserves_explicit_routing_mode(
     lateral_reaches: int, implementation: Literal["reference", "numba", "fixed"]
 ) -> None:
     catchment = Catchment(
-        (Control(1, 1), Control(19, channel_io_type=1, channel_io_reaches=lateral_reaches), Control(5, 1), Control(7)),
+        (Control(1, 1), Control(19, channel_io_type=0, channel_io_reaches=lateral_reaches), Control(5, 1), Control(7)),
         (1.0,),
     )
     prepared = prepare_catchment(catchment, kc=1, m=1)
     storm = Storm(1, 4, (100,), (3.6,))
     if implementation == "fixed":
-        with pytest.raises(RoutingDomainError, match="does not implement channel I/O interval fluxes"):
+        with pytest.raises(RoutingDomainError, match="only prescribed external inflows"):
             calculate_prepared_conservative_storm(prepared, storm, losses=Losses(0, 0), routing_substeps=2)
     else:
-        with pytest.raises(RoutingDomainError, match="Adaptive routing supports only ordinary"):
+        with pytest.raises(RoutingDomainError, match="only prescribed external inflows"):
             calculate_prepared_adaptive_storm(prepared, storm, losses=Losses(0, 0), reach_implementation=implementation)

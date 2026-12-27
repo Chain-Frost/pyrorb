@@ -12,8 +12,13 @@ import pytest
 
 from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import EngineHydrograph, EngineSelection
-from pyrorb.integration import RunInputError, parse_run_bytes, prepare_run_model, run_model
+from pyrorb.engine_types import (
+    CONSERVATIVE_ADAPTIVE_PROFILE,
+    CONSERVATIVE_THETA_PROFILE,
+    EngineHydrograph,
+    EngineSelection,
+)
+from pyrorb.integration import RunInputError, parse_run_bytes, prepare_run_model, run_conservative_model, run_model
 from pyrorb.monte_carlo_execution import MCRunError, execute_mc_request
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_batch import BatchConfigError, ProjectEvent, run_project_events
@@ -25,6 +30,7 @@ from pyrorb.rorb_documents import RorbSource
 from pyrorb.rorb_model import RunModel, from_json, to_json
 from pyrorb.rorb_out import checked_canonical_report, inspect_output
 from pyrorb.rorb_readers.output_reader import bind_output_site_columns
+from pyrorb.single_storm import ConservativeStormResult
 
 OBSERVED = Path(__file__).parent / "fixtures/rorb/cmd644-gauging/observed-design"
 
@@ -920,3 +926,38 @@ def test_independent_cross_boundary_inflow_once_per_reach(tmp_path: Path) -> Non
     assert transfer_a == pytest.approx(tuple(q / 3 for q in external))
     assert transfer_b == pytest.approx(tuple(q * 2 / 3 for q in external))
     assert tuple(a + b for a, b in zip(transfer_a, transfer_b, strict=True)) == pytest.approx(external)
+
+
+@pytest.mark.parametrize("profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE])
+def test_conservative_cross_isa_inflows_actual_volumes_and_sites(profile: str, tmp_path: Path) -> None:
+    model = _interstation_control_model(_ISA_CONTROLS["isa-cross-boundary-inflow"])
+    path = tmp_path / "cross-boundary-conservative-transfer.json"
+    write_project(path, Project("cross-boundary", "explicit", EmbeddedRun(model)))
+    selection = EngineSelection.for_engine("python", profile)
+    output = run_engine_project(path, selection=selection)
+    reference = run_engine_project(path)
+    assert output.status == reference.status == "computed_unvalidated"
+    assert output.physical_time_hours == reference.physical_time_hours
+    assert output.control_order == reference.control_order
+    assert tuple((g.print_id, g.label) for g in output.hydrographs) == tuple(
+        (g.print_id, g.label) for g in reference.hydrographs
+    )
+    assert tuple((g.series_id, g.reach_id) for g in output.diagnostic_flows) == tuple(
+        (g.series_id, g.reach_id) for g in reference.diagnostic_flows
+    )
+    actual = run_conservative_model(
+        model, routing_substeps=selection.conservative_substeps, adaptive=selection.adaptive_routing
+    )
+    numerical = actual.numerical
+    assert isinstance(numerical, ConservativeStormResult)
+    balances = numerical.channel_transfer_balances
+    assert tuple(math.fsum(b.transfer_volume_m3) for b in balances) == pytest.approx((900, 900, 1800, 1800))
+    assert math.fsum(v for b in balances for v in b.transfer_volume_m3) == pytest.approx(5400)
+    if selection.adaptive_routing:
+        pytest.importorskip("numba")
+        compiled = run_engine_project(path, selection=selection, reach_implementation="numba")
+        assert compiled.status == output.status
+        assert compiled.hydrographs == output.hydrographs
+        assert compiled.physical_time_hours == output.physical_time_hours
+        assert compiled.diagnostic_flows == output.diagnostic_flows
+        assert compiled.python_diagnostics == output.python_diagnostics

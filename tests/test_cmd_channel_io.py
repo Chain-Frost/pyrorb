@@ -7,7 +7,7 @@ from decimal import Decimal
 from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import Literal, TypedDict, cast
 
 import pytest
 
@@ -16,10 +16,26 @@ from pyrorb._cmd644.precision import UnsupportedNumericPath
 from pyrorb._cmd644.routing import interpolate_channel_io
 from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import CONSERVATIVE_THETA_PROFILE, EngineDiagnosticFlow, EngineOutcome, EngineSelection
-from pyrorb.integration import RunResult, parse_run_bytes, prepare_run_model, run_model
+from pyrorb.engine_types import (
+    CONSERVATIVE_ADAPTIVE_PROFILE,
+    CONSERVATIVE_THETA_PROFILE,
+    EngineDiagnosticFlow,
+    EngineOutcome,
+    EngineSelection,
+)
+from pyrorb.integration import RunResult, parse_run_bytes, prepare_run_model, run_conservative_model, run_model
 from pyrorb.parity_metrics import assess_printed_parity
-from pyrorb.project_batch import BatchConfigError, prepare_project_events
+from pyrorb.project_batch import (
+    BatchConfigError,
+    PreparedProjectEvent,
+    ProjectEvent,
+    prepare_project_events,
+    resolve_effective_model,
+    run_project_events,
+)
+from pyrorb.project_batch import (
+    main as batch_main,
+)
 from pyrorb.project_json import EmbeddedRun, Project, import_rorb_project, write_project
 from pyrorb.reach_routing import RoutingNumericalError
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
@@ -27,6 +43,7 @@ from pyrorb.rorb_model import ChannelIOFormula, RunModel, from_json, to_json
 from pyrorb.single_storm import (
     Catchment,
     ChannelTransferDiagnostic,
+    ConservativeStormResult,
     Control,
     Losses,
     PreparedCatchment,
@@ -226,18 +243,16 @@ def _assert_channel_balance(case_id: str, record: ChannelTransferDiagnostic, dir
 
 
 @pytest.mark.parametrize("name", ["inflow", "formula"])
-def test_unqualified_backends_explicitly_refuse_channel_io(tmp_path: Path, name: str) -> None:
+def test_channel_io_profile_and_generated_event_boundaries(tmp_path: Path, name: str) -> None:
     _run_native_case(name, NATIVE[name], tmp_path)
     project_file = tmp_path / "project.json"
-    assert (
-        run_engine_project(
-            project_file, selection=EngineSelection.for_engine("python", CONSERVATIVE_THETA_PROFILE)
-        ).status
-        == "unsupported_feature"
-    )
+    assert run_engine_project(
+        project_file, selection=EngineSelection.for_engine("python", CONSERVATIVE_THETA_PROFILE)
+    ).status == ("computed_unvalidated" if name == "inflow" else "unsupported_feature")
     assert run_engine_project(project_file, cmd_implementation="numba").status == "unsupported_feature"
-    with pytest.raises(BatchConfigError, match="individual supplied storm"):
-        prepare_project_events(project_file, selection=EngineSelection.for_engine("python"))
+    for profile in ("engineering-v1", CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE):
+        with pytest.raises(BatchConfigError, match="individual supplied storm"):
+            prepare_project_events(project_file, selection=EngineSelection.for_engine("python", profile))
 
 
 @pytest.mark.parametrize("case_id", tuple(_native_data("table")))
@@ -569,3 +584,146 @@ def test_engineering_compiled_transfer_reach_equivalence(case_id: str, tmp_path:
     assert compiled.hydrographs == reference.hydrographs
     assert compiled.diagnostic_flows == reference.diagnostic_flows
     assert compiled.python_diagnostics == reference.python_diagnostics
+
+
+@pytest.mark.parametrize("case_id", ["inflow", "formula", "table-valid-in", "diversion-0", "lateral-prescribed"])
+@pytest.mark.parametrize("implementation", ["reference", "numba"])
+def test_opt_in_supplied_transfer_batch_matches_individual_effective_models(
+    case_id: str, tmp_path: Path, implementation: Literal["reference", "numba"]
+) -> None:
+    if implementation == "numba":
+        pytest.importorskip("numba")
+    model = _parsed_transfer_case((NATIVE | DIVERSION | LATERAL)[case_id])
+    source = tmp_path / "source.json"
+    selection = EngineSelection.for_engine("python")
+    write_project(source, Project("supplied-transfer", "explicit", EmbeddedRun(model)))
+    original = source.read_bytes()
+    base = ProjectEvent("base")
+    edited = ProjectEvent("edited", storm={"depths_mm": ["20"], "calculation_increments": 24})
+    invalid = ProjectEvent("bad-horizon", storm={"calculation_increments": 1})
+    repeated = ProjectEvent("repeat")
+    prepared = prepare_project_events(
+        source, selection=selection, allow_supplied_transfer_batch=True, reach_implementation=implementation
+    )
+    outcomes = tuple(prepared.iter_events((base, edited, invalid, repeated)))
+    assert tuple(thing.event_id for thing in outcomes) == ("base", "edited", "bad-horizon", "repeat")
+    assert tuple(thing.status for thing in outcomes) == (
+        "computed_unvalidated",
+        "computed_unvalidated",
+        "invalid_input",
+        "computed_unvalidated",
+    )
+    assert len(prepared.python_cache) == 1
+    for event, actual in zip((base, edited, repeated), (outcomes[0], outcomes[1], outcomes[3]), strict=True):
+        effective = resolve_effective_model(model, event).run
+        target = tmp_path / f"{event.event_id}.json"
+        write_project(target, Project(event.event_id, "explicit", EmbeddedRun(effective)))
+        individual = run_engine_project(target, selection=selection, reach_implementation=implementation)
+        assert actual.model_sha256 == individual.model_sha256 == sha256(to_json(effective).encode()).hexdigest()
+        assert actual.hydrographs == individual.hydrographs
+        assert actual.diagnostic_flows == individual.diagnostic_flows
+        assert actual.physical_time_hours == individual.physical_time_hours
+        assert actual.python_diagnostics == individual.python_diagnostics
+    assert outcomes[0].python_diagnostics == outcomes[-1].python_diagnostics
+    assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("case_id", ["inflow", "formula"])
+def test_supplied_transfer_batch_timestep_is_explicit_and_event_local(tmp_path: Path, case_id: str) -> None:
+    model = _parsed_transfer_case(NATIVE[case_id])
+    source = tmp_path / "source.json"
+    selection = EngineSelection.for_engine("python")
+    write_project(source, Project("transfer", "explicit", EmbeddedRun(model)))
+    events = (
+        ProjectEvent("first"),
+        ProjectEvent("changed", storm={"timestep_hours": "0.125", "calculation_increments": 32}),
+        ProjectEvent("last"),
+    )
+    report = run_project_events(source, events, selection=selection, allow_supplied_transfer_batch=True)
+    first, changed, last = report.outcomes
+    assert tuple(item.event_id for item in report.outcomes) == ("first", "changed", "last")
+    assert first.status == last.status == "computed_unvalidated"
+    assert first.hydrographs == last.hydrographs
+    assert first.diagnostic_flows == last.diagnostic_flows
+    if model.storm.prescribed_hydrographs:
+        assert changed.status == "invalid_input"
+        assert changed.diagnostics[0].code == "prescribed_transfer_grid"
+        assert not changed.hydrographs
+    else:
+        assert changed.status == "computed_unvalidated"
+        assert len(changed.physical_time_hours) == 33
+        assert Decimal(changed.physical_time_hours[1]) == Decimal("0.125")
+    with pytest.raises(BatchConfigError, match="individual supplied storm"):
+        run_project_events(source, events, selection=selection)
+
+
+def test_transfer_batch_opt_in_does_not_admit_direct_rainfall_or_conservative_profiles(tmp_path: Path) -> None:
+    model = _parsed_transfer_case(NATIVE["formula"])
+    source = tmp_path / "source.json"
+    write_project(source, Project("transfer", "explicit", EmbeddedRun(model)))
+    prepared = prepare_project_events(
+        source, selection=EngineSelection.for_engine("python"), allow_supplied_transfer_batch=True
+    )
+    direct = PreparedProjectEvent(
+        "direct", sha256(to_json(model).encode()).hexdigest(), "0" * 64, 15, 16, 1, (1.0,), 0.0, 0.0
+    )
+    (actual,) = tuple(prepared.iter_events((direct,)))
+    assert actual.status == "unsupported_feature"
+    assert actual.diagnostics[0].code == "prepared_network"
+    assert not prepared.python_cache  # Refuse before transfer geometry or inflow preparation.
+    assert not actual.hydrographs
+    with pytest.raises(BatchConfigError, match="ordinary single-ISA engineering-v1"):
+        prepare_project_events(
+            source,
+            selection=EngineSelection.for_engine("python", CONSERVATIVE_THETA_PROFILE),
+            allow_supplied_transfer_batch=True,
+        )
+
+
+def test_supplied_transfer_batch_cli_requires_deliberate_opt_in(tmp_path: Path) -> None:
+    model = _parsed_transfer_case(NATIVE["inflow"])
+    source = tmp_path / "source.json"
+    write_project(source, Project("transfer", "explicit", EmbeddedRun(model)))
+    prefix = tmp_path / "results"
+    options = [str(source), str(prefix), "--engine", "python"]
+    assert batch_main(options) == 2
+    assert not prefix.with_suffix(".json").exists()
+    assert batch_main([*options, "--allow-supplied-transfer-batch"]) == 0
+    assert prefix.with_suffix(".json").exists()
+
+
+@pytest.mark.parametrize("case_id", ["inflow", "silent-9", "lateral-prescribed", "lateral-count-exceeds-remaining"])
+@pytest.mark.parametrize("profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE])
+def test_conservative_prescribed_source_actual_volumes_and_reporting(
+    case_id: str, profile: str, tmp_path: Path
+) -> None:
+    case = (NATIVE | LATERAL)[case_id]
+    reference = _run_native_case(case_id, case, tmp_path)
+    model = _parsed_transfer_case(case)
+    selection = EngineSelection.for_engine("python", profile)
+    path = tmp_path / "project.json"
+    output = run_engine_project(path, selection=selection)
+    _assert_engineering_site_alignment(output, reference)
+    fresh = run_conservative_model(
+        model, routing_substeps=selection.conservative_substeps, adaptive=selection.adaptive_routing
+    )
+    prepared = prepare_run_model(model)
+    assert fresh == run_conservative_model(
+        model, routing_substeps=selection.conservative_substeps, adaptive=selection.adaptive_routing, prepared=prepared
+    )
+    numerical = fresh.numerical
+    assert isinstance(numerical, ConservativeStormResult)
+    assert tuple(graph.discharge_m3_s for graph in output.hydrographs) == numerical.outlets_m3_s
+    assert math.fsum(
+        v for balance in numerical.channel_transfer_balances for v in balance.transfer_volume_m3
+    ) == pytest.approx(2700)
+    assert output.python_diagnostics is not None
+    assert "channel_transfer_balances" in output.python_diagnostics
+    if selection.adaptive_routing:
+        pytest.importorskip("numba")
+        compiled = run_engine_project(path, selection=selection, reach_implementation="numba")
+        assert compiled.status == output.status
+        assert compiled.hydrographs == output.hydrographs
+        assert compiled.physical_time_hours == output.physical_time_hours
+        assert compiled.diagnostic_flows == output.diagnostic_flows
+        assert compiled.python_diagnostics == output.python_diagnostics

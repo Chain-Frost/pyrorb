@@ -13,12 +13,13 @@ from bisect import bisect_left
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from itertools import pairwise
-from typing import Literal, TypeVar
+from typing import Generic, Literal, TypeVar
 
 from pyrorb.reach_routing import (
     ADAPTIVE_LOCAL_RELATIVE_TOLERANCE,
     ADAPTIVE_NEGLIGIBLE_FLOW_RATIO,
     MAX_ADAPTIVE_SUBSTEPS,
+    MAX_ADAPTIVE_TICKS,
     AdaptiveSteps,
     ConservativeFlow,
     ReachImplementation,
@@ -178,6 +179,8 @@ class StormResult:
                 del data["translations"]
             if not self.channel_transfers:
                 del data["channel_transfers"]
+            if isinstance(self, ConservativeStormResult) and not self.channel_transfer_balances:
+                del data["channel_transfer_balances"]
             return data
         # The numerical arrays are immutable nested tuples. Reuse them instead
         # of recursively copying every ordinate for the diagnostic mapping.
@@ -237,6 +240,30 @@ class ConservativeReachBalance:
                 raise RoutingNumericalError(message)
 
 
+@dataclass(frozen=True, slots=True)
+class ConservativeChannelTransferBalance:
+    """Actual base-interval volumes of one prescribed external inflow operation."""
+
+    control_index_one_based: int
+    reach_index_one_based: int | None
+    at_reach_outlet: bool | None
+    upstream_volume_m3: tuple[float, ...]
+    downstream_volume_m3: tuple[float, ...]
+    transfer_volume_m3: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        for upstream, downstream, transfer in zip(
+            self.upstream_volume_m3, self.downstream_volume_m3, self.transfer_volume_m3, strict=True
+        ):
+            if any(not math.isfinite(value) or value < 0 for value in (upstream, downstream, transfer)):
+                message = "Conservative channel inflow requires finite nonnegative interval volumes."
+                raise RoutingNumericalError(message)
+            scale = max(upstream, downstream, transfer, 1e-12)
+            if abs(downstream - upstream - transfer) > 1e-9 * scale:
+                message = "Conservative channel inflow interval continuity exceeds the existing relative tolerance."
+                raise RoutingNumericalError(message)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ConservativeStormResult(StormResult):
     """Explicit candidate method; endpoint trapezoids are not its integrated flux."""
@@ -245,6 +272,7 @@ class ConservativeStormResult(StormResult):
     outlet_interval_volumes_m3: tuple[tuple[float, ...], ...]
     reach_balances: tuple[ConservativeReachBalance, ...]
     unprinted_outlet_interval_volumes_m3: tuple[float, ...] | None = None
+    channel_transfer_balances: tuple[ConservativeChannelTransferBalance, ...] = ()
     routing_method: Literal["conservative-theta/1", "conservative-adaptive/1"] = "conservative-theta/1"
 
 
@@ -1213,8 +1241,133 @@ def _combine_conservative(left: ConservativeFlow, right: ConservativeFlow, messa
     )
 
 
+def _validate_conservative_transfer_controls(prepared: PreparedCatchment) -> None:
+    """Bound this exact linear forcing tranche, leaving nonlinear exchanges refused."""
+    controls = prepared.catchment.controls
+    if not any(command.code in (9, 19) for command in controls):
+        return
+    if any(command.code not in (1, 2, 3, 4, 5, 7, 9, 19) for command in controls):
+        message = "Conservative channel inflows do not yet support storage or translation."
+        raise RoutingDomainError(message)
+    if any(
+        command.channel_io_type != 1
+        or command.channel_io_formula is not None
+        or command.channel_io_table
+        or command.channel_io_id
+        or command.reuse_channel_io
+        for command in controls
+        if command.code in (9, 19)
+    ):
+        message = "Conservative channel I/O supports only prescribed external inflows without stored IDs or reuse."
+        raise RoutingDomainError(message)
+
+
+class _ConservativeInflows(Generic[_Flow]):
+    """Event-local zero-storage source addition, independent of the internal flux representation."""
+
+    def __init__(
+        self,
+        transfer_grid: dict[int, tuple[float, ...]],
+        *,
+        hours: float,
+        lift: Callable[[tuple[float, ...]], _Flow],
+        combine: Callable[[_Flow, _Flow, str], _Flow],
+        samples: Callable[[_Flow], tuple[float, ...]],
+        volumes: Callable[[_Flow], tuple[float, ...]],
+    ) -> None:
+        self._transfer_grid = transfer_grid
+        self._half_interval_seconds = 1800 * hours
+        self._lift = lift
+        self._combine = combine
+        self._samples = samples
+        self._volumes = volumes
+        self.records: list[ChannelTransferDiagnostic] = []
+        self.balances: list[ConservativeChannelTransferBalance] = []
+
+    def concentrated(self, incoming: _Flow | None, _command: Control, position: int) -> _Flow:
+        return self._add(incoming, position, self._transfer_grid[position], None, None)
+
+    def lateral(self, incoming: _Flow, share: _LateralShare, reach: int, at_outlet: bool) -> _Flow:
+        position = share.control_index_one_based
+        values = tuple(value * share.half_share for value in self._transfer_grid[position])
+        if share.half_share > 0 and any(
+            original > 0 and weighted == 0
+            for original, weighted in zip(self._transfer_grid[position], values, strict=True)
+        ):
+            message = "Positive distributed channel inflow underflowed at the half-share."
+            raise RoutingNumericalError(message)
+        return self._add(incoming, position, values, reach, at_outlet)
+
+    def verify_totals(self) -> None:
+        """Reconcile each declaration against its unsplit actual forcing."""
+        grouped: dict[int, list[ConservativeChannelTransferBalance]] = {}
+        for balance in self.balances:
+            grouped.setdefault(balance.control_index_one_based, []).append(balance)
+        for position, values in self._transfer_grid.items():
+            records = grouped.get(position)
+            if not records:
+                message = "Conservative channel inflow declaration has no physical operation."
+                raise RoutingNumericalError(message)
+            for (left, right), portions in zip(
+                pairwise(values), zip(*(record.transfer_volume_m3 for record in records), strict=True), strict=True
+            ):
+                # Independent linear-forcing integral: scale before halving
+                # ordinates so representable subnormal water cannot disappear
+                # in the lift or the distributed half-share.
+                target = left * self._half_interval_seconds + right * self._half_interval_seconds
+                actual = math.fsum(portions)
+                if not math.isfinite(target) or (target == 0 and (left > 0 or right > 0)):
+                    message = "Prescribed channel inflow volume is not representable."
+                    raise RoutingNumericalError(message)
+                if not math.isfinite(actual) or abs(target - actual) > 1e-9 * max(target, actual):
+                    message = "Conservative channel inflow volume does not reconcile with its prescribed forcing."
+                    raise RoutingNumericalError(message)
+
+    def _add(
+        self,
+        incoming: _Flow | None,
+        position: int,
+        values: tuple[float, ...],
+        reach: int | None,
+        at_outlet: bool | None,
+    ) -> _Flow:
+        forcing = self._lift(values)
+        actual = self._volumes(forcing)
+        if incoming is None:
+            zero_samples = (0.0,) * len(values)
+            zero_volumes = (0.0,) * len(actual)
+            upstream_samples, upstream_volumes = zero_samples, zero_volumes
+            outgoing = forcing
+        else:
+            upstream_samples, upstream_volumes = self._samples(incoming), self._volumes(incoming)
+            outgoing = self._combine(incoming, forcing, "Conservative channel inflow discharge overflowed.")
+        downstream_samples = self._samples(outgoing)
+        # The reporting samples and actual interval volumes serve distinct contracts.
+        if reach is None:
+            record = ChannelTransferDiagnostic(position, True, upstream_samples, values, downstream_samples, values)
+        else:
+            if at_outlet is None:
+                message = "Conservative lateral inflow requires a reach end."
+                raise RoutingDomainError(message)
+            record = LateralChannelTransferDiagnostic(
+                position, True, upstream_samples, values, downstream_samples, values, reach, at_outlet
+            )
+        self.records.append(record)
+        self.balances.append(
+            ConservativeChannelTransferBalance(
+                position, reach, at_outlet, upstream_volumes, self._volumes(outgoing), actual
+            )
+        )
+        return outgoing
+
+
 def calculate_prepared_conservative_storm(
-    prepared: PreparedCatchment, storm: Storm | PreparedRainfallStorm, *, losses: Losses, routing_substeps: int
+    prepared: PreparedCatchment,
+    storm: Storm | PreparedRainfallStorm,
+    *,
+    losses: Losses,
+    routing_substeps: int,
+    prescribed_transfers: tuple[tuple[int, int, tuple[float, ...]], ...] = (),
 ) -> ConservativeStormResult:
     """Explicit conservative-theta/1 candidate, with user-selected routing resolution.
 
@@ -1223,11 +1376,21 @@ def calculate_prepared_conservative_storm(
     endpoint trapezoids, are passed between reaches. No automatic substitution
     for engineering-v1 or persisted project/MC selection is made.
     """
-    if any(command.code in (9, 19) for command in prepared.catchment.controls):
-        message = "Conservative routing does not implement channel I/O interval fluxes."
-        raise RoutingDomainError(message)
+    _validate_conservative_transfer_controls(prepared)
     excesses, sources = _prepare_sources(prepared, storm, losses)
+    transfer_grid = _prescribed_transfer_grid(prepared, storm, prescribed_transfers)
+    if transfer_grid:
+        _validate_area_free_event(prepared, storm, losses, transfer_grid)
     flows = tuple(linear_source_flow(source, substeps=routing_substeps) for source in sources)
+    if transfer_grid and not sources:
+        # The ordinary source constructor enforces these existing bounds.
+        # Area-free transfers have no rainfall source on which to run it.
+        if type(routing_substeps) is not int or not 1 <= routing_substeps <= 256:
+            message = "Routing substeps must be an explicit integer in [1, 256]."
+            raise RoutingDomainError(message)
+        if storm.calculation_increments * routing_substeps > 1_000_000:
+            message = "Explicit routing grid exceeds one million increments."
+            raise RoutingDomainError(message)
     step = storm.timestep_hours / routing_substeps
     if step <= 0.0:
         message = "Explicit routing subdivision underflowed."
@@ -1252,7 +1415,28 @@ def calculate_prepared_conservative_storm(
         )
         return outgoing
 
-    outputs, terminal = _route_network(prepared, flows, route=route, combine=_combine_conservative)
+    inflows = (
+        _ConservativeInflows(
+            transfer_grid,
+            hours=storm.timestep_hours,
+            lift=lambda source: linear_source_flow(source, substeps=routing_substeps),
+            combine=_combine_conservative,
+            samples=lambda flow: flow.samples_m3_s[::routing_substeps],
+            volumes=lambda flow: _interval_volumes(flow, routing_substeps, step),
+        )
+        if transfer_grid
+        else None
+    )
+    outputs, terminal = _route_network(
+        prepared,
+        flows,
+        route=route,
+        combine=_combine_conservative,
+        route_transfer=None if inflows is None else inflows.concentrated,
+        route_lateral=None if inflows is None else inflows.lateral,
+    )
+    if inflows is not None:
+        inflows.verify_totals()
     unprinted = terminal if prepared.catchment.unprinted_outlet_node is not None else None
     return ConservativeStormResult(
         tuple(flow.samples_m3_s[::routing_substeps] for flow in outputs),
@@ -1262,6 +1446,8 @@ def calculate_prepared_conservative_storm(
         prepared.route_factors,
         storm.timestep_hours,
         unprinted_outlet_m3_s=None if unprinted is None else unprinted.samples_m3_s[::routing_substeps],
+        channel_transfers=() if inflows is None else tuple(inflows.records),
+        channel_transfer_balances=() if inflows is None else tuple(inflows.balances),
         routing_substeps=routing_substeps,
         outlet_interval_volumes_m3=tuple(_interval_volumes(flow, routing_substeps, step) for flow in outputs),
         reach_balances=tuple(balances),
@@ -1277,9 +1463,11 @@ def calculate_prepared_adaptive_storm(
     *,
     losses: Losses,
     reach_implementation: ReachImplementation = "reference",
+    prescribed_transfers: tuple[tuple[int, int, tuple[float, ...]], ...] = (),
 ) -> AdaptiveStormResult:
     """Stability-driven dyadic subdivision with actual flux passed downstream."""
-    if any(command.code not in (1, 2, 3, 4, 5, 7) for command in prepared.catchment.controls):
+    _validate_conservative_transfer_controls(prepared)
+    if any(command.code not in (1, 2, 3, 4, 5, 7, 9, 19) for command in prepared.catchment.controls):
         message = "Adaptive routing supports only ordinary source/reach/confluence/print controls."
         raise RoutingDomainError(message)
     if not math.isfinite(storm.timestep_hours) or storm.timestep_hours / MAX_ADAPTIVE_SUBSTEPS <= 0.0:
@@ -1287,6 +1475,13 @@ def calculate_prepared_adaptive_storm(
         raise RoutingDomainError(message)
     validate_reach_implementation(reach_implementation, adaptive=True)
     excesses, sources = _prepare_sources(prepared, storm, losses)
+    transfer_grid = _prescribed_transfer_grid(prepared, storm, prescribed_transfers)
+    if transfer_grid:
+        _validate_area_free_event(prepared, storm, losses, transfer_grid)
+    if transfer_grid and not sources and storm.calculation_increments * MAX_ADAPTIVE_SUBSTEPS > MAX_ADAPTIVE_TICKS:
+        # The rainfall source constructor enforces the same bound where present.
+        message = "Adaptive routing requires a reporting grid within the bounded horizon."
+        raise RoutingDomainError(message)
     hours = storm.timestep_hours
     if reach_implementation == "numba":
         from ._adaptive_compiled import PackedFlow, PackedWorkspace  # noqa: PLC0415 -- explicit optional path
@@ -1299,6 +1494,8 @@ def calculate_prepared_adaptive_storm(
             sources,
             hours,
             packed,
+            transfer_grid=transfer_grid,
+            lift=PackedFlow.source,
             route_reach=lambda flow, k, m: workspace.route(flow, k, m, hours),
             combine=workspace.combine,
             samples=lambda flow: tuple(flow.samples_m3_s),
@@ -1310,6 +1507,8 @@ def calculate_prepared_adaptive_storm(
         sources,
         hours,
         tuple(adaptive_source_flow(source) for source in sources),
+        transfer_grid=transfer_grid,
+        lift=adaptive_source_flow,
         route_reach=lambda flow, k, m: route_adaptive_reach(flow, coefficient_k=k, exponent_m=m, time_step_hours=hours),
         combine=combine_adaptive_flows,
         samples=lambda flow: flow.samples_m3_s,
@@ -1324,6 +1523,8 @@ def _adaptive_network_result(
     hours: float,
     flows: tuple[_Flow, ...],
     *,
+    transfer_grid: dict[int, tuple[float, ...]],
+    lift: Callable[[tuple[float, ...]], _Flow],
     route_reach: Callable[[_Flow, float, float], tuple[_Flow, AdaptiveSteps]],
     combine: Callable[[_Flow, _Flow, str], _Flow],
     samples: Callable[[_Flow], tuple[float, ...]],
@@ -1351,7 +1552,21 @@ def _adaptive_network_result(
         )
         return outgoing
 
-    outputs, terminal = _route_network(prepared, flows, route=route, combine=combine)
+    inflows = (
+        _ConservativeInflows(transfer_grid, hours=hours, lift=lift, combine=combine, samples=samples, volumes=volumes)
+        if transfer_grid
+        else None
+    )
+    outputs, terminal = _route_network(
+        prepared,
+        flows,
+        route=route,
+        combine=combine,
+        route_transfer=None if inflows is None else inflows.concentrated,
+        route_lateral=None if inflows is None else inflows.lateral,
+    )
+    if inflows is not None:
+        inflows.verify_totals()
     unprinted = terminal if prepared.catchment.unprinted_outlet_node is not None else None
     return AdaptiveStormResult(
         tuple(samples(flow) for flow in outputs),
@@ -1361,6 +1576,8 @@ def _adaptive_network_result(
         prepared.route_factors,
         hours,
         unprinted_outlet_m3_s=None if unprinted is None else samples(unprinted),
+        channel_transfers=() if inflows is None else tuple(inflows.records),
+        channel_transfer_balances=() if inflows is None else tuple(inflows.balances),
         routing_substeps=None,
         outlet_interval_volumes_m3=tuple(volumes(flow) for flow in outputs),
         reach_balances=tuple(balances),

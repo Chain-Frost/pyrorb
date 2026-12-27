@@ -1,5 +1,6 @@
 # Current work and evidence index
 
+- [ENG6 conservative prescribed inflows (#494)](2026-12-27-eng6-conservative-inflows.md) — exact actual-flux source addition, bounded 6/13 authored cases and continuity.
 - [ENG6 independent transfer and network control execution (#116)](2026-12-27-eng6-transfer-qualification.md) — retained authored/native evidence, full matched series metrics and explicit capability boundaries.
 
 Current decisions and ownership belong in [STATUS](../STATUS.md), [BACKLOG](../BACKLOG.md),

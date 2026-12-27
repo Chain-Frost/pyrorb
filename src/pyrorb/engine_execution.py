@@ -52,7 +52,13 @@ from .reach_routing import (
     ReachRuntimeIdentity,
 )
 from .rorb_model import to_json
-from .single_storm import LateralChannelTransferDiagnostic, Losses, PreparedCatchment, PreparedRainfallStorm
+from .single_storm import (
+    ConservativeStormResult,
+    LateralChannelTransferDiagnostic,
+    Losses,
+    PreparedCatchment,
+    PreparedRainfallStorm,
+)
 
 SelectionSource = Literal["project", "api_override", "cli_override"]
 
@@ -265,11 +271,37 @@ def _expected_channel_records(loaded: LoadedProject) -> tuple[tuple[int, int | N
     return tuple(expected)
 
 
+def _conservative_channel_grids(numerical: ConservativeStormResult, horizon: int) -> bool:
+    # Actual-flux records follow the local sampled records, not the
+    # aggregate code-19 print series. Require exact identities and grids.
+    balances = numerical.channel_transfer_balances
+    if len(balances) != len(numerical.channel_transfers):
+        return False
+    for sample, balance in zip(numerical.channel_transfers, balances, strict=True):
+        if sample.control_index_one_based != balance.control_index_one_based or any(
+            len(series) != horizon - 1
+            for series in (balance.upstream_volume_m3, balance.downstream_volume_m3, balance.transfer_volume_m3)
+        ):
+            return False
+        if isinstance(sample, LateralChannelTransferDiagnostic):
+            if (
+                sample.reach_index_one_based != balance.reach_index_one_based
+                or sample.at_reach_outlet != balance.at_reach_outlet
+            ):
+                return False
+        elif balance.reach_index_one_based is not None or balance.at_reach_outlet is not None:
+            return False
+    return True
+
+
 def _python_channel_flows(
     loaded: LoadedProject, result: RunResult, horizon: int
 ) -> tuple[EngineDiagnosticFlow, ...] | None:
     """Match internal local exchanges and export one code-19 pair per affected reach."""
-    records = iter(result.numerical.channel_transfers)
+    numerical = result.numerical
+    if isinstance(numerical, ConservativeStormResult) and not _conservative_channel_grids(numerical, horizon):
+        return None
+    records = iter(numerical.channel_transfers)
     flows: list[EngineDiagnosticFlow] = []
     for index, reach in _expected_channel_records(loaded):
         record = next(records, None)
