@@ -108,3 +108,20 @@ optimised 90-reach cases used two, other optimised cases three. Shared-host
 timings are variable; no general nonlinear speedup is claimed. The
 linear-tail performance gain is substantial but remains model-dependent.
 The adaptive profile is still opt-in and not a compiled implementation.
+
+### Compiled regression found during follow-up
+
+Installing the previously unavailable pinned Numba 0.65.1 exposed a
+JIT compilation regression on the initial unmerged adaptive PR: registering
+the shared root with an added keyword-only argument caused a Numba
+argument-binding failure; making it positional still left adaptive-only
+precision operations unsupported by JIT. Restore the exact pre-PR
+ordinary nonlinear root and separate the adaptive root's normalised
+interpolation and precision checks. The legacy compiled method is not
+modified. All three M17 optimised discharge and integrated interval-volume
+arrays replayed exactly after this correction. PyRomb source package
+bootstrap verified the 42 needed blobs against pinned
+`704180abd4a4b10f746f413ad4b6f74db2f964d8`; Git clone itself failed TLS
+certificate verification. Local focused suite with Numba and PyRomb:
+236 passed including the engineering compiled kernel, adaptive/fixed
+routing and storage tests; hosted compiled qualification requested.

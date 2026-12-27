@@ -156,8 +156,6 @@ def _nonlinear_root(
     previous_outflow: float,
     previous_inflow: float,
     current_inflow: float,
-    *,
-    stable_interpolation: bool = False,
 ) -> float:
     """Solve the monotone storage-continuity residual by bracketed false position.
 
@@ -179,16 +177,61 @@ def _nonlinear_root(
     )
     side = 0
     tolerance = 1e-12 * target
-    if stable_interpolation:
-        tolerance = max(tolerance, 8.0 * math.ulp(target))
     for _ in range(256):
-        if stable_interpolation:
-            # Avoid products of tiny discharge and residual (which can underflow).
-            candidate = lower + (upper - lower) * (-f_lower / (f_upper - f_lower))
-        else:
-            candidate = (lower * f_upper - upper * f_lower) / (f_upper - f_lower)
+        candidate = (lower * f_upper - upper * f_lower) / (f_upper - f_lower)
         if not lower < candidate < upper:
-            if stable_interpolation and target < 1e-150 and math.nextafter(lower, upper) == upper:
+            candidate = 0.5 * (lower + upper)
+        residual = _residual(
+            candidate, coefficient_k=coefficient_k, exponent_m=exponent_m, half_step=half_step, target=target
+        )
+        if abs(residual) <= tolerance:
+            return candidate
+        if residual < 0.0:
+            lower, f_lower = candidate, residual
+            if side == -1:
+                f_upper *= 0.5
+            side = -1
+        else:
+            upper, f_upper = candidate, residual
+            if side == 1:
+                f_lower *= 0.5
+            side = 1
+    message = "Nonlinear reach routing did not converge within the iteration limit."
+    raise RoutingNumericalError(message)
+
+
+def _adaptive_nonlinear_root(
+    coefficient_k: float,
+    exponent_m: float,
+    half_step: float,
+    target: float,
+    previous_outflow: float,
+    previous_inflow: float,
+    current_inflow: float,
+) -> float:
+    """Adaptive root with normalised interpolation and precision-boundary handling.
+
+    Keep the JIT-compatible legacy root unchanged: binary64 ulp/adjacency
+    checks belong only to the independent adaptive candidate.
+    """
+    lower = 0.0
+    f_lower = -target
+    upper, f_upper = _bracket_upper_bound(
+        coefficient_k=coefficient_k,
+        exponent_m=exponent_m,
+        half_step=half_step,
+        target=target,
+        previous_outflow=previous_outflow,
+        previous_inflow=previous_inflow,
+        current_inflow=current_inflow,
+    )
+    side = 0
+    tolerance = max(1e-12 * target, 8.0 * math.ulp(target))
+    for _ in range(256):
+        # Avoid products of tiny discharge and residual (which can underflow).
+        candidate = lower + (upper - lower) * (-f_lower / (f_upper - f_lower))
+        if not lower < candidate < upper:
+            if target < 1e-150 and math.nextafter(lower, upper) == upper:
                 # No representable interior discharge. The adaptive caller
                 # uses the actual flux from the lower stored state.
                 return lower
@@ -365,7 +408,7 @@ def _adaptive_tiny_step(
         outflow = (
             0.0
             if _storage_term(smallest, k, m) + weight * smallest > target
-            else _nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow, stable_interpolation=True)
+            else _adaptive_nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow)
         )
         residual = _residual(outflow, k, m, weight, target)
     if abs(residual) <= max(1e-12 * target, 8.0 * math.ulp(target)):
@@ -412,7 +455,8 @@ def _conservative_step(
     elif m == 1.0:
         outflow = target / (k + weight)
     else:
-        outflow = _nonlinear_root(
+        root = _adaptive_nonlinear_root if adaptive_precision else _nonlinear_root
+        outflow = root(
             coefficient_k=k,
             exponent_m=m,
             half_step=weight,
@@ -420,7 +464,6 @@ def _conservative_step(
             previous_outflow=previous,
             previous_inflow=mean_inflow,
             current_inflow=mean_inflow,
-            stable_interpolation=adaptive_precision,
         )
     mean_outflow = outflow if implicit else 0.5 * previous + 0.5 * outflow
     if not math.isfinite(outflow) or outflow < 0.0:
