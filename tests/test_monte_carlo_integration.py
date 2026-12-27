@@ -36,7 +36,12 @@ from pyrorb.arr_arf import (
 from pyrorb.arr_data import ARRFormatError
 from pyrorb.arr_result_summary import read_deterministic_results
 from pyrorb.bom_ifd import read_bom_ifd_csv
-from pyrorb.engine_types import EngineHydrograph, EngineSelection
+from pyrorb.engine_types import (
+    CONSERVATIVE_ADAPTIVE_PROFILE,
+    CONSERVATIVE_THETA_PROFILE,
+    EngineHydrograph,
+    EngineSelection,
+)
 from pyrorb.integration import canonical_run_bytes
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import (
@@ -60,7 +65,7 @@ from pyrorb.monte_carlo_plan import (
     write_sample_plan,
 )
 from pyrorb.monte_carlo_representative import write_mc_representative
-from pyrorb.project_batch import PreparedProjectEvent, ProjectEvent, run_project_events
+from pyrorb.project_batch import PreparedProjectEvent, ProjectEvent, prepare_project_events, run_project_events
 from pyrorb.project_json import (
     EmbeddedRun,
     LegacyRunFiles,
@@ -71,7 +76,7 @@ from pyrorb.project_json import (
     write_project,
 )
 from pyrorb.reach_routing import ReachImplementationUnavailableError, RoutingNumericalError
-from pyrorb.rorb_model import ControlStep, PrintLocation, Reach, RunModel, from_json
+from pyrorb.rorb_model import ControlStep, PrescribedHydrograph, PrintLocation, Reach, RunModel, from_json
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 
@@ -1796,3 +1801,101 @@ def test_engineering_mc_compiled_failure_is_not_fallback(tmp_path: Path, monkeyp
             mc_execution.replay_mc_event(
                 project, request, ledger, cast("str", rows[0]["sample_id"]), None, reach_implementation="numba"
             )
+
+
+def test_generated_transfer_mc_binding_and_replay(tmp_path: Path) -> None:
+    project, spec, ifd, patterns = _fixture(tmp_path)
+    loaded = load_project(project)
+    run = loaded.run
+    first, last = run.catchment.controls
+    inlet = PrescribedHydrograph("Fixed inlet", 1, tuple(map(Decimal, ("0", "3", "1", "0"))))
+    model = replace(
+        run,
+        storm=replace(run.storm, prescribed_hydrographs=(inlet,)),
+        catchment=replace(run.catchment, controls=(first, ControlStep(19, channel_io_type=1), last)),
+    )
+    source = tmp_path / "inlet.json"
+    selection = EngineSelection.for_engine("python")
+    write_project(source, replace(loaded.project, model_source=EmbeddedRun(model), engine=selection))
+    plan, samples = mc_execution.create_saved_sample_plan(spec, tmp_path / "saved-transfer")
+    request = tmp_path / "effective-transfer.jsonl"
+    prepare_saved_sample_plan(
+        source,
+        plan,
+        samples,
+        request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+    )
+    snapshot = request.read_bytes()
+    events = tuple(iter_effective_events(request))
+    event = events[0].project_event()
+    assert isinstance(event, PreparedProjectEvent)
+    serial, parallel = tmp_path / "serial.jsonl", tmp_path / "parallel.jsonl"
+    assert execute_mc_request(source, request, serial).complete
+    assert execute_mc_request(source, request, parallel, workers=2, chunk_size=1).complete
+    assert serial.read_bytes() == parallel.read_bytes()
+    replay = mc_execution.replay_mc_event(source, request, serial, events[0].sample_id, None).outcomes[0]
+    assert replay.model_sha256 == event.effective_model_sha256
+    assert request.read_bytes() == snapshot
+    cohort = (
+        event,
+        replace(event, event_id="wrong-clock", timestep_min=15),
+        replace(event, event_id="truncated", calculation_increments=3),
+        replace(event, event_id="wrong-model", source_model_sha256="0" * 64),
+        replace(event, event_id="repeat"),
+    )
+    batch = prepare_project_events(source, allow_generated_transfer_batch=True)
+    outcomes = tuple(batch.iter_events(cohort))
+    binding = batch.transfer_source
+    assert binding is not None
+    assert next(batch.iter_events((event,))).hydrographs == replay.hydrographs
+    assert batch.transfer_source is binding
+    assert [outcome.status for outcome in outcomes] == [
+        "computed_unvalidated",
+        "invalid_input",
+        "invalid_input",
+        "invalid_input",
+        "computed_unvalidated",
+    ]
+    assert [outcome.diagnostics[0].code for outcome in outcomes[1:4]] == [
+        "prescribed_transfer_grid",
+        "prescribed_transfer_grid",
+        "prepared_source",
+    ]
+    assert replay.hydrographs == outcomes[0].hydrographs == outcomes[-1].hydrographs
+    assert replay.diagnostic_flows == outcomes[0].diagnostic_flows == outcomes[-1].diagnostic_flows
+    assert any(flow.flow_m3_s == (0, 0, 3, 1, 0, 0, 0) for flow in replay.diagnostic_flows)
+
+    for profile in (CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE):
+        candidate = run_project_events(
+            source,
+            (event,),
+            selection=EngineSelection.for_engine("python", profile),
+            allow_generated_transfer_batch=True,
+        ).outcomes[0]
+        assert candidate.status == "computed_unvalidated", candidate.diagnostics
+        assert candidate.physical_time_hours == replay.physical_time_hours
+        assert any(flow.flow_m3_s == (0, 0, 3, 1, 0, 0, 0) for flow in candidate.diagnostic_flows)
+    supplied = run_project_events(source, (ProjectEvent("wrong-kind"),), allow_generated_transfer_batch=True)
+    assert supplied.outcomes[0].status == "unsupported_feature"
+
+    changed = replace(model, storm=replace(model.storm, timestep_hours=Decimal("0.49999999999999999")))
+    wrong = tmp_path / "rounded.json"
+    write_project(wrong, replace(loaded.project, model_source=EmbeddedRun(changed), engine=selection))
+    invalid_request = tmp_path / "rounded.jsonl"
+    prepare_saved_sample_plan(
+        wrong,
+        plan,
+        samples,
+        invalid_request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+    )
+    failed = execute_mc_request(wrong, invalid_request, tmp_path / "refused.jsonl")
+    assert not failed.complete
+    assert failed.status_counts == {"invalid_input": 2}

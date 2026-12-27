@@ -1047,7 +1047,7 @@ def _prescribed_transfer_grid(
     if tuple(item[0] for item in prescribed_transfers) != prescribed_positions:
         message = "Prescribed transfer definitions must match channel I/O controls in order."
         raise RoutingDomainError(message)
-    if transfer_positions and not isinstance(storm, Storm):
+    if transfer_positions and not isinstance(storm, Storm) and not prepared.catchment.areas_km2:
         message = "Channel transfer requires a supplied DESIGN storm."
         raise RoutingDomainError(message)
     transfer_grid: dict[int, tuple[float, ...]] = {}

@@ -657,7 +657,7 @@ def test_supplied_transfer_batch_timestep_is_explicit_and_event_local(tmp_path: 
         run_project_events(source, events, selection=selection)
 
 
-def test_transfer_batch_opt_in_does_not_admit_direct_rainfall_or_conservative_profiles(tmp_path: Path) -> None:
+def test_supplied_transfer_batch_opt_in_does_not_admit_direct_rainfall(tmp_path: Path) -> None:
     model = _parsed_transfer_case(NATIVE["formula"])
     source = tmp_path / "source.json"
     write_project(source, Project("transfer", "explicit", EmbeddedRun(model)))
@@ -672,12 +672,36 @@ def test_transfer_batch_opt_in_does_not_admit_direct_rainfall_or_conservative_pr
     assert actual.diagnostics[0].code == "prepared_network"
     assert not prepared.python_cache  # Refuse before transfer geometry or inflow preparation.
     assert not actual.hydrographs
-    with pytest.raises(BatchConfigError, match="ordinary single-ISA engineering-v1"):
+    with pytest.raises(BatchConfigError, match="either supplied or generated"):
         prepare_project_events(
             source,
             selection=EngineSelection.for_engine("python", CONSERVATIVE_THETA_PROFILE),
             allow_supplied_transfer_batch=True,
+            allow_generated_transfer_batch=True,
         )
+
+
+@pytest.mark.parametrize("profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE])
+def test_conservative_supplied_transfer_batch_matches_individual(tmp_path: Path, profile: str) -> None:
+    model = _parsed_transfer_case(NATIVE["inflow"])
+    source = tmp_path / "transfer.json"
+    write_project(source, Project("transfer", "explicit", EmbeddedRun(model)))
+    selection = EngineSelection.for_engine("python", profile)
+    expected = run_engine_project(source, selection=selection)
+    events = (ProjectEvent("first"), ProjectEvent("bad", storm={"timestep_hours": "0.5"}), ProjectEvent("last"))
+    first, bad, last = run_project_events(
+        source,
+        events,
+        selection=selection,
+        allow_supplied_transfer_batch=True,
+    ).outcomes
+    assert first.status == last.status == expected.status == "computed_unvalidated"
+    assert first.hydrographs == last.hydrographs == expected.hydrographs
+    assert first.physical_time_hours == last.physical_time_hours == expected.physical_time_hours
+    assert first.diagnostic_flows == last.diagnostic_flows == expected.diagnostic_flows
+    assert first.python_diagnostics == last.python_diagnostics == expected.python_diagnostics
+    assert bad.status == "invalid_input"
+    assert bad.diagnostics[0].code == "prescribed_transfer_grid"
 
 
 def test_supplied_transfer_batch_cli_requires_deliberate_opt_in(tmp_path: Path) -> None:
