@@ -1050,16 +1050,8 @@ def _validate_area_free_event(
         raise RoutingDomainError(message)
 
 
-def calculate_prepared_storm(
-    prepared: PreparedCatchment,
-    storm: Storm | PreparedRainfallStorm,
-    *,
-    losses: Losses,
-    route_storage: Callable[[Storage, tuple[float, ...], int], tuple[float, ...]] | None = None,
-    prescribed_transfers: tuple[tuple[int, int, tuple[float, ...]], ...] = (),
-    reach_implementation: ReachImplementation = "reference",
-) -> StormResult:
-    """Execute engineering-v1 with immutable geometry and fresh local state."""
+def _validate_engineering_reach_backend(prepared: PreparedCatchment, reach_implementation: ReachImplementation) -> bool:
+    """Refuse unsupported selections without silently changing reach kernels."""
     has_transfers = any(command.code in (9, 19) for command in prepared.catchment.controls)
     if reach_implementation != "reference":
         if has_transfers:
@@ -1073,6 +1065,20 @@ def calculate_prepared_storm(
             message = "Compiled engineering reaches require ordinary natural-reach controls 1/2/3/4/5/7."
             raise RoutingDomainError(message)
         validate_reach_implementation(reach_implementation)
+    return has_transfers
+
+
+def calculate_prepared_storm(
+    prepared: PreparedCatchment,
+    storm: Storm | PreparedRainfallStorm,
+    *,
+    losses: Losses,
+    route_storage: Callable[[Storage, tuple[float, ...], int], tuple[float, ...]] | None = None,
+    prescribed_transfers: tuple[tuple[int, int, tuple[float, ...]], ...] = (),
+    reach_implementation: ReachImplementation = "reference",
+) -> StormResult:
+    """Execute engineering-v1 with immutable geometry and fresh local state."""
+    has_transfers = _validate_engineering_reach_backend(prepared, reach_implementation)
     transfer_grid = _prescribed_transfer_grid(prepared, storm, prescribed_transfers)
     _validate_area_free_event(prepared, storm, losses, transfer_grid)
     excesses, sources = _prepare_sources(prepared, storm, losses)
@@ -1089,6 +1095,9 @@ def calculate_prepared_storm(
         )
 
     def route(incoming: tuple[float, ...], coefficient: float, exponent: float) -> tuple[float, ...]:
+        if not prepared.catchment.areas_km2 and incoming[0] != 0:
+            message = "Area-free channel routing requires zero effective first-sample reach inflow."
+            raise RoutingDomainError(message)
         return route_reach(
             incoming,
             coefficient_k=coefficient,

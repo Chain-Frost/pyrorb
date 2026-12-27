@@ -212,3 +212,23 @@ def test_area_free_low_level_channel_refuses_invalid_initial_forcing(losses: Los
             losses=losses,
             prescribed_transfers=((0, 0, inlet),),
         )
+
+
+@pytest.mark.parametrize("lateral_reaches", [0, 1])
+def test_area_free_channel_refuses_formula_generated_wet_start(lateral_reaches: int) -> None:
+    catchment = Catchment(
+        (
+            Control(9, channel_io_type=1),
+            Control(9, channel_io_type=1, channel_io_formula=(1.0, 0.0, 0.0, 1.0), channel_io_reaches=lateral_reaches),
+            Control(5, 1),
+            Control(7),
+        ),
+        (),
+    )
+    with pytest.raises(RoutingDomainError, match="zero effective first-sample reach inflow"):
+        calculate_prepared_storm(
+            prepare_catchment(catchment, kc=1, m=1),
+            Storm(1, 4, (), ()),
+            losses=Losses(0, 0),
+            prescribed_transfers=((0, 0, (0.0, 1.0)),),
+        )
