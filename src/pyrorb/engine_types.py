@@ -124,9 +124,9 @@ CAPABILITIES: tuple[EngineCapability, ...] = (
         "Bounded supplied DESIGN/interstation TEST, ordinary reach types, IL/CL or IL/RoC, impervious fractions, "
         "gauges, reference translation, bounded storage, supplied concentrated/distributed prescribed/formula/table exchange, diversion/recovery and area-free networks; "
         "opt-in ordinary supplied transfer batches (no storage/translation/ISA boundaries); "
-        "fixed/adaptive conservative supplied prescribed external inflows without stored IDs, reuse, storage or translation; "
+        "fixed/adaptive conservative supplied transfers, bounded parametric storage and positive transport delays; "
         "bounded direct ARR rainfall and calibration; "
-        "explicit compiled ordinary natural-reach supplied/direct/batch/MC routing and bounded supplied transfer reaches (no storage/translation)",
+        "explicit compiled ordinary natural-reach supplied/direct/batch/MC routing and bounded supplied transfer reaches with storage and translation",
         "Typed physical-clock hydrographs and available internal diagnostics; broader numerical acceptance unassessed",
     ),
     EngineCapability(

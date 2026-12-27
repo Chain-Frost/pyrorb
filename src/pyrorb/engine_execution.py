@@ -278,9 +278,14 @@ def _conservative_channel_grids(numerical: ConservativeStormResult, horizon: int
     if len(balances) != len(numerical.channel_transfers):
         return False
     for sample, balance in zip(numerical.channel_transfers, balances, strict=True):
-        if sample.control_index_one_based != balance.control_index_one_based or any(
-            len(series) != horizon - 1
-            for series in (balance.upstream_volume_m3, balance.downstream_volume_m3, balance.transfer_volume_m3)
+        if (
+            sample.control_index_one_based != balance.control_index_one_based
+            or sample.inflow_to_channel != balance.inflow_to_channel
+            or any(
+                len(series) != horizon - 1
+                for series in (balance.upstream_volume_m3, balance.downstream_volume_m3, balance.transfer_volume_m3)
+            )
+            or (balance.diverted_storage_change_m3 and len(balance.diverted_storage_change_m3) != horizon - 1)
         ):
             return False
         if isinstance(sample, LateralChannelTransferDiagnostic):

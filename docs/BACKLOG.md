@@ -11,7 +11,7 @@
 | Deterministic rainfall | Qualify native representative selection, preburst pattern selection and sampled losses below preburst. Keep engineering rankings separately identified. | #8, #152, #273, #323 |
 | Rainfall interoperability | Assess optional PyTUFLOW inputs independently of the verified Datapack resource path. | #63, #407 |
 | Routing | Qualify remaining loss, reporting, linear reach, PyRomb import and continuity boundaries against supported native cases. | #4, #5, #90–#92, #96, #103 |
-| Advanced controls | Preserve explicit refusals pending evidence for spatial inputs, storage design, unqualified transfer combinations (nonlinear/capped/reused conservative exchanges; observed and generated events; prescribed conservative inflows supplied DESIGN only, #494), native FIT, impervious methods and raw excess flags. | #114–#118, #353, #398 |
+| Advanced controls | Preserve explicit refusals pending evidence for spatial inputs, storage design, unqualified transfer combinations (observed events, tabulated/weir conservative storage, negative translations, #494), native FIT, impervious methods and raw excess flags. | #114–#118, #353, #398 |
 | Monte Carlo | Assess physical catchment comparisons, simulation budgets, native effective state, rainfall tails and annual applicability. | #9, #148, #150, #228 |
 | Release | Review the final MVP designation separately from software delivery. | #10, [#213](https://github.com/Chain-Frost/pyrorb/issues/213) |
 

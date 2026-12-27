@@ -248,8 +248,8 @@ def test_conservative_transfer_refusal_preserves_explicit_routing_mode(
     prepared = prepare_catchment(catchment, kc=1, m=1)
     storm = Storm(1, 4, (100,), (3.6,))
     if implementation == "fixed":
-        with pytest.raises(RoutingDomainError, match="only prescribed external inflows"):
+        with pytest.raises(RoutingDomainError, match="Prescribed transfer definitions must match"):
             calculate_prepared_conservative_storm(prepared, storm, losses=Losses(0, 0), routing_substeps=2)
     else:
-        with pytest.raises(RoutingDomainError, match="only prescribed external inflows"):
+        with pytest.raises(RoutingDomainError, match="Prescribed transfer definitions must match"):
             calculate_prepared_adaptive_storm(prepared, storm, losses=Losses(0, 0), reach_implementation=implementation)

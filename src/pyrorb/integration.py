@@ -224,12 +224,14 @@ def _checked_positive(value: float, field: str, role: InputRole) -> None:
 
 def _validated_solver_inputs(
     model: RunModel,
+    *,
+    conservative: bool = False,
 ) -> tuple[
     Catchment, Storm | PreparedRainfallStorm, Losses, float, float, tuple[tuple[int, int, tuple[float, ...]], ...]
 ]:
     """One normalization boundary: source Decimal -> S1 payload -> pure S2 classes."""
     try:
-        payload = to_s2_payload(model)
+        payload = to_s2_payload(model, conservative=conservative)
     except (ValueError, OverflowError) as exc:
         message = str(exc)
         error = RunInputError("unsupported", "unsupported_s2_profile", message)
@@ -424,7 +426,11 @@ def run_model(
             coefficient = float(storage.ks)
             exponent = float(storage.ms)
             outgoing = route_reach(
-                incoming, coefficient_k=coefficient, exponent_m=exponent, time_step_hours=storm.timestep_hours
+                incoming,
+                coefficient_k=coefficient,
+                exponent_m=exponent,
+                time_step_hours=storm.timestep_hours,
+                implementation=reach_implementation,
             )
             volumes = tuple(storage_volume(q, coefficient_k=coefficient, exponent_m=exponent) for q in outgoing)
             result = FixedStorageResult(position, incoming, outgoing, volumes)
@@ -457,16 +463,22 @@ def _require_conservative_system_balance(numerical: ConservativeStormResult) -> 
     terminal = numerical.unprinted_outlet_interval_volumes_m3
     if terminal is None:
         terminal = numerical.outlet_interval_volumes_m3[-1]
+    balances = (
+        *numerical.reach_balances,
+        *numerical.translation_balances,
+        *(storage.continuity for storage in numerical.fixed_storage_balances),
+    )
     source_volume = math.fsum(
         (left / 2 + right / 2) * 3600 * numerical.dt_hours
         for series in numerical.source_hydrographs_m3_s
         for left, right in pairwise(series)
     )
     if numerical.channel_transfer_balances:
-        # Each local transfer record is one physical injection: lateral print
-        # diagnostics aggregate two operations and must never be counted again.
         external_volume = math.fsum(
-            value for balance in numerical.channel_transfer_balances for value in balance.transfer_volume_m3
+            value
+            for balance in numerical.channel_transfer_balances
+            if balance.external_sign == 1
+            for value in balance.transfer_volume_m3
         )
         source_volume = math.fsum((source_volume, external_volume))
         for index, outgoing in enumerate(terminal):
@@ -474,23 +486,29 @@ def _require_conservative_system_balance(numerical: ConservativeStormResult) -> 
                 (series[index] / 2 + series[index + 1] / 2) * 3600 * numerical.dt_hours
                 for series in numerical.source_hydrographs_m3_s
             )
-            external = math.fsum(balance.transfer_volume_m3[index] for balance in numerical.channel_transfer_balances)
-            incoming = math.fsum((rainfall, external))
-            reach_changes = tuple(
-                reach.storage_m3[index + 1] - reach.storage_m3[index] for reach in numerical.reach_balances
+            external = math.fsum(
+                balance.external_sign * balance.transfer_volume_m3[index]
+                for balance in numerical.channel_transfer_balances
             )
+            diverted = math.fsum(
+                balance.diverted_storage_change_m3[index]
+                for balance in numerical.channel_transfer_balances
+                if balance.diverted_storage_change_m3
+            )
+            incoming = math.fsum((rainfall, external))
+            reach_changes = tuple(reach.storage_m3[index + 1] - reach.storage_m3[index] for reach in balances)
             change = math.fsum(reach_changes)
-            interval_residual = math.fsum((incoming, -outgoing, -change))
+            interval_residual = math.fsum((incoming, -outgoing, -change, -diverted))
             # Compose the existing local continuity budgets. Large opposite
             # storage changes can cancel while each reach remains at its
             # independently enforced relative precision; net system flow
             # alone is not a sound interval error scale.
             scale = math.fsum(
                 (
-                    max(incoming, outgoing, abs(change), 1e-12),
+                    max(abs(incoming), outgoing, abs(change), abs(diverted), 1e-12),
                     *(
                         max(abs(delta), reach.inflow_volume_m3[index], reach.outflow_volume_m3[index], 1e-12)
-                        for reach, delta in zip(numerical.reach_balances, reach_changes, strict=True)
+                        for reach, delta in zip(balances, reach_changes, strict=True)
                     ),
                     *(
                         max(
@@ -506,8 +524,17 @@ def _require_conservative_system_balance(numerical: ConservativeStormResult) -> 
             if not math.isfinite(interval_residual) or abs(interval_residual) > 1e-9 * scale:
                 message = "Conservative whole-system source-interval flux/storage continuity exceeds the tolerance."
                 raise RoutingNumericalError(message)
-    storage_change = math.fsum(reach.storage_m3[-1] - reach.storage_m3[0] for reach in numerical.reach_balances)
-    residual = math.fsum((source_volume, -math.fsum(terminal), -storage_change))
+    storage_change = math.fsum(reach.storage_m3[-1] - reach.storage_m3[0] for reach in balances)
+    withdrawn = math.fsum(
+        value
+        for balance in numerical.channel_transfer_balances
+        if balance.external_sign == -1
+        for value in balance.transfer_volume_m3
+    )
+    retained = math.fsum(
+        value for balance in numerical.channel_transfer_balances for value in balance.diverted_storage_change_m3
+    )
+    residual = math.fsum((source_volume, -math.fsum(terminal), -storage_change, -withdrawn, -retained))
     if not math.isfinite(residual) or abs(residual) > 1e-9 * source_volume:
         message = "Conservative whole-system flux/storage continuity exceeds the relative tolerance."
         raise RoutingNumericalError(message)
@@ -534,7 +561,7 @@ def run_conservative_model(
             "invalid", "unused_reach_implementation", "Fixed conservative routing requires reference reaches"
         )
         raise error
-    catchment, storm, losses, kc, m, transfers = _validated_solver_inputs(model)
+    catchment, storm, losses, kc, m, transfers = _validated_solver_inputs(model, conservative=True)
     if prepared is not None and (prepared.catchment != catchment or prepared.kc != kc or prepared.m != m):
         error = RunInputError("invalid", "prepared_mismatch", "Prepared geometry or routing parameters differ")
         raise error
@@ -637,17 +664,29 @@ def _bind_result(model: RunModel, numerical: StormResult) -> RunResult:
         message = "Solver output count differs from the explicit ordered S1 print locations"
         error = RunInputError("invalid", "print_count", message, role="catchment")
         raise error
-    if model.catchment.unprinted_outlet_node is not None and (
-        terminal is None or len(terminal) != len(numerical.source_hydrographs_m3_s[0])
-    ):
-        message = "Solver did not retain the complete unprinted physical outlet"
-        error = RunInputError("invalid", "outlet_horizon", message, role="catchment")
-        raise error
+    if model.catchment.unprinted_outlet_node is not None:
+        horizon = (
+            len(numerical.source_hydrographs_m3_s[0])
+            if numerical.source_hydrographs_m3_s
+            else model.storm.calculation_increments + 1
+        )
+        if terminal is None or len(terminal) != horizon:
+            message = "Solver did not retain the complete unprinted physical outlet"
+            error = RunInputError("invalid", "outlet_horizon", message, role="catchment")
+            raise error
     prints = tuple(
         PrintedHydrograph(location.identifier, location.label, values)
         for location, values in zip(model.catchment.print_locations, numerical.outlets_m3_s, strict=True)
     )
-    return RunResult(prints, numerical)
+    storages = ()
+    if isinstance(numerical, ConservativeStormResult):
+        storages = tuple(
+            FixedStorageResult(
+                item.control_index_one_based, item.inflow_m3_s, item.outflow_m3_s, item.continuity.storage_m3
+            )
+            for item in numerical.fixed_storage_balances
+        )
+    return RunResult(prints, numerical, storages=storages)
 
 
 def assess_recorded_print(result: RunResult, native_discharge_tokens: Sequence[str], *, print_id: str) -> PrintedParity:

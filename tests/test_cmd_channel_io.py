@@ -246,9 +246,11 @@ def _assert_channel_balance(case_id: str, record: ChannelTransferDiagnostic, dir
 def test_channel_io_profile_and_generated_event_boundaries(tmp_path: Path, name: str) -> None:
     _run_native_case(name, NATIVE[name], tmp_path)
     project_file = tmp_path / "project.json"
-    assert run_engine_project(
-        project_file, selection=EngineSelection.for_engine("python", CONSERVATIVE_THETA_PROFILE)
-    ).status == ("computed_unvalidated" if name == "inflow" else "unsupported_feature")
+    for profile in (CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE):
+        output = run_engine_project(project_file, selection=EngineSelection.for_engine("python", profile))
+        assert output.status == "computed_unvalidated", output.diagnostics
+        assert output.python_diagnostics is not None
+        assert "channel_transfer_balances" in output.python_diagnostics
     assert run_engine_project(project_file, cmd_implementation="numba").status == "unsupported_feature"
     for profile in ("engineering-v1", CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE):
         with pytest.raises(BatchConfigError, match="individual supplied storm"):

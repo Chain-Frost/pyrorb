@@ -310,6 +310,7 @@ jobs:
           $transferControls = (Resolve-Path 'tests/test_cmd_channel_io.py').Path
           $transferBalances = (Resolve-Path 'tests/test_engineering_transfer_network.py').Path
           $conservativeTransfers = (Resolve-Path 'tests/test_conservative_external_inflows.py').Path
+          $transferFluxes = (Resolve-Path 'tests/test_adaptive_transfer_fluxes.py').Path
           $areaFreeTransfers = (Resolve-Path 'tests/test_area_free_channel_routing.py').Path
           $crossIsaTransfers = (Resolve-Path 'tests/test_cmd_gauging.py').Path
           $mc = (Resolve-Path 'tests/test_monte_carlo_execution.py').Path
@@ -332,7 +333,10 @@ jobs:
             $transferControls,
             $transferBalances,
             $conservativeTransfers,
+            $transferFluxes,
             "${areaFreeTransfers}::test_conservative_area_free_nonlinear_actual_volume_and_sites",
+            "${areaFreeTransfers}::test_area_free_transfer_storage_public_diagnostics",
+            "${areaFreeTransfers}::test_area_free_transfer_storage_and_delay_public_dispatch",
             "${crossIsaTransfers}::test_conservative_cross_isa_inflows_actual_volumes_and_sites",
             "${mc}::test_compiled_mc_serial_spawn_resume_and_frequency",
             "${mc}::test_threaded_compiled_preserves_failure_order_and_resume",

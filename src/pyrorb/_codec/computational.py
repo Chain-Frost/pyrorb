@@ -53,7 +53,9 @@ def _as_float(value: Decimal) -> float:
     return number
 
 
-def _check_engineering_storage_scope(catchment: CatchmentModel, *, timestep_hours: Decimal, gauged: bool) -> None:
+def _check_engineering_storage_scope(
+    catchment: CatchmentModel, *, timestep_hours: Decimal, gauged: bool, conservative: bool
+) -> None:
     for storage in catchment.storages:
         if (
             storage.weir is not None
@@ -72,14 +74,15 @@ def _check_engineering_storage_scope(catchment: CatchmentModel, *, timestep_hour
             )
             and not gauged
             and (len(catchment.storages) == 1 or (not catchment.subareas and storage.ms == 1))
-            and not any(step.code in (8, 18) for step in catchment.controls)
+            and (conservative or not any(step.code in (8, 18) for step in catchment.controls))
         ):
             _as_float(storage.ks)
             continue
         message = (
             "The independent Python engine supports only fixed, tabulated free-weir storage "
             "or bounded ungauged parametric storage (zero drawdown, no elevation relation, "
-            "no translations; ms=1 with timestep <= 2ks, or ms=0.8 with ks >= 2 and timestep <= 0.5 h)"
+            "ms=1 with timestep <= 2ks, or ms=0.8 with ks >= 2 and timestep <= 0.5 h); "
+            "parametric storage with translations requires a conservative profile"
         )
         raise ValueError(message)
 
@@ -116,8 +119,18 @@ def _transfer_inputs(model: RunModel) -> tuple[tuple[int, int, tuple[float, ...]
     ):
         message = "Engineering channel I/O requires supplied DESIGN without observed gauges or an unprinted outlet"
         raise ValueError(message)
+    bound = tuple(
+        zip(
+            ((index, step) for index, step in controls if step.requires_prescribed_hydrograph),
+            storm.prescribed_hydrographs,
+            strict=True,
+        )
+    )
     if not catchment.subareas and catchment.reaches:
-        if any(inlet.start_increment == 0 and inlet.discharge_m3_s[0] for inlet in storm.prescribed_hydrographs):
+        if any(
+            step.channel_io_type == 1 and inlet.start_increment == 0 and inlet.discharge_m3_s[0]
+            for (_, step), inlet in bound
+        ):
             message = "Area-free channel routing requires zero inflow at the first sample"
             raise ValueError(message)
         loss = model.parameters.losses[0]
@@ -126,15 +139,11 @@ def _transfer_inputs(model: RunModel) -> tuple[tuple[int, int, tuple[float, ...]
             raise ValueError(message)
     return tuple(
         (index, prescribed.start_increment, tuple(_as_float(value) for value in prescribed.discharge_m3_s))
-        for (index, _), prescribed in zip(
-            ((index, step) for index, step in controls if step.requires_prescribed_hydrograph),
-            storm.prescribed_hydrographs,
-            strict=True,
-        )
+        for (index, _), prescribed in bound
     )
 
 
-def to_s2_payload(model: RunModel) -> S2Payload:
+def to_s2_payload(model: RunModel, *, conservative: bool = False) -> S2Payload:
     """Convert only the explicitly supported S2 single-storm subset, without importing S2."""
     parameters, catchment, storm = model.parameters, model.catchment, model.storm
     if storm.interval_depths_mm and storm.observations:
@@ -160,7 +169,10 @@ def to_s2_payload(model: RunModel) -> S2Payload:
         catchment, observed=terminal_observation or observed_interstation, dummy_interstation=dummy_interstation
     )
     _check_engineering_storage_scope(
-        catchment, timestep_hours=storm.timestep_hours, gauged=bool(storm.observations or model.interstation_boundaries)
+        catchment,
+        timestep_hours=storm.timestep_hours,
+        gauged=bool(storm.observations or model.interstation_boundaries),
+        conservative=conservative,
     )
     for observation in storm.observations:
         for value in observation.discharge_m3_s:
