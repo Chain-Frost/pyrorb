@@ -140,3 +140,10 @@ produced the identical complete report SHA-256
 `553de9cb8c4a793ce102637f7f922b31135d7509eaba57f89899dca1a77d494d`.
 Ruff and targeted strict Pyright passed. Hosted quality and exact-head review
 are required on the reconciled candidate before merge. No native runs were made.
+
+ENG7 compiled interval weights #495 then merged at
+`7f886c3118d214540f2fb4afe21a64f666da7c48`. The second reconciliation
+again applied cleanly, retaining the compiled-weight tests alongside the
+ENG6 and ENG5 checks. The full 13-witness output remained byte-identical to
+the above SHA-256. No transfer or CMD algorithm changes were required;
+whole-candidate CI must run on this updated integration tree.

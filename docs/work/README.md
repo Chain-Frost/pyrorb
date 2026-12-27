@@ -12,6 +12,7 @@ For the full pre-PYR13 topic-by-topic index, use the
 also preserves records that were never indexed.
 
 ## Current engineering and deferred evidence
+- [ENG7 compiled interval weights (#103)](2026-12-27-eng7-compiled-interval-weights.md) — matched synthetic and M17 numerical qualification, with adverse timings retained.
 
 - [ENG5 packed adaptive performance (#103)](2026-12-27-eng5-adaptive-performance.md) — exact synthetic and controlled M17 results, source/wheel and independent review; native validation paused.
 - [ENG4 adaptive performance and convergence](2026-12-27-eng4-adaptive-performance.md),
