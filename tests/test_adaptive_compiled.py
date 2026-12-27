@@ -50,6 +50,18 @@ def test_missing_runtime_refuses_even_for_identity_reaches(tmp_path: Path, monke
     assert run_engine_project(project).status == "computed_unvalidated"
 
 
+def test_missing_join_runtime_refuses_before_any_reach(monkeypatch: pytest.MonkeyPatch) -> None:
+    def available_except_join(name: str, _package: str | None = None) -> None:
+        if name == "._adaptive_join_compiled":
+            raise ImportError
+
+    monkeypatch.setattr(reach_routing, "import_module", available_except_join)
+    with pytest.raises(ReachImplementationUnavailableError):
+        route_adaptive_reach(
+            adaptive_source_flow((1.0,)), coefficient_k=0.0, exponent_m=1.0, time_step_hours=1.0, implementation="numba"
+        )
+
+
 @pytest.mark.parametrize("m", [0.8, 1.0])
 def test_branched_flux_grids_and_work_match(m: float) -> None:
     pytest.importorskip("numba")
