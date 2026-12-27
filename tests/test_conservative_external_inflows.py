@@ -217,22 +217,6 @@ def test_area_free_branched_external_inflows_and_nonlinear_adaptive_compiled_equ
 
 
 @pytest.mark.parametrize("mode", MODES)
-@pytest.mark.parametrize(
-    "definition",
-    [
-        Control(19, channel_io_type=0),
-        Control(19, channel_io_type=1, channel_io_formula=(0, 0, 1, 1)),
-        Control(19, channel_io_type=1, channel_io_table=((0, 0), (2, 1))),
-        Control(19, channel_io_type=1, channel_io_id=4),
-    ],
-)
-def test_other_transfer_modes_remain_refused(mode: Mode, definition: Control) -> None:
-    prepared = prepare_catchment(Catchment((Control(1, 1), definition, Control(7)), (1,)), kc=1, m=1)
-    with pytest.raises(RoutingDomainError, match="only prescribed external inflows"):
-        _calculate(prepared, Storm(1, 3, (100,), (3.6,)), (), mode)
-
-
-@pytest.mark.parametrize("mode", MODES)
 def test_external_inflow_requires_supplied_design_storm_and_valid_grid(mode: Mode) -> None:
     prepared = prepare_catchment(
         Catchment((Control(19, channel_io_type=1), Control(5, 1), Control(7)), ()),

@@ -16,7 +16,7 @@ from pyrorb.engine_types import CONSERVATIVE_ADAPTIVE_PROFILE, CONSERVATIVE_THET
 from pyrorb.integration import RunResult, parse_run_bytes, prepare_run_model, run_conservative_model, run_model
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_json import import_rorb_project, write_project
-from pyrorb.reach_routing import storage_volume
+from pyrorb.reach_routing import ReachImplementation, storage_volume
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import from_json, to_json
 from pyrorb.single_storm import ConservativeStormResult
@@ -313,3 +313,59 @@ def test_conservative_area_free_nonlinear_actual_volume_and_sites(profile: str, 
         assert compiled.physical_time_hours == output.physical_time_hours
         assert compiled.diagnostic_flows == output.diagnostic_flows
         assert compiled.python_diagnostics == output.python_diagnostics
+
+
+@pytest.mark.parametrize(
+    ("profile", "implementation"),
+    [
+        (CONSERVATIVE_THETA_PROFILE, "reference"),
+        (CONSERVATIVE_ADAPTIVE_PROFILE, "reference"),
+        (CONSERVATIVE_ADAPTIVE_PROFILE, "numba"),
+        ("engineering-v1", "numba"),
+    ],
+)
+def test_area_free_transfer_storage_public_diagnostics(
+    tmp_path: Path,
+    profile: str,
+    implementation: ReachImplementation,
+) -> None:
+    if implementation == "numba":
+        pytest.importorskip("numba")
+    case = _NATIVE_NETWORKS["area-free-branches"]
+    par = PAR.replace(b"0.5,1", f"0.5,{case['m']}".encode())
+    path = _project(tmp_path, par, case["storm"].encode(), case["catchment"].encode())
+    result = run_engine_project(
+        path, selection=EngineSelection.for_engine("python", profile), reach_implementation=implementation
+    )
+    assert result.status == "computed_unvalidated", result.diagnostics
+    assert [(flow.series_id, flow.control_index_one_based) for flow in result.diagnostic_flows] == [
+        ("storage_1_outflow", 8),
+        ("storage_1_inflow", 8),
+    ]
+    assert result.diagnostic_flows[0].flow_m3_s == result.hydrographs[3].discharge_m3_s
+    assert result.diagnostic_flows[1].flow_m3_s == result.hydrographs[2].discharge_m3_s
+    if profile != "engineering-v1":
+        assert result.python_diagnostics is not None
+        assert "fixed_storage_balances" in result.python_diagnostics
+
+
+@pytest.mark.parametrize("profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE])
+def test_area_free_transfer_storage_and_delay_public_dispatch(tmp_path: Path, profile: str) -> None:
+    catchment = CATG.replace(b"7\nOutlet", b"16\nBasin\n0,0,2,1,-99\n0,-99\n18,1,-99\n7\nOutlet")
+    path = _project(tmp_path, PAR, STM, catchment)
+    selected = EngineSelection.for_engine("python", profile)
+    result = run_engine_project(path, selection=selected)
+    assert result.status == "computed_unvalidated", result.diagnostics
+    assert result.python_diagnostics is not None
+    assert "fixed_storage_balances" in result.python_diagnostics
+    assert "translation_balances" in result.python_diagnostics
+    ordinary = run_engine_project(path, selection=EngineSelection.for_engine("python"))
+    assert ordinary.status == "unsupported_feature"
+    assert ordinary.diagnostics[0].code == "unsupported_s2_profile"
+    if selected.adaptive_routing:
+        pytest.importorskip("numba")
+        packed = run_engine_project(path, selection=selected, reach_implementation="numba")
+        assert packed.status == result.status
+        assert packed.hydrographs == result.hydrographs
+        assert packed.diagnostic_flows == result.diagnostic_flows
+        assert packed.python_diagnostics == result.python_diagnostics

@@ -413,9 +413,11 @@ class ConservativeFlow:
 
     samples_m3_s: tuple[float, ...]
     interval_means_m3_s: tuple[float, ...]
+    # Present only when a downstream control needs the actual within-cell shape.
+    interval_fluxes_m3_s: tuple[tuple[float, float], ...] = ()
 
 
-def linear_source_flow(inflow: Sequence[float], *, substeps: int) -> ConservativeFlow:
+def linear_source_flow(inflow: Sequence[float], *, substeps: int, retain_flux: bool = False) -> ConservativeFlow:
     """Explicitly subdivide linearly interpolated source ordinates without changing their integral."""
     if type(substeps) is not int or not 1 <= substeps <= 256:
         message = "Routing substeps must be an explicit integer in [1, 256]."
@@ -433,7 +435,7 @@ def linear_source_flow(inflow: Sequence[float], *, substeps: int) -> Conservativ
         samples.extend(previous + (current - previous) * (index / substeps) for index in range(1, substeps))
         samples.append(current)
     means = tuple(0.5 * previous + 0.5 * current for previous, current in pairwise(samples))
-    return ConservativeFlow(tuple(samples), means)
+    return ConservativeFlow(tuple(samples), means, tuple(pairwise(samples)) if retain_flux else ())
 
 
 def _adaptive_tiny_step(
@@ -539,15 +541,19 @@ def route_conservative_reach(
         return inflow, 0
     samples = [inflow.samples_m3_s[0]]
     means: list[float] = []
+    fluxes: list[tuple[float, float]] = []
     implicit_steps = 0
     for mean_inflow in inflow.interval_means_m3_s:
+        previous = samples[-1]
         discharge, mean, implicit = _conservative_step(
-            samples[-1], mean_inflow, k=coefficient_k, m=exponent_m, step=time_step_hours
+            previous, mean_inflow, k=coefficient_k, m=exponent_m, step=time_step_hours
         )
+        if inflow.interval_fluxes_m3_s:
+            fluxes.append((mean, mean) if implicit else (previous, discharge))
         samples.append(discharge)
         means.append(mean)
         implicit_steps += int(implicit)
-    return ConservativeFlow(tuple(samples), tuple(means)), implicit_steps
+    return ConservativeFlow(tuple(samples), tuple(means), tuple(fluxes)), implicit_steps
 
 
 MAX_ADAPTIVE_SUBSTEPS = 64
