@@ -22,3 +22,6 @@
 # CMD uses fixed-width fields and meaningful original report bytes.
 /tests/fixtures/rorb/cmd644-gauging/** whitespace=cr-at-eol
 /tests/fixtures/rorb/cmd644-gauging/*/native.out whitespace=cr-at-eol,-blank-at-eol,-blank-at-eof
+
+# Preserve the MIT donor licence bytes checked by the writer snapshot manifest.
+/docs/third_party/PYROMB_LICENSE.txt text eol=lf

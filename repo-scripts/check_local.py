@@ -8,6 +8,7 @@ ROOT = Path(__file__).absolute().parents[1]
 MINIMUM_PYTHON = (3, 11)  # Match the supported Python version floor.
 COMMANDS: tuple[tuple[str, ...], ...] = (
     ("repo-scripts/check_repository.py",),
+    ("repo-scripts/sync_pyromb_writer.py",),
     ("-m", "ruff", "check", "--no-fix", "."),
     ("-m", "ruff", "format", "--check", "."),
     ("-m", "pyright", "--pythonpath", sys.executable),

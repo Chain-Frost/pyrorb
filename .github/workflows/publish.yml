@@ -193,7 +193,7 @@ jobs:
       - name: Retain fresh source regression and accepted main quality evidence
         run: |
           # Full source and wheel quality already passed on this exact main commit.
-          python -m pip install -r requirements-catg.txt -e '.[dev]'
+          python -m pip install -e '.[dev]'
           mkdir "$RUNNER_TEMP/pyrorb-receipts"
           python repo-scripts/cmd_public_probe.py > "$RUNNER_TEMP/pyrorb-receipts/source-cmd.json"
           cp "$RUNNER_TEMP/quality-run.json" "$RUNNER_TEMP/quality-jobs.json" "$RUNNER_TEMP/pyrorb-receipts/"
@@ -212,8 +212,7 @@ jobs:
           python -m pip freeze > "$RUNNER_TEMP/pyrorb-receipts/build-environment.txt"
       - name: Install wheel and sdist independently outside the checkout
         run: |
-          # First resolve the published package dependencies; install the
-          # separately pinned PR-only CATG writer only after the base install.
+          # Verify the bundled writer without a separate PyRomb installation.
           wheel_files=("$RUNNER_TEMP/pyrorb-dist/"*.whl)
           for kind in wheel sdist; do
             if [ "$kind" = wheel ]; then
@@ -236,9 +235,11 @@ jobs:
               cd "$RUNNER_TEMP"
               "$installed_python" -I -m pytest --import-mode=importlib "$GITHUB_WORKSPACE/tests/test_rorb_direct_stm.py"
             )
-            "$installed_python" -m pip install -r "$GITHUB_WORKSPACE/requirements-catg.txt"
-            "$installed_python" -m pip check
-            "$installed_python" -I -c "from pyromb.models.rorb import render_ordered_catg; assert callable(render_ordered_catg)"
+            (
+              cd "$RUNNER_TEMP"
+              "$installed_python" -I -m pytest --import-mode=importlib "$GITHUB_WORKSPACE/tests/test_rorb_ge_authoring.py"
+              "$installed_python" -I -c "import importlib.util; assert importlib.util.find_spec('pyromb') is None"
+            )
             (
               cd "$RUNNER_TEMP"
               "$installed_python" -I - "${wheel_files[0]}" <<'PY' > "$RUNNER_TEMP/pyrorb-receipts/$kind-install.txt"
