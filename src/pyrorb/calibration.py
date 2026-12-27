@@ -20,11 +20,12 @@ from itertools import pairwise, product
 from pathlib import Path
 from typing import Literal
 
+from ._engine_warnings import formula_transfer_warnings, warning_line
 from ._hydrograph import first_peak_index
 from ._hydrograph import trapezoids_m3 as _volume
 from .calibration_pool import ordered_map
 from .cmd_engine import CmdImplementation, cmd_implementation_identity
-from .engine_types import EngineOutcome, EngineSelection
+from .engine_types import EngineOutcome, EngineSelection, EngineWarning
 from .project_batch import PreparedProjectEvents, ProjectEvent, prepare_project_events, resolve_effective_model
 from .project_json import Project, save_project_as
 from .rorb_model import to_json as run_to_json
@@ -277,6 +278,7 @@ class SearchReport:
     target: Target
     results: tuple[TrialResult, ...]
     cmd_implementation: CmdImplementation = "reference"
+    model_warnings: tuple[EngineWarning, ...] = ()
 
     def ranked(self, objective: Objective) -> tuple[TrialResult, ...]:
         """Return all defined scores by descending efficiency or increasing error magnitude. Equal values retain input order."""
@@ -310,12 +312,25 @@ class SearchReport:
     def to_json(self) -> str:
         data = asdict(self)
         data.pop("cmd_implementation")
+        if not self.model_warnings:
+            data.pop("model_warnings")
         data.update(cmd_implementation_identity(self.cmd_implementation))
         return json.dumps(data, sort_keys=True, allow_nan=False, indent=2)
 
     def to_csv(self) -> str:
         stream = io.StringIO()
         writer = csv.writer(stream)
+        warning_columns = (
+            ("model_warning_codes", "model_warning_control_indices_one_based") if self.model_warnings else ()
+        )
+        warning_cells = (
+            (
+                ";".join(item.code for item in self.model_warnings),
+                ";".join(",".join(map(str, item.control_indices_one_based)) for item in self.model_warnings),
+            )
+            if self.model_warnings
+            else ()
+        )
         writer.writerow(
             (
                 "event_id",
@@ -326,6 +341,7 @@ class SearchReport:
                 "model_sha256",
                 *Trial.__annotations__,
                 *Scores.__annotations__,
+                *warning_columns,
             )
         )
         for row in self.results:
@@ -340,6 +356,7 @@ class SearchReport:
                     row.model_sha256,
                     *asdict(row.trial).values(),
                     *(scores.get(name) for name in Scores.__annotations__),
+                    *warning_cells,
                 )
             )
         return stream.getvalue()
@@ -411,6 +428,7 @@ def search(
         target,
         tuple(row for batch in batches for row in batch),
         cmd_implementation,
+        formula_transfer_warnings(run.catchment, prepared.effective.engine, prepared.effective.numerical_profile),
     )
 
 
@@ -483,6 +501,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     except (OSError, ValueError, csv.Error) as exc:
         parser.error(str(exc))
+    for warning in report.model_warnings:
+        print(f"Model-level {warning_line(warning)}", file=sys.stderr)
     sys.stdout.write(report.to_json() + "\n")
     return 0 if all(row.scores is not None for row in report.results) else 2
 

@@ -41,12 +41,14 @@ from ._cmd644.routing import (
     route_fixed_storage,
     storage_interpolate,
 )
+from ._engine_warnings import formula_transfer_warnings
 from .engine_types import (
     DiagnosticFlowKind,
     EngineDiagnosticFlow,
     EngineHydrograph,
     EngineRawRainfallExcess,
     EngineStatus,
+    EngineWarning,
     bind_observed_output,
 )
 from .preparation_profile import model_clock_hours
@@ -121,6 +123,7 @@ class CmdComputed:
     diagnostics: dict[str, object]
     diagnostic_flows: tuple[EngineDiagnosticFlow, ...] = ()
     raw_rainfall_excess: tuple[EngineRawRainfallExcess, ...] = ()
+    warnings: tuple[EngineWarning, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1115,6 +1118,7 @@ def _checked_cmd_output(
         + storage_flows
         + (_routing_diagnostic_flows(loaded, event, full_result) if detailed_diagnostics else ()),
         _raw_rainfall_excess(loaded.run.catchment, full_result) if detailed_diagnostics else (),
+        formula_transfer_warnings(catchment, "python-cmd", CMD_PROFILE),
     )
 
 

@@ -273,6 +273,7 @@ area-free storage and bounded distributed flows. [#494 prescribed inflows](work/
 adds exact linear external source fluxes on fixed and adaptive independent grids (six authored cases).
 The [conservative transfer follow-up](work/2026-12-27-eng6-conservative-transfers.md) accounts for clipped
 withdrawals, formula/table transfers, diversion/recovery, supported parametric storage and positive transport delays.
+Both Python engines advise timestep sensitivity for formula controls (codes 9/19); see the [ENG8 divergence evidence](work/2026-12-27-eng8-formula-divergence.md). The documented 28% residual deviation is specific to the retained withdrawal, not general native error or equivalence.
 Broader scientifically qualified support remains open. #484 retains the existing ordinary compiled
 control stack with binary64 buffers, optional compilation and unchanged
 reference defaults. The

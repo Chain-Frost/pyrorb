@@ -21,7 +21,9 @@ from typing import Literal, cast
 
 from ._cmd644.precision import UnsupportedNumericPath
 from ._cmd644.routing import FixedStorageResult
+from ._engine_warnings import formula_transfer_warnings
 from .cmd_engine import CmdBoundaryError, route_tabulated_free_weir
+from .engine_types import EngineWarning
 from .parity_metrics import PrintedParity, assess_printed_parity
 from .reach_routing import ReachImplementation, RoutingDomainError, RoutingNumericalError, route_reach, storage_volume
 from .rorb_codec import (
@@ -196,11 +198,14 @@ class RunResult:
     parity_status: Literal["unassessed"] = "unassessed"
     output_time_convention: Literal["model_elapsed_from_zero"] = "model_elapsed_from_zero"
     storages: tuple[FixedStorageResult, ...] = ()
+    warnings: tuple[EngineWarning, ...] = ()
 
     def to_json(self) -> str:
         """JSON offline report with clearly marked, unverified model time coordinates."""
         data = asdict(self)
         data["numerical"] = self.numerical.to_diagnostics()
+        if not self.warnings:
+            del data["warnings"]
         if not self.storages:
             del data["storages"]
         return json.dumps(data, indent=2, sort_keys=True, allow_nan=False) + "\n"
@@ -209,10 +214,23 @@ class RunResult:
         """Long-form CSV. Elapsed time is calculated, not copied from native labels."""
         buffer = io.StringIO(newline="")
         writer = csv.writer(buffer, lineterminator="\n")
-        writer.writerow(("print_id", "print_label", "sample_index", "model_elapsed_hours", "discharge_m3_s"))
+        warning_columns = ("warning_codes", "warning_control_indices_one_based") if self.warnings else ()
+        warning_cells = (
+            (
+                ";".join(item.code for item in self.warnings),
+                ";".join(",".join(map(str, item.control_indices_one_based)) for item in self.warnings),
+            )
+            if self.warnings
+            else ()
+        )
+        writer.writerow(
+            ("print_id", "print_label", "sample_index", "model_elapsed_hours", "discharge_m3_s", *warning_columns)
+        )
         for item in self.prints:
             for index, discharge in enumerate(item.discharge_m3_s):
-                writer.writerow((item.print_id, item.label, index, index * self.numerical.dt_hours, discharge))
+                writer.writerow(
+                    (item.print_id, item.label, index, index * self.numerical.dt_hours, discharge, *warning_cells)
+                )
         return buffer.getvalue()
 
 
@@ -743,7 +761,13 @@ def _bind_result(model: RunModel, numerical: StormResult) -> RunResult:
             )
             for item in numerical.fixed_storage_balances
         )
-    return RunResult(prints, numerical, storages=storages)
+    profile = numerical.routing_method if isinstance(numerical, ConservativeStormResult) else "engineering-v1"
+    return RunResult(
+        prints,
+        numerical,
+        storages=storages,
+        warnings=formula_transfer_warnings(model.catchment, "python", profile),
+    )
 
 
 def assess_recorded_print(result: RunResult, native_discharge_tokens: Sequence[str], *, print_id: str) -> PrintedParity:

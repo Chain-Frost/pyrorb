@@ -16,6 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import BinaryIO, cast
 
+from ._engine_warnings import formula_transfer_warnings
 from .cmd_engine import CmdImplementation, cmd_implementation_identity
 from .engine_provenance import identify_implementation, verify_installed_wheel
 from .engine_types import EngineOutcome, EngineSelection
@@ -86,6 +87,7 @@ class MCRunSummary:
     status_counts: dict[str, int]
     zero_peak_events: int
     ledger_sha256: str
+    model_warnings: tuple[dict[str, object], ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -99,6 +101,16 @@ class MCRunSummary:
             f"Ledger SHA-256 (pin externally for authenticity): {self.ledger_sha256}\n"
             f"Software execution complete: {str(self.complete).lower()}\n"
             "Flood-frequency estimate: requires #147 full-plan adapter. Native/statistical parity: not assessed.\n"
+            + (
+                f"Formula-control model: {self.status_counts.get(STATUS_OK, 0)} completed events.\n"
+                if self.model_warnings
+                else ""
+            )
+            + "".join(
+                f"Model-level warning [{item['code']}] ({item['engine']}/{item['numerical_profile']}, "
+                f"controls {item['control_indices_one_based']}): {item['message']} {item['action']}\n"
+                for item in self.model_warnings
+            )
         )
 
 
@@ -241,7 +253,9 @@ def build_ledger_header(
         with closing(iter_effective_events(request_path)) as events:
             if next(events).loss_policy == "subtract_clamp":
                 clamp_report = summarise_preburst_clamp(request_path)
+    model_warnings = formula_transfer_warnings(project.run.catchment, selection.engine, selection.numerical_profile)
     return {
+        **({"model_warnings": [item.to_dict() for item in model_warnings]} if model_warnings else {}),
         **({"clamp_summary": clamp_report} if clamp_report else {}),
         "format": LEDGER_FORMAT,
         "schema_version": ENGINEERING_LEDGER_VERSION if header.production_engineering else LEDGER_VERSION,
@@ -562,4 +576,5 @@ def summarise_ledger(
         dict(sorted(counts.items())),
         zeros,
         ledger_digest,
+        tuple(cast("list[dict[str, object]]", expected.get("model_warnings", []))),
     )

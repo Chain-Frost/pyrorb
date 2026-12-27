@@ -9,8 +9,9 @@ from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 
+from ._engine_warnings import formula_transfer_warnings
 from .calibration import MAX_TRIALS, Objective, Scores, Target, Trial, score
-from .engine_types import EngineOutcome, EngineSelection
+from .engine_types import EngineOutcome, EngineSelection, EngineWarning
 from .multi_event import forcing_identity, normalise_weights, storm_identity
 from .project_batch import ProjectEvent, prepare_project_events
 from .project_json import Project, save_project_as
@@ -87,9 +88,13 @@ class Report:
     targets: tuple[Target, ...]
     results: tuple[Result, ...]
     forcing_sha256: str | None
+    model_warnings: tuple[EngineWarning, ...] = ()
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), sort_keys=True, allow_nan=False, indent=2)
+        data = asdict(self)
+        if not self.model_warnings:
+            data.pop("model_warnings")
+        return json.dumps(data, sort_keys=True, allow_nan=False, indent=2)
 
     def _fractions(self, objective: Objective, weights: dict[str, float]) -> tuple[float, ...]:
         ids = tuple(t.print_id for t in self.targets)
@@ -217,4 +222,7 @@ def search(project: Path, targets: tuple[Target, ...], candidates: tuple[Candida
         targets,
         tuple(results),
         forcing_identity(prepared.loaded.run.storm) if prepared.effective.engine == "python-cmd" else None,
+        formula_transfer_warnings(
+            prepared.loaded.run.catchment, prepared.effective.engine, prepared.effective.numerical_profile
+        ),
     )

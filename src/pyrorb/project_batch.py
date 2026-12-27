@@ -24,6 +24,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
+from ._engine_warnings import warning_line
 from ._hydrograph import physical_trapezoidal_volume_m3
 from ._output import write_new_files
 from .cmd_engine import (
@@ -39,7 +40,7 @@ from .engine_execution import (
     create_engine_outcome_base,
     execute_loaded_engine,
 )
-from .engine_types import EngineDiagnostic, EngineOutcome, EngineSelection, EngineStatus
+from .engine_types import EngineDiagnostic, EngineOutcome, EngineSelection, EngineStatus, EngineWarning
 from .integration import (
     PreparedRoutingSource,
     RunInputError,
@@ -1150,6 +1151,11 @@ class ProjectBatchReport:
     def succeeded(self) -> bool:
         return bool(self.outcomes) and all(item.status == "computed_unvalidated" for item in self.outcomes)
 
+    @property
+    def warnings(self) -> tuple[EngineWarning, ...]:
+        """Deduplicate model-level advisories across requested events."""
+        return tuple(dict.fromkeys(warning for outcome in self.outcomes for warning in outcome.warnings))
+
     def to_json(self) -> str:
         payload = {
             "format": REPORT_FORMAT,
@@ -1157,6 +1163,14 @@ class ProjectBatchReport:
             "requested_event_count": len(self.outcomes),
             "completed_event_count": sum(item.status == "computed_unvalidated" for item in self.outcomes),
             "status_counts": dict(sorted(Counter(item.status for item in self.outcomes).items())),
+            **(
+                {
+                    "warnings": [warning.to_dict() for warning in self.warnings],
+                    "warning_event_count": sum(bool(item.warnings) for item in self.outcomes),
+                }
+                if self.warnings
+                else {}
+            ),
             "outcomes": [item.to_dict() for item in self.outcomes],
             "volumes": [
                 {
@@ -1183,16 +1197,27 @@ class ProjectBatchReport:
     @property
     def csv_header(self) -> tuple[str, ...]:
         """Include diagnostic fields when any event has a diagnostic series."""
-        if any(item.diagnostic_flows for item in self.outcomes):
-            return (*_CSV_HEADER, *_DIAGNOSTIC_CSV_HEADER)
-        return _CSV_HEADER
+        diagnostic_columns = _DIAGNOSTIC_CSV_HEADER if any(item.diagnostic_flows for item in self.outcomes) else ()
+        warning_columns = ("warning_codes", "warning_control_indices_one_based") if self.warnings else ()
+        return (*_CSV_HEADER, *diagnostic_columns, *warning_columns)
 
     def iter_csv_rows(self) -> Iterator[tuple[object, ...]]:
         """Yield typed cells in csv_header order, without encoding intermediate CSV."""
-        blank_extra = ("",) * (len(self.csv_header) - len(_CSV_HEADER))
+        has_warnings = bool(self.warnings)
+        blank_extra = ("",) * (
+            len(_DIAGNOSTIC_CSV_HEADER) if any(item.diagnostic_flows for item in self.outcomes) else 0
+        )
         for ordinal, outcome in enumerate(self.outcomes, start=1):
             error_code = outcome.diagnostics[0].code if outcome.diagnostics else ""
             error_message = outcome.diagnostics[0].message if outcome.diagnostics else ""
+            warning_cells = (
+                (
+                    ";".join(item.code for item in outcome.warnings),
+                    ";".join(",".join(map(str, item.control_indices_one_based)) for item in outcome.warnings),
+                )
+                if has_warnings
+                else ()
+            )
             common = (
                 ordinal,
                 outcome.event_id,
@@ -1212,7 +1237,7 @@ class ProjectBatchReport:
                 outcome.effective_inputs["calculation_increments"],
             )
             if not outcome.hydrographs:
-                yield (*common, *(("",) * (len(_CSV_HEADER) - len(common))), *blank_extra)
+                yield (*common, *(("",) * (len(_CSV_HEADER) - len(common))), *blank_extra, *warning_cells)
                 continue
             for graph in outcome.hydrographs:
                 volume = physical_trapezoidal_volume_m3(outcome.physical_time_hours, graph.discharge_m3_s)
@@ -1242,9 +1267,10 @@ class ProjectBatchReport:
                         "m3",
                         outcome.native_clock_convention or "model_elapsed_from_zero",
                         *blank_extra,
+                        *warning_cells,
                     )
             for row in _diagnostic_csv_rows(outcome):
-                yield (*common, *row)
+                yield (*common, *row, *warning_cells)
 
     def to_raw_excess_csv(self, event_ordinal: int) -> str:
         """Render one event's selected source fluxes in the observed RORBwin excess CSV layout."""
@@ -1303,6 +1329,11 @@ class ProjectBatchReport:
             header.extend(
                 f"   Raw rainfall excess {series.subarea_id} ({series.units})" for series in outcome.raw_rainfall_excess
             )
+        header.extend(
+            f"{warning_line(warning)} "
+            f"Affected completed events: {sum(warning in outcome.warnings for outcome in self.outcomes)}."
+            for warning in self.warnings
+        )
         header.append("Numerical/native parity: not assessed; physical trapezoidal volume is not CMD reported volume.")
         return "\n".join(header) + "\n"
 

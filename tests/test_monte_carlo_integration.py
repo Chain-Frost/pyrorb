@@ -76,7 +76,15 @@ from pyrorb.project_json import (
     write_project,
 )
 from pyrorb.reach_routing import ReachImplementationUnavailableError, RoutingNumericalError
-from pyrorb.rorb_model import ControlStep, PrescribedHydrograph, PrintLocation, Reach, RunModel, from_json
+from pyrorb.rorb_model import (
+    ChannelIOFormula,
+    ControlStep,
+    PrescribedHydrograph,
+    PrintLocation,
+    Reach,
+    RunModel,
+    from_json,
+)
 
 EXAMPLES = Path(__file__).parents[1] / "examples"
 
@@ -1899,3 +1907,58 @@ def test_generated_transfer_mc_binding_and_replay(tmp_path: Path) -> None:
     failed = execute_mc_request(wrong, invalid_request, tmp_path / "refused.jsonl")
     assert not failed.complete
     assert failed.status_counts == {"invalid_input": 2}
+
+
+@pytest.mark.parametrize("engine", ["python", "python-cmd"])
+def test_formula_transfer_mc_warning_is_model_level_without_changing_sample_rows(tmp_path: Path, engine: str) -> None:
+    project, spec, ifd, patterns = _fixture(tmp_path)
+    loaded = load_project(project)
+    run = loaded.run
+    first, last = run.catchment.controls
+    formula = ChannelIOFormula(*(Decimal(value) for value in ("0.1", "2", "0.2", "1")))
+    model = replace(
+        run,
+        catchment=replace(
+            run.catchment,
+            controls=(
+                first,
+                ControlStep(19, label="Formula inlet", channel_io_type=1, channel_io_formula=formula),
+                last,
+            ),
+        ),
+    )
+    source = tmp_path / "formula.json"
+    selection = EngineSelection.for_engine(engine)
+    write_project(source, replace(loaded.project, model_source=EmbeddedRun(model), engine=selection))
+    plan, samples = mc_execution.create_saved_sample_plan(spec, tmp_path / "formula-plan")
+    request = tmp_path / "formula-request.jsonl"
+    prepare_saved_sample_plan(
+        source,
+        plan,
+        samples,
+        request,
+        ifd_path=ifd,
+        patterns_path=patterns,
+        arf_region="South-West Western Australia",
+        dry_tail_min=120,
+    )
+    ledger = tmp_path / "formula-ledger.jsonl"
+    summary = execute_mc_request(source, request, ledger)
+    assert summary.complete
+    (warning,) = summary.model_warnings
+    assert warning["code"] == "formula_transfer_timestep_sensitivity"
+    assert warning["control_indices_one_based"] == [2]
+    assert summary.to_text().count("formula_transfer_timestep_sensitivity") == 1
+    records = tuple(json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines())
+    assert records[0]["model_warnings"] == [warning]
+    assert len(records) == 3
+    assert all(not row["diagnostics"] and "warnings" not in row for row in records[1:])
+    assert all(row["status"] == "computed_unvalidated" for row in records[1:])
+    assert execute_mc_request(source, request, ledger, resume=True) == summary
+    prefix = tmp_path / "formula-frequency"
+    frequency = write_mc_frequency(
+        source, request, ledger, prefix, target_aeps=(0.015,), read_rows=mc_execution.iter_verified_mc_results
+    )
+    assert not frequency.point_results_complete  # Sparse planned AEP support remains unqualified.
+    assert json.loads(prefix.with_suffix(".json").read_text(encoding="utf-8"))["model_warnings"] == [warning]
+    assert prefix.with_suffix(".txt").read_text(encoding="utf-8").count("formula_transfer_timestep_sensitivity") == 1

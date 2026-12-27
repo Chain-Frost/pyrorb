@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [ENG9 adaptive flux-shape investigation and formula warnings (#103, #116)](2026-12-27-eng9-adaptive-flux-shape.md) — reference/compiled scratch estimates and trade-offs; existing adaptive and CMD profiles unchanged.
+
 - [ENG8 formula divergence (#103, #116)](2026-12-27-eng8-formula-divergence.md) — continuous storage-state reference, fixed-grid convergence, control-timing attribution and retained CMD compatibility departure.
 
 - [ENG6 conservative transfer fluxes and mixed controls (#494)](2026-12-27-eng6-conservative-transfers.md).

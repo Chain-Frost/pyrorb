@@ -50,7 +50,7 @@ if TYPE_CHECKING:
     from .arr_patterns import PatternSet
     from .bom_ifd import BoMIFD
     from .cmd_engine import CmdImplementation
-    from .engine_types import EngineOutcome
+    from .engine_types import EngineOutcome, EngineWarning
     from .monte_carlo_native_frequency import NativeFrequencyTarget
     from .monte_carlo_plan import SamplePlan, SampleRecord
     from .rorb_model import CatchmentModel
@@ -574,7 +574,7 @@ def _site_frequency(
 
 def _duration_frequency(
     plan: SamplePlan, group: Iterator[tuple[SamplePlan, str | None, tuple[str, ...], SavedMonteCarloResult]]
-) -> tuple[SavedMonteCarloResult, str | None, Counter[str], tuple[_FrequencySite, ...]]:
+) -> tuple[SavedMonteCarloResult, str | None, Counter[str], tuple[_FrequencySite, ...], tuple[EngineWarning, ...]]:
     _, repeated_label, site_ids, first = next(group)
     draws = (draw for _, _, _, draw in group)
     spec = plan.spec()
@@ -592,9 +592,12 @@ def _duration_frequency(
         site: {division.stratum_id: [] for division in divisions} for site in site_ids
     }
     statuses: Counter[str] = Counter()
+    warnings: dict[EngineWarning, None] = {}
     for draw in chain((first,), draws):
         statuses[str(draw.outcome.status)] += 1
         if draw.outcome.status == "computed_unvalidated":
+            for warning in draw.outcome.warnings:
+                warnings[warning] = None
             for graph in draw.outcome.hydrographs:
                 if graph.print_id in peaks and graph.discharge_m3_s:
                     peaks[graph.print_id][draw.sample.stratum_id].append(max(graph.discharge_m3_s))
@@ -623,7 +626,7 @@ def _duration_frequency(
         )
         for site, site_peaks in peaks.items()
     )
-    return first, repeated_label, statuses, sites
+    return first, repeated_label, statuses, sites, tuple(warnings)
 
 
 def _critical_durations(
@@ -692,8 +695,11 @@ def _summarize_draws(
     by_duration: dict[int, tuple[_FrequencySite, ...]] = {}
     source_hashes: tuple[tuple[str, str], ...] = ()
     revision = None
+    model_warnings: dict[EngineWarning, None] = {}
     for plan, group in groupby(draws, key=lambda item: item[0]):
-        first, repeated_label, counts, sites = _duration_frequency(plan, group)
+        first, repeated_label, counts, sites, warnings = _duration_frequency(plan, group)
+        for warning in warnings:
+            model_warnings[warning] = None
         duration = first.sample.duration_min
         source_hashes = first.outcome.source_file_hashes
         revision = first.outcome.implementation_revision
@@ -732,6 +738,7 @@ def _summarize_draws(
         "implementation_revision": revision,
         "durations": durations,
         "critical_durations": _critical_durations(by_duration),
+        **({"model_warnings": [item.to_dict() for item in model_warnings]} if model_warnings else {}),
     }
 
 

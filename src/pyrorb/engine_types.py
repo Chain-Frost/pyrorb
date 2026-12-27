@@ -152,6 +152,31 @@ class EngineDiagnostic:
 
 
 @dataclass(frozen=True, slots=True)
+class EngineWarning:
+    """Nonfatal, evidence-backed advisory for named computational controls."""
+
+    code: str
+    message: str
+    control_indices_one_based: tuple[int, ...]
+    evidence_id: str
+    engine: EngineKind
+    numerical_profile: str
+    action: str
+
+    def to_dict(self) -> dict[str, object]:
+        """JSON-ready, including ordered control identities."""
+        return {
+            "code": self.code,
+            "message": self.message,
+            "control_indices_one_based": list(self.control_indices_one_based),
+            "evidence_id": self.evidence_id,
+            "engine": str(self.engine),
+            "numerical_profile": self.numerical_profile,
+            "action": self.action,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class EngineHydrograph:
     """Stable S1 print identity, with separate native column identity when present."""
 
@@ -270,6 +295,7 @@ class EngineOutcome:
     native_parity_status: Literal["not_assessed"] = "not_assessed"
     diagnostic_flows: tuple[EngineDiagnosticFlow, ...] = ()
     raw_rainfall_excess: tuple[EngineRawRainfallExcess, ...] = ()
+    warnings: tuple[EngineWarning, ...] = ()
 
     def __post_init__(self) -> None:
         try:
@@ -287,6 +313,10 @@ class EngineOutcome:
     def to_dict(self) -> dict[str, object]:
         """Preserve the existing result fields for events without extended diagnostics."""
         payload = asdict(self)
+        if self.warnings:
+            payload["warnings"] = [item.to_dict() for item in self.warnings]
+        else:
+            del payload["warnings"]
         if not self.raw_rainfall_excess:
             del payload["raw_rainfall_excess"]
         payload["diagnostic_flows"] = tuple(

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from bisect import bisect_right
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import IntEnum, StrEnum
 from itertools import pairwise
@@ -671,6 +671,7 @@ class CatchmentModel:
     # None retains the original final-code-7 contract.
     unprinted_outlet_node: int | None = None
     raw_excess_subarea_ids: tuple[str, ...] = ()
+    formula_control_indices_one_based: tuple[int, ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         try:
@@ -680,6 +681,13 @@ class CatchmentModel:
             raise ValueError(message) from exc
         object.__setattr__(self, "reach_mode", mode)
         validate_catchment(self)
+        object.__setattr__(
+            self,
+            "formula_control_indices_one_based",
+            tuple(
+                index for index, control in enumerate(self.controls, start=1) if control.channel_io_formula is not None
+            ),
+        )
 
 
 def _validate_code11_layout(model: CatchmentModel) -> None:

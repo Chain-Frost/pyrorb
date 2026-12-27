@@ -18,6 +18,35 @@ nor existing saved selections change. Internal subdivisions are invisible in
 the hydrograph reporting clock. See the [adaptive qualification receipt](work/2026-12-27-adaptive-conservative-routing.md)
 for its initial limitations and measured performance, and the [ENG4 optimisation receipt](work/2026-12-27-eng4-adaptive-performance.md) for optional compiled routing and adverse timing cases.
 
+## Formula-controlled channel exchanges
+
+Both Python engines report a numerical caution when the effective CATG uses a
+discharge-dependent code 9 or 19 formula exchange. This includes silent code 9,
+concentrated and distributed controls, and formula inflow, withdrawal and diversion.
+It is an advisory, not a failed calculation or a claim that every formula exchange
+has a large error. The stable code is `formula_transfer_timestep_sensitivity`;
+its typed warning identifies the affected one-based control positions, evidence
+record, selected engine/profile and retained routing action. Successful event
+results carry a conditional `warnings` field, CLI text reports the caution,
+and batch summaries report affected events separately from failures. Compact MC
+and calibration summaries retain a model-level notice without adding warnings
+to repeated sample identities or claiming that a refused event computed.
+Unaffected result representations retain their original fields. Low-level
+numerical kernels do not generate warnings themselves.
+
+[ENG8's retained clipped-withdrawal witness](work/2026-12-27-eng8-formula-divergence.md)
+shows why this matters: the fixed64 conservative Python solution differed from the
+CMD proxy by 28.04% of the CMD **residual hydrograph peak**, but by only 0.0052% of
+the independent continuous reference residual peak. Neither value is a general
+error bound. The formula can shift flows between reporting times, especially at
+thresholds and availability limits. For engineering decisions involving these
+controls, compare full upstream, transferred, residual and outlet hydrographs,
+physical volumes and timing under justified timestep refinement. The explicit
+`python/conservative-theta-64-v1` profile provides a useful finer-grid check for
+admitted supplied events, not a guarantee of accuracy or native equivalence.
+The ordinary profiles, CMD numerical compatibility contract and defaults are
+unchanged.
+
 ## Workflow rules by stage and engine
 
 **CMD rule precedence.** Use a documented `rorb-cmd` rule where one exists. Otherwise

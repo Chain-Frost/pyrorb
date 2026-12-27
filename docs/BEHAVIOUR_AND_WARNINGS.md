@@ -1,6 +1,6 @@
 # RORB legacy-behavior audit and compatibility-warning contract
 
-Status: ENG-08 owner-directed warning policy (not implemented); earlier audit proposals below are historical and deferred. Tracking: [independent audit issue #16](https://github.com/Chain-Frost/pyrorb/issues/16). Related: [S0 #2](https://github.com/Chain-Frost/pyrorb/issues/2), [S1 #3](https://github.com/Chain-Frost/pyrorb/issues/3), [S2 #4](https://github.com/Chain-Frost/pyrorb/issues/4).
+Status: ENG-08 owner-directed warning policy; the bounded formula-control numerical-quality notice is implemented separately from confirmed native-defect notices; earlier audit proposals below are historical and deferred. Tracking: [independent audit issue #16](https://github.com/Chain-Frost/pyrorb/issues/16). Related: [S0 #2](https://github.com/Chain-Frost/pyrorb/issues/2), [S1 #3](https://github.com/Chain-Frost/pyrorb/issues/3), [S2 #4](https://github.com/Chain-Frost/pyrorb/issues/4).
 
 ## Purpose
 
@@ -134,6 +134,17 @@ by CMD peak), and separate storage/continuity and native inclusive reported
 volume where available. An absent denominator makes a percentage undefined.
 Retain incomplete, unsupported and unresolved outcomes.
 
+**First numerical-quality notice (ENG8).** The owner explicitly authorised a
+warning for formula-controlled code 9/19 channel exchanges in both Python
+engines after the [independent formula divergence investigation](work/2026-12-27-eng8-formula-divergence.md).
+The review established temporal discretisation sensitivity for a retained
+clipped-withdrawal witness, not a confirmed native defect. The warning applies
+to the effective formula control, not just its reported diagnostic code, and
+does not run another engine, alter routing or certify a correction. It points
+to that bounded evidence and recommends full-hydrograph, timestep and
+physical-volume review. Other warning classes and the historical native
+audit remain deferred.
+
 **Reporting and implementation gate.** Existing
 [`EngineDiagnostic`](../src/pyrorb/engine_types.py) entries are used as
 error diagnostics by dispatch and several report consumers. Do not overload
@@ -153,8 +164,9 @@ evaluate the admitted condition from the available effective input and
 result state, and make unavailable evidence explicit. Test matching and
 nonmatching inputs, both applicable engine profiles, unaffected serialization,
 the ordinary failure path and consistent full/compact/report behavior before
-shipping the contract. No schema or warning implementation is authorised
-until the first verified finding has a reviewed trigger and action.
+shipping the contract. Except for the explicitly authorised ENG8 numerical-quality notice above, no
+warning implementation is authorised until the relevant finding has a reviewed
+trigger and action.
 
 **Current limits.** The retained original CATG comparison documented in the
 [engineering receipt](work/2026-12-06-original-catg-engineering.md) reports
