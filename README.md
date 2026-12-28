@@ -8,6 +8,8 @@ For calibration, see the [published workflow guide](docs/work/2026-12-20-pyr7-in
 
 Inspect [CATG drawings and computational dependencies](docs/CATG_NETWORK.md) before routing. Export [result series and static figures](docs/RESULT_PLOTS.md) after routing. Both Python APIs work without PyRomb. Only figure rendering requires Matplotlib.
 
+Exchange [saved event peaks with a spatial application](docs/MCP.md#export-saved-peaks-for-a-spatial-workflow) using explicit bindings between print series and GIS feature IDs.
+
 ## Install and execute a supplied storm
 
 Python **3.11–3.14** on Linux or Windows is supported. Install the published package into the Python environment you intend to use:

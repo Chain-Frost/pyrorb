@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Never, cast
 
 
-def decode_json(text: str, error: type[ValueError], duplicate: str = "Duplicate JSON key: {}") -> object:
+def decode_json(
+    text: str, error: type[ValueError], duplicate: str = "Duplicate JSON key: {}", *, finite_floats: bool = False
+) -> object:
     """Reject duplicate keys at every depth and non-standard constant tokens."""
 
     def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -21,7 +24,19 @@ def decode_json(text: str, error: type[ValueError], duplicate: str = "Duplicate 
         message = f"Nonstandard JSON constant: {value}"
         raise error(message)
 
-    return json.loads(text, object_pairs_hook=unique, parse_constant=reject_constant)
+    def finite_float(token: str) -> float:
+        value = float(token)
+        if not math.isfinite(value):
+            message = "JSON number exceeds the finite float range"
+            raise error(message)
+        return value
+
+    return json.loads(
+        text,
+        object_pairs_hook=unique,
+        parse_constant=reject_constant,
+        parse_float=finite_float if finite_floats else None,
+    )
 
 
 def require_object(value: object, label: str, error: type[ValueError] = ValueError) -> dict[str, object]:
