@@ -1,43 +1,50 @@
 # PyRORB documentation
 
-## Start here
+Start with the [quickstart](QUICKSTART.md) to run a synthetic storm and check
+the output. The [engine guide](ENGINES.md) explains which combinations of
+inputs, methods and outputs each engine supports.
 
-- [Project README](../README.md) — purpose, installation, three engine roles and acceptance limits.
-- [Naming and compatibility policy](NAMING.md) — PyRORB identity, sole `pyrorb` import namespace and stable stored identifiers.
-- [Bounded MVP acceptance record](work/2026-12-06-pyr6-mvp-acceptance.md) — candidate and published artifact identities, reused checks, open release gates and limitations (#10/#213).
-- [Quickstart](QUICKSTART.md) — install, engine selection, single event, batches, public regression and wheel.
-- [Current backlog and work owners](BACKLOG.md) — remaining work and links to live issues; [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) is the programme of record.
-- [Current capability status](STATUS.md) — delivered software, staged work and scientific limitations; the [single merged CMD feature matrix](CMD_FEATURE_MATRIX.md) from [PR #84](https://github.com/Chain-Frost/pyrorb/pull/84) is authoritative for feature-level recognition, execution, outputs and qualification.
-- [Optional local Codex MCP server](MCP.md) — discovery and bounded local execution; scientific qualification is separate.
-- [CLI/text-file selected-engine batch MVP](PROJECT_BATCH_MVP.md) — import/validate/run, ordered explicit events, complete CSV/JSON and plain-text results (#119).
-- [Engine contract](ENGINES.md), [default engineering method](ENGINEERING_METHOD.md), [prepared explicit-event batches](ENGINEERING_BATCHES.md), [JSON project format](PROJECT_JSON.md), [development and quality](DEVELOPMENT.md), [compatibility](COMPATIBILITY.md), [regression policy](REGRESSION.md) and [public regression dataset](REGRESSION_DATASET.md).
-- [Agent instructions](../AGENTS.md) and [current work/evidence receipts](work/README.md).
+## Work with an existing model
 
-## Supported source, model and tool contracts
+| I want to… | Guide |
+| --- | --- |
+| Open a saved RORB project | [PAR files](PAR_PROJECTS.md) |
+| Inspect a catchment | [CATG network](CATG_NETWORK.md) · [Inspect source files](S1-INSPECTION.md) · [GE 6.52 profiles](GE_652_SOURCE_PROFILE.md) |
+| Change model inputs | [Project JSON](PROJECT_JSON.md) · [Typed edits](TYPED_PROJECT_EDITING.md) · [CATG authoring](RORB_GE_AUTHORING.md) |
+| Exchange files with RORB | [Read and write sources](RORB_BIDIRECTIONAL.md) · [Native CMD export](NATIVE_CMD_EXPORT.md) · [Standard project handoff](STANDARD_RORB_PROJECT.md) |
+| Interpret a run | [Warnings](BEHAVIOUR_AND_WARNINGS.md) · [Printed quantities and clocks](S2_REPORTING_CONVENTIONS.md) · [Review recorded outputs](RECORDED_PRINT_REVIEW.md) |
+| Share results | [Plots](RESULT_PLOTS.md) · [TUFLOW rainfall](TUFLOW_RAINFALL_EXPORT.md) · [GIS feature peaks](MCP.md#export-saved-peaks-for-a-spatial-workflow) |
 
-- [Typed project editing](TYPED_PROJECT_EDITING.md), [PAR-led project import](PAR_PROJECTS.md), [portable native export](NATIVE_CMD_EXPORT.md) and [accepted S5 interoperability](S5_INTEROPERABILITY.md).
-- [S1/S2 typed integration and bounded routing](S1_S2_INTEGRATION.md), [S1 inspection](S1-INSPECTION.md), [bidirectional RORB sources](RORB_BIDIRECTIONAL.md).
-- [S5 source-pinned recorded native review](S5_RECORDED_NATIVE_REVIEW.md), [integrated printed review](RECORDED_PRINT_REVIEW.md), [printed reporting conventions](S2_REPORTING_CONVENTIONS.md), [onset diagnostics](S2_ONSET_AUDIT.md).
-- [S0 reference capture](REFERENCE_CAPTURE.md), [original sources register](SOURCES.md), [worked-example inventory](RORB_MANUAL_EXAMPLES.md).
-- [Optional RORB_GE authoring](RORB_GE_AUTHORING.md), [behavior and warning contracts](BEHAVIOUR_AND_WARNINGS.md).
+## Prepare design rainfall
 
-## Rainfall and source-preparation contracts
+1. Choose the source format. See [ARR data](ARR_S6_P0.md), [legacy text files](ARR_LEGACY_TXT.md) or [BoM IFDs and temporal patterns](ARR_BOM_TP_GROSS.md).
+2. Check [pattern selection and areal reduction](ARR_S6_P2_SELECTION_ARF.md), the [2026 ARF method](ARR_S6_ARF_2026_METHOD.md) and [preburst and losses](ARR_S6_P3_PREBURST_LOSSES.md).
+3. [Generate design events](ARR_DESIGN_BATCH.md), [run a batch](PROJECT_BATCH_MVP.md) and [summarise the results](ARR_DETERMINISTIC_RESULTS.md).
 
-- [Deterministic design batches](ARR_DESIGN_BATCH.md) and [persisted result summaries](ARR_DETERMINISTIC_RESULTS.md).
-- [S6 source vs native method status](ARR_S6_INTEGRATION.md), [ARR2026 source import](ARR_S6_P0.md), [legacy ARR TXT](ARR_LEGACY_TXT.md).
-- [BoM IFD and source pattern gross storms](ARR_BOM_TP_GROSS.md), [ARR2019 selection/ARF](ARR_S6_P2_SELECTION_ARF.md), [preburst and explicit losses](ARR_S6_P3_PREBURST_LOSSES.md).
-- [Optional experimental RORBwin loss profile](EXPERIMENTAL_RORBWIN_652_LOSSES.md) — not selected by default and not native-accepted.
+Check the [rainfall method limits](ARR_S6_INTEGRATION.md) before comparing
+results with RORBwin. The [experimental loss profile](EXPERIMENTAL_RORBWIN_652_LOSSES.md)
+requires explicit selection.
 
-## Provisional Monte Carlo software (on main; scientific gates open)
+## Compare events and estimate frequency
 
-- [Adopted method and scientific limitations](MONTE_CARLO.md), [effective-event and replay execution](MONTE_CARLO_EXECUTION.md) and [weighted-frequency result contract](MONTE_CARLO_FREQUENCY.md) — B/E/C CLI/API/text software provisionally admitted through PR #151; RORBwin statistical equivalence and engineering flood-AEP accuracy are not accepted.
-- [Monte Carlo software vs scientific qualification ownership](work/2026-11-24-mc-science-software-ownership.md) — separate source-qualified implementations (#189/#190/#191, canonical PyRORB reader #232) from native method/tails/real-catchment scientific acceptance (#150/#228/#148; parent #9).
-- [Synthetic convergence research](research/MONTE_CARLO_CONVERGENCE.md) — analytical evidence only; physical-catchment stability and native agreement remain open.
+- [Organise scenarios and loss cases](ENGINEERING_WORKFLOW.md) or [compare multiple sites](MULTI_SITE.md).
+- [Calibrate a model](CALIBRATION_WORKFLOW.md) and review [regional Kc estimates](REGIONAL_KC.md).
+- [Choose a Monte Carlo method](MONTE_CARLO.md), [simulate or resume](MONTE_CARLO_EXECUTION.md) and [interpret weighted frequencies](MONTE_CARLO_FREQUENCY.md).
+- [Compare flood frequency estimates](FFA_COMPARISON.md) and check [synthetic convergence studies](research/MONTE_CARLO_CONVERGENCE.md).
 
-## Planning and historical evidence
+Incomplete probability coverage or failed samples can limit the frequency
+estimates. A simulated frequency curve alone does not establish annual flood
+probabilities for a catchment.
 
-- [Implementation sequence](IMPLEMENTATION_PLAN.md), [work-record index](work/README.md), [reviewable PR template](../.github/pull_request_template.md).
-- [Publication status and final-MVP gates](PUBLISHING.md) — preliminary v26.11.24.1 published; one-shot publisher disabled; future release requires separate qualification and approval.
-- Dated work records are **revision-specific history**, not current handoff instructions. Superseded handoffs and old status snapshots live in ordinary Git history instead of this navigation index. Original source hashes, clocks, accounting policies, analytical oracles and curated regression data are preserved separately from prose.
+## Check methods and evidence
 
-- [Python 3.11 compatibility migration](work/2026-11-24-python311-compatibility.md).
+- [CMD feature matrix](CMD_FEATURE_MATRIX.md) · [Compatibility](COMPATIBILITY.md) · [Current limitations](STATUS.md)
+- [Independent routing method](ENGINEERING_METHOD.md) · [Prepared batches](ENGINEERING_BATCHES.md) · [Onset diagnostics](S2_ONSET_AUDIT.md)
+- [Model integration](S1_S2_INTEGRATION.md) · [Interoperability](S5_INTEROPERABILITY.md) · [Recorded native review](S5_RECORDED_NATIVE_REVIEW.md)
+- [Sources](SOURCES.md) · [Manual examples](RORB_MANUAL_EXAMPLES.md) · [Reference capture](REFERENCE_CAPTURE.md) · [Regression dataset](REGRESSION_DATASET.md)
+
+## Develop and maintain PyRORB
+
+- [Development](DEVELOPMENT.md) · [Naming](NAMING.md) · [Regression policy](REGRESSION.md) · [Publishing](PUBLISHING.md)
+- [Agent instructions](../AGENTS.md) · [Local MCP server](MCP.md) · [Pull request template](../.github/pull_request_template.md)
+- [Implementation plan](IMPLEMENTATION_PLAN.md) · [Backlog](BACKLOG.md) · [Work and evidence index](work/README.md)

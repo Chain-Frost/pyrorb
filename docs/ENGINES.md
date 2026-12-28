@@ -1,16 +1,18 @@
-# Three product computation engines (issue #74)
+# Choosing a routing engine
 
-The engine selector is **not** a native-parity acceptance result. The shipped package
-declares exactly three stable IDs; no private checkout or native program is imported
-or launched for normal Python use, inspection, installation or CI.
+Use the stored project selection unless you need a specific method. Both
+Python engines work without native RORB. Selecting an unavailable method
+returns an error. See the [quickstart](QUICKSTART.md) for a worked example.
 
-| Engine | Selection | Availability / numerical qualification | Supported inputs | Outputs |
-| --- | --- | --- | --- | --- |
-| `python` | Explicit for now; intended future default; `engineering-v1` | Accepted bounded method and explicit-event batches (#6 closed, #97/#99/#101/#102); deferred residual #103, not full scientific qualification | Bounded supplied DESIGN and interstation TEST; ordinary typed reaches, IL/CL or IL/RoC, ordinary impervious fractions, reference translations/storage/concentrated exchange and bounded generated rainfall/calibration; see feature matrix | Full ordered discharge, model-elapsed physical hours (starting 0), available Python numerical diagnostics |
-| `python-cmd` | **Temporary default**; `cmd-6.44` | Merged #132/#135/#108/#111/#113/#120; latest reviewed source/installed-wheel original 50 Q / 19,550 ordinates, 48 scalar pass/two undefined zero-time incomplete; full feature/site/physical #5 open | Supported admitted original DESIGN including historical graphical code-2/FI, bounded mode-2 and ordered ordinary code-7 | Complete source/site/clock Q outcomes for qualified profiles, not universal CMD/physical equivalence |
-| `rorb-cmd` | Explicit; `cmd-6.44` | User-installed executable; conditional native capture, not scientific approval | Original hash-verified `.par/.catg/.stm` project, DESIGN one ISA/burst/pluviograph, lumped kc, IL/CL | Complete validated native HydNNN discharges, exact raw native clocks/tokens and executable evidence; internal states unavailable |
+| Engine and profile | Use it for | Check before running |
+| --- | --- | --- |
+| `python-cmd/cmd-6.44` | CMD-compatible arithmetic for supported DESIGN events. Default for new schema-2 projects. | Check controls, loss model and print locations in the [feature matrix](CMD_FEATURE_MATRIX.md). |
+| `python/engineering-v1` | Independent routing with elapsed model time and Python diagnostics. | Check the [method limits](ENGINEERING_METHOD.md) for storage, transfers and generated rainfall. |
+| `rorb-cmd/cmd-6.44` | Local native execution with original report clocks and discharge tokens. | Supply a verified Windows executable and original PAR, CATG and STM files. Native internal states are unavailable. |
 
-The bounded [#119 CLI/text-file MVP](https://github.com/Chain-Frost/pyrorb/issues/119) was **delivered by merged #128** with five original seeds / 1,805 printed ordinates and full selected-engine JSON/CSV/text event/batch output; deterministic #136 ARR software uses the same runner. Original upstream PR16 producer, code-11/physical sites, default-engine scientific and generated-storm native claims remain separately open, not hidden by delivered software. Advanced #114–#118 are post-MVP; #96 is the current ordinary PyRomb target. No GUI or general native investigation is in scope.
+For [event batches](PROJECT_BATCH_MVP.md), verify each event's status and
+output sites. Check the [compatibility contract](COMPATIBILITY.md) before
+interpreting numerical agreement.
 
 The independent engine also offers the explicit `python/conservative-adaptive-v1`
 profile for bounded ordinary reaches. Select it deliberately; neither the default
@@ -96,9 +98,9 @@ and [TUFLOW rainfall export](TUFLOW_RAINFALL_EXPORT.md).
 
 ## Generated rainfall preparation and engine binding
 
-In the released #322 package, select `python/conservative-theta-64-v1` explicitly for the bounded conservative candidate. It preserves the original forcing/output clocks with 64 internal subdivisions, and is not a replacement for the existing CMD-compatible or independent engineering-v1 numerical meanings. [Candidate workflow evidence](work/2026-12-03-issue4-explicit-conservative-workflows.md). The separate [native areal sampling](MONTE_CARLO.md) and [imported-IFD result convention](MONTE_CARLO_EXECUTION.md#opt-in-imported-ifd-rorbwin-frequency-convention) apply only to their stated input and reporting domains. The existing default remains unchanged.
+Select `python/conservative-theta-64-v1` explicitly for the bounded conservative candidate. It preserves the original forcing/output clocks with 64 internal subdivisions, and is not a replacement for the existing CMD-compatible or independent engineering-v1 numerical meanings. [Candidate workflow evidence](work/2026-12-03-issue4-explicit-conservative-workflows.md). The separate [native areal sampling](MONTE_CARLO.md) and [imported-IFD result convention](MONTE_CARLO_EXECUTION.md#opt-in-imported-ifd-rorbwin-frequency-convention) apply only to their stated input and reporting domains. The existing default remains unchanged.
 
-For a checkout or release containing #311, new admitted generated engineering events use `python/engineering-v1`, `float64/1` and `direct-gross-bins/1`; see [deterministic schema 2](ARR_DESIGN_BATCH.md#bounded-independent-engineering-preparation-design-schema-2) and [MC effective schema 5](MONTE_CARLO_EXECUTION.md#api-and-cli). These pass actual gross bins through the existing loss and routing kernel once. The initially admitted domain is published ARR2019, uniform fully pervious single-ISA/burst IL/CL; deterministic schema 2 supports project IL/CL or declared uniform complete storms, while saved-plan MC supports the evidenced no-preburst and fixed/ratio complete-storm cases. Other methods explicitly refuse. New CMD-compatible generation retains its applicable Decimal contract; the existing deterministic v1, MC effective v3 and isolated research v4 identities are not migrated. The temporary default remains `python-cmd/cmd-6.44`. Software acceptance is not native or hydrological qualification.
+Supported generated engineering events use `python/engineering-v1`, `float64/1` and `direct-gross-bins/1`; see [deterministic schema 2](ARR_DESIGN_BATCH.md#bounded-independent-engineering-preparation-design-schema-2) and [MC effective schema 5](MONTE_CARLO_EXECUTION.md#api-and-cli). These pass actual gross bins through the existing loss and routing kernel once. The initially admitted domain is published ARR2019, uniform fully pervious single-ISA/burst IL/CL; deterministic schema 2 supports project IL/CL or declared uniform complete storms, while saved-plan MC supports the evidenced no-preburst and fixed/ratio complete-storm cases. Other methods explicitly refuse. New CMD-compatible generation retains its applicable Decimal contract; the existing deterministic v1, MC effective v3 and isolated research v4 identities are not migrated. The temporary default remains `python-cmd/cmd-6.44`. Software acceptance is not native or hydrological qualification.
 
 ## JSON schema and selection
 
@@ -113,7 +115,7 @@ Newly constructed schema-2 projects temporarily default to `python-cmd/cmd-6.44`
 Schema-1 files without an engine preserve their historical implicit
 `python/engineering-v1` choice; migration does **not** silently change
 computation. The intended long-term default remains the improved `python` engine.
-The next serialisation writes schema 2. An unknown engine, profile or field fails closed.
+Saving an ordinary legacy project writes schema 2. See [project schemas](PROJECT_JSON.md) for source-bound and generated cases. An unknown engine, profile or field fails closed.
 A project does not store an executable path.
 
 `run_engine_project(path)` honours the stored selection. Explicit
@@ -354,8 +356,6 @@ print tokens. Candidate states are computed Python values, not independently
 observed native states. Exact ties/sub-print times and network conservation
 are not accepted by this integration.
 
-Contract/source tests use manufactured process stubs; ordinary tests, wheel
-checks, and hosted Windows CI **do not launch RORB**. Fresh actual source and out-of-tree installed-wheel printed/scalar verification already passed through merged #100. New native CMD 6.44 observations require a separately scoped local check for a concrete unresolved feature; ordinary tests do not launch RORB.
-A real CMD success does not imply Python equivalence or prove print-site mapping.
-
-**Coordination:** bounded compatible #75/#79 and maintained regression #100 are delivered. Open CMD feature requirements are #90–#96 under #5; #103 retains deferred default physical/volume qualification after bounded #6 closure. The maintained regression owner controls case bindings, native references and frozen comparison policies. Engine code does not redefine these policies or regenerate baselines.
+Ordinary tests use process stubs. Hosted CI never launches RORB.
+See the [regression dataset](REGRESSION_DATASET.md) for recorded comparisons.
+Native execution alone cannot establish Python equivalence or physical site identity.

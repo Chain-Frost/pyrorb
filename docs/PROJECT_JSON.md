@@ -1,39 +1,44 @@
-# S5-P0 — JSON-only project files
+# PyRORB project files
 
-**Status:** initial source/model import and validation, not solver equivalence. [S5 issue #7](https://github.com/Chain-Frost/pyrorb/issues/7), [JSON-only slice #35](https://github.com/Chain-Frost/pyrorb/issues/35).
+A JSON project connects a catchment and storm to a routing engine. Use the
+[quickstart](QUICKSTART.md) for a runnable project or the [PAR guide](PAR_PROJECTS.md)
+to import existing files. Project and embedded model versions are independent.
 
-**Owner decision (11 November 2026): Ignore every TOML requirement for now.** TOML parsing, output, migrations and JSON/TOML equivalence are explicitly deferred until the rest of the project is working.
+## Which schema do I have?
 
-> **Schema migration (14 November 2026):** The original schema 1 described
-> below remains readable. New writes use schema 2 with a required
-> `"engine": {"id": "python-cmd", "numerical_profile": "cmd-6.44"}`
-> field **for newly created schema-2 projects** during CMD-first development.
-> Engine-less schema-1 projects still load as their original implicit
-> `python/engineering-v1` choice without changing source content or execution semantics. The `rainfall_profile` is independent of the numerical
-> engine. See [the three-engine execution contract](ENGINES.md).
+| Schema | How to read it |
+| --- | --- |
+| 1 | Legacy projects without an engine use `python/engineering-v1`. |
+| 2 | Ordinary projects store the engine and numerical profile. New projects default to `python-cmd/cmd-6.44`. |
+| 3 | Source bindings or an edited effective model accompany the original inputs. |
+| 4 | Generated scenarios store a generation request. Keep the five pinned assets with the project and use the [generated scenario workflow](PAR_PROJECTS.md). |
 
-> **PAR-led imports (#140, schema 3):** importing an original CMD PAR can now discover its embedded CATG/STM references, accept per-role file overrides and stage all three original byte streams under the destination project directory. The source-bound manifest records selected bindings separately from an optional editable effective S1 run. An old schema-1 or schema-2 project retains its existing interpretation. See [PAR import workflow](PAR_PROJECTS.md).
-
-**Current note (15 November 2026):** merged [#119 CLI/text-file MVP](PROJECT_BATCH_MVP.md) delivers selected-engine original/JSON event batches. The reviewed #138–#143 typed edits/PAR-led import/native export/report reading PRs extend the **same** project; source/manifest schema-1 paragraphs below are dated S5-P0 background. Current files are modern graphical CATG/STM and CMD PAR including characterised graphical `.cat`; old plain computational CAT and combined DAT excluded; saved RORBwin PAR deferred #144. 
+Keep the selected engine separate from `rainfall_profile`. A successful
+structural check does not verify the numerical method.
 
 ## Architecture and source identities
 
-- Keep the immutable S1 `RunModel` as the sole calculation-domain model. Its existing versioned JSON remains unchanged.
-- S5 adds a versioned JSON *project manifest* (historical schema 1; new ordinary projects schema 2 and source-bound edited projects schema 3). Its `model_source` is either a self-contained S1 run document (`embedded-run`) or SHA-256-pinned relative paths to original `.par`, `.catg` and `.stm` bytes (`rorb-files`).
-- Both source modes validate into the same S1 RunModel. Legacy schema-1/2 file-backed projects load their explicit hash-pinned paths and never follow embedded PAR references. **Only the opt-in PAR-led importer** reads and selects embedded paths at import time, stages exact bytes, and records its explicit overrides. Once staged, reopen does not follow original or embedded paths. No graphical-to-computational reordering or source rewriting.
-- The project selects an explicit `rainfall_profile`: `explicit`, `legacy-rorb`, or `arr-2026v1`. This records a method boundary, **not** proof of a historical/modern calculation or a default selection of rainfall guidance.
-- External rainfall, temporal patterns, curves and reference evidence can be catalogued with an independent data-profile ID, relative path and hash. Original assets are read only for verification and are otherwise opaque to S5; the S6 rainfall workpack performs semantic processing. A single project may catalogue modern and legacy data for comparison, but does not silently combine them.
+An ordinary project stores a typed `RunModel` directly (`embedded-run`) or
+references the original PAR, CATG and STM files by relative path and SHA-256
+(`rorb-files`). Both supply the same typed calculation model.
 
-The JSON project version and the S1 model's JSON schema are deliberately independent. File and method provenance are also distinct from the as-yet-unaccepted numerical solver profile.
+Only PAR-led import follows embedded references during import. It stages
+the selected bytes and records overrides. Reopening uses the staged files.
+Preserve computational order even when the drawing order differs.
+
+The rainfall profile can be `explicit`, `legacy-rorb` or `arr-2026v1`.
+External assets carry independent profile IDs, paths and hashes. Use the
+[design rainfall workflow](ARR_DESIGN_BATCH.md) to prepare storms from source data.
 
 ## Example JSON shape
 
-This is a structural illustration. SHA-256 placeholders below **must be replaced** with actual 64-character lowercase hex digests. No rainfall values in this document are recommended defaults.
+This illustrates an ordinary schema-2 project. SHA-256 placeholders below **must be replaced** with actual 64-character lowercase hex digests. No rainfall values in this document are recommended defaults.
 
 ```json
 {
   "format": "python-runoff-routing-project",
-  "schema_version": 1,
+  "schema_version": 2,
+  "engine": {"id": "python-cmd", "numerical_profile": "cmd-6.44"},
   "project_id": "example-one",
   "rainfall_profile": "legacy-rorb",
   "model_source": {
@@ -81,31 +86,30 @@ assert isinstance(loaded.run, RunModel)
 # write_project(target, Project("case-one", "explicit", EmbeddedRun(run)))
 ```
 
-Windows-friendly direct CLI; no argparse dependency:
+To create and inspect a new project from Windows PowerShell, run
 
 ```powershell
+py -3.14 -m pyrorb.project_json import-rorb case-one legacy-rorb "C:\models\case\reference.par" "C:\models\case\catchment.catg" "C:\models\case\storm.stm" "C:\models\case\project.json"
 py -3.14 -m pyrorb.project_json validate "C:\models\case\project.json"
 py -3.14 -m pyrorb.project_json inspect "C:\models\case\project.json"
-py -3.14 -m pyrorb.project_json import-rorb case-one legacy-rorb "C:\models\case\reference.par" "C:\models\case\catchment.catg" "C:\models\case\storm.stm" "C:\models\case\project.json"
 ```
 
 The validation output deliberately reports `structural_only` and `numerical_parity: not_assessed`; it never launches RORB or the Python solver.
 
 ## PAR-led import and editable source-bound projects
 
-See [the end-to-end CLI/API examples and exact path semantics](PAR_PROJECTS.md). Original PAR/CATG/STM files are hash-pinned and remain byte-identical; an edited S1 run is stored as an effective settings overlay (project schema 3). `load_project(path).run`, selected-engine execution and `export-run` consume the effective typed model, not stale original parameters. `save_project_as` creates a new manifest and copies the immutable source closure if the project is relocated; it never overwrites files. The separate native-runnable CMD packaging and PAR semantic writer belong to #141 and are **not** provided by this operation.
+See [the end-to-end CLI/API examples and exact path semantics](PAR_PROJECTS.md). Original PAR/CATG/STM files are hash-pinned and remain byte-identical; an edited S1 run is stored as an effective settings overlay (project schema 3). `load_project(path).run`, selected-engine execution and `export-run` consume the effective typed model, not stale original parameters. `save_project_as` creates a new manifest and copies the immutable source closure if the project is relocated; it never overwrites files. For a runnable native package, use [CMD export](NATIVE_CMD_EXPORT.md).
 
 ## Security and path rules
 
 File references use forward-slash project-relative paths even on Windows. The selected project directory itself can be local, mapped drive or UNC. Entries reject absolute/drive/UNC references, parent traversal, empty path components and unsafe separators. Readers deliberately resolve symlinks **solely to establish physical containment**, verify original SHA-256 and impose a 64 MiB first-slice file-size bound. Original path spelling and source bytes are retained. Exclusive-create writes never clobber a file.
 
-## Unsupported and deferred
+## Input limits
 
-- Old plain computational `.cat`, combined `.dat`, RORBwin saved-`.par` *settings import*, uncharacterised S1 dialects and additional external rainfall file parsing remain unsupported. Characterised modern graphical content named `.cat` is supported. Known RORBwin saved-PAR structures are now positively recognised and reported as deferred rather than partially parsed as CMD.
-- The S5-P1 adapter now executes already supplied, supported DESIGN storms through the strict Python S2 reference. This computes unvalidated Python ordinates; it is not RORB native parity or modern ARR rainfall generation. Full native comparisons and an accepted numerical profile remain future work.
-- Legacy ARR/RORB rainfall preparation and ARR Data Hub 2026v1 methods remain separate in S6 [#33](https://github.com/Chain-Frost/pyrorb/issues/33). Neither climate adjustments nor rainfall bursts are generated by this S5 layer.
-
-**Stage #7 stays open.** A passing JSON import/validation test does not establish historical RORB, modern ARR, S2, S3, ensemble or Monte Carlo equivalence.
+The CMD importer accepts characterised graphical CATG content, including
+supported files named `.cat`. Plain computational CAT and combined DAT files
+are excluded. Use the [saved RORBwin workflow](PAR_PROJECTS.md#run-an-original-saved-rorbwin-project)
+for supported RORBwin settings. The single-storm runner requires prepared rainfall.
 
 ## Project-to-project comparison and S1 export (no solver)
 
@@ -126,11 +130,11 @@ Exit codes for compare: **0** when the verified configurations match, **1** when
 
 Historic and current ARR rainfall-method profiles deliberately compare as **different** even if the underlying nominal S1 storm model happens to be identical.
 
-## S5-P1: Run and compare stored JSON projects using S1/S2
+## Run and compare stored projects
 
-Only explicit or legacy-rorb projects with an already supplied S1-validated DESIGN storm may execute through the existing strict Python S2 integration API. Modern arr-2026v1 projects must fail closed until S6 generates a separately validated storm. Unprocessed rainfall, temporal-pattern and curve assets also reject; external reference-only assets remain metadata.
-
-run_project(Path) verifies the project JSON and every referenced source byte before invoking the pre-existing pure Python solver. It returns full named print-location series, project/model/source SHA-256 hashes and status computed_unvalidated with native_parity_status not_assessed. All computed times are model elapsed, not the native RORB_CMD printed increment/time labels. No input files are modified.
+Use the [engine API](ENGINES.md#json-schema-and-selection) for the stored
+selection and [project batches](PROJECT_BATCH_MVP.md) for ordered events.
+Compare physical times separately from native printed clocks.
 
 compare_routed_projects(left,right) requires the same declared rainfall profile and separately compares S1 model identity, external asset descriptors, print-location identities and *exact* Python ordinates. There is no tolerance change, time shift or guess about a native HydNNN column.
 
@@ -141,7 +145,7 @@ py -3.14 -m pyrorb.project_json compare-runs "C:\models\historic\project.json" "
 
 The run command writes one exclusive-create JSON report and returns 0 only when successful; a missing, unsupported, or existing destination returns 2. compare-runs returns 0 when both verified configurations and outputs match, 1 for valid differences and 2 for invalid/unsupported input. Existing compare is configuration-only and does not invoke the solver. Long-form model-elapsed CSV is available via ExecutedProject.to_csv().
 
-Native CMD/GUI comparison requires separately verified engine hashes, raw reference data, explicit print-site mapping and the frozen S2 tolerance policy; none is automatically inferred from an equal Python result. S6 owns ARR2016/2026 source processing; TOML remains deferred.
+Native CMD/GUI comparison requires separately verified engine hashes, raw reference data, explicit print-site mapping and the frozen S2 tolerance policy; none is automatically inferred from an equal Python result.
 
 ## Portable source comparisons and Windows filenames
 
@@ -155,14 +159,11 @@ This is a source/provenance safeguard, not a native RORB or rainfall-method pari
 
 The [S5 native review contract](S5_RECORDED_NATIVE_REVIEW.md) documents the `review-native` CLI. An actual 201-row CMD replay verified source evidence but **failed frozen printed parity: 11/201 within budget, maximum 0.22707849 m³/s**. The native column mapping is caller-asserted; numerical acceptance remains `unassessed`.
 
-## S5 interoperability acceptance (16 November 2026)
+## Interoperability evidence
 
-Merged #138–#141 support typed editing, PAR-led source import and native
-CMD package export. [Canonical ryan-tools reader PR #165](https://github.com/Chain-Frost/pyrorb/pull/165)
-has now merged as the reviewed canonical #142 reader dependency. The
-[S5 interoperability guide](S5_INTEROPERABILITY.md) and
-[#143 acceptance receipt](work/2026-11-15-issue143-s5-acceptance.md)
-identify the corresponding qualified workflows.
+PyRORB includes its own report readers. See the [interoperability guide](S5_INTEROPERABILITY.md)
+and [historical acceptance record](work/2026-11-15-issue143-s5-acceptance.md)
+for the original reader environment and portability checks.
 
 The [five genuine native CMD 6.44 runs](work/2026-11-16-issue143-native-acceptance.md)
 used the reviewed #142 dependency in an external installed-wheel environment:
