@@ -1,5 +1,7 @@
 # Current work and evidence index
 
+- [ENG8 formula divergence (#103, #116)](2026-12-27-eng8-formula-divergence.md) — continuous storage-state reference, fixed-grid convergence, control-timing attribution and retained CMD compatibility departure.
+
 - [ENG6 conservative transfer fluxes and mixed controls (#494)](2026-12-27-eng6-conservative-transfers.md).
 - [ENG6 conservative prescribed inflows (#494)](2026-12-27-eng6-conservative-inflows.md) — exact actual-flux source addition, bounded 6/13 authored cases and continuity.
 - [ENG6 independent transfer and network control execution (#116)](2026-12-27-eng6-transfer-qualification.md) — retained authored/native evidence, full matched series metrics and explicit capability boundaries.

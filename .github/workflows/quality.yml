@@ -129,6 +129,8 @@ jobs:
             'tests/test_cmd_extended_reaches.py',
             'tests/test_cmd342_translation.py',
             'tests/test_cmd_channel_io.py',
+            'tests/test_formula_continuous_oracle.py',
+            'tests/test_formula_transfer_analytic.py',
             'tests/test_fixed_storage_source.py',
             'tests/test_cmd_prescribed_storage.py',
             'tests/test_cmd_gauging.py',
@@ -311,6 +313,8 @@ jobs:
           $transferBalances = (Resolve-Path 'tests/test_engineering_transfer_network.py').Path
           $conservativeTransfers = (Resolve-Path 'tests/test_conservative_external_inflows.py').Path
           $transferFluxes = (Resolve-Path 'tests/test_adaptive_transfer_fluxes.py').Path
+          $formulaOracle = (Resolve-Path 'tests/test_formula_continuous_oracle.py').Path
+          $formulaAnalytic = (Resolve-Path 'tests/test_formula_transfer_analytic.py').Path
           $areaFreeTransfers = (Resolve-Path 'tests/test_area_free_channel_routing.py').Path
           $crossIsaTransfers = (Resolve-Path 'tests/test_cmd_gauging.py').Path
           $mc = (Resolve-Path 'tests/test_monte_carlo_execution.py').Path
@@ -334,6 +338,8 @@ jobs:
             $transferBalances,
             $conservativeTransfers,
             $transferFluxes,
+            $formulaOracle,
+            $formulaAnalytic,
             "${areaFreeTransfers}::test_conservative_area_free_nonlinear_actual_volume_and_sites",
             "${areaFreeTransfers}::test_area_free_transfer_storage_public_diagnostics",
             "${areaFreeTransfers}::test_area_free_transfer_storage_and_delay_public_dispatch",
