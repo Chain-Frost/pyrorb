@@ -1,7 +1,10 @@
 """Matched wet CMD 6.44 observations for #343 and the source boundary."""
 
+import csv
+import io
 import json
 import math
+import pickle
 from dataclasses import replace
 from decimal import Decimal
 from hashlib import sha256
@@ -11,11 +14,13 @@ from typing import Literal, TypedDict, cast
 
 import pytest
 
+from pyrorb import calibration, calibration_diagnostics, multi_event, multi_site
 from pyrorb._cmd644.models import DischargeTable
 from pyrorb._cmd644.precision import UnsupportedNumericPath
 from pyrorb._cmd644.routing import interpolate_channel_io
 from pyrorb.cmd_deviation import assess_cmd_deviation
-from pyrorb.engine_execution import run_engine_project
+from pyrorb.cmd_engine import run_cmd_model
+from pyrorb.engine_execution import run_cli, run_engine_project
 from pyrorb.engine_types import (
     CONSERVATIVE_ADAPTIVE_PROFILE,
     CONSERVATIVE_THETA_PROFILE,
@@ -24,6 +29,7 @@ from pyrorb.engine_types import (
     EngineSelection,
 )
 from pyrorb.integration import RunResult, parse_run_bytes, prepare_run_model, run_conservative_model, run_model
+from pyrorb.mcp_results import summarize_result_file
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_batch import (
     BatchConfigError,
@@ -36,7 +42,7 @@ from pyrorb.project_batch import (
 from pyrorb.project_batch import (
     main as batch_main,
 )
-from pyrorb.project_json import EmbeddedRun, Project, import_rorb_project, write_project
+from pyrorb.project_json import EmbeddedRun, Project, import_rorb_project, load_project, write_project
 from pyrorb.reach_routing import RoutingNumericalError
 from pyrorb.rorb_codec import RorbFormatError, original_bytes, parse_catg, parse_design_stm, serialize_design_stm
 from pyrorb.rorb_model import ChannelIOFormula, RunModel, from_json, to_json
@@ -328,6 +334,7 @@ def test_engineering_multiple_concentrated_controls() -> None:
     ).model
     fresh = run_model(model)
     assert run_model(model, prepared=prepare_run_model(model)) == fresh
+    assert fresh.warnings[0].control_indices_one_based == (2, 3)
     first, second = fresh.numerical.channel_transfers
     assert (first.control_index_one_based, second.control_index_one_based) == (2, 3)
     assert second.upstream == first.downstream
@@ -586,6 +593,7 @@ def test_engineering_compiled_transfer_reach_equivalence(case_id: str, tmp_path:
     assert compiled.hydrographs == reference.hydrographs
     assert compiled.diagnostic_flows == reference.diagnostic_flows
     assert compiled.python_diagnostics == reference.python_diagnostics
+    assert compiled.warnings == reference.warnings
 
 
 @pytest.mark.parametrize("case_id", ["inflow", "formula", "table-valid-in", "diversion-0", "lateral-prescribed"])
@@ -753,3 +761,172 @@ def test_conservative_prescribed_source_actual_volumes_and_reporting(
         assert compiled.physical_time_hours == output.physical_time_hours
         assert compiled.diagnostic_flows == output.diagnostic_flows
         assert compiled.python_diagnostics == output.python_diagnostics
+
+
+@pytest.mark.parametrize("case_id", ["formula", "formula-in", "inflow", "table-valid"])
+@pytest.mark.parametrize(
+    ("engine", "profile"),
+    [
+        ("python-cmd", "cmd-6.44"),
+        ("python", "engineering-v1"),
+        ("python", CONSERVATIVE_THETA_PROFILE),
+        ("python", CONSERVATIVE_ADAPTIVE_PROFILE),
+    ],
+)
+def test_formula_transfer_warning_is_nonfatal_and_scoped(
+    case_id: str, engine: str, profile: str, tmp_path: Path
+) -> None:
+    model = _parsed_transfer_case(NATIVE[case_id])
+    path = tmp_path / "project.json"
+    selection = EngineSelection.for_engine(engine, profile)
+    write_project(path, Project("warning", "explicit", EmbeddedRun(model), engine=selection))
+    outcome = run_engine_project(path)
+    assert outcome.status == "computed_unvalidated", outcome.diagnostics
+    assert not outcome.diagnostics
+    if case_id.startswith("formula"):
+        (warning,) = outcome.warnings
+        assert warning.code == "formula_transfer_timestep_sensitivity"
+        assert warning.engine == engine
+        assert warning.numerical_profile == profile
+        assert warning.control_indices_one_based == (2,)
+        assert warning.evidence_id == "2026-12-27-eng8-formula-divergence"
+        assert "one retained clipped-withdrawal witness" in warning.message
+        assert "not a general error bound" in warning.message
+        assert json.loads(outcome.to_json())["warnings"] == [warning.to_dict()]
+    else:
+        assert not outcome.warnings
+        assert "warnings" not in outcome.to_dict()
+
+
+def test_formula_warnings_in_compact_cmd_and_silent_code9(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = NATIVE["formula"]
+    model = parse_run_bytes(
+        _original(source, "run.par"),
+        _original(source, "catchment.catg").replace(b"19,1,0,0,0", b"9,1,0,0,0"),
+        _original(source, "storm.stm"),
+    ).model
+    path = tmp_path / "project.json"
+    write_project(path, Project("warning", "explicit", EmbeddedRun(model)))
+    loaded = load_project(path)
+    direct_cmd = run_cmd_model(loaded, "test")
+    compact = run_cmd_model(loaded, "test", detailed_diagnostics=False)
+    assert direct_cmd.warnings == compact.warnings
+    assert direct_cmd.hydrographs == compact.hydrographs
+    direct = run_model(model)
+    assert direct.warnings[0].control_indices_one_based == (2,)
+    assert json.loads(direct.to_json())["warnings"][0]["code"] == direct.warnings[0].code
+    assert direct.to_csv().splitlines()[0].endswith("warning_codes,warning_control_indices_one_based")
+
+    failed = run_engine_project(path, selection=EngineSelection.for_engine("python"), cmd_implementation="numba")
+    assert failed.status == "invalid_input"
+    assert failed.diagnostics[0].code == "unused_cmd_implementation"
+    assert not failed.warnings
+    assert "warnings" not in failed.to_dict()
+    assert run_cli([str(path), str(tmp_path / "result.json")]) == 0
+    assert capsys.readouterr().err.count("Warning [formula_transfer_timestep_sensitivity]") == 1
+    inspected = summarize_result_file(tmp_path / "result.json")
+    assert inspected["warning_count"] == 1
+    assert inspected["first_warning_codes"] == [direct_cmd.warnings[0].code]
+
+    batch = run_project_events(path, (ProjectEvent("first"), ProjectEvent("second")))
+    assert batch.succeeded
+    assert batch.warnings == direct_cmd.warnings
+    assert batch.to_text().count("Warning [formula_transfer_timestep_sensitivity]") == 1
+    assert "Affected completed events: 2" in batch.to_text()
+    records = tuple(csv.DictReader(io.StringIO(batch.to_csv())))
+    assert records
+    assert all(row["warning_codes"] == direct_cmd.warnings[0].code for row in records)
+    assert all(row["warning_control_indices_one_based"] == "2" and not row["error_code"] for row in records)
+    result = tmp_path / "batch.json"
+    result.write_text(batch.to_json(), encoding="utf-8")
+    batch_summary = summarize_result_file(result)
+    assert batch_summary["warning_event_count"] == 2
+    assert batch_summary["first_warning_codes"] == [direct_cmd.warnings[0].code]
+
+
+def test_formula_control_indices_follow_immutable_model_edits_and_roundtrip() -> None:
+    model = _parsed_transfer_case(NATIVE["formula"])
+    encoded = to_json(model)
+    assert "formula_control_indices_one_based" not in encoded
+    decoded = from_json(encoded)
+    assert isinstance(decoded, RunModel)
+    assert decoded.catchment.formula_control_indices_one_based == (2,)
+    restored = cast("RunModel", pickle.loads(pickle.dumps(model)))  # noqa: S301 -- locally created immutable model
+    assert restored == model
+    assert restored.catchment.formula_control_indices_one_based == (2,)
+    prescribed = _parsed_transfer_case(NATIVE["inflow"])
+    edited = replace(model.catchment, controls=prescribed.catchment.controls)
+    assert edited.formula_control_indices_one_based == ()
+
+
+@pytest.mark.parametrize("case_id", ["formula", "inflow"])
+def test_formula_calibration_model_warnings(case_id: str, tmp_path: Path) -> None:
+    path = tmp_path / "project.json"
+    write_project(path, Project("calibration", "explicit", EmbeddedRun(_parsed_transfer_case(NATIVE[case_id]))))
+    outcome = run_engine_project(path)
+    target = calibration.Target("event", outcome.hydrographs[0].print_id, peak_m3_s=1.0)
+    trial = calibration.Trial(1.35, 0, 0, 0.8)
+    report = calibration.search(path, target, (trial,), budget=1)
+    (row,) = report.results
+    assert row.status == "computed_unvalidated"
+    assert row.scores is not None
+
+    candidate = multi_site.Candidate("candidate", (multi_site.IsaTrial(1, "linked", trial),))
+    site_report = multi_site.search(path, (target,), (candidate,), budget=1)
+    (site_row,) = site_report.results
+    assert site_row.status == "computed_unvalidated"
+    assert site_row.scores == (row.scores,)
+
+    expected = outcome.warnings if case_id == "formula" else ()
+    assert report.model_warnings == site_report.model_warnings == expected
+    for encoded in (report.to_json(), site_report.to_json()):
+        data = json.loads(encoded)
+        if expected:
+            assert data["model_warnings"] == [warning.to_dict() for warning in expected]
+        else:
+            assert "model_warnings" not in data
+
+    (csv_row,) = tuple(csv.DictReader(io.StringIO(report.to_csv())))
+    if expected:
+        assert csv_row["model_warning_codes"] == expected[0].code
+        assert csv_row["model_warning_control_indices_one_based"] == "2"
+    else:
+        assert "model_warning_codes" not in csv_row
+
+    second_path = tmp_path / "second.json"
+    model = _parsed_transfer_case(NATIVE[case_id])
+    storm = replace(model.storm, depths_mm=tuple(depth * 2 for depth in model.storm.depths_mm))
+    write_project(second_path, Project("second", "explicit", EmbeddedRun(replace(model, storm=storm))))
+    events = (
+        multi_event.Event(path, target, 1),
+        multi_event.Event(second_path, replace(target, event_id="second"), 1),
+    )
+    multi_candidate = multi_event.Candidate(
+        "candidate",
+        trial.kc,
+        trial.m,
+        tuple(multi_event.EventLoss(e.target.event_id, trial.il_mm, trial.cl_mm_h) for e in events),
+    )
+    event_report = multi_event.search(events, (multi_candidate,), objective="peak_error_m3_s", budget=2)
+    nested = json.loads(event_report.to_json())["reports"]
+    assert len(nested) == 2
+    for data in nested:
+        if expected:
+            assert data["model_warnings"] == [warning.to_dict() for warning in expected]
+        else:
+            assert "model_warnings" not in data
+
+    replayed = calibration_diagnostics.replay(event_report, "candidate", {"event": path, "second": second_path})
+    assert len(replayed) == 2
+    for replay in replayed:
+        assert replay.warnings == expected
+        replay_data = json.loads(replay.to_json())
+        replay_rows = tuple(csv.DictReader(io.StringIO(replay.to_csv())))
+        assert replay_rows
+        if expected:
+            assert replay_data["warnings"] == [warning.to_dict() for warning in expected]
+            assert all(row["warning_codes"] == expected[0].code for row in replay_rows)
+            assert all(row["warning_control_indices_one_based"] == "2" for row in replay_rows)
+        else:
+            assert "warnings" not in replay_data
+            assert "warning_codes" not in replay_rows[0]

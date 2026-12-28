@@ -128,7 +128,11 @@ class MultiReport:
         raise ValueError(message)
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), sort_keys=True, allow_nan=False, indent=2)
+        data = asdict(self)
+        for item in data["reports"]:
+            if not item["model_warnings"]:
+                del item["model_warnings"]
+        return json.dumps(data, sort_keys=True, allow_nan=False, indent=2)
 
 
 @dataclass(frozen=True, slots=True)

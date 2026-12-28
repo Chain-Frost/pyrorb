@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Never, Protocol, cast
 
+from ._engine_warnings import formula_transfer_warnings, warning_line
 from ._output import NewFiles
 from .arr_data import ARRFormatError
 from .bom_ifd import read_bom_ifd_csv
@@ -720,6 +721,13 @@ def write_mc_frequency(
             )
         if anchor_binding is not None:
             report["ifd_anchor_binding"] = anchor_binding
+        effective_selection = loaded.project.engine if selection is None else selection
+        model_warnings = formula_transfer_warnings(
+            loaded.run.catchment, effective_selection.engine, effective_selection.numerical_profile
+        )
+        if model_warnings:
+            report["model_warnings"] = [item.to_dict() for item in model_warnings]
+            text_output += "".join(f"Model-level {warning_line(item)}\n" for item in model_warnings)
         report.update(source_effective_request=str(request.absolute()), source_ledger=str(ledger.absolute()))
         outputs.write(paths[0], json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
         outputs.write(paths[2], text_output)

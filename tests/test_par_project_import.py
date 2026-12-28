@@ -1130,12 +1130,38 @@ def _saved_mc_frequency_arguments(tmp_path: Path) -> tuple[list[str], tuple[int,
     ], durations
 
 
+def test_saved_mc_frequency_summary_retains_formula_warning(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args, durations = _saved_mc_frequency_arguments(tmp_path)
+    source = tmp_path / "catchment.catg"
+    raw = source.read_bytes()
+    # GE 6.52 graphical transfer authoring has a separate admission gate.
+    # Use the supported empty GE002 header with the same ordered controls.
+    raw = (
+        b"Synthetic saved formula project\nC RORB_GE 002\nC #NODES\nC 0\nC #REACHES\nC 0\n"
+        b"C #STORAGES\nC 0\nC #INFLOW/OUTFLOW\nC 0\nC END RORB_GE\n" + raw.split(b"C END RORB_GE\n", 1)[1]
+    )
+    # A synthetic discharge-dependent code 9 inlet immediately before the
+    # print; no change to the rainfall or saved sampling plan.
+    raw = raw.replace(b"Reach Final\n0\n", b"Reach Final\n7\nOutlet\n0\n", 1)
+    source.write_bytes(raw.replace(b"7,PRINT", b"9,1,0,1,0\nFormula inlet\n0.5,2,0.7,1,-99\n7,PRINT", 1))
+    assert saved_mc_main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "computed_unvalidated"
+    assert [item["duration_min"] for item in report["durations"]] == list(durations)
+    (warning,) = report["model_warnings"]
+    assert warning["code"] == "formula_transfer_timestep_sensitivity"
+    assert warning["engine"] == "python-cmd"
+    assert warning["control_indices_one_based"] == [9]
+    assert all(item["draw_status_counts"] == {"computed_unvalidated": 4} for item in report["durations"])
+
+
 def test_saved_mc_cli_frequency_preserves_repeated_rare_anchor_and_all_durations(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     args, durations = _saved_mc_frequency_arguments(tmp_path)
     assert saved_mc_main(args) == 0
     report = json.loads(capsys.readouterr().out)
+    assert "model_warnings" not in report
     assert report["engine"] == "python-cmd"
     assert report["native_parity_status"] == "not_assessed"
     assert report["status"] == "computed_unvalidated"

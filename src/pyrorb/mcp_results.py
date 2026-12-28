@@ -74,6 +74,7 @@ def _single(item: dict[str, object]) -> dict[str, object]:
         _fail("Unsupported single-project result status")
     graphs = _list(item.get("hydrographs"), "hydrographs")
     diagnostics = _list(item.get("diagnostics"), "diagnostics")
+    warnings = _warning_codes(item)
     return {
         "kind": "single_project",
         "status": status,
@@ -86,6 +87,7 @@ def _single(item: dict[str, object]) -> dict[str, object]:
         "selection_source": item.get("selection_source"),
         "hydrograph_count": len(graphs),
         "diagnostic_count": len(diagnostics),
+        **({"warning_count": len(warnings), "first_warning_codes": warnings[:MAX_FAILURES]} if warnings else {}),
         "first_diagnostic_codes": [
             entry.get("code") for entry in (_object(value, "diagnostic") for value in diagnostics[:MAX_FAILURES])
         ],
@@ -93,6 +95,13 @@ def _single(item: dict[str, object]) -> dict[str, object]:
         "numerical_acceptance": item.get("numerical_acceptance"),
         "implementation_revision": item.get("implementation_revision"),
     }
+
+
+def _warning_codes(item: dict[str, object]) -> list[str]:
+    return [
+        _string(_object(value, "warning").get("code"), "warning.code")
+        for value in _list(item.get("warnings", []), "warnings")
+    ]
 
 
 def _batch(item: dict[str, object]) -> dict[str, object]:
@@ -110,12 +119,23 @@ def _batch(item: dict[str, object]) -> dict[str, object]:
     if item.get("status_counts") != observed:
         _fail("Persisted batch status counts do not match individual outcomes")
     failures = [row for row in rows if row["status"] != "computed_unvalidated"]
+    warning_rows = [_warning_codes(row) for row in rows]
+    warning_codes = list(dict.fromkeys(code for codes in warning_rows for code in codes))
     return {
         "kind": "event_batch",
         "requested_event_count": expected,
         "completed_event_count": statuses.count("computed_unvalidated"),
         "status_counts": observed,
         "failed_event_count": len(failures),
+        **(
+            {
+                "warning_event_count": sum(bool(codes) for codes in warning_rows),
+                "warning_count": sum(map(len, warning_rows)),
+                "first_warning_codes": warning_codes[:MAX_FAILURES],
+            }
+            if warning_codes
+            else {}
+        ),
         "first_failures": [
             {
                 "event_id": row.get("event_id"),

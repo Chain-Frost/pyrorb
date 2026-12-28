@@ -37,7 +37,10 @@ class ExecutedProject:
 
     def to_json(self) -> str:
         """Report computed ordinates without claiming native clock or numerical parity."""
-        return json.dumps(asdict(self), indent=2, sort_keys=True, allow_nan=False) + "\n"
+        payload = asdict(self)
+        if not self.calculation.warnings:
+            del payload["calculation"]["warnings"]
+        return json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n"
 
     def to_csv(self) -> str:
         """Return the existing S2 long-form CSV with model-elapsed time only."""

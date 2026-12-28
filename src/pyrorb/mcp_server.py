@@ -258,6 +258,7 @@ def run_project(
         "implementation_revision": outcome.implementation_revision,
         "source_file_hashes": list(outcome.source_file_hashes),
         "diagnostics": [asdict(item) for item in outcome.diagnostics[:10]],
+        **({"warnings": [item.to_dict() for item in outcome.warnings]} if outcome.warnings else {}),
         "output_path": str(target),
         "hydrographs_in": str(target),
     }
@@ -299,6 +300,14 @@ def run_project_events(
         "requested_event_count": len(report.outcomes),
         "status_counts": dict(sorted(Counter(str(item.status) for item in report.outcomes).items())),
         "failed_event_count": len(failed),
+        **(
+            {
+                "warnings": [item.to_dict() for item in report.warnings],
+                "warning_event_count": sum(bool(item.warnings) for item in report.outcomes),
+            }
+            if report.warnings
+            else {}
+        ),
         "first_failures": [
             {
                 "event_id": item.event_id,

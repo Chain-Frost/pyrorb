@@ -8,14 +8,15 @@ from collections import Counter
 from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from functools import partial
 from itertools import islice
 from pathlib import Path
 from queue import Full, Queue
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, TypeVar, cast
 
+from ._engine_warnings import formula_transfer_warnings
 from ._mc_ledger import (
     STATUS_OK,
     MCRunError,
@@ -301,6 +302,9 @@ def simulate_mc(
     )
     if reach_runtime:
         report["reach_runtime"] = reach_runtime
+    model_warnings = formula_transfer_warnings(loaded.run.catchment, selected.engine, selected.numerical_profile)
+    if model_warnings:
+        report["model_warnings"] = [item.to_dict() for item in model_warnings]
     return report
 
 
@@ -424,6 +428,8 @@ def execute_mc_request(
             ledger_path, request_header.event_count, counts, zeros, expected_ledger.hexdigest()
         )
     )
+    if not resume and "model_warnings" in header:
+        summary = replace(summary, model_warnings=tuple(cast("list[dict[str, object]]", header["model_warnings"])))
     metrics.aggregation_seconds = time.perf_counter() - started
     return summary
 

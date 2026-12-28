@@ -13,7 +13,7 @@ from typing import Literal
 
 from ._hydrograph import first_peak_index
 from .calibration import SearchReport, TrialResult, physical_volume_m3, score
-from .engine_types import EngineOutcome, EngineSelection
+from .engine_types import EngineOutcome, EngineSelection, EngineWarning
 from .multi_event import CandidateResult, MultiReport
 
 
@@ -54,16 +54,31 @@ class Diagnostics:
     observed_first_peak_index: int | None
     modelled_first_peak_index: int | None
     samples: tuple[Sample, ...]
+    warnings: tuple[EngineWarning, ...] = ()
 
     def to_json(self) -> str:
         """Include model and trial provenance, signed scores, indices and all replay samples."""
-        return json.dumps(asdict(self), sort_keys=True, allow_nan=False, indent=2)
+        data = asdict(self)
+        if not self.warnings:
+            data.pop("warnings")
+        return json.dumps(data, sort_keys=True, allow_nan=False, indent=2)
 
     def to_csv(self) -> str:
         """Write clock-aligned discharge rows. Undefined values are empty fields."""
         stream = io.StringIO()
         writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow(("phase", "candidate_id", "event_id", "print_id", "trial_id", *Sample.__annotations__))
+        warning_columns = ("warning_codes", "warning_control_indices_one_based") if self.warnings else ()
+        warning_cells = (
+            (
+                ";".join(item.code for item in self.warnings),
+                ";".join(",".join(map(str, item.control_indices_one_based)) for item in self.warnings),
+            )
+            if self.warnings
+            else ()
+        )
+        writer.writerow(
+            ("phase", "candidate_id", "event_id", "print_id", "trial_id", *Sample.__annotations__, *warning_columns)
+        )
         for row in self.samples:
             writer.writerow(
                 (
@@ -73,6 +88,7 @@ class Diagnostics:
                     self.print_id,
                     self.result.trial_id,
                     *asdict(row).values(),
+                    *warning_cells,
                 )
             )
         return stream.getvalue()
@@ -148,4 +164,5 @@ def _diagnostics(
         _first_peak(observed),
         _first_peak(modelled),
         samples,
+        result.warnings,
     )

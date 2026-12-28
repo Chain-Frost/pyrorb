@@ -10,7 +10,7 @@
 | Deferred evidence | Use the [single test-machine handoff](https://github.com/Chain-Frost/pyrorb/issues/451) for outstanding Windows observations and offline ARR donor replay. | #451, #407 |
 | Deterministic rainfall | Qualify native representative selection, preburst pattern selection and sampled losses below preburst. Keep engineering rankings separately identified. | #8, #152, #273, #323 |
 | Rainfall interoperability | Assess optional PyTUFLOW inputs independently of the verified Datapack resource path. | #63, #407 |
-| Routing | Qualify remaining loss, reporting, linear reach, PyRomb import and continuity boundaries against supported native cases. | #4, #5, #90–#92, #96, #103 |
+| Routing | Qualify remaining loss, reporting, linear reach, PyRomb import and continuity boundaries against supported native cases. [ENG9](work/2026-12-27-eng9-adaptive-flux-shape.md) identifies prospective flux-shape refinement; wider comparable-accuracy and throughput qualification before an opt-in profile. | #4, #5, #90–#92, #96, #103 |
 | Advanced controls | Preserve explicit refusals pending evidence for spatial inputs, storage design, unqualified transfer combinations (observed events, tabulated/weir conservative storage, negative translations, #494), native FIT, impervious methods and raw excess flags. | #114–#118, #353, #398 |
 | Monte Carlo | Assess physical catchment comparisons, simulation budgets, native effective state, rainfall tails and annual applicability. | #9, #148, #150, #228 |
 | Release | Review the final MVP designation separately from software delivery. | #10, [#213](https://github.com/Chain-Frost/pyrorb/issues/213) |

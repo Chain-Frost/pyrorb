@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
+from ._engine_warnings import warning_line
 from ._output import write_new_file
 from .cmd_engine import (
     CMD_PROFILE,
@@ -431,6 +432,10 @@ def _python_outcome(
         physical_time_hours=clock,
         internal_quantities="python_available",
         python_diagnostics=diagnostics,
+        warnings=tuple(
+            replace(warning, numerical_profile=base.effective_selection.numerical_profile)
+            for warning in result.warnings
+        ),
     )
 
 
@@ -468,6 +473,7 @@ def _python_cmd(
         python_diagnostics=computed.diagnostics,
         diagnostic_flows=computed.diagnostic_flows,
         raw_rainfall_excess=computed.raw_rainfall_excess,
+        warnings=computed.warnings,
     )
 
 
@@ -714,6 +720,8 @@ def run_cli(argv: list[str]) -> int:
     except (OSError, ValueError, TypeError) as exc:
         print(f"Project execution failed: {exc}", file=sys.stderr)
         return 2
+    for warning in outcome.warnings:
+        print(warning_line(warning), file=sys.stderr)
     print(
         json.dumps(
             {
