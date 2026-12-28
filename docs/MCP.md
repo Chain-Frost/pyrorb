@@ -174,6 +174,46 @@ run it with an explicitly new output path and `allow_write=true`, then call
 `get_result_summary` on the generated JSON. Read the full existing report
 when detailed ordinates are actually required.
 
+### Export saved peaks for a spatial workflow
+
+Use the Python API `pyrorb.spatial_results.project_spatial_results` with the
+CATG-backed project and its saved single-event result. Supply each binding
+from a computed `hydrographs[].print_id` to the exact destination layer and
+feature `id`. Verify those feature associations against the GIS source before
+exporting. The allowed layers are `reaches`, `centroids`, `confluences` and
+`basins`. The same feature can appear only once per layer in the exchange.
+
+```python
+import json
+from pathlib import Path
+
+from pyrorb.spatial_results import SpatialBinding, project_spatial_results
+
+exchange = project_spatial_results(
+    Path("project.json"),
+    Path("result.json"),
+    [SpatialBinding(role="confluences", feature_id="outlet", series_id="print_1")],
+)
+with Path("spatial-results.json").open("x", encoding="utf-8") as out:
+    out.write(json.dumps(exchange, indent=2, allow_nan=False) + "\n")
+```
+
+The `pyrorb.spatial.v1` JSON includes `model_sha256`, the SHA-256 of the
+verified CATG bytes. `provenance.effective_model_sha256` retains the separate
+saved run-model identity, along with the project, result and source hashes
+and available runtime provenance. The exchange carries the event, stored
+and effective engine selections, effective settings and original warnings.
+Each row gives `role`, `feature_id`, `series_id`, `peak_m3s` and
+`peak_time_hours`. The time uses the first occurrence of a nonzero peak on the
+saved physical clock. A zero peak has a JSON `null` time. Geometry, joins
+and source files stay with the spatial application.
+
+The API requires `computed_unvalidated` status, complete finite discharge
+and a project whose effective catchment matches its hash-verified CATG. It
+checks that the saved result belongs to that project and keeps the original
+qualification labels. The projection reads existing inputs and returns a
+dictionary. The caller controls any file write.
+
 ### Execution tool contracts
 
 | Tool | Source | Artifacts | Limits |
