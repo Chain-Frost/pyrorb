@@ -1,6 +1,6 @@
 # Independent Python engineering method and qualification boundaries
 
-**Current stage status (15 November 2026):** The bounded improved method, explicit-event batches and CMD-referenced deviation audit are delivered through merged #97/#99/#101/#102, and [#6](https://github.com/Chain-Frost/pyrorb/issues/6) is **closed**. The owner accepts approximately 0.3% differences for this stage, not a strict metric-specific limit: maximum peak **0.186%**, maximum ordinate relative to CMD peak **0.334%**, and trapezoidal volume **0.805%** (the last is outside 0.3%). The wider volume/continuity questions remain under [deferred #103](https://github.com/Chain-Frost/pyrorb/issues/103), and source/feature completeness under [#5](https://github.com/Chain-Frost/pyrorb/issues/5). Prospective criteria and numerical discussion below are retained as method context, not grounds to reopen accepted bounded work.
+**Historical comparison (15 November 2026).** The bounded improved method, explicit-event batches and CMD-referenced deviation audit are delivered through merged #97/#99/#101/#102, and [#6](https://github.com/Chain-Frost/pyrorb/issues/6) is **closed**. The owner accepts approximately 0.3% differences for this stage, not a strict metric-specific limit: maximum peak **0.186%**, maximum ordinate relative to CMD peak **0.334%**, and trapezoidal volume **0.805%** (the last is outside 0.3%). The wider volume/continuity questions remain under [deferred #103](https://github.com/Chain-Frost/pyrorb/issues/103), and source/feature completeness under [#5](https://github.com/Chain-Frost/pyrorb/issues/5). Prospective criteria and numerical discussion below are retained as method context, not grounds to reopen accepted bounded work.
 
 
 Historical stage status: **RORB CMD-referenced engineering calibration**, with independent
@@ -37,7 +37,9 @@ and [ENG4 optimisation and review](work/2026-12-27-eng4-adaptive-performance.md)
 The fixed conservative and engineering-v1 profiles retain their existing
 meaning; no CMD compatibility or native acceptance is inferred.
 
-## Explicit conservative candidate (held, not an admitted engine profile)
+## Fixed subdivisions
+
+Select `python/conservative-theta-64-v1` explicitly for the 64-subdivision profile. See [engine selection](ENGINES.md) for scope and [workflow evidence](work/2026-12-03-issue4-explicit-conservative-workflows.md) for the later integration.
 
 [#321](https://github.com/Chain-Frost/pyrorb/pull/321) exposes `run_conservative_model(..., routing_substeps=...)` and `calculate_prepared_conservative_storm` for a declared routing subdivision without changing rainfall/output clocks. The theta method transfers actual integrated interval flux through the existing topology, with separate reach storage and unprinted physical-terminal diagnostics. Use the [method and adverse-evidence receipt](work/2026-12-02-issue4-conservative-routing.md); 64 subdivisions are not a universal recommendation. The existing engineering-v1 and CMD contracts, stored selections and default are unchanged. Explicit candidate-specific matched CMD and real-project comparisons remain necessary before production method admission. Integrated gross rainfall, source flux, reported volume and sampled-Q trapezoids are different quantities. See the [held integration receipt](work/2026-12-03-practical-engineering-integration.md).
 

@@ -1,17 +1,18 @@
-## Scope
+## Change
 
-Stage/issue and implemented capability. State exclusions; do not imply full RORB compatibility.
+What can a user or contributor do differently? Link the relevant issue and describe any limits.
 
-## Evidence
+## Verification
 
-- Revision, OS, Python and dependency versions:
-- Ruff / Pyright / focused tests / relevant regressions:
-- Source and installed-wheel checks:
-- Native engine profile/hash and fixture IDs, where relevant:
-- Passed / failed / not run / skipped, with reasons:
-- Numerical tolerances and any changed expected results:
-- Performance measurements, only when actually recorded:
+List the revision, environment, checks run and results. Identify failures and skipped checks.
+For documentation, check links and exercise changed examples where practical.
 
-## Safety and handoff
+<!-- For numerical or packaging changes, include applicable source and installed-wheel
+evidence, fixture IDs, profiles, hashes, tolerances and measured performance.
+Describe changes to expected results and confirm original observations are intact.
+Exclude private paths, client data and executables. -->
 
-Confirm unchanged original inputs, no reference binaries/client data, no hosted workflow or publication, and an updated work record. Identify the next action and unresolved GUI/CMD differences. Do not use a stage-closing keyword until its acceptance gate is satisfied.
+## Follow-up
+
+Record remaining work and any effect on compatibility or publication.
+Link supporting evidence. Close an issue only when its acceptance criteria are met.

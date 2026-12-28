@@ -1,64 +1,73 @@
-# Agent instructions
+# Working on PyRORB
 
-For local Codex discovery of available APIs and tracked placeholders see [docs/MCP.md](docs/MCP.md); it is not a numerical acceptance matrix.
+## Before editing
 
-Read [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), [docs/work/README.md](docs/work/README.md), the selected stage issue and [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) before changing code. The current implementation plan distinguishes delivered software, original comparisons, independent feature qualifications, limitations and deferred scope.
-
-## Current product scope and ownership
-
-- **Current coordination:** [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) is the sole live workpack register; [status](docs/STATUS.md) and [backlog](docs/BACKLOG.md) summarise current dispositions. Do not infer agent commencement from assignment briefs. The sole import namespace is `pyrorb` (#266); the owner explicitly requires no legacy import or module-entry-point compatibility. Stack later source edits on canonical paths. Preserve CLI subcommands/options, schemas, provenance and sampling identities; never rebind frozen runtimes or duplicate implementations.
-
-- **Only command-line (CLI), Python API and text-file inputs/outputs are deliverables.** No graphical-interface implementation, GUI design, mockup, prototype, framework choice, planning, GUI workflow reproduction or broad native forensic campaign. Historical issue #16's GUI/ProcMon/native research checklist is superseded and must not be restarted.
-- Check the [delivered scope](docs/STATUS.md) and [evidence index](docs/work/README.md) before starting a capability. Historical stage names and closed experiments do not allocate work.
-- The conservative routing candidate remains opt-in. Keep acceptance decisions specific to the documented engine, inputs and method. Use the [existing handoff](https://github.com/Chain-Frost/pyrorb/issues/451) for deferred Windows and offline donor evidence.
-- Use the [latest software release](https://github.com/Chain-Frost/pyrorb/releases/latest) for the published version. Pin exact tags and hashes in dated records only. Keep release status separate from [final MVP acceptance](https://github.com/Chain-Frost/pyrorb/issues/213).
-- **Completed, never reassigned:** bounded #75/#6/#2/#76/#104/#119/#137/#138–#143/#175/#191/#192/#232/#258 remain complete. #258's 800,000-event target-host result was accepted despite missing the original 600 s threshold; see [owner decision](https://github.com/Chain-Frost/pyrorb/issues/258#issuecomment-7255351188) and #265. #265 is also closed: 800,000 events in 504.871343 s on the measured #290 runtime, not the later #301 tree. No repeat 800k benchmark is required; #148's distinct fixed-cohort comparison and #295's bounded preparation measurements are retained; no further speed gate is imposed on the functional tranche. Preserve the opt-in compiled CMD selection, reference default, and original #148 intake runtime/ledger.
-
-## Canonical reader ownership
-
-The owner-approved [#231](https://github.com/Chain-Frost/pyrorb/issues/231) established `src/pyrorb/rorb_readers` as the canonical location for reusable report grammar and source tokens. Keep the SUL provenance, reader evidence contracts and dependency-light imports. Do not recreate a standalone reader distribution or depend on ryan-tools. Coordinate consumer changes in the downstream repository.
-
-## Scope and delivery
-
-- Work on one selected stage/slice. Preserve unrelated changes and concurrent work. Use a topic branch or isolated worktree.
-- Commit and push a coherent locally checked batch; with GitHub APIs use one tree/commit and one branch update, not a commit per file.
-- Re-read remote heads before publishing. Do not force-push, merge, release, publish, change visibility or enable hosted automation without explicit owner approval.
-- The owner authorised curated original RORB CMD inputs and standard-run results for public regression on 2026-11-15 (#81). Retain authenticated source identities and documented path-sanitisation derivatives. This excludes executables, manuals, OS traces, unrelated research and unreviewed data. Implement RORB procedures in Python using existing pinned executables as the computational source of truth. Verify effective inputs and keep CMD and RORBwin profiles/results separate. Do not decompile or modify executables.
-- Update the selected work record and issue with exact revision, scope, evidence, limitations and next action. Do not close a numerical stage merely because code was merged.
-
-## Repository boundaries and handoffs
-
-- This **public repository** contains product sources, distributable examples, curated regression cases, analytical controls and current guides. The private `runoff-routing-investigations` repository is a disposable agent investigation/evidence workspace, **never** a runtime import, package dependency, fourth engine, mandatory checkout or normal test-data location.
-- The stable selections are `python-cmd` (**temporary default**, pinned `cmd-6.44` compatible arithmetic), `python` (explicit improved engineering engine and **intended long-term default**) and `rorb-cmd` (explicit optional local native executable). New schema-2 projects and `EngineSelection()` use `python-cmd`; existing schema-1 engine-less projects retain their original implicit `python/engineering-v1` meaning and explicitly stored choices are never silently migrated. Never substitute another engine when the selected implementation is unsupported. Source recognition, numerical computation, native equivalence and scientific accuracy remain distinct.
-- **Owner's current development default is `python-cmd`:** for source/feature/CMD-parity work use the temporary compatible pure-Python default against immutable authenticated RORB-CMD 6.44 inputs/reports through the existing `cmd_public_probe.py` and comparator from source and installed wheel. No native Windows process or private repo is required; any supported Python 3.11–3.14 on Linux or Windows qualifies ordinary pure-Python software checks; PR CI supplies 3.11 coverage. **`python` remains the intended future independently engineered default**, explicitly selectable now, with no silent fallback. After a `python-cmd` feature profile has been independently matched to real native CMD observations, its pinned outputs may serve as a secondary offline synthetic proxy for improving `python`, not as direct new native CMD observations or an oracle for unreviewed features. Preserve full Q/peak/time/volume absolute and percentage differences plus unsupported/incomplete statuses.
-- Preserve the maintained public `regression_dataset` register, CLI and immutable `tests/fixtures/regression-v1` identities. Do not introduce a second campaign runner, private corpus prerequisite, duplicate case catalogue or a second feature matrix. The merged [`docs/CMD_FEATURE_MATRIX.md`](docs/CMD_FEATURE_MATRIX.md) from #84 is the **single** CMD feature inventory; #5 retains open numerical and feature-qualification gates. Keep it distinct from this cleanup's navigation/status register. The current backlog lives in `docs/BACKLOG.md`; the entry points live in `docs/QUICKSTART.md`.
-- Coordinate current ownership through [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1), the [backlog](docs/BACKLOG.md), the selected issue and the single CMD feature matrix. Read dated work receipts as history; do not reassign completed slices. Stack overlapping new edits on the canonical namespace; keep PY-B's scientific execution pinned to its frozen installed artifact. Preserve concurrent work, supported entry points and incoming references. Do not retire a branch, merge or publish without exact-scope authority.
-- Git history is enough for obsolete narrative handoffs. Do not copy every retired work note into a public/private archive. Preserve only unique approved source identities, original hashes/tokens/clocks/horizons, frozen policies, primary references and independent analytical evidence before a material deletion. Record changing status/counts/heads in dated work records, not here. Finish bounded implementation issues separately from open numerical, complete-feature, Monte Carlo and release acceptance gates.
+1. Verify the repository, branch, base SHA, open PRs, checks and selected issue.
+   Check [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1),
+   [backlog](docs/BACKLOG.md), [status](docs/STATUS.md) and [work records](docs/work/README.md).
+   Dated receipts describe specific revisions. Do not restart completed work from old briefs.
+2. Read the [development guide](docs/DEVELOPMENT.md), [compatibility contract](docs/COMPATIBILITY.md)
+   and [CMD feature matrix](docs/CMD_FEATURE_MATRIX.md). Use [MCP](docs/MCP.md) for API discovery only.
+3. Work on a topic branch or isolated worktree. Preserve concurrent changes.
+   Limit the product to Python APIs, command-line tools and text files. Exclude GUI work
+   and broad native investigations.
 
 ## Implementation
 
-- Support Python 3.11–3.14 with Python 3.11-compatible code; prefer Python 3.14 for development. During current pure-Python development, Linux and Windows verification are equivalent: one successful run on either OS using a supported Python version is sufficient, without requiring a second-OS or second-interpreter replay. Windows remains a supported deployment target and is required for genuinely Windows-specific behaviour. Use built-in generics, `X | None`, explicit public annotations, Ruff formatting (120 columns) and strict Pyright for first-party code.
-- Apply the pinned, comprehensive policy in `ruff.toml`. Fix findings instead of weakening rule families. Any suppression must name the exact rule, use the narrowest scope and explain the behavioural reason. No blanket `noqa`, broad legacy exemptions or unattended unsafe fixes.
-- Keep parsing, the typed domain model, numerical computation, event generation and reporting distinct. Avoid pass-through layers, generic plugin frameworks and unnecessary dependencies.
-- Preserve imported computational order and stable source identities. Graphical layout is not a reason to reorder a model.
-- Recognised input, supported execution and validated equivalence are separate states. Reject unsupported numerical behaviour explicitly.
-- Pure kernels do not read files, draw randomness, configure logging, pause or terminate the process. Wrappers own process behaviour and editable settings.
-- Preserve user path spelling; use `Path.absolute()` for ordinary paths. Resolve links only deliberately for physical identity/security, with tests. Never weaken overwrite or containment protections.
+- Use `src/pyrorb` and the sole import namespace `pyrorb`. Preserve [stored identifiers](docs/NAMING.md),
+  CLI options, schemas, provenance, sampling domains, computational order and frozen runtimes.
+- Keep report parsing in `pyrorb.rorb_readers`. Preserve licence and provenance.
+  Avoid duplicate readers, standalone distributions and dependencies on ryan-tools.
+  Develop the bundled CATG writer in the PyRomb fork. Follow the [vendor procedure](docs/third_party/PYROMB_WRITER.md).
+- Support Python 3.11–3.14. Use built-in generics, union syntax and explicit public annotations.
+  Follow [Ruff](ruff.toml) and strict Pyright. Fix findings. Explain narrow rule-specific exceptions.
+- Separate parsing, typed models, pure computation, sampling, orchestration and reporting.
+  Keep I/O, randomness, logging configuration and process control out of numerical kernels.
+  Preserve path spelling with `Path.absolute()` unless physical identity requires tested resolution.
+  Retain containment and overwrite protection.
+- Keep documentation task-oriented. Place changing assignments in issues, capabilities
+  in the matrix and revision-specific results in dated records. Preserve unique evidence
+  and incoming links when retiring obsolete handoffs.
 
-## Evidence and cost
+## Routing and evidence
 
-- Owner's default-engine numerical reference (2026-11-15): **RORB CMD** defines the accuracy target for `python/engineering-v1` on supported, matched events. Stay as close as defensible without requiring bitwise compatibility. Any departure must cite a specific, independently evidenced and reviewed native CMD defect; a mathematically different preferred formulation alone is insufficient. Compare the full hydrograph, signed peak and physical trapezoidal-volume **percentage differences** relative to original CMD alongside absolute errors and peak-index/clock differences. Normalise max/RMS ordinate errors by CMD peak, never by tiny individual samples; an exact zero CMD denominator gives undefined percentages, not an invented zero. Preserve native inclusive reported volume and one-based clock separately. Synthetic/conservation tests are safeguards, **not** a second general accuracy reference or grounds for silently relaxing a native comparison threshold.
+- Prioritise `python-cmd/cmd-6.44`, the temporary default for new schema-2 projects.
+  The independent `python` engine is the intended future default. Preserve engine-less
+  schema-1 projects as `python/engineering-v1` and honour every saved selection.
+  Keep `rorb-cmd`, conservative profiles and compiled backends explicit. Reject unsupported
+  behaviour without fallback. Retain reference implementations and avoid silent fast-math.
+- Use authenticated matched CMD observations as the primary reference for both Python engines.
+  Departures require a specific independently reviewed native defect and engineering justification.
+  Only independently matched `python-cmd` profiles can serve as labelled offline proxies.
+  Keep recognition, computation, native agreement and physical correctness distinct.
+- Follow [regression policy](docs/REGRESSION.md) and the [existing dataset and comparator](docs/REGRESSION_DATASET.md).
+  Keep the three-case dedicated dry-event budget, all natural zero flows and incomplete states.
+  Never regenerate goldens silently, relax tolerances or present cached output as fresh execution.
+- Preserve indexed fixture bytes and Git attributes. For authorised changes update sizes,
+  hashes, `native-cmd/index.json` and its parent hash together. Run `preflight --full-index`
+  on the actual checkout. Avoid duplicate runners, inventories and benchmarks.
 
+## Data and execution boundaries
 
-- Follow [docs/REGRESSION.md](docs/REGRESSION.md). Keep GUI and CMD profiles/results separate; pin hashes and effective inputs. Never silently regenerate goldens or relax tolerances.
-- **Dedicated dry-event qualification:** apply the owner-approved [three-case budget](docs/REGRESSION.md#dedicated-dry-event-qualification-budget). Prioritise wet events, reuse existing dry controls, and do not repeat accepted dry investigations. Preserve the full original inventory, explicit not-run states and all naturally occurring Monte Carlo zero-flow mass.
-- For routine cached CMD checks, use the **existing self-contained** [regression dataset and CLI](docs/REGRESSION_DATASET.md); do not create another runner or require private custody files/native RORB. The authenticated `--snapshot` replays **prior unvalidated candidate output**, not today's Python engine. Never promote it to fresh execution or pass its `computed_unvalidated` CSV through the ordinary `--csv` acceptance path. Preserve the documented zero-flow incomplete times and all coverage gaps.
-- Fixture checkout bytes are part of the evidence contract. Keep the byte-preserving `.gitattributes` rules; when an authorised indexed file changes, review and update its SHA-256/size, `native-cmd/index.json`, and the parent register's pinned index hash together. Run `preflight --full-index` on the actual checkout used (Linux or Windows); do not require a redundant second-OS replay. Never silently modify native references or cached snapshots.
-- Add focused executable tests for each parser or numerical behaviour. Run relevant prior-stage regressions. Documentation-only edits need link/claim checks, not unrelated simulation suites.
-- Owner decision (4 December 2026): ordinary pure-Python software checks may use any supported Python 3.11–3.14 on Linux or Windows; GitHub PR CI supplies 3.11 coverage. Reuse exact independently verified source/wheel results. No duplicate OS/interpreter replay. Windows is required for actual RORB_CMD/RORBwin launches and intrinsically Windows-specific behaviour. Report the actual environment and missing checks; no relaxation of scientific acceptance.
-- **Installed-wheel verification is a provenance/isolation contract, not a directory-name contract.** Either a clean virtual environment's `site-packages` or a clean `pip install --no-deps --target` directory outside the checkout is valid. Execute from a directory outside the source tree; prove `pyrorb.__file__` resolves under the selected installed destination, and prevent source/editable imports from substituting for that wheel (e.g. Python `-I` plus an explicit installed path). Record exact source/head or PR merge-tree identity, wheel SHA-256, package-code fingerprint, interpreter, platform, and source-vs-installed **complete 50-case individual Q/scalar/status/identity reports**. Equal headline counts alone do not qualify a wheel; do not interpret an authenticated historical snapshot as new execution.
-- An independently audited successful existing authorized quality run satisfying those checks may fulfill the pure-Python source/wheel software-verification requirement; a second VM, virtual-environment layout, OS or interpreter replay is not automatically required. Distinguish a log/audit receipt from personally executed calculations. An offline verification VM must receive an authenticated public source checkout, its byte-preserved indexed fixtures and an exact source-matched wheel; missing repository bytes are `not_run`, not a scientific failure or a pass. See [the portable wheel-equivalence procedure](docs/REGRESSION_DATASET.md#portable-offline-vm-target-installation).
-- The owner has given standing permission to launch and run the installed RORBwin and RORB_CMD executables locally for repository development and validation. No further native-run authorisation is required. Follow the selected experiment's scope, run limits, input/evidence safeguards and separate engine profiles; do not treat older work-record requests for launch permission as a current blocker. This local permission does not authorise hosted native execution, executable modification or redistribution.
-- Baseline updates and costly benchmarks remain explicit opt-ins. Missing reference data is not a passing native test.
-- Keep the authorised Windows quality workflow and required aggregate. Ordinary PRs use Python 3.11. Main uses 3.11 and 3.14 before publication. Follow [the publication contract](docs/PUBLISHING.md) for the existing protected `pypi` environment, Trusted Publisher, current-main and artifact checks, automatic publication, and opt-outs. Preserve the main-only restriction and disabled administrator bypass. Never re-enable the completed #220 one-shot activation, register another publisher, or add a publishing workflow. The reviewed PyRomb CATG writer is bundled privately; the fork remains canonical for writer development. Keep final acceptance under #10/#213.
-- Retain the readable reference backend when optimising. Validate acceleration dependencies before selection; no unmeasured speed claims or silent fast-math.
+- Public tests must run independently of private data and native executables.
+  Keep restricted observations in `runoff-routing-investigations`. Never require that
+  repository at runtime, as an engine or as a checkout. Only use approved public fixtures
+  and documented sanitised derivatives. Exclude binaries, manuals, traces and client data.
+- Respect active pauses and experiment limits. Standing permission covers scoped local
+  Windows execution on legitimate installations. Separate CMD and RORBwin profiles, pin
+  hashes and effective inputs, freeze predictions first and use isolated, bounded runs.
+  Preserve failures. Never execute native programs on hosted runners, decompile, modify
+  or redistribute them. Use the [deferred evidence handoff](https://github.com/Chain-Frost/pyrorb/issues/451).
+- Baseline changes and costly benchmarks require explicit approval. Preserve study limits,
+  original ledgers and independently qualified runtimes.
+
+## Verify and deliver
+
+Follow the [checks by change type](docs/DEVELOPMENT.md#choose-the-checks).
+Report exact revisions, environment, passes, failures, omissions, limitations and next action
+in the PR and applicable issue or work record. Keep software delivery separate from scientific acceptance.
+
+Recheck remote heads before pushing a coherent batch. With the GitHub API use one tree,
+commit and branch update per batch. No unapproved merges, branch retirement, force pushes,
+visibility changes, hosted automation or releases. Preserve [protected publication](docs/PUBLISHING.md),
+the required quality aggregate and the disabled one-shot publisher. Never bypass protections.

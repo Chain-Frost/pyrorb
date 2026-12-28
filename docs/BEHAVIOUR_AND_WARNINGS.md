@@ -1,6 +1,14 @@
-# RORB legacy-behavior audit and compatibility-warning contract
+# Interpreting routing warnings
 
-Status: ENG-08 owner-directed warning policy; the bounded formula-control numerical-quality notice is implemented separately from confirmed native-defect notices; earlier audit proposals below are historical and deferred. Tracking: [independent audit issue #16](https://github.com/Chain-Frost/pyrorb/issues/16). Related: [S0 #2](https://github.com/Chain-Frost/pyrorb/issues/2), [S1 #3](https://github.com/Chain-Frost/pyrorb/issues/3), [S2 #4](https://github.com/Chain-Frost/pyrorb/issues/4).
+Both Python engines can report `formula_transfer_timestep_sensitivity`
+for discharge-dependent code 9 or 19 channel exchanges. Review the full
+hydrograph, physical volumes and sensitivity to timestep before using the
+result. The calculation can still complete. The warning neither changes the
+routing method nor establishes a native defect.
+
+See [formula-controlled exchanges](ENGINES.md#formula-controlled-channel-exchanges)
+for affected controls. The audit proposals below are historical. The
+[backlog](BACKLOG.md) records active work.
 
 ## Purpose
 

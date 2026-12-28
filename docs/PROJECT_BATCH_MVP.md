@@ -1,51 +1,28 @@
-# Command-line, versioned JSON and explicit-event MVP (#119)
+# Run an ordered batch of storm events
 
-This is the **current bounded implementation**, not full CMD replacement,
-native numerical acceptance, Monte Carlo or an additional JSON project schema.
-The [schema-2 project contract](PROJECT_JSON.md), [engine contract](ENGINES.md),
-[default batch method](ENGINEERING_BATCHES.md) and [original regression policy](REGRESSION_DATASET.md)
-remain authoritative for their respective scopes. Parent: #7; roadmap: #1.
+Use `pyrorb.project_batch` to run one [project](PROJECT_JSON.md) with a list
+of event overrides. Each event retains its identity, status and ordered print
+sites. You can also supply [prepared ARR events](ARR_DESIGN_BATCH.md).
 
-## Named supported common model
+## Example model
 
 The initial public example is `examples/synthetic-run.json`: one subarea,
 one natural reach and one final code-7 print, one DESIGN pluviograph, one ISA
 and one burst, pervious IL/CL (loss model 1), lumped kc, explicit temporal
 pattern and depths, fixed computational control order and full N+1 model-elapsed
 samples. It is an **authored software control**, not native calibration data.
-For `python-cmd/cmd-6.44`, this is the reproducible MVP reference engine
-and the **temporary project default** during CMD-first development.
-`python/engineering-v1` remains explicitly available and is the intended
-long-term default; it is separately computed and must never masquerade as a
-CMD-compatible result.
 
-The public original-input acceptance population includes existing maintained
-register IDs `review-design-baseline`, `review-ensemble-tp1`,
-`timestep-design-baseline-f2`, `timestep-ensemble-tp3-f4` and
-`zero-loss-ensemble-tp9-f1` (**1,805 original printed ordinates**). The previously retained public source/wheel
-CMD probe records these as among 36 printed-Q/scalar-supported cases; its
-comparison policy and exact original output files are **not** reimplemented
-here. New batch tests use those identities and original .par/.catg/.stm
-bytes through the existing import/decoder. These are bounded supported inputs
-only, not a statement that all 50 original eligible CMD cases or the
-upstream PyRomb PR16 exporter are now admitted. PyRomb
-`pyromb-pr2-full` / `pyromb-novel-storm` and more recent exporter
-features remain under #96 until a separately reviewed source revision passes.
+Check [engine support](ENGINES.md) for your source and control types.
 
-Current CMD compatibility is limited to the engine's supported one-ISA,
-one-burst, one-pluviograph DESIGN, lumped kc, IL/CL, supported ordinary
-control codes and characterised print path. Additional code-7 sites remain
-subject to concurrent #91/PR #113; the generic batch report preserves every
-ordered site returned by an engine and never assumes a single site.
-Other parser, loss and feature additions remain under #90–#96. External
-unprepared rainfall/curves, unsupported routing/storage/control families,
-other CMD profiles and generated ARR events are explicit non-success outcomes.
+## Supplied channel transfers
+
+For deliberately supplied, ordinary single-ISA `python/engineering-v1` projects with channel transfers, use `--allow-supplied-transfer-batch` (Python API: `allow_supplied_transfer_batch=True`). The source must already define every prescribed inlet; an override may change rainfall, supported losses/routing and a compatible horizon but cannot change the physical timestep of inherited prescribed hydrographs. This is not generation of event-local inlet hydrographs. Storage, translation, gauged interstation, conservative/adaptive, generated direct-rainfall and Monte Carlo transfer batches remain unsupported. Without the explicit opt-in, the previous batch refusal remains.
 
 ## Workflow
 
 The normal `project_json` CLI already supports `import-rorb`,
 `validate`, `inspect` and the existing single-project `run`.
-The new `project_batch` entry point supports *one project event by default*
+The `project_batch` entry point supports *one project event by default*
 or a versioned request containing ordered event variants.
 
 From the public repository, with this package installed:
@@ -78,25 +55,8 @@ A local native attempt additionally requires `--engine rorb-cmd` and
 on `rorb-cmd`: its verified executable must use unchanged original
 source files, not an unrepresentable Python-side event.
 
-### Installed wheel (Python 3.13/3.14, Linux or Windows)
-
-Build once in the public checkout, then install the built wheel into a fresh
-environment outside the checkout; execute with that interpreter:
-
-```sh
-python -m build --wheel
-python -m venv /tmp/runoff-mvp-wheel
-/tmp/runoff-mvp-wheel/bin/python -m pip install dist/pyrorb-0.0.0.dev0-py3-none-any.whl
-/tmp/runoff-mvp-wheel/bin/python examples/create_cmd_project.py
-/tmp/runoff-mvp-wheel/bin/python -m pyrorb.project_batch cmd-example-project.json wheel-mvp --events examples/mvp-events.json --engine python-cmd --wheel-artifact dist/pyrorb-0.0.0.dev0-py3-none-any.whl
-```
-
-On Windows use `py -3.13 -m venv <new-folder>` and
-`<new-folder>\\Scripts\\python.exe` instead of the Unix executable
-path. Build and inspect the real artifact filename; the wheel flag is
-optional but, when used, must match installed source bytes. The existing
-single-platform pure-Python verification policy applies. No native binary
-is included or required for either Python engine.
+For installed-wheel checks, follow the [development guide](DEVELOPMENT.md#verify-an-installed-wheel).
+If you supply `--wheel-artifact`, its contents must match the installed package.
 
 ## JSON event request contract
 
@@ -188,15 +148,12 @@ An eligible calculation still carries `computed_unvalidated` and
 `native_parity_status=not_assessed`. Reports preserve all non-success
 statuses and return nonzero overall exit on any non-success event.
 
-## Scope exclusions
+## Original batch checks (15 November 2026)
 
-No GUI work or planning, TOML, new numerical kernel, alternative regression
-runner, private repository requirement, optimisation campaign or Monte Carlo.
-Advanced #114–#118, optional #63, residual #103 and Monte Carlo #9
-are **not** MVP gates. Full CMD gate #5 remains open for its broader
-original-input and numerical/scientific claims.
-
-## Validation after review (15 November 2026)
+The public original-input acceptance population includes existing maintained
+register IDs `review-design-baseline`, `review-ensemble-tp1`,
+`timestep-design-baseline-f2`, `timestep-ensemble-tp3-f4` and
+`zero-loss-ensemble-tp9-f1` (**1,805 original printed ordinates**).
 
 All five authenticated original seed cases are exercised individually through
 both the original-source/embedded-JSON batch API and the **actual CLI entry point**

@@ -1,64 +1,84 @@
-# Development guide
+# Developing PyRORB
 
-## Current delivery sequence
+## Set up a checkout
 
-The deliverable remains **CLI, Python API and text-file I/O only**. The #119 MVP, #136/#175 deterministic rainfall, #155 persisted reporting, #138–#143 file workflow and #110/#125 independent Python counterparts are delivered. [STATUS.md](STATUS.md) is the current delivery summary and links exact receipts. Full CMD #5, native rainfall/selection and independent engineering accuracy remain separately qualified.
-
-Use the [backlog](BACKLOG.md) and [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) for open assignments. Use the [work index](work/README.md) for dated evidence. Keep [deferred Windows and ARR evidence](https://github.com/Chain-Frost/pyrorb/issues/451) and final MVP decisions (#10 and #213) separate. Preserve the [feature matrix](CMD_FEATURE_MATRIX.md), explicit profiles, reference backend default and canonical namespace. Reuse the existing #258 and #265 benchmarks and respect the #148 study limits.
-
-## Development engines and offline CMD reference
-
-**Temporary product default (owner decision 15 November 2026): `python-cmd/cmd-6.44`.** Newly constructed schema-2 projects, `EngineSelection()` and ordinary project/CLI dispatch now select the pure-Python-compatible CMD backend for the current MVP/source and numerical work. The independent `python/engineering-v1` remains explicitly available and is the **intended long-term default** once its method is ready; `rorb-cmd` remains an explicit optional local native adapter. Never silently switch engines. Preserve historical schema-1 engine-less projects as `python/engineering-v1` and all explicit persisted choices as stored.
-
-The pinned reference is the **original RORB-CMD 6.44 source/report corpus**, preserved byte-for-byte in the one public [regression dataset](REGRESSION_DATASET.md). The existing [`cmd_public_probe.py`](../repo-scripts/cmd_public_probe.py) freshly executes the current `python-cmd` code against the original published input triplets, then compares the complete printed hydrographs and available scalars to separately retained native observations. It runs on any supported Python 3.11–3.14 on Linux or Windows without the native executable, QGIS/GDAL, private checkout or a Windows agent. Re-run it from **both a source checkout and a wheel installed outside the checkout**; record exact revisions, source and wheel hashes, and all pass/unsupported/incomplete states. Its prior `--snapshot` data are not fresh current computation. See [the regression contract](REGRESSION.md) for native-versus-synthetic evidence distinctions.
-
-New synthetic tests should exercise source variations, invariants, conservation, error handling and numerical edge cases without inventing CMD reference outputs. A new synthetic test becomes a CMD **equivalence** comparison only when a genuine RORB-CMD reference for those exact effective inputs, output sites and complete time horizon has been authenticated and admitted to the existing register. After the particular `python-cmd` feature profile is **independently verified** against original RORB-CMD, its pinned computation can also provide a **synthetic, offline comparison baseline** for improving the future default `python` engine: evaluate exactly matched effective inputs, complete discharge series, peaks, times and physical-volume absolute/percentage differences. This requires **no new native launch for each synthetic variation**. Label the result as `python` versus *qualified `python-cmd` proxy*, never as a new original RORB-CMD run; do not use an unsupported/unreviewed CMD feature as a trusted proxy. Direct native equivalence for new source features still requires distinct authentic CMD evidence when applicable.
-
-## Environment and layout
-
-Python 3.11 is the minimum supported interpreter; Python 3.12, 3.13 and 3.14 are also supported, with 3.14 preferred for development. Ordinary pull requests run Python 3.11 only. Main-push quality runs Python 3.11 and 3.14 before any release; 3.12 and 3.13 remain supported but are not routine CI lanes. For current **pure-Python** work, Linux and Windows verification are equivalent: one successful run using **any supported Python 3.11–3.14 on either OS** is sufficient. GitHub PR CI provides Python 3.11 coverage; duplicate OS/interpreter campaigns are not required (owner decision 4 December 2026). Windows remains a supported deployment target and is required for native Windows-only executables or explicitly OS-dependent functionality. Use the normal user installation; a virtual environment is not mandatory. Install `py -3.13 -m pip install -e ".[dev]"` on Windows or `python3.13 -m pip install -e '.[dev]'` on Linux; Python 3.14 may be substituted. The routing kernels use the standard library. The canonical RORB readers are maintained directly in PyRORB, requiring no ryan-tools or standalone-reader installation; edited CATG writing uses the internal reviewed PyRomb snapshot shipped with the package. No external writer or GIS stack is required for the pure authoring tests. Avoid unrelated numerical, GIS, pandas, Excel or acceleration dependencies; retain exact environment versions in acceptance records. Ruff is pinned to 0.16.6 in both its configuration and the development dependency. Other development tools are initially unpinned; reproducible lock/constraint selection is an S0 follow-up, not an assumed environment guarantee.
-
-Use src/pyrorb for reusable code, tests for focused tests, repo-scripts for developer tools, docs for maintained contracts and useful dated evidence, and ignored .local for local native/reference material. Reusable report-reader changes belong in `pyrorb.rorb_readers` under [#231](https://github.com/Chain-Frost/pyrorb/issues/231). Project adapters reuse this one grammar. The preliminary release is published; [ryan-tools #340](https://github.com/Chain-Frost/ryan-tools/issues/340) completed downstream compatibility imports through [merged ryan-tools PR #344](https://github.com/Chain-Frost/ryan-tools/pull/344), and #231 is closed. The standalone packaging/publisher is retired. Do not retain a second parser/fallback. The existing Python 3.11–3.14 installable dependency boundary and owner-approved reuse/licence decision remain in force.
-
-Inspired by ryan-tools: Python 3.11-compatible typing, Ruff at 120 columns, strict Pyright, single-platform pure-Python development verification, installed-wheel checks, safe mapped/UNC paths, coherent batch pushes, focused tests and one authoritative work record. Do not inherit routine automatic version bumps, bundled wheels, broad GIS dependencies, submodules or recurring audits. The explicitly approved one-shot exception [#220](https://github.com/Chain-Frost/pyrorb/pull/220) is consumed and its publisher-disable job succeeded. The separately reviewed normal publisher initiates after successful current-main PR-merge quality, subject to opt-outs, the main-only `pypi` environment, and fail-closed quality and artifact checks; routine uploads proceed without a deployment reviewer under the owner-approved unattended policy; see [Publishing](PUBLISHING.md).
-
-## Ruff policy
-
-[`ruff.toml`](../ruff.toml) is the single lint configuration. It adopts all 41 explicit rule families selected in the reviewed ryan-tools configuration, plus annotation checks (`ANN`): 42 families covering correctness, modern Python, imports, naming, security, exceptions, logging, complexity, paths, performance, NumPy/pandas and pytest. Python 3.11 syntax compatibility and 120-column formatting are retained. Ruff 0.16.6 is required; upgrades must change the dependency and configuration together and review the resulting diagnostics.
-
-This greenfield package does not inherit ryan-tools' legacy exceptions. Global ignores are limited to formatter overlap/line wrapping. Tests permit assertions and non-package discovery; developer entry points permit non-package discovery. Subprocess exemptions are confined to reviewed fixed-command call sites, with comments; the security family remains enabled elsewhere. Complexity is capped at 10. Broad exceptions, unused suppressions, old NumPy RNG APIs and parser code do not get automatic exemptions.
-
-Lint and format checks are read-only. Preview rules and unsafe fixes are off; use deliberate, reviewed fixes rather than an automatic baseline rewrite. Tests protect the policy itself but are not substitutes for executing Ruff and Pyright. Missing tools or an unrun target environment must not be reported as a passing gate.
-
-## Local checks
-
-```powershell
-py -3.13 repo-scripts/check_local.py
-py -3.13 -m build
-```
-
-On Linux, use the equivalent Python 3.13 commands (Python 3.14 is also valid):
+Use Python 3.11–3.14 on Windows or Linux. Prefer 3.14 for development and
+keep source syntax compatible with 3.11. Run these commands at the repository root.
 
 ```sh
-python3.13 repo-scripts/check_local.py
-python3.13 -m build
+python -m pip install -e ".[dev]"
+python repo-scripts/check_local.py
 ```
 
-The first command runs repository hygiene, Ruff lint/format checks, strict Pyright, then non-native/non-benchmark tests. It stops on failure and does not install dependencies or launch reference programs. `check_local.cmd` is the double-click, pause-at-end equivalent. The source-only hygiene check can also run independently: `python repo-scripts/check_repository.py`.
+The checker stops on failure. It runs repository hygiene, Ruff lint and format
+checks, strict Pyright and non-native, non-benchmark tests. It does not install
+tools or launch RORB. Windows users can also run `check_local.cmd`.
 
-The build command is a separate package milestone check. Install the wheel outside the repository either into a fresh virtual environment or a fresh `pip --target` directory; **the latter is equivalent** when the installed package origin is strictly inside that destination, no editable checkout is imported, and exact source/installed-wheel results are compared. Record wheel hash, source/merge-tree identity, selected runtime, per-case output and statuses. The approved CI workflow already uses an external `--target` installation; an extra site-packages-only replay is not required for ordinary pure-Python acceptance. An offline VM can reuse this layout with an authenticated checkout and wheel; it cannot execute the project without the repository and its original indexed fixtures. See [portable verification](REGRESSION_DATASET.md#portable-offline-vm-target-installation). Record source and wheel outcomes separately. Current main implements bounded `python-cmd` matching 50 original CMD Q cases / 19,550 ordinates with 48 complete reporting-scalar passes and two undefined zero-flow peak-time incompletes at independently reviewed #135/#113 revisions. This is not complete CMD-native feature/site/physical scientific qualification or qualified independent `python` accuracy. A green build, parser test or installed-wheel replay does not establish native numerical validity.
+## Choose the checks
 
-Documentation changes require relative-link and factual-claim review. Numerical/parser changes require focused tests plus affected prior-stage regressions and native evidence where the contract changes. For pure-Python software checks, deterministic cached regressions and installed-wheel tests, a complete run using any supported Python 3.11–3.14 on **either Linux or Windows** satisfies the current development gate; neither platform needs to be repeated on the other. Record the actual OS and interpreter, and retain separate source/wheel evidence. Windows is still required when the tested behaviour depends on RORB executables, Windows path/process/GUI semantics or platform-specific packaging. This does not substitute for fresh native observation or numerical acceptance. Report every missing tool, failed check and unexpected skip; do not downgrade the target interpreter to manufacture a pass.
+| Change | What to verify |
+| --- | --- |
+| Documentation | Run `python repo-scripts/check_repository.py`, check anchors and claims, and try changed examples. |
+| Parser or model | Add focused tests for source preservation, ordering, supported inputs and refusal paths. Run affected regressions. |
+| Numerical method | Compare complete results against the [regression policy](REGRESSION.md). Include diagnostics, physical continuity and adverse cases. |
+| Package or installed behaviour | Build with `python -m build`. Verify both distributions, isolated imports and source/wheel equivalence as described below. |
+| Optimisation | Retain the reference path. Record hardware, environment, cold and warm timing, workers, attempts, completions and failures. Separate kernel and total time. |
 
-Planning/scaffold and S0/S1 code have merged after recorded Windows quality and package checks. These do not close independent S0-S7 native, hydrological or numerical acceptance gates.
+One supported Linux or Windows environment suffices for ordinary Python checks.
+Use Windows for native executables and Windows-specific behaviour. Record the
+actual interpreter and environment. Report missing inputs, skips and failures
+separately. Reuse independently verified results only for the exact candidate and scope.
 
-## CI policy for the public repository (owner-approved 2026-11-10)
+## Code layout
 
-The owner explicitly authorised adding helpful CI now that this repository is public. The repository checker allows `.github/workflows/quality.yml` and the normal protected `.github/workflows/publish.yml` only. Pull requests run **Windows/Python 3.11** and pushes to main run **Windows/Python 3.11 and 3.14** with read-only GitHub permissions and cancellation of superseded runs. It installs the dev extras and explicit PR-only CATG writer requirements, runs the unchanged local repository hygiene, pinned Ruff lint/format checks, strict Pyright and all non-native/non-benchmark pytest cases, builds a wheel, and imports that installed wheel from outside the checkout.
+- `src/pyrorb` contains the product. Keep report grammar in `pyrorb.rorb_readers`.
+  Adapters reuse the canonical parser. No external reader, ryan-tools or GIS
+  installation is needed for core use. The [PyRomb writer](third_party/PYROMB_WRITER.md)
+  ships inside PyRORB.
+- `tests` holds focused tests and approved fixtures. `repo-scripts` contains developer
+  tools. Use ignored `.local` for scratch material.
+- Follow [ruff.toml](../ruff.toml), the Ruff pin in [pyproject.toml](../pyproject.toml)
+  and strict Pyright. Use 120-column formatting. Upgrade the tool and configuration
+  together. Review fixes individually and explain any rule-specific suppression.
 
-Do not execute RORB_CMD/RORBwin, use client fixtures, access private executables or run expensive benchmarks on hosted runners. The separately protected one-shot publisher completed the preliminary upload and must not be reactivated; routine software publication follows the reviewed automatic policy in [Publishing](PUBLISHING.md). CI validates *software quality*, not native numerical equivalence or Windows permission-cleared reference execution. Native and historical acceptance must be recorded separately on an actual reference machine.
+## Compare implementations
 
-The quality workflow preserves its required fail-closed aggregate for every selected lane. The Python 3.11 lane checks the pinned public reader corpus; for activation PR #220 only, it also builds a validation-version wheel/sdist in an isolated temporary archive, verifies metadata and clean index installations without ryan-tools, and verifies the installed source against the exact wheel. The one-shot release at the exact #220 merge retains its original four-lane qualification; future main pushes require both endpoint lanes. No additional recurring release job is introduced. Cache pip dependencies and cancel stale PR runs to limit costs. Keep the workflow explicitly reviewed, without unapproved matrix expansion, release-policy changes or runtime secrets. A CI green result does not close S0-S7.
+Check [engine selection](ENGINES.md) and the [feature matrix](CMD_FEATURE_MATRIX.md)
+before changing a method. Run [the public probe](../repo-scripts/cmd_public_probe.py)
+against the [registered inputs](REGRESSION_DATASET.md) to execute current
+`python-cmd` against retained original CMD 6.44 reports. The dataset's
+`--snapshot` option replays an unvalidated historical candidate. Never submit
+those rows for fresh acceptance through `--csv`.
+
+Compare matched effective inputs, sites, full horizons, hydrographs, first-peak
+indices, physical times, diagnostic flows, storage and continuity. Report signed
+peak and physical trapezoidal-volume differences in absolute terms and percentages
+relative to CMD. Normalise maximum and RMS ordinate errors by CMD peak. A zero
+denominator makes the percentage undefined. Preserve the native inclusive volume
+and one-based clock separately.
+
+Use synthetic tests for invariants and edge cases. For independent `python`
+comparisons, label any pinned, independently matched `python-cmd` baseline as an
+offline proxy. Direct native claims require authenticated observations for the
+same effective inputs and profile.
+
+## Verify an installed wheel
+
+Use a clean virtual environment or fresh `pip install --no-deps --target`
+directory outside the checkout. Run outside the source tree, isolate imports and
+prove that `pyrorb.__file__` is under the chosen destination. Record the revision
+or merge tree, wheel SHA-256, package fingerprint, platform and interpreter.
+Compare complete individual 50-case hydrograph, scalar, status and identity
+reports from source and wheel. Matching counts alone are insufficient.
+See [portable verification](REGRESSION_DATASET.md#portable-offline-vm-target-installation).
+
+## CI and publication
+
+Ordinary PRs run Windows Python 3.11. Main runs 3.11 and 3.14 with a required
+aggregate. Hosted runners must avoid native execution, restricted inputs and
+costly benchmarks. Preserve the existing quality and publication workflows.
+Eligible successful main merges trigger [automatic publication](PUBLISHING.md).
+Use the documented opt-out for documentation-only changes.
 
 ## Git and data safety
 

@@ -10,7 +10,10 @@
 | Python import package | `pyrorb` |
 | Bootstrap development version | `0.0.0.dev0` |
 
-Install from a source checkout as described in the [quickstart](QUICKSTART.md). [Preliminary v26.11.24.1](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.24.1) is published. Final MVP publication and scientific qualification remain separately gated; changing local metadata does not publish another package. Owner decision #266 (29 November 2026): `pyrorb` is the sole import package, with no compatibility aliases, fallback modules or old `python -m runoff_routing.<module>` entry points. Use `python -m pyrorb.<module>` instead; subcommands and options are unchanged. This is an intentional breaking change to the Python import/module path. Existing published wheels retain their historical namespace.
+Follow the [quickstart](QUICKSTART.md) for installation. When migrating scripts,
+replace `import runoff_routing` with `import pyrorb` and use
+`python -m pyrorb.<module>`. The old namespace has no alias in current builds.
+Existing wheels retain their original module paths.
 
 PyRORB implements selected RORB rainfall–runoff procedures. It is an independent project and is not endorsed by RORB's authors or custodians. The name does not expand its documented engine capabilities or scientific acceptance.
 

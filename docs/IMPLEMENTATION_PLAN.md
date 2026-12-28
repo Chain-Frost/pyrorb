@@ -1,30 +1,33 @@
-# Implementation plan — delivered CLI product and remaining qualification
+# Planning a PyRORB change
 
-[Current status](STATUS.md) records merged deliveries and exact evidence. [The backlog](BACKLOG.md) assigns remaining work under [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) and [CMD gate #5](https://github.com/Chain-Frost/pyrorb/issues/5). Use the [single feature matrix](CMD_FEATURE_MATRIX.md) for recognition, execution, outputs and qualification; dated [work receipts](work/README.md) do not reopen completed assignments.
+Use [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) and the
+[backlog](BACKLOG.md) to select an existing assignment. Check [delivery status](STATUS.md)
+and [dated evidence](work/README.md) before opening new work.
 
-## Foundation already delivered
+## Define the scope
 
-The #119 CLI/text-file MVP, #136 deterministic rainfall generation, #175 explicit written-depth profile, #155 persisted-result reporting, #138–#143 import/edit/write/export/readback programme and #110/#125 independent Python counterparts are merged. Their bounded evidence and limitations are linked from [STATUS.md](STATUS.md). Continue from these implementations rather than assigning them again.
+Identify the user workflow, engine, numerical profile, source formats and expected
+outputs. Keep CLI, Python API and text-file behaviour consistent. Distinguish
+source recognition, exact preservation, editable round trips, computation and
+numerical qualification in the [CMD feature matrix](CMD_FEATURE_MATRIX.md).
 
-The temporary project/CLI default is `python-cmd/cmd-6.44`; `python/engineering-v1` is explicit and the intended long-term default; `rorb-cmd` is explicit/optional. Preserve stored selections and historical engine-less schema-1 meaning. Normal pure-Python development and cached original-CMD comparisons need no native executable or private checkout.
+## Plan verification before implementation
 
-## Remaining work and sequencing — 29 November 2026
+1. Freeze the input identities, effective settings, comparison sites, clocks,
+   tolerances and reference revision. Record unsupported cases and exclusions.
+2. Extend the existing implementation and [regression dataset](REGRESSION_DATASET.md).
+   Include refusal paths. Preserve stored selections and [protocol identifiers](NAMING.md).
+3. Coordinate overlapping branches and [verify the final candidate](DEVELOPMENT.md).
+   Link the evidence and remaining limitations in the owning issue.
+4. Separate software delivery from native comparison, scientific acceptance and
+   [publication](PUBLISHING.md). Keep deferred Windows work in the
+   [existing handoff](https://github.com/Chain-Frost/pyrorb/issues/451).
 
-The live owner/acknowledgement register is [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1); [BACKLOG.md](BACKLOG.md) provides the scope crosswalk, not a new issue queue. Current verified main: `25a1d15fcd915d8446bec4ce30072e1ad5f9f55a`.
+## Monte Carlo study constraints
 
-#258 is closed as accepted bounded software: [#264](https://github.com/Chain-Frost/pyrorb/pull/264) integrates #260/#262/#263 into main `25a1d15fcd915d8446bec4ce30072e1ad5f9f55a`; [main quality](https://github.com/Chain-Frost/pyrorb/actions/runs/46260571118) passed 3.11/3.14 and the required aggregate. [Measured 800,000-event Windows run](https://github.com/Chain-Frost/pyrorb/issues/258#issuecomment-7255332519): 966.069 s (828.10 events/s) on `846390cd5f9f7dfc59fe28455b1d9454183222fd`, not the later single-pass frequency change. The original 600 s target was missed and [explicitly superseded for this delivery](https://github.com/Chain-Frost/pyrorb/issues/258#issuecomment-7255351188); no rerun requested. Further speed/storage #265 is closed on the measured #290 runtime (800,000 events in 504.871343 s); no new benchmark. Compiled CMD is opt-in; the reference implementation remains default.
+Prespecify independent draws, practical margins, uncertainty in both populations,
+physical sites, effective settings, zero-flow mass, peaks and distribution tails.
+Distinguish conditional results from annual flood probabilities. Retain unsupported
+probability mass and failed events. See the [method](MONTE_CARLO.md).
 
 [Scoped private-use permission and constructed-study freeze](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7242295445) and [250/250 retained intake results](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7243328632) are complete. Preserve the original runtime, seven frozen manifests, roots, 35-row prefix, prior failed/partial attempts and complete ledger. Intake is excluded from inference; all 830,000 later planned slots were unstarted at intake closeout. Accelerated-runtime adoption requires independently reviewed exact source/wheel equivalence and a separately frozen study-stage identity; no repinning the intake or launching a later stage solely because software merged. Original physical admission remains false; constructed conditional reliability, matched native statistical comparison, physical-catchment and annual design-flood acceptance are distinct.
-
-1. PY-A reconciles programme records and coordinates integration; PY-E closes bounded custody and preserves private evidence. No further source recovery, repeat intake or benchmark solely for administrative closure.
-2. PY-B qualifies an accelerated-runtime artifact against frozen research contracts, including conditional reader compatibility where needed. PY-C independently reviews equivalence, conditional inference and next-stage authorization. Do not alter the original intake or launch the whole campaign on synthetic throughput alone.
-3. PY-C prespecifies a bounded matched RORBwin statistical comparison: independent draws, practical margins, both-population uncertainty, named physical sites, effective settings, zeros/peaks/distributions and conditional/annual distinction. Exact-law #150 remains parked and #189/#190/#191/#232 are completed bounded software; #329 continues the finite compatibility comparison. #228 retains unsupported probability mass and annual interpretation.
-4. PY-D completes finite CMD #90–#92/#96 using existing evidence, comparators and single matrix; bounded #240/#242 are merged. PY-G qualifies #152 native deterministic selection and delivers one bounded #241 recipe. Rainfall #192 is closed only in its owner-approved observable scope; #8 remains open for internal/routed science.
-5. PY-F starts inventory now, creates or reuses a single namespace issue and agrees the integration base before broad moves. Incorporate overlapping B/D/G source changes first or stack explicitly onto migration. Adopt `pyrorb` without duplicate implementation, unnecessary CLI/schema changes or silently altered saved selections; PY-B uses its frozen wheel throughout. RT-D continues its existing ryan-tools #346/#348/#349 and upstream #251 work.
-6. Prefer coherent stacked/integration candidates with traceable PR links and ancestry where supported. Qualify the final candidate; reuse exact evidence rather than repeating intermediate CI. No unapproved merge/release or protection bypass. The latest [v26.11.29.2](https://github.com/Chain-Frost/pyrorb/releases/tag/v26.11.29.2) predates #264; preserve protected unattended publication and use `[skip release]` for documentation-only reconciliation. Final MVP #10/#213 and scientific #9 remain separate.
-
-## Scope and verification
-
-Current product scope is CLI, Python API and text files. Supported inputs are modern graphical CATG (including characterised content named `.cat`), STM and CMD PAR. Old plain computational CAT and combined DAT are excluded. RORBwin output reading is delivered; saved RORBwin PAR remains deferred #144. No GUI design, planning or implementation is included.
-
-Advanced #114–#118, physical #103, optional #63 remain deferred. Final MVP release #10/#213 remains separately gated. PR CI is Python 3.11; main CI is 3.11 and 3.14; 3.12/3.13 remain supported. Source-exact round trips, semantic edits, native portability, parsing and scientific equivalence are distinct contracts. Use the one original register/comparator and existing source/isolated-wheel policy. Documentation/index maintenance needs link, identity and factual-claim checks; it does not require repeating numerical or native campaigns.
