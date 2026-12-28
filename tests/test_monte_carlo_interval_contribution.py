@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from pyrorb import monte_carlo_frequency_bridge as bridge
+from pyrorb.engine_types import EngineSelection
 from pyrorb.monte_carlo_effective import CONDITIONAL_PREBURST_POLICY, MCAllocation, MCInputError, MCPopulation
 from pyrorb.monte_carlo_frequency import (
     CurvePopulation,
@@ -237,11 +238,13 @@ def test_frequency_report_many_matches_scalar_and_exhausts_reader(
         ),
     )
     loaded = SimpleNamespace(
+        project=SimpleNamespace(engine=EngineSelection()),
         run=SimpleNamespace(
             catchment=SimpleNamespace(
-                print_locations=(SimpleNamespace(identifier="up"), SimpleNamespace(identifier="down"))
+                print_locations=(SimpleNamespace(identifier="up"), SimpleNamespace(identifier="down")),
+                formula_control_indices_one_based=(),
             )
-        )
+        ),
     )
 
     def read_header(_path: Path) -> SimpleNamespace:
@@ -309,6 +312,8 @@ def test_frequency_report_many_matches_scalar_and_exhausts_reader(
     assert exhausted == [True, True]
     assert result.scopes == reference.scopes == 4
     assert result.point_results_complete is reference.point_results_complete is False
+    assert '"model_warnings"' not in result.paths[0].read_text(encoding="utf-8")
+    assert "formula_transfer_timestep_sensitivity" not in result.paths[2].read_text(encoding="utf-8")
     assert tuple(path.read_bytes() for path in result.paths) == tuple(path.read_bytes() for path in reference.paths)
     assert result.paths[1].read_text(encoding="utf-8").splitlines()[1:4] == [
         f"{'a' * 64},base,60,up,0.0,0.25,0.25",
