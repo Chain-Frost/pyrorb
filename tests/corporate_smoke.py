@@ -47,7 +47,6 @@ def exercise(package_root: Path, examples: Path, wheel: Path, work: Path) -> dic
     from ryan_hydrology import bom_ifd  # noqa: PLC0415
 
     import pyrorb  # noqa: PLC0415
-    from pyrorb import bom_ifd as legacy  # noqa: PLC0415
     from pyrorb.arr_design_batch import run_design_batch  # noqa: PLC0415
     from pyrorb.engine_execution import run_engine_project  # noqa: PLC0415
     from pyrorb.engine_provenance import verify_installed_wheel  # noqa: PLC0415
@@ -60,8 +59,8 @@ def exercise(package_root: Path, examples: Path, wheel: Path, work: Path) -> dic
 
     assert Path(pyrorb.__file__).resolve().is_relative_to(package_root)
     assert callable(build_gross_boundary)
-    assert legacy.read_bom_ifd_csv is bom_ifd.read_bom_ifd_csv
-    assert legacy.BoMIFD is bom_ifd.BoMIFD
+    assert importlib.util.find_spec("pyrorb.bom_ifd") is None
+    assert callable(bom_ifd.read_bom_ifd_csv)
     summary = summarise_ordered_peaks([0.1] * 5 + [0.2] * 5, "mean", "nearest_upper", selection="rounded_midpoint")
     assert summary.selected_value == 0.1
     digest = verify_installed_wheel(wheel)

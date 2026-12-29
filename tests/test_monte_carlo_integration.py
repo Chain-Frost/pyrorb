@@ -23,6 +23,7 @@ from threading import Event
 from typing import Any, BinaryIO, Never, cast
 
 import pytest
+from ryan_hydrology.bom_ifd import read_bom_ifd_csv
 
 from pyrorb import _mc_extension, _mc_run, arr_design_batch, native_cmd
 from pyrorb import monte_carlo_execution as mc_execution
@@ -35,7 +36,6 @@ from pyrorb.arr_arf import (
 )
 from pyrorb.arr_data import ARRFormatError
 from pyrorb.arr_result_summary import read_deterministic_results
-from pyrorb.bom_ifd import read_bom_ifd_csv
 from pyrorb.engine_types import (
     CONSERVATIVE_ADAPTIVE_PROFILE,
     CONSERVATIVE_THETA_PROFILE,

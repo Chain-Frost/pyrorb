@@ -12,11 +12,12 @@ from itertools import chain, groupby, tee
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from ryan_hydrology.bom_ifd import parse_bom_ifd_csv
+
 from .arr_arf import PreparedARR2019ARF, calculate_saved_rorbwin_short_filter_arf, legacy_datahub_coefficients
 from .arr_import import parse_arr_txt
 from .arr_patterns import parse_pattern_csv
 from .arr_selection import arr2019_area_bin
-from .bom_ifd import parse_bom_ifd_csv
 from .cmd_engine import cmd_implementation_identity
 from .monte_carlo_effective import MC_ARR_DECIMAL_CONTEXT, MC_SAMPLE_DECIMAL_CONTEXT, MCInputError, event_id_for_sample
 from .monte_carlo_native_frequency import (
@@ -46,9 +47,10 @@ from .saved_project import apply_generated_edits, read_saved_dependency, reopen_
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from ryan_hydrology.bom_ifd import BoMIFD
+
     from .arr_arf import ARFCoefficients
     from .arr_patterns import PatternSet
-    from .bom_ifd import BoMIFD
     from .cmd_engine import CmdImplementation
     from .engine_types import EngineOutcome, EngineWarning
     from .monte_carlo_native_frequency import NativeFrequencyTarget

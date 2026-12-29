@@ -10,10 +10,11 @@ from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
+from ryan_hydrology.bom_ifd import BoMIFD
+
 from pyrorb.arr_arf import AreaAdjustedHyetograph
 from pyrorb.arr_data import ARRDocument, ARRFormatError
 from pyrorb.arr_storm import RawHyetograph
-from pyrorb.bom_ifd import BoMIFD
 
 LossMethod = Literal["burst_only_reduced_il", "explicit_preburst"]
 ExcessPreburstPolicy = Literal["reject", "clamp_burst_il_to_zero"]

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Literal, Never, cast
 
 from ryan_core.functions.file_verification import hash_file
+from ryan_hydrology.bom_ifd import read_bom_ifd_csv
 
 from ._json import decode_json
 from ._output import NewFiles
@@ -49,7 +50,6 @@ from .arr_preparation import (
 )
 from .arr_selection import arr2019_area_bin
 from .arr_storm import RawHyetograph
-from .bom_ifd import read_bom_ifd_csv
 from .engine_provenance import identify_implementation
 from .engineering_batch import ExplicitEvent
 from .monte_carlo_native_sampling import (

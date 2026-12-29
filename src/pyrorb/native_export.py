@@ -19,9 +19,10 @@ from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from ryan_hydrology.bom_ifd import parse_bom_ifd_csv
+
 from .arr_import import parse_arr_txt
 from .arr_patterns import parse_pattern_csv
-from .bom_ifd import parse_bom_ifd_csv
 from .integration import parse_run_bytes
 from .project_json import (
     MAX_SOURCE_BYTES,

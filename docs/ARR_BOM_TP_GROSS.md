@@ -6,8 +6,7 @@
 
 Install `ryan-hydrology` and call `ryan_hydrology.bom_ifd.read_bom_ifd_csv(path)` on a
 `pathlib.Path`, or use `parse_bom_ifd_csv(raw)` for bytes. Neither operation
-requires PyRORB or a native executable. The existing `pyrorb.bom_ifd` import
-exports the same objects. Ryan Hydrology uses the same parser for
+requires PyRORB or a native executable. Ryan Hydrology uses the same parser for
 point rainfall, loss screening and nested storms. Keep the source probability
 label and rainfall unit with each value. Intensity conversion requires an
 explicit request when calling `depth_mm_at`.

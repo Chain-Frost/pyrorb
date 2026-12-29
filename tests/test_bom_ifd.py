@@ -6,10 +6,9 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from ryan_hydrology import bom_ifd as canonical
+from ryan_hydrology.bom_ifd import BoMIFD, parse_bom_ifd_csv, read_bom_ifd_csv
 
 from pyrorb.arr_data import ARRFormatError
-from pyrorb.bom_ifd import BoMIFD, parse_bom_ifd_csv, read_bom_ifd_csv
 from pyrorb.monte_carlo_plan import BOM2016_EXTENDED_IFD_PROFILE, SamplePlanError, ifd_from_bom
 
 
@@ -37,16 +36,19 @@ def _csv(*, all_design: bool = False, unit: str = "mm") -> bytes:
     ).encode()
 
 
-def test_legacy_reader_resolves_to_shared_objects(tmp_path: Path) -> None:
-    assert BoMIFD is canonical.BoMIFD
-    assert ARRFormatError is canonical.ARRFormatError
-    assert read_bom_ifd_csv is canonical.read_bom_ifd_csv
-    assert parse_bom_ifd_csv is canonical.parse_bom_ifd_csv
+def test_shared_reader_supplies_monte_carlo_inputs_and_arr_errors(tmp_path: Path) -> None:
     path = tmp_path / "point.csv"
     path.write_bytes(_csv())
-    assert read_bom_ifd_csv(path).raw_bytes == path.read_bytes()
+    table = read_bom_ifd_csv(path)
+    assert isinstance(table, BoMIFD)
+    assert table.raw_bytes == path.read_bytes()
+    assert ifd_from_bom(table, 1440)["points"] == [
+        {"aep": "0.01", "depth_mm": "45.5"},
+        {"aep": "0.5", "depth_mm": "35.0"},
+        {"aep": "0.632", "depth_mm": "30.0"},
+    ]
     with pytest.raises(ARRFormatError):
-        canonical.parse_bom_ifd_csv(b"invalid")
+        parse_bom_ifd_csv(b"invalid")
 
 
 def test_explicit_extended_bom_probability_profile_retains_ordinary_default() -> None:

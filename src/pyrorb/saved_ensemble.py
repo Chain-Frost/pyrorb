@@ -11,6 +11,8 @@ from math import log10
 from pathlib import Path
 from typing import Literal
 
+from ryan_hydrology.bom_ifd import BoMIFD, BoMProbability, parse_bom_ifd_csv
+
 from ._cmd644.precision import store
 from ._output import write_new_directory
 from .arr_arf import (
@@ -24,7 +26,6 @@ from .arr_data import LegacyPreburst
 from .arr_import import parse_arr_txt
 from .arr_patterns import Pattern, PatternSet, parse_pattern_csv
 from .arr_selection import arr2019_area_bin, select_arr2019_ensemble
-from .bom_ifd import BoMIFD, BoMProbability, parse_bom_ifd_csv
 from .project_batch import (
     ProjectBatchReport,
     ProjectEvent,

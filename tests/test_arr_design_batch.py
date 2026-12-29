@@ -19,6 +19,7 @@ from shutil import copyfile
 from typing import Any, cast
 
 import pytest
+from ryan_hydrology.bom_ifd import BoMIFD, BoMProbability
 
 from pyrorb import arr_design_batch
 from pyrorb.arr_arf import ARFCoefficients, ARFResult, calculate_arr2019_arf, published_coefficients
@@ -50,7 +51,6 @@ from pyrorb.arr_result_summary import (
 )
 from pyrorb.arr_selection import TemporalPatternSelection
 from pyrorb.arr_storm import RawHyetograph
-from pyrorb.bom_ifd import BoMIFD, BoMProbability
 from pyrorb.engine_types import EngineDiagnostic, EngineDiagnosticFlow, EngineSelection
 from pyrorb.monte_carlo_effective import MCPreburstCell, PreparedARRMaterialiser
 from pyrorb.project_batch import PreparedProjectEvent, load_event_request, run_project_events

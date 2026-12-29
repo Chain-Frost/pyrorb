@@ -19,6 +19,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Literal, Never, cast
 
+from ryan_hydrology.bom_ifd import BoMIFD, read_bom_ifd_csv
+
 from ._arr_design_preparation import DesignMember, calculation_steps, clock_fields
 from ._arr_design_reporting import design_csv, summary_text
 from ._json import decode_json, require_object
@@ -50,7 +52,6 @@ from .arr_patterns import Pattern, PatternSet, read_pattern_file
 from .arr_preparation import PreparedFloat64ARF, prepare_float64_result
 from .arr_selection import TemporalPatternSelection, select_arr2019_ensemble
 from .arr_storm import storm_from_bom
-from .bom_ifd import BoMIFD, read_bom_ifd_csv
 from .engine_types import EngineSelection
 from .native_cmd import NativeConfiguration
 from .preparation_profile import (

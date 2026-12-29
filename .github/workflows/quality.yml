@@ -58,7 +58,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: Chain-Frost/ryan-core
-          ref: 93a03e9099b40879b2dc1a7b91461ec97302042f
+          ref: 0f50144545c7bd0562c61cdab1e8c41c1211b71a
           path: .local/ryan-core
           persist-credentials: false
       - name: Check out the reviewed Hydrology candidate
@@ -66,7 +66,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: Chain-Frost/ryan-hydrology
-          ref: c84b0cbdb3c851b84cede87a87570c826b016497
+          ref: 37038c9a2652e33c6118eb763871d7df6c1d2228
           path: .local/ryan-hydrology
           persist-credentials: false
       - name: Resolve unpublished dependencies from disposable local wheels
@@ -76,7 +76,7 @@ jobs:
           set -euo pipefail
           # Local identifiers allow the resolver to test the real dependency
           # metadata. No candidate is uploaded, cached as a release or published.
-          for pair in ryan-core:26.12.29.21.1+share2 ryan-hydrology:26.12.29.19.1+share2; do
+          for pair in ryan-core:26.12.29.27.1+share2 ryan-hydrology:26.12.29.25.1+share2; do
             (cd ".local/${pair%:*}" && python -c 'import sys; from pathlib import Path; from ci.auto_release import stamp; stamp(Path("pyproject.toml"), sys.argv[1])' "${pair#*:}")
           done
           python -m pip wheel --no-deps --wheel-dir .local/wheels .local/ryan-core .local/ryan-hydrology

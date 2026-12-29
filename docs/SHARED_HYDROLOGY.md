@@ -15,8 +15,12 @@ event = table.probability("1% AEP")
 depth_mm = table.depth_mm_at(30, event, convert_intensity=True)
 ```
 
-Choose a label and duration present in your file. The original
-`pyrorb.bom_ifd` module re-exports the same reader and types. Existing
+Choose a label and duration present in your file.
+
+**Breaking change** — Replace imports from `pyrorb.bom_ifd` with
+`ryan_hydrology.bom_ifd`. The reader names and arguments are unchanged.
+Re-read the original CSV to recreate any pickled objects that reference
+the removed module. Existing
 handlers for `pyrorb.arr_data.ARRFormatError` catch reader errors.
 
 ## Review a completed PyRORB design

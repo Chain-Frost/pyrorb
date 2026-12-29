@@ -80,7 +80,7 @@ from pathlib import Path
 
 from pyrorb.arr_arf import published_coefficients
 from pyrorb.arr_patterns import read_pattern_file
-from pyrorb.bom_ifd import read_bom_ifd_csv
+from ryan_hydrology.bom_ifd import read_bom_ifd_csv
 from pyrorb.monte_carlo_native_sampling import NativeARFSelection
 from pyrorb.monte_carlo_plan import create_native_areal_sample_plan
 

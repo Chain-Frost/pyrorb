@@ -16,9 +16,10 @@ from pathlib import Path
 from time import perf_counter
 from typing import cast
 
+from ryan_hydrology.bom_ifd import read_bom_ifd_csv
+
 import pyrorb
 from pyrorb.arr_patterns import read_pattern_file
-from pyrorb.bom_ifd import read_bom_ifd_csv
 from pyrorb.cmd_engine import CmdImplementation, cmd_implementation_identity
 from pyrorb.engine_provenance import identify_implementation, verify_installed_wheel
 from pyrorb.engine_types import EngineSelection

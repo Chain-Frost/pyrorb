@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 import pytest
+from ryan_hydrology.bom_ifd import parse_bom_ifd_csv
 
 from pyrorb.arr_arf import (
     AreaAdjustedHyetograph,
@@ -27,7 +28,6 @@ from pyrorb.arr_losses import (
     verify_legacy_bom_source_point,
 )
 from pyrorb.arr_storm import RawHyetograph
-from pyrorb.bom_ifd import parse_bom_ifd_csv
 
 FIXTURES = Path(__file__).absolute().parent / "fixtures" / "arr"
 

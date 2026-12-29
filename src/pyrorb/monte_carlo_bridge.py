@@ -10,12 +10,13 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Never, cast
 
+from ryan_hydrology.bom_ifd import BoMIFD, read_bom_ifd_csv
+
 from .arr_arf import CMD_DIVISION_ARF_POLICY, EXTENDED_MC_ARF_POLICY
 from .arr_design_batch import PreburstProfile, read_arr_loss_config
 from .arr_import import read_arr_file
 from .arr_losses import PreburstLossSelection, select_legacy_preburst_loss
 from .arr_patterns import PatternKind, PatternSet, read_pattern_file
-from .bom_ifd import BoMIFD, read_bom_ifd_csv
 from .engine_types import EngineSelection
 from .monte_carlo_effective import (
     CONDITIONAL_PREBURST_POLICY,
