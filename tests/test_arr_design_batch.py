@@ -19,6 +19,7 @@ from shutil import copyfile
 from typing import Any, cast
 
 import pytest
+from ryan_hydrology.bom_ifd import BoMIFD, BoMProbability
 
 from pyrorb import arr_design_batch
 from pyrorb.arr_arf import ARFCoefficients, ARFResult, calculate_arr2019_arf, published_coefficients
@@ -50,7 +51,6 @@ from pyrorb.arr_result_summary import (
 )
 from pyrorb.arr_selection import TemporalPatternSelection
 from pyrorb.arr_storm import RawHyetograph
-from pyrorb.bom_ifd import BoMIFD, BoMProbability
 from pyrorb.engine_types import EngineDiagnostic, EngineDiagnosticFlow, EngineSelection
 from pyrorb.monte_carlo_effective import MCPreburstCell, PreparedARRMaterialiser
 from pyrorb.project_batch import PreparedProjectEvent, load_event_request, run_project_events
@@ -2110,3 +2110,22 @@ def test_compiled_replays_generated_uniform_direct_request(tmp_path: Path) -> No
         assert candidate.effective_inputs["reach_numba_version"] != "unavailable"
         assert "reach_implementation" not in reference.effective_inputs
     assert load_event_request(request) == events
+
+
+def test_shared_midpoint_selection_retains_rounded_ties_and_source_events(tmp_path: Path) -> None:
+    adjacent = math.nextafter(1.0, 2.0)
+    effective, routed = _design_peak_control(tmp_path, {60: (0.1, 0.2) * 5, 120: (1.0, adjacent) * 5})
+    diagnostic = summarize_deterministic_results(effective, routed)
+    cases: tuple[tuple[EngineeringStatistic, EngineeringRepresentative, tuple[float, float]], ...] = (
+        ("mean", "nearest_upper", (0.1, adjacent)),
+        ("mean", "nearest_lower", (0.1, adjacent)),
+        ("median", "nearest_upper", (0.2, 1.0)),
+    )
+    for statistic, rule, expected in cases:
+        record = select_engineering_design(
+            diagnostic, statistic=statistic, representative=rule, critical_ranking="representative"
+        )[0]
+        assert record["adopted_event_id"] is None
+        for row, peak in zip(record["duration_populations"], expected, strict=True):
+            assert row["critical_ranking_peak_m3_s"] == row["representative_peak_m3_s"] == peak
+            assert len(row["representative_candidates"]) == 5

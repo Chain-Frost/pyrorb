@@ -2,6 +2,15 @@
 
 **Status:** implemented as independent, source-preserving import/validation and arithmetic-only gross hyetograph construction. **No ARR design-method acceptance, RORBwin parity or hydrological solver acceptance.** This change is intentionally stacked on the draft [S6-P0 ARR import PR #38](https://github.com/Chain-Frost/pyrorb/pull/38).
 
+## Reading a BoM CSV from another package
+
+Install `ryan-hydrology` and call `ryan_hydrology.bom_ifd.read_bom_ifd_csv(path)` on a
+`pathlib.Path`, or use `parse_bom_ifd_csv(raw)` for bytes. Neither operation
+requires PyRORB or a native executable. Ryan Hydrology uses the same parser for
+point rainfall, loss screening and nested storms. Keep the source probability
+label and rainfall unit with each value. Intensity conversion requires an
+explicit request when calling `depth_mm_at`.
+
 ## Distinct input systems
 
 | Source | Recognised | Parsed | Validated | Gross event created | Hydrologically accepted |
@@ -43,7 +52,7 @@ from pathlib import Path
 
 from pyrorb.arr_patterns import read_pattern_file
 from pyrorb.arr_storm import storm_from_bom
-from pyrorb.bom_ifd import read_bom_ifd_csv
+from ryan_hydrology.bom_ifd import read_bom_ifd_csv
 
 ifd = read_bom_ifd_csv(Path(r"C:\rainfall\design.csv"))
 patterns = read_pattern_file(Path(r"C:\rainfall\point_patterns.zip"), kind="point")

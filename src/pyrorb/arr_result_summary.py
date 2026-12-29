@@ -23,6 +23,9 @@ from pathlib import Path
 from statistics import fmean, median
 from typing import Any, Literal, Never, cast
 
+from ryan_core.functions.ensemble_statistics import summarise_ordered_peaks
+from ryan_core.functions.numeric_validation import strict_finite_float
+
 from ._json import decode_json
 from ._output import write_new_files
 from .arr_design_batch import RECIFD_EFFECTIVE_FORMAT, RECIFD_METHOD_PROFILE
@@ -74,9 +77,11 @@ def _text(value: object, label: str) -> str:
 
 
 def _finite(value: object, label: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
-        _fail(f"{label} must be a finite number")
-    return float(value)
+    try:
+        return strict_finite_float(value, label)
+    except ValueError as exc:
+        message = f"{label} must be a finite number"
+        raise ResultSummaryError(message) from exc
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -902,38 +907,6 @@ class _EngineeringPolicy:
         if self.critical_ranking == "representative" and self.representative == "none":
             _fail("Critical-duration ranking by representative requires a representative policy other than none")
 
-    @property
-    def ranking_field(self) -> str:
-        return "statistic_peak_m3_s" if self.critical_ranking == "statistic" else "representative_peak_m3_s"
-
-
-def _representative_peak(
-    peaks: list[float], statistic: float, representative: EngineeringRepresentative
-) -> float | None:
-    """Choose a peak value, leaving ties between events at that peak unresolved."""
-    if representative == "none":
-        return None
-    if representative == "lower_middle":
-        return peaks[5]
-    if representative == "upper_middle":
-        return peaks[4]
-    lower = next((peak for peak in peaks if peak <= statistic), None)
-    upper = next((peak for peak in reversed(peaks) if peak >= statistic), None)
-    if representative == "at_or_below":
-        return lower
-    if representative == "at_or_above":
-        return upper
-    if upper is None or upper == lower:
-        return lower
-    if lower is None:
-        return upper
-    # Compare to the rounded midpoint directly, so that a median at that
-    # midpoint does not acquire an accidental preference from subtraction.
-    midpoint = median((lower, upper))
-    if statistic == midpoint:
-        return lower if representative == "nearest_lower" else upper
-    return lower if statistic < midpoint else upper
-
 
 def _engineering_duration(cell: Mapping[str, Any], policy: _EngineeringPolicy) -> dict[str, Any]:
     """Describe the selected statistic and representative for a qualified duration."""
@@ -956,22 +929,30 @@ def _engineering_duration(cell: Mapping[str, Any], policy: _EngineeringPolicy) -
     # Ranking is descending: the fifth is the upper middle, sixth the lower.
     upper, lower = peaks[4:6]
     middle = median((lower, upper))
-    statistics = {"median": middle, "median_lower": lower, "median_upper": upper}
-    statistic = (
-        min(peaks[0], max(peaks[-1], _finite(cell["observed_peak_mean_m3_s"], "duration mean")))
-        if policy.statistic == "mean"
-        else statistics[policy.statistic]
-    )
-    representative = _representative_peak(peaks, statistic, policy.representative)
+    # Core consumes ascending values. Keep the original order and every tied
+    # event in the report, including when the rounded mean hits an endpoint.
+    try:
+        summary = summarise_ordered_peaks(
+            peaks[::-1],
+            PeakStatistic(policy.statistic).value,
+            RepresentativePolicy(policy.representative).value,
+            selection="rounded_midpoint",
+            observed_mean=_finite(cell["observed_peak_mean_m3_s"], "duration mean")
+            if policy.statistic == "mean"
+            else None,
+        )
+    except ValueError as exc:
+        raise ResultSummaryError(str(exc)) from exc
+    representative = summary.selected_value
     record.update(
         median_peak_m3_s=middle,
         lower_middle=[row for row in ranked if row["peak_m3_s"] == lower],
         upper_middle=[row for row in ranked if row["peak_m3_s"] == upper],
-        statistic_peak_m3_s=statistic,
+        statistic_peak_m3_s=summary.value,
         representative_peak_m3_s=representative,
         representative_candidates=[row for row in ranked if row["peak_m3_s"] == representative],
     )
-    record["critical_ranking_peak_m3_s"] = record[policy.ranking_field]
+    record["critical_ranking_peak_m3_s"] = summary.ranking_value(CriticalRanking(policy.critical_ranking).value)
     return record
 
 

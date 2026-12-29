@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 import pytest
+from ryan_hydrology.bom_ifd import parse_bom_ifd_csv
 
 import pyrorb
 from pyrorb.arr_arf import calculate_arr2019_arf
@@ -13,7 +14,6 @@ from pyrorb.arr_import import parse_arr_json
 from pyrorb.arr_losses import select_legacy_preburst_loss
 from pyrorb.arr_patterns import parse_pattern_zip
 from pyrorb.arr_storm import storm_from_bom
-from pyrorb.bom_ifd import parse_bom_ifd_csv
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import CAPABILITIES, EngineSelection
 from pyrorb.engineering_batch import ExplicitEvent, run_explicit_batch

@@ -12,10 +12,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Never, Protocol, cast
 
+from ryan_hydrology.bom_ifd import read_bom_ifd_csv
+
 from ._engine_warnings import formula_transfer_warnings, warning_line
 from ._output import NewFiles
 from .arr_data import ARRFormatError
-from .bom_ifd import read_bom_ifd_csv
 from .engine_types import EngineSelection
 from .monte_carlo_effective import (
     CONDITIONAL_PREBURST_POLICY,

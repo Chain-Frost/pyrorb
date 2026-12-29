@@ -16,9 +16,10 @@ from pathlib import Path
 from shutil import copyfile
 from typing import Any
 
+from ryan_hydrology.bom_ifd import read_bom_ifd_csv
+
 from pyrorb.arr_design_batch import run_design_batch, write_design_outputs
 from pyrorb.arr_result_summary import read_deterministic_results, write_summary
-from pyrorb.bom_ifd import read_bom_ifd_csv
 from pyrorb.engine_types import EngineSelection
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import sha256_file

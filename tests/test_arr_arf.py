@@ -7,6 +7,7 @@ from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Context, Decimal, Inexact, loca
 from pathlib import Path
 
 import pytest
+from ryan_hydrology.bom_ifd import parse_bom_ifd_csv
 
 from pyrorb.arr_arf import (
     ARF_POLICY_VERSION,
@@ -21,7 +22,6 @@ from pyrorb.arr_data import ARRFormatError
 from pyrorb.arr_import import parse_arr_txt
 from pyrorb.arr_patterns import parse_pattern_csv
 from pyrorb.arr_storm import storm_from_bom
-from pyrorb.bom_ifd import parse_bom_ifd_csv
 
 
 def _arf(area: str, duration: int, aep: str = "1", region: str = "East Coast North") -> Decimal:

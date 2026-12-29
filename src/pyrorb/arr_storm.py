@@ -10,9 +10,10 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
+from ryan_hydrology.bom_ifd import BoMIFD, BoMProbability
+
 from pyrorb.arr_data import ARRDocument, ARRFormatError, IFDDataset
 from pyrorb.arr_patterns import Pattern, PatternSet
-from pyrorb.bom_ifd import BoMIFD, BoMProbability
 
 
 @dataclass(frozen=True, slots=True)

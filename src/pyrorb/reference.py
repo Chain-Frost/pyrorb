@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import platform
@@ -16,6 +15,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import uuid4
+
+from ryan_core.functions.file_verification import hash_file
 
 from ._json import decode_json
 from .rorb_codec import bind_stm, parse_catg, serialize_cmd_par
@@ -112,11 +113,8 @@ def render_par(catchment: Path, storm: Path, params: Parameters) -> bytes:
 
 def fingerprint(path: Path) -> dict[str, str | int]:
     """Record original bytes in chunks without interpreting file encodings."""
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return {"sha256": digest.hexdigest(), "size_bytes": path.stat().st_size}
+    digest = hash_file(path, chunk_size=1024 * 1024)
+    return {"sha256": digest.hex(), "size_bytes": path.stat().st_size}
 
 
 def _load(spec_file: Path) -> dict[str, Any]:

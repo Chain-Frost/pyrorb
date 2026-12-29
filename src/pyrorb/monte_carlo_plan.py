@@ -61,9 +61,10 @@ MAX_SAMPLES = 1_000_000
 MAX_STRATA = 1000
 
 if TYPE_CHECKING:
+    from ryan_hydrology.bom_ifd import BoMIFD, BoMProbability
+
     from pyrorb.arr_data import IFDDataset
     from pyrorb.arr_patterns import PatternSet
-    from pyrorb.bom_ifd import BoMIFD, BoMProbability
 # Pinned computation policy: isolated from callers' Decimal precision, rounding,
 # traps and exponent limits. localcontext() must never inherit caller settings.
 _SAMPLER_CONTEXT = Context(prec=60, rounding=ROUND_HALF_EVEN)

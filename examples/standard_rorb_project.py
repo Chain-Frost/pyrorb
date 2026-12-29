@@ -12,8 +12,9 @@ from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from ryan_hydrology.bom_ifd import BoMIFD, read_bom_ifd_csv
+
 from pyrorb.arr_patterns import Pattern, parse_pattern_csv
-from pyrorb.bom_ifd import BoMIFD, read_bom_ifd_csv
 from pyrorb.native_export import (
     NativeCmdExportTarget,
     NativeExportEvent,

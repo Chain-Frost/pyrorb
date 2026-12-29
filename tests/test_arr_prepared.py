@@ -11,13 +11,13 @@ from typing import cast
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from ryan_hydrology.bom_ifd import read_bom_ifd_csv
 
 from pyrorb.arr_data import ARRFormatError
 from pyrorb.arr_design_batch import run_design_batch
 from pyrorb.arr_patterns import PatternKind, PatternSet, read_pattern_file
 from pyrorb.arr_selection import select_arr2019_ensemble
 from pyrorb.arr_storm import storm_from_bom
-from pyrorb.bom_ifd import read_bom_ifd_csv
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import (
     MC_SAMPLE_DECIMAL_CONTEXT,

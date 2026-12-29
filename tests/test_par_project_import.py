@@ -14,10 +14,10 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from ryan_hydrology.bom_ifd import parse_bom_ifd_csv
 
 from pyrorb.arr_arf import PreparedARR2019ARF, legacy_datahub_coefficients
 from pyrorb.arr_import import parse_arr_txt
-from pyrorb.bom_ifd import parse_bom_ifd_csv
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import EngineOutcome, EngineSelection
 from pyrorb.integration import prepare_model_gross_rainfall

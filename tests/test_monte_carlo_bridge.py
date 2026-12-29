@@ -12,10 +12,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from ryan_hydrology.bom_ifd import BoMIFD
 
 from pyrorb import monte_carlo_bridge
 from pyrorb.arr_patterns import PatternKind, PatternSet, read_pattern_file
-from pyrorb.bom_ifd import BoMIFD
 from pyrorb.engine_types import EngineSelection
 from pyrorb.monte_carlo_bridge import prepare_saved_sample_plan
 from pyrorb.monte_carlo_effective import (

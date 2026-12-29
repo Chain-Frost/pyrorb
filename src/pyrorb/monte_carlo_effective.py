@@ -22,6 +22,9 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Literal, Never, cast
 
+from ryan_core.functions.file_verification import hash_file
+from ryan_hydrology.bom_ifd import read_bom_ifd_csv
+
 from ._json import decode_json
 from ._output import NewFiles
 from .arr_arf import (
@@ -47,7 +50,6 @@ from .arr_preparation import (
 )
 from .arr_selection import arr2019_area_bin
 from .arr_storm import RawHyetograph
-from .bom_ifd import read_bom_ifd_csv
 from .engine_provenance import identify_implementation
 from .engineering_batch import ExplicitEvent
 from .monte_carlo_native_sampling import (
@@ -1537,11 +1539,8 @@ def iter_effective_events(
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    """Fingerprint one verified source, retaining the original 1 MiB read size."""
+    return hash_file(path, chunk_size=1024 * 1024).hex()
 
 
 def is_contained_mc_source(candidate: Path, directory: Path) -> bool:
