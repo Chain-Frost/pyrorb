@@ -11,8 +11,10 @@ increments and 21 printed rows from 0.5 to 10.5 h. Code 7 needed a distinct
 record boundary to avoid consuming the following zero.
 
 The 6.45 investigation withdrew the separator-only C T T proposal.
-Reusing a C T F observation requires the characterised profile. In 6.52,
-five editor saves bound 7.1 to L, U and O. Of four original transfer
+Reusing a C T F observation requires the characterised profile. Of five GE 6.52 saves,
+the actual-gauges example bound three unlabelled 7.1 controls to L, U
+and O. The others covered DESIGN conversion, mixed fractions, raw excess
+and an unprinted outlet. Of four original transfer
 fixtures, three were accepted. The storage investigation distinguished
 11 layouts. Check the individual layout before generalising a successful
 save to a different structure.

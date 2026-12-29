@@ -17,7 +17,7 @@ numerical qualification in the [CMD feature matrix](CMD_FEATURE_MATRIX.md).
 
 1. Freeze the input identities, effective settings, comparison sites, clocks,
    tolerances and reference revision. Record unsupported cases and exclusions.
-2. Extend the existing implementation and [regression dataset](REGRESSION_DATASET.md).
+2. Use the [regression dataset](REGRESSION_DATASET.md). Add evidence under the [regression policy](REGRESSION.md).
    Include refusal paths. Preserve stored selections and [protocol identifiers](NAMING.md).
 3. Coordinate overlapping branches and verify the final candidate.
    Link the evidence and remaining limitations in the owning issue.

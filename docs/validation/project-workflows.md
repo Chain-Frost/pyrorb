@@ -2,7 +2,7 @@
 
 ## From a saved project to results
 
-The [local MCP](../MCP.md) Windows example returned six ordinates with
+The [local MCP](../MCP.md) Windows CMD-profile example returned six ordinates with
 a peak of 8.351851463317871 m³/s. Three batch cases ran with
 `computed_unvalidated` status. Ten ARR cases were prepared and routed.
 Preserve that distinction in a CLI or agent report. For deterministic
@@ -30,6 +30,6 @@ infer polygon identities from that layout.
 
 The [standard project](../STANDARD_RORB_PROJECT.md) checks included 100
 focused passes, one Windows launcher skip and independent GDAL reopening
-of five relocated outputs. Reopening files establishes portability for
+of five relocated synthetic GeoPackages. Reopening files establishes portability for
 those inputs. Windows/UNC execution and native numerical agreement
 require separate evidence.

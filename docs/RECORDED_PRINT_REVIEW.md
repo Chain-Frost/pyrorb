@@ -187,11 +187,17 @@ storage and nonlinear stopping separately from the print budget.
 
 ## Verify a pinned reference
 
+Select `--engine python` when [importing the project](PAR_PROJECTS.md).
+The `review-native` command uses `python/engineering-v1`. It refuses the
+schema-2 default `python-cmd`, conservative routing, saved RORBwin PAR
+files, GE 6.52 and 6.45 F F catchments, and effective catchment or storm
+edits that differ from the original inputs.
+
 Use a file-backed **legacy-rorb JSON project**, explicitly selected SHA-pinned S0 native capture manifest, independently pinned **RORB_CMD executable SHA-256**, and a caller-established model print ID versus native HydNNN column mapping. All original .catg/.stm project input hashes must match those in the S0 capture. The .par file embedded paths are never followed.
 
 The adapter uses S0 verify_manifest, S1 RorbSource/inspect_output, and S1/S2 review_recorded_print. It confirms complete successful or zero-runoff outcome, no provenance gaps or warnings, native executable identity, effective kc/m/IL/CL, source/burst/ISA, timestep, sample count, native output hash, raw columns and raw time strings. Both local and staged files are read only.
 
-**CMD increment convention:** actual RORB_CMD 6.44 reference output with 200 calculation increments has 201 rows numbered **1–201**, beginning at raw time **0.50 h**. The S1 inspector now recognises this without shifting source labels; it continues to support a previously characterised 0..N variant. This does not infer RORBwin compatibility.
+**CMD increment convention:** the retained RORB_CMD 6.44 example with 200 half-hour increments has 201 rows numbered **1–201**, beginning at raw time **0.50 h**. The S1 inspector now recognises this without shifting source labels; it continues to support a previously characterised 0..N variant. This does not infer RORBwin compatibility.
 
 ### Review a capture
 

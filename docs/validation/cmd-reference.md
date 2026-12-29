@@ -41,8 +41,9 @@ checks yield 1,080 and 720 s.
   classification. The printed range is 0.50–150.50 h. A matching outlet
   cannot establish physical site identity for every diagnostic column.
 - Zero and −5 km reaches produced 301 rows despite invalid or unresolved
-  physical assumptions. The repeated negative case also needs independent
-  identity verification. Retain these as boundary observations.
+  physical assumptions. The second negative capture had distinct
+  parameter bytes but the same 301 flows and clock. Its physical validity
+  and the meaning of that repeat remain unresolved.
 - An isolated source-addition kernel test cannot establish import of a
   complete GE graph. Recognising a runoff-coefficient loss record also
   needs separate numerical verification. Check the [matrix](../CMD_FEATURE_MATRIX.md)
