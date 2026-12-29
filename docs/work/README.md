@@ -19,8 +19,10 @@ At [`2f7eb138`](https://github.com/Chain-Frost/pyrorb/tree/2f7eb1389e43104a53b7b
 | 4 | Test fixture provenance and setup under `tests/fixtures/` |
 | 3 | Root README and agent instructions, plus the pull request template |
 
-Browse the [retained work records](https://github.com/Chain-Frost/pyrorb/tree/main/docs/work)
-or use the earlier topic index linked below.
+Find any of the 258 dated records in the [topic and disposition review](RECORD_REVIEW.md).
+It links the individual records, groups related integration receipts and identifies superseded
+plans. The [directory listing](https://github.com/Chain-Frost/pyrorb/tree/main/docs/work)
+includes the supporting data files and any records added since the review.
 
 ## Recent engineering records
 
