@@ -1,4 +1,28 @@
-# Current work and evidence index
+# Work records and evidence
+
+Use the [documentation index](../README.md) for workflows and methods, the
+[CMD feature matrix](../CMD_FEATURE_MATRIX.md) for current support, and
+[open issues](https://github.com/Chain-Frost/pyrorb/issues) for assignments.
+Dated work records document a specific revision, population and scope.
+
+## Markdown inventory
+
+At [`2f7eb138`](https://github.com/Chain-Frost/pyrorb/tree/2f7eb1389e43104a53b7b3f3f3111d18e403c821),
+`git ls-files '*.md'` reported 326 tracked Markdown files.
+
+| Files | Location and purpose |
+| ---: | --- |
+| 258 | Dated work records under `docs/work/`, including observations, qualification results, handoffs and software receipts |
+| 1 | This evidence index |
+| 58 | Top-level `docs/` pages, including user workflows, methods, maintenance guides and supporting records |
+| 2 | The synthetic convergence study under `docs/research/` and writer provenance under `docs/third_party/` |
+| 4 | Test fixture provenance and setup under `tests/fixtures/` |
+| 3 | Root README and agent instructions, plus the pull request template |
+
+Browse the [retained work records](https://github.com/Chain-Frost/pyrorb/tree/main/docs/work)
+or use the earlier topic index linked below.
+
+## Recent engineering records
 
 - [ENG9 adaptive flux-shape investigation and formula warnings (#103, #116)](2026-12-27-eng9-adaptive-flux-shape.md) — reference/compiled scratch estimates and trade-offs; existing adaptive and CMD profiles unchanged.
 

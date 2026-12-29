@@ -69,6 +69,13 @@ PyRORB reports the problem without switching engines.
 - [Calibrate against observed events](https://github.com/Chain-Frost/pyrorb/blob/main/docs/CALIBRATION_WORKFLOW.md) or [run Monte Carlo simulations](https://github.com/Chain-Frost/pyrorb/blob/main/docs/MONTE_CARLO_EXECUTION.md).
 - [Browse all guides](https://github.com/Chain-Frost/pyrorb/blob/main/docs/README.md) or [report a problem](https://github.com/Chain-Frost/pyrorb/issues).
 
+To build a catchment from GIS or Python, start with
+[PyRomb](https://github.com/Chain-Frost/pyromb) and its
+[worked CATG-to-routing example](https://github.com/Chain-Frost/pyromb/blob/main/documentation/catg-workflow.md).
+The [documentation index](https://github.com/Chain-Frost/pyrorb/blob/main/docs/README.md#related-tools)
+also points to rainfall inputs, shared hydrology methods and independent
+flood frequency analysis.
+
 These links follow the development branch. For examples matching an installed
 version, use the corresponding [release](https://github.com/Chain-Frost/pyrorb/releases).
 
