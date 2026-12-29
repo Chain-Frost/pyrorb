@@ -4,6 +4,11 @@ Start with the [quickstart](QUICKSTART.md) to run a synthetic storm and check
 the output. The [engine guide](ENGINES.md) explains which combinations of
 inputs, methods and outputs each engine supports.
 
+For a specific release, open the guides from that [release's tag](https://github.com/Chain-Frost/pyrorb/releases).
+Use [current limitations](STATUS.md) and the [CMD feature matrix](CMD_FEATURE_MATRIX.md)
+to check support. Use the [evidence index](work/README.md) for the observations
+and revision-specific verification behind those decisions.
+
 ## Work with an existing model
 
 | I want to… | Guide |
@@ -36,15 +41,32 @@ Incomplete probability coverage or failed samples can limit the frequency
 estimates. A simulated frequency curve alone does not establish annual flood
 probabilities for a catchment.
 
-## Check methods and evidence
+## Related tools
+
+| Task | Where to start |
+| --- | --- |
+| Build a RORB catchment from GIS layers or typed Python inputs | [PyRomb](https://github.com/Chain-Frost/pyromb) and the [CATG-to-routing example](https://github.com/Chain-Frost/pyromb/blob/main/documentation/catg-workflow.md) |
+| Author and review catchments in QGIS | [Runoff Model Builder](https://github.com/Chain-Frost/runoff-model) and the [QGIS interface guide](https://github.com/Chain-Frost/pyromb/blob/main/documentation/qgis-interface.md) |
+| Read BoM IFD CSV files or use shared rainfall methods | [Ryan Hydrology](https://github.com/Chain-Frost/ryan-hydrology) and [PyRORB integration](SHARED_HYDROLOGY.md) |
+| Use prepared ARR temporal patterns | [Hydrology Datapack](https://github.com/Chain-Frost/hydrology-datapack) and the [prepared-resource contract](ARR_DESIGN_BATCH.md#explicit-prepared-arr-temporal-patterns-datapack-17) |
+| Fit an independent flood frequency curve for comparison | [FFA Toolkit](https://github.com/Chain-Frost/ffa-toolkit) and the [comparison guide](FFA_COMPARISON.md) |
+
+## Check methods and support
 
 - [CMD feature matrix](CMD_FEATURE_MATRIX.md) · [Compatibility](COMPATIBILITY.md) · [Current limitations](STATUS.md)
 - [Independent routing method](ENGINEERING_METHOD.md) · [Prepared batches](ENGINEERING_BATCHES.md) · [Onset diagnostics](S2_ONSET_AUDIT.md)
-- [Model integration](S1_S2_INTEGRATION.md) · [Interoperability](S5_INTEROPERABILITY.md) · [Recorded native review](S5_RECORDED_NATIVE_REVIEW.md)
-- [Sources](SOURCES.md) · [Manual examples](RORB_MANUAL_EXAMPLES.md) · [Reference capture](REFERENCE_CAPTURE.md) · [Regression dataset](REGRESSION_DATASET.md)
+- [Sources](SOURCES.md) · [Manual examples](RORB_MANUAL_EXAMPLES.md) · [Regression dataset](REGRESSION_DATASET.md)
 
 ## Develop and maintain PyRORB
 
 - [Development](DEVELOPMENT.md) · [Naming](NAMING.md) · [Regression policy](REGRESSION.md) · [Publishing](PUBLISHING.md)
 - [Agent instructions](../AGENTS.md) · [Local MCP server](MCP.md) · [Pull request template](../.github/pull_request_template.md)
-- [Implementation plan](IMPLEMENTATION_PLAN.md) · [Backlog](BACKLOG.md) · [Work and evidence index](work/README.md)
+- [Implementation plan](IMPLEMENTATION_PLAN.md) · [Backlog](BACKLOG.md) · [Open issues](https://github.com/Chain-Frost/pyrorb/issues)
+
+## Find historical evidence
+
+Start at the [evidence index](work/README.md) for dated records, the topic
+index for earlier work and the tracked Markdown inventory. For specific
+methods see [model integration](S1_S2_INTEGRATION.md),
+[interoperability](S5_INTEROPERABILITY.md), [recorded native review](S5_RECORDED_NATIVE_REVIEW.md)
+or [reference capture](REFERENCE_CAPTURE.md).
