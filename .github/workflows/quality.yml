@@ -58,7 +58,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: Chain-Frost/ryan-core
-          ref: ab44702b4435fbc46f4be78f75e3e06b3c8bf204
+          ref: 93a03e9099b40879b2dc1a7b91461ec97302042f
           path: .local/ryan-core
           persist-credentials: false
       - name: Check out the reviewed Hydrology candidate
@@ -66,7 +66,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: Chain-Frost/ryan-hydrology
-          ref: 8e9d05fb8dcfd3d0a04ca433f173df1f7fd2e770
+          ref: c84b0cbdb3c851b84cede87a87570c826b016497
           path: .local/ryan-hydrology
           persist-credentials: false
       - name: Resolve unpublished dependencies from disposable local wheels

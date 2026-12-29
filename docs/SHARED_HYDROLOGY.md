@@ -55,6 +55,10 @@ of 0.15000000000000002. The engineering nearest-upper rule returns 0.1,
 while Core's standard arithmetic rule returns 0.2. PyRORB keeps every tied
 event ID. Neither policy establishes native RORBwin equivalence.
 
+Ryan Core installs Pint for scaled unit conversions. Basic validation, peak
+selection, BoM reading and PyRORB routing leave it unloaded. Installing only
+Ryan Hydrology for CSV intake does not install either Ryan Core or Pint.
+
 Use installed packages for the shared calculations. Record dependency versions
 and wheel hashes alongside the PyRORB wheel for reproducible runs. PyRORB's
 package fingerprint covers its own installed source. The restricted installation

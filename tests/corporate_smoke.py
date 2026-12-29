@@ -22,7 +22,6 @@ OPTIONAL = (
     "scipy",
     "mcp",
     "pyromb",
-    "pint",
     "loguru",
     "pandas",
     "ryan_library",
@@ -37,6 +36,7 @@ def check_pure_tree(root: Path) -> None:
 
 
 def check_optional_absence() -> None:
+    assert "pint" not in sys.modules, "Routing and design rainfall must not initialise Pint"
     assert all(importlib.util.find_spec(name) is None for name in OPTIONAL)
     assert not any(name.split(".")[0] in OPTIONAL for name in sys.modules)
 
@@ -171,6 +171,10 @@ def main() -> None:
         "typing_extensions",
         "ryan_core",
         "ryan_hydrology",
+        "pint",
+        "flexcache",
+        "flexparser",
+        "platformdirs",
     }
     assert not (package_root / "pyrorb" / "_vendor" / "ryan_core").exists()
     sys.path[:0] = [str(package_root), str(target)]
