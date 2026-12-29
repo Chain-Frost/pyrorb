@@ -23,10 +23,11 @@ from fractions import Fraction
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
+from ryan_core.functions.file_verification import hash_file
+
 from . import _printed, regression_metrics, regression_scalar_adapter, rorb_documents, rorb_out
 from ._output import write_new_file
 from ._printed import half_print_unit, print_interval, report_number
-from ._vendor.ryan_core.file_verification import hash_file
 from .engine_types import EngineOutcome
 from .integration import parse_run_bytes
 from .regression_metrics import ScalarField, SiteMetrics

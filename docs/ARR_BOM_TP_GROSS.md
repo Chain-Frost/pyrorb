@@ -4,9 +4,10 @@
 
 ## Reading a BoM CSV from another package
 
-Install `pyrorb` and call `pyrorb.bom_ifd.read_bom_ifd_csv(path)` on a
+Install `ryan-hydrology` and call `ryan_hydrology.bom_ifd.read_bom_ifd_csv(path)` on a
 `pathlib.Path`, or use `parse_bom_ifd_csv(raw)` for bytes. Neither operation
-requires a model or native executable. Ryan Hydrology uses the same parser for
+requires PyRORB or a native executable. The existing `pyrorb.bom_ifd` import
+exports the same objects. Ryan Hydrology uses the same parser for
 point rainfall, loss screening and nested storms. Keep the source probability
 label and rainfall unit with each value. Intensity conversion requires an
 explicit request when calling `depth_mm_at`.
@@ -52,7 +53,7 @@ from pathlib import Path
 
 from pyrorb.arr_patterns import read_pattern_file
 from pyrorb.arr_storm import storm_from_bom
-from pyrorb.bom_ifd import read_bom_ifd_csv
+from ryan_hydrology.bom_ifd import read_bom_ifd_csv
 
 ifd = read_bom_ifd_csv(Path(r"C:\rainfall\design.csv"))
 patterns = read_pattern_file(Path(r"C:\rainfall\point_patterns.zip"), kind="point")

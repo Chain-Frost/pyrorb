@@ -16,8 +16,9 @@ from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import uuid4
 
+from ryan_core.functions.file_verification import hash_file
+
 from ._json import decode_json
-from ._vendor.ryan_core.file_verification import hash_file
 from .rorb_codec import bind_stm, parse_catg, serialize_cmd_par
 from .rorb_model import ParameterSet, RunModel
 from .rorb_readers.reader_types import Section, exact_number

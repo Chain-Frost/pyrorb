@@ -14,7 +14,19 @@ import tempfile
 from importlib.metadata import distributions
 from pathlib import Path
 
-OPTIONAL = ("numba", "numpy", "llvmlite", "pyarrow", "scipy", "mcp", "pyromb")
+OPTIONAL = (
+    "numba",
+    "numpy",
+    "llvmlite",
+    "pyarrow",
+    "scipy",
+    "mcp",
+    "pyromb",
+    "pint",
+    "loguru",
+    "pandas",
+    "ryan_library",
+)
 FORBIDDEN_SUFFIXES = {".pyc", ".pyo", ".pyd", ".so", ".dll", ".dylib"}
 
 
@@ -31,7 +43,11 @@ def check_optional_absence() -> None:
 
 def exercise(package_root: Path, examples: Path, wheel: Path, work: Path) -> dict[str, object]:
     # Imports intentionally follow explicit isolated sys.path setup in main.
+    from ryan_core.functions.ensemble_statistics import summarise_ordered_peaks  # noqa: PLC0415
+    from ryan_hydrology import bom_ifd  # noqa: PLC0415
+
     import pyrorb  # noqa: PLC0415
+    from pyrorb import bom_ifd as legacy  # noqa: PLC0415
     from pyrorb.arr_design_batch import run_design_batch  # noqa: PLC0415
     from pyrorb.engine_execution import run_engine_project  # noqa: PLC0415
     from pyrorb.engine_provenance import verify_installed_wheel  # noqa: PLC0415
@@ -40,8 +56,14 @@ def exercise(package_root: Path, examples: Path, wheel: Path, work: Path) -> dic
     from pyrorb.project_json import EmbeddedRun, Project, write_project  # noqa: PLC0415
     from pyrorb.rorb_codec import parse_catg, serialize_catg  # noqa: PLC0415
     from pyrorb.rorb_model import RunModel, from_json  # noqa: PLC0415
+    from pyrorb.ryan_hydrology import build_gross_boundary  # noqa: PLC0415
 
     assert Path(pyrorb.__file__).resolve().is_relative_to(package_root)
+    assert callable(build_gross_boundary)
+    assert legacy.read_bom_ifd_csv is bom_ifd.read_bom_ifd_csv
+    assert legacy.BoMIFD is bom_ifd.BoMIFD
+    summary = summarise_ordered_peaks([0.1] * 5 + [0.2] * 5, "mean", "nearest_upper", selection="rounded_midpoint")
+    assert summary.selected_value == 0.1
     digest = verify_installed_wheel(wheel)
     assert EngineSelection() == EngineSelection.for_engine("python-cmd")
     model = from_json((examples / "synthetic-run.json").read_text(encoding="utf-8"))
@@ -147,11 +169,19 @@ def main() -> None:
     assert {item.metadata["Name"].lower().replace("-", "_") for item in distributions(path=[str(target)])} == {
         "pyrorb",
         "typing_extensions",
+        "ryan_core",
+        "ryan_hydrology",
     }
+    assert not (package_root / "pyrorb" / "_vendor" / "ryan_core").exists()
     sys.path[:0] = [str(package_root), str(target)]
     check_optional_absence()
     with tempfile.TemporaryDirectory() as scratch:
         receipt = exercise(package_root, examples, wheel, Path(scratch))
+    receipt["dependencies"] = {
+        dist.metadata["Name"]: dist.version
+        for dist in distributions(path=[str(target)])
+        if dist.metadata["Name"] != "pyrorb"
+    }
     check_optional_absence()
     check_pure_tree(package_root / "pyrorb")
     check_pure_tree(target)

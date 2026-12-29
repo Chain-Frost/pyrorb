@@ -23,10 +23,11 @@ from pathlib import Path
 from statistics import fmean, median
 from typing import Any, Literal, Never, cast
 
+from ryan_core.functions.ensemble_statistics import summarise_ordered_peaks
+from ryan_core.functions.numeric_validation import strict_finite_float
+
 from ._json import decode_json
 from ._output import write_new_files
-from ._vendor.ryan_core._midpoint import midpoint_peaks
-from ._vendor.ryan_core.numeric_validation import strict_finite_float
 from .arr_design_batch import RECIFD_EFFECTIVE_FORMAT, RECIFD_METHOD_PROFILE
 from .arr_import import BASELINES
 from .arr_selection import temporal_pattern_label
@@ -931,10 +932,11 @@ def _engineering_duration(cell: Mapping[str, Any], policy: _EngineeringPolicy) -
     # Core consumes ascending values. Keep the original order and every tied
     # event in the report, including when the rounded mean hits an endpoint.
     try:
-        summary = midpoint_peaks(
+        summary = summarise_ordered_peaks(
             peaks[::-1],
             PeakStatistic(policy.statistic).value,
             RepresentativePolicy(policy.representative).value,
+            selection="rounded_midpoint",
             observed_mean=_finite(cell["observed_peak_mean_m3_s"], "duration mean")
             if policy.statistic == "mean"
             else None,

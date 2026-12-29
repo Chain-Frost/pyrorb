@@ -51,6 +51,45 @@ jobs:
           cache: pip
           cache-dependency-path: |
             pyproject.toml
+      # Temporary integration check for the two unpublished APIs. Remove these
+      # three PR-only steps when the dependency floors can be verified on PyPI.
+      - name: Check out the reviewed Core candidate
+        if: github.event.pull_request.number == 506
+        uses: actions/checkout@v7
+        with:
+          repository: Chain-Frost/ryan-core
+          ref: ab44702b4435fbc46f4be78f75e3e06b3c8bf204
+          path: .local/ryan-core
+          persist-credentials: false
+      - name: Check out the reviewed Hydrology candidate
+        if: github.event.pull_request.number == 506
+        uses: actions/checkout@v7
+        with:
+          repository: Chain-Frost/ryan-hydrology
+          ref: 8e9d05fb8dcfd3d0a04ca433f173df1f7fd2e770
+          path: .local/ryan-hydrology
+          persist-credentials: false
+      - name: Resolve unpublished dependencies from disposable local wheels
+        if: github.event.pull_request.number == 506
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Local identifiers allow the resolver to test the real dependency
+          # metadata. No candidate is uploaded, cached as a release or published.
+          for pair in ryan-core:26.12.29.21.1+share2 ryan-hydrology:26.12.29.19.1+share2; do
+            (cd ".local/${pair%:*}" && python -c 'import sys; from pathlib import Path; from ci.auto_release import stamp; stamp(Path("pyproject.toml"), sys.argv[1])' "${pair#*:}")
+          done
+          python -m pip wheel --no-deps --wheel-dir .local/wheels .local/ryan-core .local/ryan-hydrology
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          wheels = sorted(Path(".local/wheels").resolve().glob("*.whl"))
+          assert len(wheels) == 2
+          constraints = Path(".local/share2.txt").resolve()
+          constraints.write_text("".join(f"{wheel.as_uri()}\n" for wheel in wheels), encoding="utf-8")
+          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as env:
+              print(f"PIP_CONSTRAINT={constraints}", file=env)
+          PY
       - name: Install development dependencies
         run: python -m pip install -e ".[dev]"
       - name: Strict local quality checks (no native engines)

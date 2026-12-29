@@ -7,6 +7,11 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
+from ryan_hydrology.bom_ifd import ARRFormatError as _ARRFormatError
+
+# Preserve exception identity for callers catching both ARR and BoM validation errors.
+ARRFormatError = _ARRFormatError
+
 SCHEMA_VERSION = 1
 MAX_SOURCE_BYTES = 8 * 1024 * 1024
 MAX_IFD_TABLES = 64
@@ -15,10 +20,6 @@ MAX_AEP_COUNT = 128
 
 Baseline = Literal["current_2030", "historical_1961_1990", "native"]
 ExportFormat = Literal["json", "txt"]
-
-
-class ARRFormatError(ValueError):
-    """Unsafe, malformed or not yet characterised ARR data."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -34,7 +34,7 @@ separately. Reuse independently verified results only for the exact candidate an
 - `src/pyrorb` contains the product. Keep report grammar in `pyrorb.rorb_readers`.
   Adapters reuse the canonical parser. No external reader, ryan-tools or GIS
   installation is needed for core use. The [PyRomb writer](third_party/PYROMB_WRITER.md)
-  ships inside PyRORB. See also the [Ryan Core subset](third_party/RYAN_CORE.md).
+  ships inside PyRORB. See [shared rainfall and statistics](SHARED_HYDROLOGY.md) for dependency boundaries.
 - `tests` holds focused tests and approved fixtures. `repo-scripts` contains developer
   tools. Use ignored `.local` for scratch material.
 - Follow [ruff.toml](../ruff.toml), the Ruff pin in [pyproject.toml](../pyproject.toml)

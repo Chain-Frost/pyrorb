@@ -22,9 +22,10 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Literal, Never, cast
 
+from ryan_core.functions.file_verification import hash_file
+
 from ._json import decode_json
 from ._output import NewFiles
-from ._vendor.ryan_core.file_verification import hash_file
 from .arr_arf import (
     ARF_POLICY_VERSION,
     CMD_DIVISION_ARF_POLICY,
