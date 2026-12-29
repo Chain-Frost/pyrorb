@@ -134,7 +134,12 @@ horizon. Native equivalence for this event uses the unchanged saved losses.
 
 ## Run an original saved RORBwin project
 
-The [combined candidate](https://github.com/Chain-Frost/pyrorb/pull/430) supports characterised original saved profiles through the following entry points. Keep the original PAR, CATG and rainfall resources together, or pass explicit file overrides if the saved paths came from a different machine.
+PyRORB supports characterised original saved profiles through the entry points
+below. Keep the original PAR, CATG and rainfall resources together, or pass
+explicit file overrides if the saved paths came from a different machine.
+[PR #430](https://github.com/Chain-Frost/pyrorb/pull/430) integrated these
+workflows. See [delivery status and limitations](STATUS.md#engineering-workflows)
+for the qualified populations and remaining differences.
 
 | Saved project | Entry point |
 | --- | --- |

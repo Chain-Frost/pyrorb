@@ -33,10 +33,16 @@ The JSON representation retains all Decimal values as decimal **strings**. The o
 
 ## Ownership and acceptance
 
-Based on the merged S1/S2 integration contract and the standalone reporting-convention implementation proposed by PR #40. This branch records a two-parent Git merge of current main and the original PR #40 head, retaining source ownership without rewriting either author branch. If PR #40 merges first, the additive integration changes can be reviewed independently.
+The review builds on the merged S1/S2 integration contract and the standalone
+reporting conventions delivered in [PR #40](https://github.com/Chain-Frost/pyrorb/pull/40).
+The original integration branch used a two-parent Git merge to retain the
+authorship of both changes. PR #40 merged as
+`925bdae8dbb5d286e84261db1cebef80f1d9f132`.
 
 The new API is **not** a native solver, does not parse a native report to discover the output site, does not infer historical version identity from the report, and does not automatically assert source/engine parity. It is a read-only connector for independently verified input tokens.
 
-Tests use only the public synthetic RunModel fixture and no native executables or private evidence. Full private-corpus acceptance and true RORB numerical-equivalence review remain separate gates. No existing JSON/CSV outputs are changed by this PR.
+The integration tests use the public synthetic RunModel fixture. The review
+API leaves the default RunResult JSON and CSV formats intact. Private-corpus
+and native numerical-equivalence acceptance require separate evidence.
 
 References: [S2 reporting conventions](S2_REPORTING_CONVENTIONS.md), [S1/S2 integration](S1_S2_INTEGRATION.md), [regression contract](REGRESSION.md).

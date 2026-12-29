@@ -345,11 +345,12 @@ installed import origin verified under the external pip target. The
 complete two logged fresh-probe JSON records agree exactly, with 50
 printed passes, 48 complete reporting passes/two incomplete and retained
 code-11 diagnostics. The new PR16 cross-serialization and nonpositive
-source tests passed in both suites. These are audited hosted results,
-not fresh local execution or an independent review of this PR's changes.
-The coordinated namespace-migration candidate still requires its own
-integration acceptance; the prior source/wheel result must not be
-attributed to a different code tree. The follow-up matrix-only head
+source tests passed in both suites. These audited hosted results apply to
+the exact code tree recorded above. Independent review of #269 was outside
+the scope of that log audit. The namespace migration was delivered
+separately in [PR #270](https://github.com/Chain-Frost/pyrorb/pull/270).
+See [current product status](STATUS.md#product-boundary-and-engines) for
+that disposition. The follow-up matrix-only head
 `87ddb90a86f30324298378f2a85480e92543a393` also passed [quality run 46290635288](https://github.com/Chain-Frost/pyrorb/actions/runs/46290635288),
 with CI checkout `18c584ddc00b9941eaaab396272eab1e011a08b5` on
 main `e2b55041e6ab1407be3d8c9dfa84eadaeb1f5c2b`. Log audit again found
@@ -543,9 +544,10 @@ Reopen physical evidence collection only if a new independent
 site-bearing record or specific eligible discriminator is identified.
 No production changes are justified. The focused source/isolated-wheel
 checks and original-byte preflight passed at the software trees above.
-This follow-up is documentation-only; independent review and the
-coordinated namespace integration remain separate acceptance steps.
-No release or issue closure.
+That documentation follow-up recorded its own bounded evidence and closed
+no issues. The namespace migration subsequently merged in
+[PR #270](https://github.com/Chain-Frost/pyrorb/pull/270).
+The separate scientific and physical-site acceptance limits above still apply.
 
 ### Primary PyRomb import target — upstream PR #16 (updated live boundary)
 
