@@ -975,7 +975,9 @@ def adaptive_interval_volumes(flow: AdaptiveFlow, hours: float) -> tuple[float, 
     RoutingDomainError
         If the interval duration is invalid.
     RoutingNumericalError
-        If a flux volume overflows.
+        If scaling an interval integral produces a nonfinite volume.
+    OverflowError
+        If summing the weighted segment fluxes overflows before scaling.
 
     Notes
     -----
@@ -1158,11 +1160,13 @@ def route_adaptive_reach(
 
     Notes
     -----
-    The method compares one trial step with two half steps against the
-    local discharge scale. At the minimum step or when all discharges are
-    negligible relative to the incoming reporting peak, it uses the
-    conservative theta rule without further refinement. It retains storage
-    and discharge through the recession. The local comparison does not
+    For steps eligible for refinement, the method compares one full step
+    with two half steps using the local discharge scale. A trial that
+    requires implicit Euler triggers subdivision. The method skips this
+    comparison at the minimum step, at the precision limit, for steady
+    flow or when flows are negligible relative to the incoming reporting
+    peak. It retains storage and discharge through the recession.
+    The local comparison does not
     guarantee a global hydrograph accuracy tolerance. This calculation is
     part of the independent Python engine. Native CMD agreement is assessed
     separately for specific configurations.
