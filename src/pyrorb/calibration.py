@@ -51,7 +51,28 @@ def _check_count(count: int, limit: int = MAX_TRIALS) -> None:
 
 
 def axis(low: float, high: float, *, step: float | None = None, count: int | None = None) -> tuple[float, ...]:
-    """Inclusive grid. A specified step must divide the range to floating-point precision."""
+    """Build an inclusive axis of evenly spaced trial values.
+
+    Parameters
+    ----------
+    low, high : float
+        Ordered nonnegative endpoints in the parameter's units.
+    step : float, optional
+        Positive spacing that divides the range to floating-point precision.
+    count : int, optional
+        Number of levels including both endpoints. Use one for a fixed axis.
+
+    Returns
+    -------
+    tuple of float
+        Distinct levels in ascending order.
+
+    Raises
+    ------
+    ValueError
+        If the range or resolution is invalid, more than 100,000 levels
+        are requested, or neither or both spacing options are given.
+    """
     _require(_finite(low) and _finite(high) and 0 <= low <= high, "Expected ordered finite nonnegative limits")
     _require((step is None) != (count is None), "Choose exactly one of step and count")
     if step is not None:
@@ -74,17 +95,36 @@ def axis(low: float, high: float, *, step: float | None = None, count: int | Non
 
 @dataclass(frozen=True, slots=True)
 class Trial:
+    """Represent one lumped routing and loss combination.
+
+    Parameters
+    ----------
+    kc : float
+        Positive catchment storage parameter in the model's routing convention.
+    il_mm, cl_mm_h : float
+        Nonnegative initial depth (mm) and continuing loss rate (mm/h).
+    m : float
+        Dimensionless storage exponent in (0, 1].
+    """
+
     kc: float
     il_mm: float
     cl_mm_h: float
     m: float
 
     def __post_init__(self) -> None:
+        """Reject nonfinite values and out-of-domain trial parameters."""
         _require(all(_finite(v) for v in (self.kc, self.il_mm, self.cl_mm_h, self.m)), "Non-finite parameter")
         _require(self.kc > 0 and 0 < self.m <= 1 and min(self.il_mm, self.cl_mm_h) >= 0, "Invalid Kc, m or loss")
 
     def event(self) -> ProjectEvent:
-        """Stable parameter identity within a project, independent of search order."""
+        """Build an event with a stable parameter identity independent of search order.
+
+        Returns
+        -------
+        ProjectEvent
+            Routing and loss overrides with a deterministic trial identifier.
+        """
         routing = {"kc": str(float(self.kc)), "m": str(float(self.m))}
         losses = {
             "initial_loss_mm": str(float(self.il_mm) or 0.0),
@@ -105,7 +145,39 @@ def grid(
     seed: int | None = None,
     one_at_a_time: bool = False,
 ) -> tuple[Trial, ...]:
-    """Preview an ordered grid, first-level baseline sweep or seeded discrete sample without replacement."""
+    """Construct a discrete trial design within a fixed evaluation budget.
+
+    Parameters
+    ----------
+    kc : tuple of float
+        Positive catchment storage parameter levels.
+    il_mm : tuple of float
+        Initial loss depths in mm.
+    cl_mm_h : tuple of float
+        Continuing loss rates in mm/h.
+    m : tuple of float
+        Dimensionless storage exponents in (0, 1].
+    budget : int
+        Maximum number of trials to return, from 1 to 100,000.
+    sample : int, optional
+        Number of Cartesian combinations to draw without replacement.
+    seed : int, optional
+        Required only for sampling. Seeds a local generator.
+    one_at_a_time : bool, optional
+        Start at the first level of each axis and vary one axis per trial.
+
+    Returns
+    -------
+    tuple of Trial
+        Full product with m varying fastest, seeded draw order, or baseline
+        followed by each axis sweep in argument order.
+
+    Raises
+    ------
+    ValueError
+        If levels are invalid or repeated within an axis, the design exceeds
+        its budget, or the sampling and sweep options conflict.
+    """
     _check_count(budget)
     axes = (kc, il_mm, cl_mm_h, m)
     for levels in axes:
@@ -154,6 +226,13 @@ def _series(hours: tuple[float, ...], flows: tuple[float, ...]) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Target:
+    """Identify one independent observation by event and physical print site.
+
+    Supply either matching vectors of strictly increasing physical hours
+    and nonnegative discharge (m³/s), a peak (m³/s), or a volume (m³).
+    A hydrograph requires at least two samples.
+    """
+
     event_id: str
     print_id: str
     hours: tuple[float, ...] = ()
@@ -162,6 +241,7 @@ class Target:
     volume_m3: float | None = None
 
     def __post_init__(self) -> None:
+        """Require exactly one valid observation and both identifiers."""
         _require(bool(self.event_id.strip() and self.print_id.strip()), "Missing target identity")
         scalars = tuple(x for x in (self.peak_m3_s, self.volume_m3) if x is not None)
         _require(len(scalars) + bool(self.hours or self.discharge_m3_s) == 1, "Choose one target type")
@@ -173,7 +253,11 @@ class Target:
 
 @dataclass(frozen=True, slots=True)
 class Scores:
-    """Signed residuals are calculated minus observed. Missing or undefined metrics are None."""
+    """Report calculated minus observed errors and dimensionless efficiencies.
+
+    Missing or undefined metrics are None. RMSE uses m³/s, first-peak
+    time error uses hours and volume error uses m³.
+    """
 
     rmse_m3_s: float | None
     peak_error_m3_s: float | None
@@ -184,11 +268,43 @@ class Scores:
     kge: float | None
 
     def __post_init__(self) -> None:
+        """Reject nonfinite values in defined metrics."""
         _require(all(math.isfinite(v) for v in asdict(self).values() if v is not None), "Non-finite score")
 
 
 def physical_volume_m3(hours: tuple[float, ...], discharge_m3_s: tuple[float, ...]) -> float:
-    """Integrate an unshifted physical hydrograph using the same trapezoids as the trial scores."""
+    """Integrate a physical discharge hydrograph by the trapezoidal rule.
+
+    Parameters
+    ----------
+    hours : tuple of float
+        Strictly increasing physical times in hours, with at least two samples.
+    discharge_m3_s : tuple of float
+        Nonnegative discharge in m³/s, one ordinate per time.
+
+    Returns
+    -------
+    float
+        Physical volume in m³ over the supplied clock span.
+
+    Raises
+    ------
+    ValueError
+        If lengths disagree, samples or clock are invalid, or volume is nonfinite.
+
+    Notes
+    -----
+    Each interval contributes its duration in seconds times its mean
+    endpoint discharge. Do not substitute the inclusive CMD report volume
+    or an internal solver flux integral for this quantity.
+
+    Examples
+    --------
+    A triangular pulse spanning two half-hour intervals has three ordinates.
+
+    >>> physical_volume_m3((0.0, 0.5, 1.0), (0.0, 2.0, 0.0))
+    3600.0
+    """
     _series(hours, discharge_m3_s)
     volume = _volume(hours, discharge_m3_s)
     _require(math.isfinite(volume), "Non-finite physical volume")
@@ -216,7 +332,46 @@ def _efficiencies(
 
 
 def score(target: Target, hours: tuple[float, ...], discharge_m3_s: tuple[float, ...]) -> Scores:
-    """Compare the complete physical grid without interpolation, padding, lag search or missing-value deletion."""
+    """Compare a simulated hydrograph with one independent observation.
+
+    Parameters
+    ----------
+    target : Target
+        Observed hydrograph, peak or physical volume for the same event and site.
+    hours : tuple of float
+        At least two strictly increasing physical times in hours.
+    discharge_m3_s : tuple of float
+        Nonnegative simulated discharge in m³/s at each time.
+
+    Returns
+    -------
+    Scores
+        Signed errors (simulation minus observation) and applicable fit metrics.
+        A zero observed peak leaves percentage error undefined. A dry series
+        has no first-peak time.
+
+    Raises
+    ------
+    ValueError
+        If samples are invalid, clocks differ or a computed score is nonfinite.
+
+    Notes
+    -----
+    Use the complete physical grid without interpolation, padding, lag
+    search or deletion. RMSE weights ordinates equally. Nash-Sutcliffe
+    efficiency is one minus squared error sum divided by the observed
+    sum of squared deviations. Original Kling-Gupta efficiency subtracts
+    the Euclidean distance of correlation, standard deviation ratio and
+    mean ratio from (1, 1, 1) from unity. Constant observations leave both
+    efficiencies undefined. Constant simulations also preclude correlation.
+
+    References
+    ----------
+    .. [1] Nash and Sutcliffe (1970), River flow forecasting through
+       conceptual models, Part I, Journal of Hydrology 10, 282-290.
+    .. [2] Gupta et al. (2009), Decomposition of the mean squared error
+       and NSE performance criteria, Journal of Hydrology 377, 80-91.
+    """
     _series(hours, discharge_m3_s)
     predicted = max(discharge_m3_s)
     peak, volume = target.peak_m3_s, target.volume_m3
@@ -251,6 +406,8 @@ Objective = Literal[
 
 @dataclass(frozen=True, slots=True)
 class TrialResult:
+    """Retain trial identity, status and either scores or a failure reason."""
+
     trial: Trial
     trial_id: str
     status: str
@@ -270,6 +427,8 @@ class TrialResult:
 
 @dataclass(frozen=True, slots=True)
 class SearchReport:
+    """Collect input identities, saved engine selection and ordered trial outcomes."""
+
     project_id: str
     project_sha256: str
     base_model_sha256: str
@@ -281,7 +440,23 @@ class SearchReport:
     model_warnings: tuple[EngineWarning, ...] = ()
 
     def ranked(self, objective: Objective) -> tuple[TrialResult, ...]:
-        """Return all defined scores by descending efficiency or increasing error magnitude. Equal values retain input order."""
+        """Rank trials with defined scores, preserving input order for ties.
+
+        Parameters
+        ----------
+        objective : str
+            Score field to rank.
+
+        Returns
+        -------
+        tuple of TrialResult
+            Descending efficiency or increasing absolute error.
+
+        Raises
+        ------
+        ValueError
+            If the field is unknown.
+        """
         _require(objective in Scores.__annotations__, "Unknown objective")
         pairs: list[tuple[float, TrialResult]] = []
         for row in self.results:
@@ -292,7 +467,30 @@ class SearchReport:
         return tuple(row for _, row in sorted(pairs, key=lambda pair: pair[0]))
 
     def save_selected(self, project: Path, destination: Path, trial_id: str) -> Project:
-        """Save one explicitly selected trial to a new DESIGN project after checking source identities."""
+        """Save one explicitly selected trial after checking source identities.
+
+        Parameters
+        ----------
+        project : pathlib.Path
+            Original DESIGN project used to generate the report.
+        destination : pathlib.Path
+            New project path for the effective model.
+        trial_id : str
+            Identifier of a scored trial in this report.
+
+        Returns
+        -------
+        Project
+            Saved project with the selected routing and loss overrides.
+
+        Raises
+        ------
+        ValueError
+            If the trial is unknown, unsuccessful or inconsistent with
+            the original project, source files, engine or effective model.
+        OSError
+            If project files cannot be read or written.
+        """
         row = next((r for r in self.results if r.trial_id == trial_id), None)
         if row is None:
             message = "Unknown calibration trial"
@@ -310,6 +508,7 @@ class SearchReport:
         return save_project_as(project, destination, effective_run=selected.run)
 
     def to_json(self) -> str:
+        """Serialise all trial results and report provenance as JSON."""
         data = asdict(self)
         data.pop("cmd_implementation")
         if not self.model_warnings:
@@ -318,6 +517,7 @@ class SearchReport:
         return json.dumps(data, sort_keys=True, allow_nan=False, indent=2)
 
     def to_csv(self) -> str:
+        """Serialise ordered trial rows and any model warning columns as CSV."""
         stream = io.StringIO()
         writer = csv.writer(stream)
         warning_columns = (
@@ -393,7 +593,45 @@ def search(
     workers: int = 1,
     cmd_implementation: CmdImplementation = "reference",
 ) -> SearchReport:
-    """Score independent chunks using the admitted saved engine, in deterministic input order."""
+    """Evaluate fixed-loss DESIGN trials using the saved engine selection.
+
+    Parameters
+    ----------
+    project : pathlib.Path
+        Single-ISA, single-burst project with lumped Kc, IL/CL and no observations.
+    target : Target
+        Independent observation at a requested physical print site.
+    trials : tuple of Trial
+        Distinct parameter combinations in desired report order.
+    budget : int
+        Maximum evaluations allowed, from 1 to 100,000.
+    workers : int, optional
+        Process limit from 1 to 61. A single worker runs serially.
+    cmd_implementation : {'reference', 'numba'}, optional
+        Compiled execution is available only for the python-cmd selection.
+
+    Returns
+    -------
+    SearchReport
+        Trial outcomes in input order, including any unscored trials.
+        A computed_unvalidated result establishes no native agreement.
+
+    Raises
+    ------
+    ValueError
+        If the design, target site, engine, worker count or trial set is inadmissible.
+    OSError
+        If project files cannot be read.
+
+    Notes
+    -----
+    Preserve python-cmd/cmd-6.44 or python/engineering-v1. Targets enter
+    scoring only. No native FIT or TEST loss rebalancing occurs.
+
+    References
+    ----------
+    See docs/CALIBRATION_WORKFLOW.md, docs/ENGINES.md and docs/COMPATIBILITY.md.
+    """
     _require(cmd_implementation in ("reference", "numba"), "Unknown CMD implementation")
     _check_count(budget)
     _check_count(len(trials), budget)
@@ -471,7 +709,23 @@ def _trials(args: argparse.Namespace) -> tuple[Trial, ...]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Score joint tuples or grid levels, writing an auditable JSON report to stdout."""
+    """Score joint tuples or grid levels and write a JSON report to stdout.
+
+    Parameters
+    ----------
+    argv : list of str, optional
+        Command arguments excluding the program name. Defaults to process arguments.
+
+    Returns
+    -------
+    int
+        Zero if every trial has scores, otherwise two.
+
+    Raises
+    ------
+    SystemExit
+        On help or a command-line input error.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
     parser.add_argument("--event", required=True)

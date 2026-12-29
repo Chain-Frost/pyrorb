@@ -6,12 +6,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).absolute().parents[1]
 MINIMUM_PYTHON = (3, 11)  # Match the supported Python version floor.
+# Keep style checks and example collection on reviewed first-party modules.
+DOCUMENTED = (
+    "src/pyrorb/arr_losses.py",
+    "src/pyrorb/arr_storm.py",
+    "src/pyrorb/calibration.py",
+    "src/pyrorb/reach_routing.py",
+    "src/pyrorb/single_storm.py",
+)
 COMMANDS: tuple[tuple[str, ...], ...] = (
     ("repo-scripts/check_repository.py",),
     ("repo-scripts/sync_pyromb_writer.py",),
     ("-m", "ruff", "check", "--no-fix", "."),
+    ("-m", "ruff", "check", "--select", "D", *DOCUMENTED),
     ("-m", "ruff", "format", "--check", "."),
     ("-m", "pyright", "--pythonpath", sys.executable),
+    ("-m", "pytest", "--doctest-modules", *DOCUMENTED),
     ("-m", "pytest", "--durations=20", "-m", "not native and not benchmark"),
 )
 

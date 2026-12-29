@@ -1,11 +1,14 @@
 """Bounded, independent RORB-style single-storm calculation.
 
-Supports explicit DESIGN storms, one uniform pattern, IL/CL or IL/RoC, ordinary
-impervious fractions, natural reaches and controls 1/2/3/4/5/7, including combined
-pre-burst forcing within the typed boundary. No native process,
-I/O, GIS, fitted constants or inferred print-site identities are involved.
-The first output sample is at t=0; rainfall in a bin enters at its END sample.
-The time/phase and independently selected loss-crossing rules are not CMD parity claims.
+Accepts typed DESIGN storms or prepared rainfall, including combined pre-burst
+forcing. The calculation resolves IL/CL or IL/RoC losses, ordinary impervious
+fractions and profile-specific reach and network controls. It operates on typed
+inputs without native execution, file I/O, GIS or inferred print-site identities.
+
+The first output sample is at t=0. Rainfall in each bin enters at its end sample.
+For engine selection and the scope of native comparisons, see the PyRORB
+documentation in `docs/ENGINES.md`, `docs/COMPATIBILITY.md` and
+`docs/CMD_FEATURE_MATRIX.md`.
 """
 
 import math
@@ -74,7 +77,27 @@ class Control:
 
 @dataclass(frozen=True, slots=True)
 class Storm:
-    """Single explicit, uniform temporal pattern; depths are per subarea."""
+    """Define a design storm with one temporal pattern shared across subareas.
+
+    Parameters
+    ----------
+    timestep_hours : float
+        Width of a rainfall interval and of the reporting timestep, in hours.
+    calculation_increments : int
+        Number of reporting intervals, including any dry recession. The
+        hydrograph has one additional sample at time zero.
+    percentages : tuple of float
+        One temporal weight per rainfall interval starting at time zero.
+        The first weight describes the interval ending at `timestep_hours`.
+    depths_mm : tuple of float
+        Total depth in millimetres for each subarea, in source order.
+    pattern_basis : PatternBasis, optional
+        Interpretation of weights as percentages, relative weights, or
+        combined pre-burst percentages.
+    preburst_bins : int, optional
+        Number of leading pre-burst intervals for a combined pattern, zero
+        for the other bases.
+    """
 
     timestep_hours: float
     calculation_increments: int
@@ -86,11 +109,30 @@ class Storm:
 
 @dataclass(frozen=True, slots=True)
 class PreparedRainfallStorm:
-    """Already computed gross increment depths in physical source order.
+    """Bind precomputed gross interval depths for the independent Python engine.
 
-    The caller binds source, preparation profile and exact grid before routing.
-    Unlike Storm, this forcing is not reconstructed from a depth and weights.
-    It is an independent-engine input only, not a native STM representation.
+    Parameters
+    ----------
+    timestep_hours : float
+        Width of each rainfall interval and reporting timestep, in hours.
+    calculation_increments : int
+        Number of reporting intervals, with one extra hydrograph sample
+        at time zero.
+    rainfall_mm : tuple of float
+        Uniform gross depth in millimetres per interval, broadcast to all
+        sources. Supply an empty tuple when using spatial rainfall.
+    subarea_count : int
+        Number of catchment sources bound to the rainfall.
+    rainfall_by_subarea_mm : tuple of tuple of float, optional
+        Gross depths in millimetres indexed by computational source, then
+        by interval. Each source uses the same clock and series length.
+
+    Notes
+    -----
+    The caller binds the rainfall source, preparation profile and exact
+    grid. The first depth covers the interval from time zero to the first
+    reporting timestep. The typed forcing is specific to the independent
+    engine. Use `Storm` for forcing represented as depths and weights.
     """
 
     timestep_hours: float
@@ -101,11 +143,33 @@ class PreparedRainfallStorm:
 
     @property
     def rainfall_count(self) -> int:
+        """Return the number of supplied rainfall intervals.
+
+        Returns
+        -------
+        int
+            Length of a single source series before any dry routing tail.
+        """
         return len(self.rainfall_by_subarea_mm[0]) if self.rainfall_by_subarea_mm else len(self.rainfall_mm)
 
 
 @dataclass(frozen=True, slots=True)
 class Losses:
+    """Specify initial and continuing loss or initial loss and runoff coefficient.
+
+    Parameters
+    ----------
+    initial_mm : float
+        Initial loss depth on the pervious area, in millimetres.
+    continuing_mm_h : float
+        Continuing loss rate on the pervious area, in millimetres per hour.
+        Use zero with a runoff coefficient.
+    runoff_coefficient : float, optional
+        Dimensionless fraction of post-initial-loss rainfall that becomes
+        excess in IL/RoC mode, between zero and one inclusive. Use `None`
+        for IL/CL mode.
+    """
+
     initial_mm: float
     continuing_mm_h: float
     runoff_coefficient: float | None = None
@@ -126,7 +190,22 @@ class InterstationRouting:
 
 @dataclass(frozen=True, slots=True)
 class Catchment:
-    """Computational vector, not graphical node coordinates."""
+    """Describe a catchment in computational source and control order.
+
+    Parameters
+    ----------
+    controls : tuple of Control
+        Routing, branch, storage, transfer and print operations, in execution order.
+    areas_km2 : tuple of float
+        Area in square kilometres for each rainfall source, in source order.
+    impervious_fractions : tuple of float, optional
+        Dimensionless ordinary impervious fraction from zero to one for
+        each source. Omit to use zero for every source.
+    unprinted_outlet_node : int, optional
+        Identity of a physical terminal without an outlet print control.
+    interstation : tuple of InterstationRouting, optional
+        Ordered gauge and outlet parameter areas with local routing and losses.
+    """
 
     controls: tuple[Control, ...]
     areas_km2: tuple[float, ...]
@@ -166,7 +245,43 @@ class LateralChannelTransferDiagnostic(ChannelTransferDiagnostic):
 
 @dataclass(frozen=True, slots=True)
 class StormResult:
-    """Pure calculation output, with no implied native numeric equivalence."""
+    """Hold independent-engine hydrographs and rainfall on their respective clocks.
+
+    Attributes
+    ----------
+    outlets_m3_s : tuple of tuple of float
+        Sampled discharge in cubic metres per second, indexed by print
+        control in computational order, then by reporting time.
+    rainfall_excess_mm : tuple of tuple of float
+        Effective rainfall depth in millimetres, indexed by source, then
+        by rainfall interval. Includes only the supplied rainfall bins.
+    source_hydrographs_m3_s : tuple of tuple of float
+        Source discharge in cubic metres per second, indexed by source,
+        then by reporting time. Dry recession bins are zero for each source.
+    average_distance_km : float
+        Area-weighted source-to-terminal distance in kilometres. Zero is
+        the sentinel for an admitted area-free catchment.
+    route_factors : tuple of float
+        Reach factors in computational reach order. See `distance_analysis`
+        for the length conventions and the area-free exception.
+    dt_hours : float
+        Spacing in hours between successive discharge samples.
+    unprinted_outlet_m3_s : tuple of float or None
+        Physical terminal discharge series when represented without a print.
+    translations : tuple of TranslationDiagnostic
+        Sampled before and after discharge for code-18 translation controls.
+    channel_transfers : tuple of ChannelTransferDiagnostic
+        Sampled channel exchanges, with transfer direction stored separately.
+
+    Notes
+    -----
+    The reporting clock starts at zero. For N calculation increments each
+    discharge series has N + 1 samples at times 0, dt, ..., N times dt.
+    Rainfall bin i contributes source discharge at reporting sample i + 1
+    for zero-based indices. Completion of the calculation alone does not
+    establish agreement with native RORB. See the engine and CMD feature
+    matrix guides in the PyRORB documentation.
+    """
 
     outlets_m3_s: tuple[tuple[float, ...], ...]
     rainfall_excess_mm: tuple[tuple[float, ...], ...]
@@ -179,7 +294,15 @@ class StormResult:
     channel_transfers: tuple[ChannelTransferDiagnostic, ...] = ()
 
     def to_diagnostics(self) -> dict[str, object]:
-        """Keep the physical terminal distinct from requested print outputs."""
+        """Return the result and available diagnostics as a mapping.
+
+        Returns
+        -------
+        dict of str to object
+            Result fields including any profile-specific balances. The physical
+            terminal remains distinct from the requested prints. Unavailable
+            optional terminal and diagnostic fields are omitted.
+        """
         # Preserve the full recursive reporting contract for other profiles
         # and public subclasses, including their additional fields.
         data: dict[str, object]
@@ -237,7 +360,31 @@ def _channel_transfer_diagnostics(item: ChannelTransferDiagnostic) -> dict[str, 
 
 @dataclass(frozen=True, slots=True)
 class ConservativeReachBalance:
-    """Actual interval flux volumes and sampled storage, in computational reach order."""
+    """Record integrated reach flux and sampled storage on the reporting grid.
+
+    Attributes
+    ----------
+    inflow_volume_m3, outflow_volume_m3 : tuple of float
+        Integrated inflow and outflow in cubic metres per reporting interval.
+    storage_m3 : tuple of float
+        Storage in cubic metres at reporting times, including time zero.
+        There is one more storage sample than interval volume.
+    implicit_steps : int
+        Number of implicit routing steps.
+
+    Notes
+    -----
+    The interval storage change must equal integrated inflow minus outflow
+    within the continuity tolerance. These volumes use the internal routing
+    representation.
+
+    Raises
+    ------
+    RoutingNumericalError
+        If a storage change exceeds the interval continuity tolerance.
+    ValueError
+        If the series lengths do not describe the same interval grid.
+    """
 
     inflow_volume_m3: tuple[float, ...]
     outflow_volume_m3: tuple[float, ...]
@@ -245,6 +392,7 @@ class ConservativeReachBalance:
     implicit_steps: int
 
     def __post_init__(self) -> None:
+        """Check the storage change against each interval flux balance."""
         for (previous, current), incoming, outgoing in zip(
             pairwise(self.storage_m3), self.inflow_volume_m3, self.outflow_volume_m3, strict=True
         ):
@@ -257,7 +405,35 @@ class ConservativeReachBalance:
 
 @dataclass(frozen=True, slots=True)
 class ConservativeChannelTransferBalance:
-    """Actual base-interval volumes and physical boundary of one transfer operation."""
+    """Record actual interval volumes at a channel exchange boundary.
+
+    Attributes
+    ----------
+    control_index_one_based : int
+        Position of the transfer operation in computational control order.
+    reach_index_one_based : int or None
+        Position in computational reach order for a distributed transfer.
+    at_reach_outlet : bool or None
+        Distributed transfer boundary, true at the outlet and false at the
+        inlet. Concentrated transfers use `None`.
+    upstream_volume_m3, downstream_volume_m3, transfer_volume_m3 : tuple of float
+        Nonnegative integrated volumes in cubic metres per reporting interval.
+    inflow_to_channel : bool
+        True for an addition to the channel and false for a removal.
+    external_sign : {-1, 0, 1}
+        Sign of the transfer in the external water account. Zero denotes
+        a retained internal volume or a recovery from that volume.
+    diverted_storage_change_m3 : tuple of float
+        Signed change in retained diverted water in cubic metres per interval,
+        when applicable.
+
+    Raises
+    ------
+    RoutingNumericalError
+        If a volume is invalid or the exchange fails its continuity check.
+    ValueError
+        If the three flux volume series have different lengths.
+    """
 
     control_index_one_based: int
     reach_index_one_based: int | None
@@ -270,6 +446,7 @@ class ConservativeChannelTransferBalance:
     diverted_storage_change_m3: tuple[float, ...] = ()
 
     def __post_init__(self) -> None:
+        """Check continuity of each zero-storage exchange."""
         for upstream, downstream, transfer in zip(
             self.upstream_volume_m3, self.downstream_volume_m3, self.transfer_volume_m3, strict=True
         ):
@@ -285,7 +462,17 @@ class ConservativeChannelTransferBalance:
 
 @dataclass(frozen=True, slots=True)
 class ConservativeFixedStorageBalance:
-    """Fixed storage identity, reporting-clock flows and actual continuity."""
+    """Record fixed-storage discharge and interval continuity.
+
+    Attributes
+    ----------
+    control_index_one_based : int
+        Position of the storage control in computational order.
+    inflow_m3_s, outflow_m3_s : tuple of float
+        Sampled discharges in cubic metres per second, including time zero.
+    continuity : ConservativeReachBalance
+        Integrated fluxes and sampled storage on the reporting grid.
+    """
 
     control_index_one_based: int
     inflow_m3_s: tuple[float, ...]
@@ -295,7 +482,36 @@ class ConservativeFixedStorageBalance:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ConservativeStormResult(StormResult):
-    """Explicit candidate method; endpoint trapezoids are not its integrated flux."""
+    """Extend `StormResult` with actual interval volumes and continuity records.
+
+    Attributes
+    ----------
+    routing_substeps : int or None
+        Number of fixed substeps per reporting interval, or `None` for adaptive routing.
+    outlet_interval_volumes_m3 : tuple of tuple of float
+        Integrated outflow volumes in cubic metres, indexed by print control,
+        then by reporting interval.
+    reach_balances : tuple of ConservativeReachBalance
+        Integrated flux and sampled storage for reaches in computational order.
+    unprinted_outlet_interval_volumes_m3 : tuple of float or None
+        Integrated physical outlet volume in cubic metres for each interval
+        when there is an unprinted terminal.
+    channel_transfer_balances : tuple of ConservativeChannelTransferBalance
+        Continuity records for channel exchanges and the sign at the physical boundary.
+    translation_balances : tuple of ConservativeReachBalance
+        Interval flux and in-transit storage for translated hydrographs.
+    fixed_storage_balances : tuple of ConservativeFixedStorageBalance
+        Sampled inflow and outflow, and interval continuity for fixed storages.
+    routing_method : str
+        Identifier of the selected conservative numerical method.
+
+    Notes
+    -----
+    For N calculation increments, each volume series has N entries and
+    each sampled discharge series has N + 1 entries. Use the recorded
+    interval volumes for continuity accounting. Trapezoidal integration of
+    the reported endpoint discharges can give different volumes.
+    """
 
     routing_substeps: int | None
     outlet_interval_volumes_m3: tuple[tuple[float, ...], ...]
@@ -319,7 +535,22 @@ class AdaptiveReachBalance(ConservativeReachBalance):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AdaptiveStormResult(ConservativeStormResult):
-    """Explicit adaptively refined flux; no uniform subgrid is implied."""
+    """Extend the conservative result with the adaptive routing limits.
+
+    Attributes
+    ----------
+    max_routing_substeps : int
+        Upper bound for dyadic subdivision of a reporting interval.
+    local_relative_tolerance : float
+        Dimensionless relative tolerance used by the local error control.
+    negligible_flow_ratio : float
+        Dimensionless flow ratio used by the negligible-flow criterion.
+
+    Notes
+    -----
+    Adaptive internal intervals may have different durations. The output
+    stays on the reporting clock, with actual volumes per reporting interval.
+    """
 
     max_routing_substeps: int = MAX_ADAPTIVE_SUBSTEPS
     local_relative_tolerance: float = ADAPTIVE_LOCAL_RELATIVE_TOLERANCE
@@ -588,7 +819,41 @@ def _distance_analysis(  # noqa: C901 -- stack machine
 
 
 def distance_analysis(catchment: Catchment) -> tuple[float, tuple[float, ...]]:
-    """Expose the independently testable area-weighted distance factors."""
+    """Compute the catchment's area-weighted distance and ordered reach factors.
+
+    Parameters
+    ----------
+    catchment : Catchment
+        Sources and controls in computational order.
+
+    Returns
+    -------
+    average_distance_km : float
+        Area-weighted physical source-to-terminal distance in kilometres,
+        or zero for an admitted area-free catchment.
+    route_factors : tuple of float
+        Effective lengths divided by the average distance, in computational
+        reach order. For area-free routing the factors are effective lengths
+        in kilometres.
+
+    Raises
+    ------
+    RoutingDomainError
+        If catchment controls, source assignments or distances are invalid.
+
+    Notes
+    -----
+    For a catchment with runoff sources, the average distance is
+    `sum(A_i * L_i) / sum(A_i)`, where `A_i` is the subarea in square
+    kilometres and `L_i` is its physical flow path length in kilometres.
+    The effective reach length incorporates the reach-type delay factor.
+    A natural reach uses its physical length.
+
+    References
+    ----------
+    .. [1] RORB Version 6 User Manual, January 2010, sections 2.2 and 2.4.
+           See R1 in the PyRORB source register.
+    """
     dav, factors, _means = _distance_analysis(catchment)
     return dav, factors
 
@@ -596,12 +861,57 @@ def distance_analysis(catchment: Catchment) -> tuple[float, tuple[float, ...]]:
 def rainfall_excess(
     rainfall_mm: Sequence[float], *, losses: Losses, timestep_hours: float, impervious_fraction: float = 0.0
 ) -> tuple[float, ...]:
-    """Apply distinct CMD-referenced IL/CL or IL/RoC pervious loss rules.
+    """Apply CMD-referenced IL/CL or IL/RoC losses to interval rainfall.
 
-    For IL/CL, charge the full CL*dt allowance after IL is exceeded,
-    including the crossing bin. For IL/RoC, multiply rainfall after IL by
-    the dimensionless coefficient, without a continuing rate.
-    At exact IL equality no runoff occurs. IL persists over dry bins.
+    Parameters
+    ----------
+    rainfall_mm : sequence of float
+        Finite nonnegative gross depth in millimetres per interval. The
+        first entry covers the interval from time zero to `timestep_hours`.
+    losses : Losses
+        Initial and continuing losses or initial loss and runoff coefficient.
+    timestep_hours : float
+        Positive finite length of each interval in hours.
+    impervious_fraction : float, optional
+        Fraction in [0, 1] for ordinary imperviousness. Initial and continuing
+        losses are scaled by the pervious fraction `1 - impervious_fraction`.
+
+    Returns
+    -------
+    tuple of float
+        Excess depth in millimetres for each input interval in the same
+        order. The length equals the length of `rainfall_mm`.
+
+    Raises
+    ------
+    RoutingDomainError
+        If inputs violate the loss-model or rainfall bounds, or the
+        continuing loss per interval is unrepresentable.
+
+    Notes
+    -----
+    Initial loss persists over dry intervals and produces zero excess at
+    exact exhaustion. In IL/CL mode an interval with post-initial-loss
+    rainfall is charged the full continuing rate times interval duration
+    times pervious fraction, including the crossing interval. Negative
+    excess is clipped at zero. Unused allowance does not carry forward.
+    In IL/RoC mode the dimensionless coefficient scales post-initial-loss
+    rainfall and continuing loss is zero.
+
+    References
+    ----------
+    .. [1] RORB Version 6 User Manual, January 2010, sections 3.3 and 3.4.
+           The PyRORB compatibility and CMD feature matrix guides describe
+           the bounds of the observed behaviour.
+
+    Examples
+    --------
+    With half-hour intervals beginning at time zero, the first value is
+    2.5 mm over the first half hour. The result has three depths covering
+    the same three intervals.
+
+    >>> rainfall_excess((2.5, 0.0, 4.5), losses=Losses(1.0, 1.0), timestep_hours=0.5)
+    (1.0, 0.0, 4.0)
     """
     _check_finite_nonnegative(losses.initial_mm, "Initial loss")
     _check_finite_nonnegative(losses.continuing_mm_h, "Continuing loss")
@@ -699,7 +1009,39 @@ def _prepare_lateral_plan(catchment: Catchment) -> tuple[_LateralShare | None, .
 
 
 def prepare_catchment(catchment: Catchment, *, kc: float, m: float) -> PreparedCatchment:
-    """Validate and compute event-independent natural-reach coefficients once."""
+    """Validate the control vector and prepare event-independent reach coefficients.
+
+    Parameters
+    ----------
+    catchment : Catchment
+        Controls and rainfall sources in computational order.
+    kc : float
+        Finite nonnegative catchment routing coefficient in RORB's hourly
+        convention. Its dimensions depend on `m`.
+    m : float
+        Finite positive dimensionless storage exponent.
+
+    Returns
+    -------
+    PreparedCatchment
+        Validated geometry, ordered factors, reach coefficients and exponents
+        reusable across events on the same catchment.
+
+    Raises
+    ------
+    RoutingDomainError
+        If routing parameters, distances, controls or transfer recoveries are
+        invalid, or a coefficient is unrepresentable.
+
+    Notes
+    -----
+    Each reach coefficient is the catchment coefficient times its reach
+    factor. A parameter area can override `kc` and `m` for its reaches.
+    Its coefficient is scaled by the ratio of catchment to parameter-area
+    mean flow distance. For discharge Q in cubic metres per second, the
+    storage relation with the effective reach coefficient k is
+    `S = 3600 * k * Q**m` in cubic metres.
+    """
     _check_finite_nonnegative(kc, "kc")
     if not math.isfinite(m) or m <= 0:
         message = "m must be finite and positive."
@@ -737,7 +1079,63 @@ def calculate_storm(
     m: float,
     reach_implementation: ReachImplementation = "reference",
 ) -> StormResult:
-    """Readable single-event path; perform fresh preparation and fresh routing."""
+    """Prepare and route a single event using the independent engineering-v1 method.
+
+    Parameters
+    ----------
+    catchment : Catchment
+        Ordered catchment controls and source areas.
+    storm : Storm or PreparedRainfallStorm
+        Explicit storm or precomputed gross interval depths on a uniform clock.
+    losses : Losses
+        Catchment-wide loss parameters. Where defined, parameter areas override
+        them for their sources.
+    kc : float
+        Catchment routing coefficient in RORB's hourly convention.
+    m : float
+        Dimensionless storage exponent.
+    reach_implementation : ReachImplementation, optional
+        Explicit numerical backend for supported reach controls.
+
+    Returns
+    -------
+    StormResult
+        Rainfall excess in millimetres and sampled discharges in cubic
+        metres per second. Discharge series use `calculation_increments + 1`
+        reporting times starting at zero.
+
+    Raises
+    ------
+    RoutingDomainError
+        If forcing, geometry, parameters or the requested backend's control
+        profile is outside the supported domain.
+    RoutingNumericalError
+        If routing exceeds its numerical bounds.
+    ReachImplementationUnavailableError
+        If the selected backend is unavailable.
+
+    Notes
+    -----
+    Use `calculate_prepared_storm` for repeated events on reusable geometry
+    or to supply a fixed-storage callback or prescribed transfer series.
+    This calculation does not change an engine selected in a project. See
+    the PyRORB engine and compatibility guides for validation status.
+
+    Examples
+    --------
+    At a half-hour timestep, the three rainfall depths cover three intervals.
+    A four-interval simulation has five hydrograph samples, starting at zero.
+    The first rainfall contribution appears at 0.5 hours.
+
+    >>> catchment = Catchment((Control(1, 1.0), Control(7)), (1.0,))
+    >>> storm = PreparedRainfallStorm(0.5, 4, (2.5, 0.0, 4.5), 1)
+    >>> result = calculate_storm(catchment, storm, losses=Losses(1.0, 1.0), kc=0.0, m=1.0)
+    >>> result.rainfall_excess_mm
+    ((1.0, 0.0, 4.0),)
+    >>> q = result.outlets_m3_s[0]
+    >>> (len(q), q[0], q[1] > 0.0, result.dt_hours)
+    (5, 0.0, True, 0.5)
+    """
     return calculate_prepared_storm(
         prepare_catchment(catchment, kc=kc, m=m), storm, losses=losses, reach_implementation=reach_implementation
     )
@@ -836,7 +1234,34 @@ def _area_free_rainfall(storm: Storm) -> tuple[tuple[float, ...], ...]:
 def represented_storm_rainfalls(
     catchment: Catchment, storm: Storm | PreparedRainfallStorm
 ) -> tuple[tuple[float, ...], ...]:
-    """Materialise gross interval rainfall in catchment source order."""
+    """Return represented gross interval depths in catchment source order.
+
+    Parameters
+    ----------
+    catchment : Catchment
+        Catchment supplying the number and order of rainfall sources.
+    storm : Storm or PreparedRainfallStorm
+        Explicit weights and source depths or bound uniform or spatial
+        interval depths.
+
+    Returns
+    -------
+    tuple of tuple of float
+        Depth in millimetres indexed first by source, then by rainfall
+        interval. The result excludes the time-zero sample and any dry
+        routing tail.
+
+    Raises
+    ------
+    RoutingDomainError
+        If the rainfall representation or its binding to sources is invalid.
+
+    Notes
+    -----
+    This resolves the rainfall representation before applying losses.
+    It does not validate the routing horizon or the values of precomputed
+    gross depths. The event calculation checks these before routing.
+    """
     if isinstance(storm, PreparedRainfallStorm):
         return _prepared_storm_rainfalls(catchment, storm)
     if not catchment.areas_km2:
@@ -1136,7 +1561,53 @@ def calculate_prepared_storm(
     prescribed_transfers: tuple[tuple[int, int, tuple[float, ...]], ...] = (),
     reach_implementation: ReachImplementation = "reference",
 ) -> StormResult:
-    """Execute engineering-v1 with immutable geometry and fresh local state."""
+    """Route the engineering-v1 method with reusable geometry and fresh event state.
+
+    Parameters
+    ----------
+    prepared : PreparedCatchment
+        Event-independent geometry and coefficients from `prepare_catchment`.
+    storm : Storm or PreparedRainfallStorm
+        Explicit storm or precomputed gross interval depths on a uniform clock.
+    losses : Losses
+        Catchment losses, subject to overrides for interstation parameter areas.
+    route_storage : callable, optional
+        Fixed-storage routing callback receiving a `Storage` relation, the
+        incoming discharge series in cubic metres per second, and the
+        one-based control index. It returns discharge on the same grid.
+    prescribed_transfers : tuple of tuple, optional
+        Tuples of zero-based control index, starting sample index, and
+        requested discharge series in cubic metres per second. Supply
+        entries in the order of the controls that require prescribed input.
+        Values outside each series on the calculation grid are zero.
+    reach_implementation : ReachImplementation, optional
+        Explicit numerical backend for supported reach controls.
+
+    Returns
+    -------
+    StormResult
+        One discharge series per print control, with `calculation_increments + 1`
+        samples at the original reporting step. Includes available sampled
+        transfer and translation diagnostics.
+
+    Raises
+    ------
+    RoutingDomainError
+        If forcing, losses, transfer bindings or the requested control
+        profile are outside the supported domain.
+    RoutingNumericalError
+        If a numerical operation exceeds its supported bounds.
+    ReachImplementationUnavailableError
+        If the selected backend is unavailable.
+
+    Notes
+    -----
+    Excess depth P in millimetres over source area A in square kilometres
+    contributes `P * A / (3.6 * dt)` cubic metres per second at the end of
+    the interval of duration dt hours. Use the conservative methods for
+    actual routed interval volumes and storage continuity records. See
+    the PyRORB engine and CMD feature matrix guides for applicability.
+    """
     has_transfers = _validate_engineering_reach_backend(prepared, reach_implementation)
     transfer_grid = _prescribed_transfer_grid(prepared, storm, prescribed_transfers)
     _validate_area_free_event(prepared, storm, losses, transfer_grid)
@@ -1542,12 +2013,43 @@ def calculate_prepared_conservative_storm(
     routing_substeps: int,
     prescribed_transfers: tuple[tuple[int, int, tuple[float, ...]], ...] = (),
 ) -> ConservativeStormResult:
-    """Explicit conservative-theta/1 candidate, with user-selected routing resolution.
+    """Route the conservative-theta/1 method with a fixed internal subdivision.
 
-    Rainfall/loss and output clocks are unchanged. Linearly interpolated source
-    flux is integrated on the finer grid; actual interval means, not sampled
-    endpoint trapezoids, are passed between reaches. No automatic substitution
-    for engineering-v1 or persisted project/MC selection is made.
+    Parameters
+    ----------
+    prepared : PreparedCatchment
+        Event-independent geometry and coefficients.
+    storm : Storm or PreparedRainfallStorm
+        Gross rainfall forcing on the reporting grid.
+    losses : Losses
+        Catchment losses, subject to overrides for interstation parameter areas.
+    routing_substeps : int
+        Number of equal routing substeps in each reporting interval, from
+        1 to 256. The routing grid is limited to one million increments.
+    prescribed_transfers : tuple of tuple, optional
+        Prescribed channel input on the reporting grid. See
+        `calculate_prepared_storm` for the indices and units.
+
+    Returns
+    -------
+    ConservativeStormResult
+        Sampled discharges in cubic metres per second on the reporting clock
+        and actual integrated interval volumes and storage in cubic metres.
+
+    Raises
+    ------
+    RoutingDomainError
+        If forcing, network controls or the selected resolution are unsupported.
+    RoutingNumericalError
+        If numerical limits or continuity tolerances are exceeded.
+
+    Notes
+    -----
+    The loss calculation and reported samples retain the original clocks.
+    This method integrates linearly interpolated source flux on the finer grid
+    and passes actual interval means between reaches. Select this method
+    explicitly. It does not replace engineering-v1 or a persisted engine
+    selection, and calculation success establishes no native equivalence.
     """
     has_transfers = any(command.code in (9, 19) for command in prepared.catchment.controls)
     _validate_conservative_mixed_controls(prepared, storm.calculation_increments + 1)
@@ -1800,7 +2302,45 @@ def calculate_prepared_adaptive_storm(
     reach_implementation: ReachImplementation = "reference",
     prescribed_transfers: tuple[tuple[int, int, tuple[float, ...]], ...] = (),
 ) -> AdaptiveStormResult:
-    """Stability-driven dyadic subdivision with actual flux passed downstream."""
+    """Route the conservative-adaptive/1 method with local dyadic subdivision.
+
+    Parameters
+    ----------
+    prepared : PreparedCatchment
+        Event-independent geometry and coefficients.
+    storm : Storm or PreparedRainfallStorm
+        Gross rainfall forcing on the reporting grid.
+    losses : Losses
+        Catchment losses, subject to overrides for interstation parameter areas.
+    reach_implementation : ReachImplementation, optional
+        Explicit adaptive reach backend.
+    prescribed_transfers : tuple of tuple, optional
+        Prescribed channel input on the reporting grid. See
+        `calculate_prepared_storm` for the indices and units.
+
+    Returns
+    -------
+    AdaptiveStormResult
+        Sampled discharges on the original reporting clock, actual interval
+        flux and sampled storage in cubic metres, and local routing work counts.
+
+    Raises
+    ------
+    RoutingDomainError
+        If the grid, forcing or requested control profile is unsupported.
+    RoutingNumericalError
+        If subdivision cannot satisfy the numerical requirements within the bounds.
+    ReachImplementationUnavailableError
+        If the selected backend is unavailable.
+
+    Notes
+    -----
+    The method refines the internal routing intervals when required and
+    passes actual flux downstream. Reporting times remain evenly spaced.
+    Select this method explicitly for applicable control profiles.
+    See the PyRORB engine and CMD feature matrix guides for the profile limits
+    and separate native validation status.
+    """
     has_transfers = any(command.code in (9, 19) for command in prepared.catchment.controls)
     if not has_transfers and any(command.code not in (1, 2, 3, 4, 5, 7) for command in prepared.catchment.controls):
         message = "Adaptive routing supports only ordinary source/reach/confluence/print controls without a transfer."

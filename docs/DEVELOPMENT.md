@@ -75,6 +75,42 @@ separately. Reuse independently verified results only for the exact candidate an
   and strict Pyright. Use 120-column formatting. Upgrade the tool and configuration
   together. Review fixes individually and explain any rule-specific suppression.
 
+## Scientific Python docstrings
+
+PyRORB exposes functions through submodules. Start with the [engine guide](ENGINES.md)
+for saved projects and the [compatibility contract](COMPATIBILITY.md) for evidence limits.
+The first pass covers these calculation modules under `src/pyrorb`.
+
+| Module | Entry points and interpretation |
+| --- | --- |
+| `arr_storm` | `storm_from_bom` and `storm_from_arr_2026` distribute gross depths over a selected pattern. |
+| `arr_losses` | `select_legacy_preburst_loss`, `prepend_explicit_preburst` and the two excess calculations distinguish storm and burst loss budgets. |
+| `single_storm` | `rainfall_excess`, `prepare_catchment`, `calculate_storm` and prepared variants cover interval depths, reporting clocks and physical balances. |
+| `reach_routing` | `storage_volume`, `route_reach` and conservative and adaptive variants distinguish sampled flows from integrated fluxes. |
+| `calibration` | `axis`, `grid`, `physical_volume_m3`, `score` and `search` cover fixed losses and independent physical observations. |
+
+The inventory at `9a7826c3` found 411 top-level functions and 306 classes in
+98 modules by counting definitions without a leading underscore in non-private
+Python paths. These include command entry points and implementation helpers.
+Use documented workflows to establish support. Other API families include
+project loading and dispatch (`project_json`, `engine_execution`, `project_batch`),
+CMD calculation (`cmd_engine`), design batches (`arr_design_batch`), calibration
+studies, Monte Carlo, frequency analysis, native adapters, readers, export and
+regression tooling. Vendored code and frozen snapshots are outside this migration.
+
+Use NumPy sections for the inputs, outputs, failure modes and assumptions that
+matter to callers. Give units, axis order, time origin and applicability bounds.
+For example, compare the full continuing loss allowance in `rainfall_excess`
+with the remaining wet fraction in `calculate_burst_only_excess`. Check against
+the [source register](SOURCES.md) and the implementation before editing examples.
+
+`repo-scripts/check_local.py` scopes Ruff's NumPy rules and pytest
+`--doctest-modules` to the five paths in `DOCUMENTED`. The ordinary pytest run
+includes [six numpydoc checks](../tests/test_scientific_documentation.py)
+for missing, unknown or misordered parameters (PR01–PR03) and missing return
+descriptions (RT03). A missing Returns section is outside RT03. Review units,
+equations and engine limits manually. Keep numerical assertions in regression tests.
+
 ## Compare implementations
 
 Check [engine selection](ENGINES.md) and the [feature matrix](CMD_FEATURE_MATRIX.md)
