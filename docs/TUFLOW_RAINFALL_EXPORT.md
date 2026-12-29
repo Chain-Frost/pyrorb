@@ -85,7 +85,7 @@ The existing native fixed-step 450-second two-series control in #253 is
 supporting evidence for this format. Synthetic tests independently compare
 the new writer's numeric rows with the established control and check the
 recurring five-minute clock. No new native solver run is claimed. See
-[the work record](work/2026-11-29-issue257-prepared-tuflow-rainfall.md) for limits.
+[the work record](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-29-issue257-prepared-tuflow-rainfall.md) for limits.
 
 ### Prepared PMP exchange with declared units
 
@@ -281,5 +281,5 @@ Printed subarea interval depths may have much coarser precision than the source 
 their sum can differ from the report's independently printed Tot. value. The result reports
 both separately (in selected column order) and exports the interval sum unchanged.
 It does not certify the physical model, rainfall weighting or polygon associations.
-See the [work record](work/2026-11-28-issue249-tuflow-rainfall.md) for retained-source
+See the [work record](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-28-issue249-tuflow-rainfall.md) for retained-source
 comparisons and pending native TUFLOW consumption validation.

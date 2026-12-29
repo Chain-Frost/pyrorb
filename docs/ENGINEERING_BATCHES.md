@@ -171,7 +171,7 @@ Separately, median warm calculation was 1.461 s, serialisation 0.140 s,
 and preparation 0.0125 ms; the measured `tracemalloc` Python allocation
 peak was 6,562,352 bytes (not process RSS). Exact environment/run hashes
 and the older 1/25/100 samples remain in
-[the performance receipt](work/2026-11-15-issue6-batch-performance.md).
+[the performance receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-15-issue6-batch-performance.md).
 
 **Result:** the tested 1,000-event workload meets the 10-second stopping
 rule with substantial margin. No additional acceleration, compiled

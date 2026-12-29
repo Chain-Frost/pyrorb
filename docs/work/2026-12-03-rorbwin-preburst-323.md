@@ -18,8 +18,8 @@ executable SHA-256 matched
 `0ca65bcef548f26a5f9bceda6c99ed4f545a9498b61c93aa59a00400732d1aea`.
 This increment redistributes numerical pattern values only, as authorised by
 the owner in #323. The original software, documents and local captures stay in
-their original custody. [R5 receipt](2026-11-14-s6-r5-default-preburst.md)
-[R6/R7 receipt](2026-11-14-s6-r6-r7-default-boundary.md)
+their original custody. [R5 receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-14-s6-r5-default-preburst.md)
+[R6/R7 receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-14-s6-r6-r7-default-boundary.md)
 
 - **Jordan, Nathan, Mittiga and Taylor (2005)**, *Australian Journal of Water
   Resources* 9(1), 69–80, Table 4, p. 75, © Institution of Engineers,

@@ -26,7 +26,8 @@
   Preserve path spelling with `Path.absolute()` unless physical identity requires tested resolution.
   Retain containment and overwrite protection.
 - Keep documentation task-oriented. Place changing assignments in issues, capabilities
-  in the matrix and revision-specific results in dated records. Preserve unique evidence
+  in the matrix and results in the [validation reports](docs/work/README.md). Index new
+  receipts and handoffs as described in [development](docs/DEVELOPMENT.md#maintain-the-evidence-index). Preserve unique evidence
   and incoming links when retiring obsolete handoffs.
 
 ## Routing and evidence

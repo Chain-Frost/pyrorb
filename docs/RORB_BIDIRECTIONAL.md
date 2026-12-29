@@ -52,7 +52,7 @@ Canonical output loses the original comments, whitespace, line endings and RORB_
 
 ## Uniform direct-depth DESIGN (format-only)
 
-The separate [#250 direct-depth API](work/2026-11-28-issue250-direct-depth-stm.md) handles the #118 single-pluviograph, uniform flag-0 layout: `DirectDepthStorm`, `parse_direct_design_stm` and `serialize_direct_design_stm`. It preserves millimetres per rainfall interval rather than constructing a weighted pattern. The generic weighted import, CLI inspection and numerical execution boundaries are unchanged; native acceptance remains separate.
+The separate [#250 direct-depth API](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-28-issue250-direct-depth-stm.md) handles the #118 single-pluviograph, uniform flag-0 layout: `DirectDepthStorm`, `parse_direct_design_stm` and `serialize_direct_design_stm`. It preserves millimetres per rainfall interval rather than constructing a weighted pattern. The generic weighted import, CLI inspection and numerical execution boundaries are unchanged; native acceptance remains separate.
 
 ## Initial capability matrix
 

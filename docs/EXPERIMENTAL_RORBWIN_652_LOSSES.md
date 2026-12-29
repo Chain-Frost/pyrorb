@@ -5,7 +5,7 @@ pervious initial/continuing losses. It does not replace or change `arr_losses`' 
 partial-timestep method. No existing event API selects this candidate automatically.
 
 The profile ID is **`rorbwin_6_52_full_increment_cl_experimental_v1`**. It is **not accepted for full
-native parity**. See the [controlled native investigation](work/2026-11-14-s6-controlled-loss-kernel.md)
+native parity**. See the [controlled native investigation](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-14-s6-controlled-loss-kernel.md)
 for the executable identity, tested scope, precision residuals and time-label observations.
 
 ## Explicit API
@@ -54,11 +54,11 @@ R2/R3 step 11 and R4 steps 8/22. They remain strict expected failures in the exp
 they are **not** accepted native regressions. Public unit tests use independent synthetic analytic
 expectations, without private rainfall archives or native execution.
 
-The subsequent [R5 default-pattern observation](work/2026-11-14-s6-r5-default-preburst.md) adds two
+The subsequent [R5 default-pattern observation](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-14-s6-r5-default-preburst.md) adds two
 input-matched precision failures at the same frozen allowance. It does not implement or validate
 Python generation of the native default patterns.
 
-The later [R6/R7 default-boundary investigation](work/2026-11-14-s6-r6-r7-default-boundary.md) records
+The later [R6/R7 default-boundary investigation](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-14-s6-r6-r7-default-boundary.md) records
 one additional strict residual at corrected R7 step 31. The prior six-xfail replay is unchanged;
 the new diagnostic is separate. R6 and the Inland boundary are characterised, Coastal effective settings
 remain unestablished, and Python default-pattern generation remains unimplemented.

@@ -90,9 +90,9 @@ unqualified saved-PAR conversion. Do not pass a saved RORBwin PAR to the
 CMD parser. Generated storm/ensemble/MC modes, other controls, other
 layouts and unsupported input closure remain outside these profiles.
 
-The [bounded native save/reopen receipt](work/2026-12-01-issue144-saved-par-characterisation.md#native-savereopen-experiment-disposition--1-december-2026)
+The [bounded native save/reopen receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-01-issue144-saved-par-characterisation.md#native-savereopen-experiment-disposition--1-december-2026)
 corroborates the legacy-marker configuration. The subsequent
-[persisted-tuple comparison](work/2026-12-01-issue144-saved-par-characterisation.md#matched-populated-ensemble-state-disposition)
+[persisted-tuple comparison](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-01-issue144-saved-par-characterisation.md#matched-populated-ensemble-state-disposition)
 establishes the same complete supplied event when populated ensemble
 settings remain saved. The first 755-record ensemble variant is now an
 effective importer candidate. It requires the observed generation
@@ -114,10 +114,10 @@ inactive loss records are validated structurally and kept with the staged
 PAR. Supply the original CATG with one intermediate print and an unprinted
 terminal outlet, and its direct-depth DESIGN STM. The reference implementation
 of `python-cmd` runs that event and keeps the terminal discharge as a
-diagnostic. The [original-project receipt](work/2026-12-06-issue413-original-supplied-design.md)
+diagnostic. The [original-project receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-06-issue413-original-supplied-design.md)
 records four matched original events.
 
-The [three-interstation profile](work/2026-12-06-issue413-original-interstation-design.md)
+The [three-interstation profile](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-06-issue413-original-interstation-design.md)
 uses the supplied direct-depth DESIGN STM with three observed hydrographs
 and the original 11-subarea CATG with three ordered code-7.1 gauges. The first
 three routing and loss pairs apply to their respective interstation areas.
@@ -125,7 +125,7 @@ The run keeps the observed and calculated hydrographs at each site. This
 mode-2 profile can retain a saved Monte Carlo marker. The supplied STM
 controls the event, and the inactive Monte Carlo records stay in the PAR.
 
-The [fixed-loss direct FIT profile](work/2026-12-06-issue413-original-direct-fit.md)
+The [fixed-loss direct FIT profile](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-06-issue413-original-direct-fit.md)
 keeps the 758-record PAR, six-subarea CATG and named-pluviograph FIT STM.
 It uses the first Kc, exponent and IL/CL pairs and returns calculated and
 observed discharge at the terminal gauge. The original observed data
@@ -288,7 +288,7 @@ interstation boundary. These profiles use the saved fixed
 losses or the verified regional losses selected by the PAR. The exported
 storms and routed results have
 separate validation receipts.
-See the [bounded native comparison](work/2026-12-06-issue413-original-generated-ensemble.md).
+See the [bounded native comparison](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-06-issue413-original-generated-ensemble.md).
 
 ## Save a generated ensemble or Monte Carlo scenario
 

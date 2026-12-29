@@ -62,7 +62,7 @@ For real work, record the source baseline and separately approved
 rainfall/IL/CL policies. When a current source already includes uplift,
 do not apply the full historical-to-target multiplier a second time.
 See [ARR preparation](ARR_DESIGN_BATCH.md) and the
-[explicit RecIFD cell receipt](work/2026-12-01-issue8-recifd-explicit-cell.md).
+[explicit RecIFD cell receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-01-issue8-recifd-explicit-cell.md).
 
 The original [deterministic recipe](../examples/deterministic_design_workflow.py)
 remains the place to demonstrate common horizons, middle-member brackets,

@@ -1,7 +1,7 @@
 # Optional GIS authoring of RORB_GE catchments (S1)
 
 **Status:** limited RORB_GE 002 *source-authoring* contract; a two-file, 21-ordinate
-RORB_CMD 6.44 profile passed bounded native replay (see [acceptance report](work/2026-11-11-pr29-native-acceptance.md)).
+RORB_CMD 6.44 profile passed bounded native replay (see [acceptance report](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-11-pr29-native-acceptance.md)).
 RORB_GE graphical-editor opening/display and general RORBwin compatibility are **not** validated.
 The existing source-aware
 [bidirectional parser](RORB_BIDIRECTIONAL.md) and its computational ordering remain authoritative.
@@ -54,7 +54,7 @@ GE 002 drawings for length changes, and lengths that cannot be represented
 exactly in the graphical three-decimal field. Ordinary single-print GE 6.45
 drawings without explicit bindings require unique lengths and consistent
 directed edges. The source path never falls back to model-only rendering.
-See the [offline checks](work/2026-12-22-catg-source-edits.md).
+See the [offline checks](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-22-catg-source-edits.md).
 Native package export retains its separate profile and drawing requirements.
 
 ## Bundled canonical writer
@@ -183,7 +183,7 @@ not a coordinate transformation or source CRS inspection.
   those models simply cannot be authored through this optional adapter yet.
 - No RORB native executable or private fixtures are bundled or launched.
   Synthetic parser round-tripping does not establish native acceptability.
-- The bounded [CMD 6.44 acceptance report](work/2026-11-11-pr29-native-acceptance.md)
+- The bounded [CMD 6.44 acceptance report](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-11-pr29-native-acceptance.md)
   documents two diagnostic-free executions, byte-identical computational records,
   exact 21-ordinate/printed-time agreement and verified physical code-7 identity.
   A genuine Python 3.14 OGR source/wheel adapter check also passed; separate QGIS

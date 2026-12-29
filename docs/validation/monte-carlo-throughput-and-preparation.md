@@ -1,0 +1,36 @@
+# Monte Carlo throughput and preparation evidence
+
+The designated Windows run accepted #265's 800,000-event authored workload at **504.871343 s** from launch through exit. Preparation, validation, routing, checkpoints and frequency reporting all count. The #258 baseline took **966.069 s**. Both runs are separate from the frozen #148 studies.
+
+## Measurement and delivery
+
+#258 A added explicit compiled CMD with preserved binary32 storage and operation order, and fast math disabled. B reused the same verified model/engine context in persistent spawn workers, retaining ordered compact rows, durable checkpoints and request/ledger hashes. C indexed exact weighted frequency, with the planned denominator correction for unobserved strata. A standalone Windows 3.11 qualification at `cf7b592636eeed7aac8fae6a359ef03c8c718827` passed 1,980 ordinary tests and 51 compiled source and wheel tests each. Earlier opt-in CI omitted a pinned CATG test dependency. B's reviewed head passed 1,986 source and 51 installed MC checks. C's reviewed head did not yet include the later integrated one-pass frequency reader. #264 explicitly accounted for unconsumed request rows after an incomplete ledger prefix. That later optimisation was software-qualified at its own head without a new full-scale timing. [Combined #258 delivery](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-29-issue258-integration.md)
+
+| Measured Windows run | #258 baseline | #265 accepted |
+| --- | ---: | ---: |
+| Source commit | `846390cd5f9f7dfc59fe28455b1d9454183222fd` | `8019e06a541767ec0050f9501e03c57ddb9ef810` |
+| Installed wheel SHA-256 | `e576b3ca51de5803e978a3b1355f993e43e7025fd5e4f90281ffe3231e05b8b7` | `feeab3276aa6176a5b331e9a9ada66d793f8ee55e540463e6c2d6831af40ec6e` |
+| External wall seconds | 966.069 | 504.871343 |
+| Prepare / validate / route+checkpoint seconds | 355.351 / 63.819 / 192.618 | 145.319 / 60.626 / 160.442 |
+| Summary / frequency seconds | 1.350 / 351.525 | 1.397 / 136.041 |
+| External / warm ledger-growth events/s | 828.10 / 4,190.3 | 1,584.56 / 5,555.14 |
+| Peak sampled summed process-tree working set MiB | 1,144.2 | 1,467.95 |
+| Retained bytes | 1,801,401,024 | 1,801,401,923 |
+
+The owner accepted the historical #258 timing in place of its original 600 s gate. #265 met its prospective 600 s gate by 95.128657 s. Same designated Ryzen 7 7700X eight-core workstation, Windows 10 Pro build 19045, Samsung 990 EVO NTFS NVMe, CPython 3.14.6, Numba 0.65.1, NumPy 2.4.6 and llvmlite 0.47.0. The authored model has 11 sources, 17 reaches, two physical prints and a 200-increment horizon. Both completed 768,000 positive and 32,000 zero-flow events. The frozen harness used explicit Numba, eight processes, chunk 256 and checkpoint 1,024, single-threaded libraries and a fresh destination. The 100,000-event four/eight worker pair took 81.036/67.584 s with equal effective and ledger bytes. Sum-of-worker timings overlap. Working-set totals can include shared pages; file sizes count retained files and don't measure physical SSD writes.
+
+#265 reverified every ordered semantic row against the historical ledger after removing only the two checksum-chain fields. Header changes were artifact identities. Event/sample IDs, sites, weights, horizon and zero classification matched. CSV/TXT were byte-identical and JSON matched after excluding the two actual source paths. Accepted effective request SHA-256 `9b329d805f72664f115d93ccb6138636332d699783954d70cd21964c8dfc6342` and ledger SHA-256 `b8faf740d284048a157a70f0a2157a2a829651774292a9854350df3ba8bad996`. The exact retained artifact holding the wheel/harness is [15436665822](https://github.com/Chain-Frost/pyrorb/actions/runs/46538894667/artifacts/15436665822). See the [workstation receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-01-issue265-performance.md) for full hashes and authorised launch settings.
+
+## Component measurements and limits
+
+| Increment | Independent scope and adverse controls |
+| --- | --- |
+| Compact reports and rounding | #148 retained full representative replay and intercepted unused verbose CMD reach reports only in compact execution. Integer shifts and quotient/remainder preserved all 55,005 rational and 5,000 binary32 power controls. Helper median 1.291 to .390 s. No private end-to-end speedup established by that test. |
+| ARR preparation | Reused immutable coefficients and admitted source associations. E-01 restored pattern parsing in original caller context and retained exact source SHA/selected-pattern checks. Effective bytes agreed for all three frozen preburst variants. |
+| Fused network and scheduling | Limited four-worker fused+D scratch comparison median 15.519866 s processes vs 22.624459 s threads. The longer hybrid control at 4×1, 2×2 and 1×4 took .848934, 1.456726 and 2.491778 s warm with sampled tree peaks 1,262.230, 750.914 and 294.828 MiB. Thread/hybrid trade-offs stayed separate from the accepted process scheduler. |
+| Canonical effective-model hash | Exact prefix/suffix reused only for an identical prepared base. 10,000 exact hash pairs, hashing median .714689 to .196751 s. Whole execute time for the single pair rose 7.409652 to 7.608943 s despite the isolated hash gain. |
+| Frequency batching | Median isolated complete report 2.2511 to 1.3010 s; incomplete 1.5793 to 1.3465 s. Complete output semantics agreed. Incomplete curve/estimate stages individually worsened. |
+| Request decode | Subsequent #299 request-only median .975866 → .772160 s on 10,000 and 9.434763 → 8.255133 s on 100,000. In 256-event PB=0, fixed exported PB and ratio PB controls, respective reductions 15.0%, 11.5%, 6.5%. Reuse stayed bounded and was independently validated for malformed inputs and refusal order. |
+| IFD anchors and ARF reuse | Reuse source-bound Decimal anchors. One fixed 2%/1440-min, ten-TP, 4,096-event cell dropped ARF evaluations from 4,096 to 1 and median .746462 → .628594 s. General cache on varying AEP gave zero hits and worsened .976187 → 1.104474 s. |
+
+The source-verified #295 contract separates source/method, written representation, preparation arithmetic, Decimal-60 draws/accounting, routing profile and backend identity. Historical effective request schema 3 remains default `decimal-28/1`. Explicit default checks preserve bytes. Unknown profiles or candidate profiles injected into old schema refuse. The research `float64/1` adapter uses an explicit flag and version 4 with bound provenance and separate gross/areal, ARF, and preburst representation. The adapter validates source tokens and TP grid, recomputes ARF and gross/preburst tokens, and permits an explicit project event for paired research. The ordinary run, resume, replay, extension, frequency and TUFLOW export paths retain the production Decimal gate. The confirmed zero-class discrepancy in #303 requires a separately reviewed engine-specific threshold guard or rejection before production admission. The research adapter preserves the exact #265 run and #148 frozen study. [Staged preparation contract](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-01-issue295-preparation-contract.md)

@@ -6,7 +6,7 @@ CATG (including characterised graphical `.cat`) and DESIGN STM, source-role
 overrides, schema-3 effective-model edits, and portable per-event native
 CMD package export. See the [quickstart](QUICKSTART.md),
 [PAR projects](PAR_PROJECTS.md), [native export](NATIVE_CMD_EXPORT.md)
-and [#143 evidence record](work/2026-11-15-issue143-s5-acceptance.md).
+and [#143 evidence record](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-15-issue143-s5-acceptance.md).
 There is no GUI deliverable.
 
 The original files remain byte-exact in staged project copies. Edited

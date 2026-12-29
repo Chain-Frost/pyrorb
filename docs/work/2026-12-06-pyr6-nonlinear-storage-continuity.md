@@ -2,8 +2,8 @@
 
 Refs #395, #103, #4 and #5. Checkpoint: `4d8967736eb2d05e6121ed679ab0617f4796ab12` (#400).
 Private evidence register main: `ee2c46b7411aa7ce54c74ca16c0c769201a8265e`
-(read-only; no private evidence copied). The [prior audit](2026-12-05-pyr5-nonlinear-storage-continuity.md)
-and [formula qualification](2026-12-05-pyr5-formula-outlet-ratings.md) remain unchanged.
+(read-only; no private evidence copied). The [prior audit](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-05-pyr5-nonlinear-storage-continuity.md)
+and [formula qualification](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-05-pyr5-formula-outlet-ratings.md) remain unchanged.
 No new native launches, native internal observations, fixture changes, tolerances or production
 arithmetic changes. The ordinary main Windows quality run
 [47554965449](https://github.com/Chain-Frost/pyrorb/actions/runs/47554965449)
@@ -102,7 +102,7 @@ integrated active release. No general native physical defect is claimed.
 
 ## Bounded engineering-only method proposal (not approved)
 
-Extend the held [conservative-theta candidate](2026-12-02-issue4-conservative-routing.md)
+Extend the held [conservative-theta candidate](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-02-issue4-conservative-routing.md)
 in research, not the compatible kernel. Reuse a single existing topology
 and conservative interval-volume interface if subsequently authorised.
 For a monotone, continuous release Q(S), nonnegative active inlet mean B,

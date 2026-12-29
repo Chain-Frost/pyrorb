@@ -56,7 +56,7 @@ print(series["label"], len(flows), f"{peak:.3f} m³/s at {hour} h")
 
 Expect six values for **Print A** at half-hour intervals, with the first
 peak of **8.352 m³/s at 1.0 h**. The time is elapsed model time. See
-[clock and volume conventions](S2_REPORTING_CONVENTIONS.md) when comparing
+[clock and volume conventions](RECORDED_PRINT_REVIEW.md#interpret-volumes) when comparing
 with a printed report. These synthetic data demonstrate the software only.
 
 ## Use your own inputs
@@ -132,4 +132,4 @@ Do not install `pyrorb[compiled]` or choose either Numba backend on a host
 where native extensions are prohibited. Explicitly selected unavailable
 implementations refuse with an error, never silently substitute a reference
 engine. See [engine choices](ENGINES.md) and
-[restricted base verification](work/2026-12-26-eng2-a-restricted-base.md).
+[restricted base verification](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-26-eng2-a-restricted-base.md).

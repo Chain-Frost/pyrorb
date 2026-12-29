@@ -146,6 +146,6 @@ site identities. Use the maintained [Monte Carlo reports](MONTE_CARLO_EXECUTION.
 for applicable analyses and keep annual frequency estimates and confidence
 bounds separately identified.
 
-The work receipt is [available here](work/2026-12-27-issue459-standard-project.md). See the [original native
+The work receipt is [available here](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-27-issue459-standard-project.md). See the [original native
 package guide](NATIVE_CMD_EXPORT.md) for the existing single-event export and
 independent execution procedure.

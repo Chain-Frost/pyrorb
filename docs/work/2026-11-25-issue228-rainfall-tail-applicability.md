@@ -5,7 +5,7 @@ Owner: #228 (this scoped contribution; no permanent issue assignment changed). B
 [main b6788a83fbe5](https://github.com/Chain-Frost/pyrorb/commit/b6788a83fbe5eb9ccd68232fe8d92dfb596e0f6b).
 [Parent #9](https://github.com/Chain-Frost/pyrorb/issues/9) remains open.
 The provisional [project method](../MONTE_CARLO.md) and merged
-[#224 arithmetic reference](2026-11-24-issue190-arr-tpt-reference.md) are unchanged.
+[#224 arithmetic reference](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-24-issue190-arr-tpt-reference.md) are unchanged.
 The initial and pre-write remote checks found no open PR or branch matching #228; issue
 #228 was open and unassigned. This is not engineering sign-off, a new estimator,
 a native-method admission or an adopted tail policy.
@@ -455,7 +455,7 @@ retained copies. Only the public source identities are repeated here.
 PDF indices are one less than the one-based PDF pages. Other cited pages
 retain their earlier indexed-text or separately verified evidence level; no
 claim of reviewing every rendered page. The [merged #192 ARF numerical
-qualification](2026-11-25-issue192-arr2019-arf-qualification.md) is a separate
+qualification](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-25-issue192-arr2019-arf-qualification.md) is a separate
 receipt, based on v4.1 equations and bounded retained-input comparisons,
 not a qualification of native internal ARF or all rainfall source policies.
 Preserve those distinctions and #193 edition applicability. ARR attribution

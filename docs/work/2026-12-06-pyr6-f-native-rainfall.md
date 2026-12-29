@@ -68,7 +68,7 @@ the effective vector at its own operation stage, not this deterministic
 36 h operand/calculation discrepancy.
 
 No supported correction follows. Preserve the published ARR method and
-separate explicit MC [division-ARF](2026-12-03-issue324-division-arf.md)
+separate explicit MC [division-ARF](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-03-issue324-division-arf.md)
 policy. The next discriminator must establish an effective operand or
 calculation-stage difference, preferably from an authenticated retained
 record or maintainer clarification. If a specific competing rule is
@@ -144,7 +144,7 @@ exhaustion and nonzero CL, full excess and Q vectors, and physical
 and reported volumes. Verify original CATG computational source order,
 area closure and admissible flags first, in coordination with PYR6-B.
 Do not infer spatial assignment from table closure or a synthetic
-control. Reuse the [direct/spatial receipt](2026-12-02-issue8-spatial-direct-rainfall.md)
+control. Reuse the [direct/spatial receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-02-issue8-spatial-direct-rainfall.md)
 and existing complete-storm implementation. Do not repeat the
 high-IL witness, the frozen PB=0 population, or a broad MC campaign.
 A joint native sampled loss/preburst/source state must be newly
@@ -152,7 +152,7 @@ available before extending MC compatibility.
 
 ## D. Representative pattern and critical duration
 
-The [deterministic workflow receipt](2026-11-30-issue274-deterministic-design-workflow.md)
+The [deterministic workflow receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-30-issue274-deterministic-design-workflow.md)
 retains 640 6.52 and 490 alternative 6.45 reader associations. Eight
 6.52 12 h references agree with the upper-middle printed peak when
 the middle values differ; first-above-median is indistinguishable in
@@ -269,7 +269,7 @@ aggregation are unobserved in these complete per-cell references. HARC
 also documented blank representative references in an earlier mixed-bin
 case, without supplying a build-specific missing-member rule for this
 archive. Native selection remains unverified.
-[#137 source and clock audit](2026-11-15-issue137-independent-rorbwin-preflight.md)
+[#137 source and clock audit](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-15-issue137-independent-rorbwin-preflight.md)
 and [HARC representative reference discussion](https://harc.com.au/forums/topic/representative-hydrograph-missing-from-batch-out/).
 
 **Disposition.** Evidence-dependent stop. Zero new RORBwin or CMD

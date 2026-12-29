@@ -4,8 +4,8 @@
 parent #9; staging #151 remains draft. Branch `evidence/issue150-windows-20261116` started
 from `cb6a82856c1f09c70df49b2d843bde34150d5809`. This is a sanitised observation receipt,
 not an admitted native fixture, statistical acceptance study or new implementation.
-Follow the [local handoff](2026-11-16-issue150-local-windows-native-handoff.md) and
-[existing F protocols](2026-11-15-mc150-independent-qualification.md).
+Follow the [local handoff](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-16-issue150-local-windows-native-handoff.md) and
+[existing F protocols](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-15-mc150-independent-qualification.md).
 
 ## Identity and custody
 
