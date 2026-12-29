@@ -92,7 +92,7 @@ methods, engine selections, result schemas or tolerances. The historical
 [#16](https://github.com/Chain-Frost/pyrorb/issues/16) audit remains deferred.
 Use the existing [feature matrix](CMD_FEATURE_MATRIX.md), [engineering
 method](ENGINEERING_METHOD.md), [ordinary-reach attribution
-receipt](work/2026-12-26-engineering-ordinary-reach-attribution.md) and
+receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-26-engineering-ordinary-reach-attribution.md) and
 [numerical issue #103](https://github.com/Chain-Frost/pyrorb/issues/103).
 
 **Confirmed defect notices.** Once an independently reviewed, version-pinned
@@ -177,7 +177,7 @@ warning implementation is authorised until the relevant finding has a reviewed
 trigger and action.
 
 **Current limits.** The retained original CATG comparison documented in the
-[engineering receipt](work/2026-12-06-original-catg-engineering.md) reports
+[engineering receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-06-original-catg-engineering.md) reports
 a largest absolute relative peak difference of 0.519%; the bounded authored
 ordinary-reach analysis separates input/output rounding, accepted root
 residuals and target-floor effects in a Python proxy comparison, not a native

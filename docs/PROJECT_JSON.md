@@ -157,12 +157,12 @@ This is a source/provenance safeguard, not a native RORB or rainfall-method pari
 
 ## S5-P2 SHA-pinned CMD reference diagnostic
 
-The [S5 native review contract](S5_RECORDED_NATIVE_REVIEW.md) documents the `review-native` CLI. An actual 201-row CMD replay verified source evidence but **failed frozen printed parity: 11/201 within budget, maximum 0.22707849 m³/s**. The native column mapping is caller-asserted; numerical acceptance remains `unassessed`.
+The [S5 native review contract](RECORDED_PRINT_REVIEW.md#verify-a-pinned-reference) documents the `review-native` CLI. An actual 201-row CMD replay verified source evidence but **failed frozen printed parity: 11/201 within budget, maximum 0.22707849 m³/s**. The native column mapping is caller-asserted; numerical acceptance remains `unassessed`.
 
 ## Interoperability evidence
 
 PyRORB includes its own report readers. See the [interoperability guide](S5_INTEROPERABILITY.md)
-and [historical acceptance record](work/2026-11-15-issue143-s5-acceptance.md)
+and [historical acceptance record](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-15-issue143-s5-acceptance.md)
 for the original reader environment and portability checks.
 
 The [five genuine native CMD 6.44 runs](work/2026-11-16-issue143-native-acceptance.md)

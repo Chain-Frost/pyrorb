@@ -1,6 +1,6 @@
 # Anonymised site replay cases - 19 November 2026
 
-Companion to [the validation receipt](2026-11-19-anonymised-site-validation.md). These are diagnostic comparisons against archived RORBwin output, not accepted original CMD cases. Case/model/site IDs have no geographical meaning. No physical names, source paths or input arrays are published.
+Companion to [the validation receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-19-anonymised-site-validation.md). These are diagnostic comparisons against archived RORBwin output, not accepted original CMD cases. Case/model/site IDs have no geographical meaning. No physical names, source paths or input arrays are published.
 
 Errors are normalised by the native peak. Signed peak and physical trapezoidal-volume differences are candidate minus native. A zero native denominator is undefined. Index differences retain sample order; native clock labels were not shifted. The earliest printed maximum can have ties; index equality alone is not unique peak-time acceptance. Strict print status uses the existing half-last-printed-unit comparator, without relaxed tolerances.
 

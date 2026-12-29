@@ -3,7 +3,7 @@
 This folder contains **author-created synthetic probability examples**, not
 original RORBwin observations, design-rainfall fixtures or a second production
 reference catalogue. Source of truth for native CMD routing remains the existing
-public regression dataset and its comparator. The [qualification work record](../../../docs/work/2026-11-15-mc150-independent-qualification.md)
+public regression dataset and its comparator. The [qualification work record](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-15-mc150-independent-qualification.md)
 identifies the separately required MC evidence gates.
 
 `analytic-controls.json` uses rational strings (`"3/4"`, `"10"`) so the expected

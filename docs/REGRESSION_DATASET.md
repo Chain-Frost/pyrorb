@@ -79,7 +79,7 @@ Push-Location "$Verify/checkout"
 Pop-Location
 ```
 
-Data are checkout fixtures, not runtime package files. Wheel-only users pass the public checkout register explicitly. Source/wheel per-case results must agree, including both incomplete times. See the [work record](work/2026-11-15-public-cmd-data.md) for executed commands, hashes, counts and limitations.
+Data are checkout fixtures, not runtime package files. Wheel-only users pass the public checkout register explicitly. Source/wheel per-case results must agree, including both incomplete times. See the [work record](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-15-public-cmd-data.md) for executed commands, hashes, counts and limitations.
 
 ### Portable offline VM target installation
 
@@ -176,4 +176,4 @@ python3.13 -m pyrorb.regression_dataset preflight tests/fixtures/regression-v1/r
 python3.13 -m pyrorb.regression_dataset compare tests/fixtures/regression-v1/register.json --set cmd-eligible --snapshot --output /tmp/cmd-snapshot.json
 ~~~
 
-Use fresh output names. The snapshot is a retained historical candidate run, not newly computed hydrology. Full-index preflight should pass 50 cases and verify **254** published native files. The cached scalar comparison intentionally exits **1** (48 case passes plus two incomplete zero-flow peak times), while preserving original 19,550 ordinate matches, 50 peak magnitudes and 50 reported inclusive volumes. An unrelated nonzero exit is not acceptable. See [cross-platform index correction](work/2026-11-15-cmd81-native-index-portability.md).
+Use fresh output names. The snapshot is a retained historical candidate run, not newly computed hydrology. Full-index preflight should pass 50 cases and verify **254** published native files. The cached scalar comparison intentionally exits **1** (48 case passes plus two incomplete zero-flow peak times), while preserving original 19,550 ordinate matches, 50 peak magnitudes and 50 reported inclusive volumes. An unrelated nonzero exit is not acceptable. See [cross-platform index correction](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-15-cmd81-native-index-portability.md).

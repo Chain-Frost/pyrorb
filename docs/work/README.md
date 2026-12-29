@@ -5,95 +5,87 @@ Use the [documentation index](../README.md) for workflows and methods, the
 [open issues](https://github.com/Chain-Frost/pyrorb/issues) for assignments.
 Dated work records document a specific revision, population and scope.
 
-## Markdown inventory
+## Current engineering and deferred evidence
 
-At [`2f7eb138`](https://github.com/Chain-Frost/pyrorb/tree/2f7eb1389e43104a53b7b3f3f3111d18e403c821),
-`git ls-files '*.md'` reported 326 tracked Markdown files.
-
-| Files | Location and purpose |
-| ---: | --- |
-| 258 | Dated work records under `docs/work/`, including observations, qualification results, handoffs and software receipts |
-| 1 | This evidence index |
-| 58 | Top-level `docs/` pages, including user workflows, methods, maintenance guides and supporting records |
-| 2 | The synthetic convergence study under `docs/research/` and writer provenance under `docs/third_party/` |
-| 4 | Test fixture provenance and setup under `tests/fixtures/` |
-| 3 | Root README and agent instructions, plus the pull request template |
-
-Find any of the 258 dated records in the [topic and disposition review](RECORD_REVIEW.md).
-It links the individual records, groups related integration receipts and identifies superseded
-plans. The [directory listing](https://github.com/Chain-Frost/pyrorb/tree/main/docs/work)
-includes the supporting data files and any records added since the review.
+Use [#451](https://github.com/Chain-Frost/pyrorb/issues/451) and the
+[Windows handoff](2026-12-20-pyr7-local.md) for deferred checks. Verify
+the issue status and inputs before rerunning a historical instruction.
+See the [source register](RECORD_REVIEW.md) for exact revisions, including
+the original hashes, exclusions and unsuccessful attempts.
 
 ## Recent engineering records
 
-- [ENG9 adaptive flux-shape investigation and formula warnings (#103, #116)](2026-12-27-eng9-adaptive-flux-shape.md) — reference/compiled scratch estimates and trade-offs; existing adaptive and CMD profiles unchanged.
+### Models and projects
 
-- [ENG8 formula divergence (#103, #116)](2026-12-27-eng8-formula-divergence.md) — continuous storage-state reference, fixed-grid convergence, control-timing attribution and retained CMD compatibility departure.
+- [CMD reference cases and boundary observations](../validation/cmd-reference.md)
+- [CATG editing and native authoring evidence](../validation/catg-authoring.md)
+- [Saved inputs and native output readers](../validation/readers-and-storms.md)
+- [Original project inventories and CATG admission](../validation/original-project-catchments.md)
+- [Saved RORBwin PAR, deterministic ensembles and Monte Carlo](../validation/saved-rorbwin-projects.md)
+- [Calibration, replay and search performance](../validation/calibration.md)
+- [Project execution and exchange checks](../validation/project-workflows.md)
 
-- [ENG6 conservative transfer fluxes and mixed controls (#494)](2026-12-27-eng6-conservative-transfers.md).
-- [ENG6 conservative prescribed inflows (#494)](2026-12-27-eng6-conservative-inflows.md) — exact actual-flux source addition, bounded 6/13 authored cases and continuity.
-- [ENG6 independent transfer and network control execution (#116)](2026-12-27-eng6-transfer-qualification.md) — retained authored/native evidence, full matched series metrics and explicit capability boundaries.
+### Rainfall and frequency
 
-Current decisions and ownership belong in [STATUS](../STATUS.md), [BACKLOG](../BACKLOG.md),
-[roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) and the
-[single CMD feature matrix](../CMD_FEATURE_MATRIX.md). Dated receipts describe an exact historical
-revision and scope, not a new assignment, general acceptance, or a request to re-run completed work.
-For the full pre-PYR13 topic-by-topic index, use the
-[immutable historical index](https://github.com/Chain-Frost/pyrorb/blob/ace6cfb5efc9e13dd4fd546e8f04debc2aa31f4b/docs/work/README.md); the
-[complete directory at that revision](https://github.com/Chain-Frost/pyrorb/tree/ace6cfb5efc9e13dd4fd546e8f04debc2aa31f4b/docs/work)
-also preserves records that were never indexed.
+- [ARR and BoM rainfall preparation](../validation/arr-rainfall-preparation.md)
+- [RORBwin rainfall, excess and selection evidence](../validation/rorbwin-rainfall.md)
+- [Monte Carlo method, accounting and effective-event execution](../validation/monte-carlo-method-and-execution.md)
+- [RORBwin Monte Carlo observations and bounded comparison](../validation/monte-carlo-native-evidence.md)
+- [Conditional Monte Carlo studies and rainfall tails](../validation/monte-carlo-conditional-research.md)
+- [Monte Carlo throughput and preparation evidence](../validation/monte-carlo-throughput-and-preparation.md)
 
-## Current engineering and deferred evidence
-- [ENG7 compiled interval weights (#103)](2026-12-27-eng7-compiled-interval-weights.md) — matched synthetic and M17 numerical qualification, with adverse timings retained.
+### Routing and storage
 
-- [ENG5 packed adaptive performance (#103)](2026-12-27-eng5-adaptive-performance.md) — exact synthetic and controlled M17 results, source/wheel and independent review; native validation paused.
-- [ENG4 adaptive performance and convergence](2026-12-27-eng4-adaptive-performance.md),
-  [analytical linear reach investigation](2026-12-27-adaptive-linear-investigation.md) and
-  [initial adaptive conservative routing](2026-12-27-adaptive-conservative-routing.md):
-  controlled M17 clocks, continuity and performance, with adverse timing cases retained.
-- [ENG2 engineering qualification](2026-12-26-eng2-engineering-qualification.md) and
-  [independent engineering engine development](2026-12-26-engineering-engine-development.md):
-  bounded routing, storage, exchange, restricted deployment and compiled/reference evidence.
-  Native validation remains paused.
-- [PYR12 integrity and migration](2026-12-23-pyr12-engineering-integrity.md),
-  [PYR10 maintenance](2026-12-22-pyr10-maintenance.md),
-  [PYR9 reporting and calibration](2026-12-20-pyr9-integrity.md),
-  [PYR8 calibration/release](2026-12-20-pyr8-integration.md) and
-  [PYR7 workflow integration](2026-12-20-pyr7-integration.md).
-- [Single test-machine handoff](2026-12-20-pyr7-local.md) and
-  [issue #451](https://github.com/Chain-Frost/pyrorb/issues/451): deferred local reference and
-  offline ARR donor work. Do not restart native execution during the pause.
-- [Standard RORB input project (#459)](2026-12-27-issue459-standard-project.md) — synthetic three-approach native CMD handoff, stable input identities and isolated operator preparation.
-- [Explicit Datapack ARR consumer #407](2026-12-06-issue407-datapack-arr-patterns.md) and
-  [bounded MVP acceptance](2026-12-06-pyr6-mvp-acceptance.md); final scientific/engineering
-  acceptance remains separate from preliminary publication.
+- [Ordinary routing, preparation and reporting evidence](../validation/ordinary-routing.md)
+- [Translation and channel transfer evidence](../validation/channel-transfers.md)
+- [Interstation areas, gauge clocks and routing sensitivity](../validation/interstation-routing.md)
+- [Fixed-storage source, ratings and initial-state evidence](../validation/fixed-storage.md)
+- [Storage continuity and formula transfer divergence](../validation/storage-continuity.md)
+- [Fixed and adaptive conservative controls](../validation/conservative-routing.md)
+
+### Software delivery
+
+- [Engineering throughput and matched routing controls](../validation/engineering-throughput.md)
+- [Python compatibility, CI coverage and restricted installation](../validation/compatibility-and-ci-qualification.md)
+- [Integration and release history](../validation/integration-history.md)
 
 ## Retained scientific and original-reference evidence
 
-The [canonical public regression guide](../REGRESSION_DATASET.md) and
-[regression contract](../REGRESSION.md) define the maintained evidence and comparator.
-The retained original observations, hashes, clocks, frozen policies, adverse cases, and
-independent analytical qualification records remain unchanged. Historical snapshots are not fresh runs.
+These records remain local for direct references, study protocols,
+selected original comparisons and qualification receipts. The other
+originals remain available through the frozen register.
 
-| Area | Selected retained receipts |
-| --- | --- |
-| Original CMD and report identities | [Original native closeout](2026-11-15-independent-native-closeout.md), [feature verdicts](2026-11-15-independent-cmd-feature-verdicts.md), [public dataset transfer](2026-11-15-public-cmd-data.md) |
-| Original CATG/STM/PAR | [Combined CATG admission](2026-12-06-original-catg-combined.md), [independent engineering original execution](2026-12-06-original-catg-engineering.md), [saved deterministic qualification](2026-12-06-issue413-regenerate-short-point-storms.md), [saved MC qualification](2026-12-06-issue413-saved-monte-carlo-expanded.md) |
-| Mixed routing, storage and interstation | [PYR6-C](2026-12-06-pyr6-mixed-routing-controls.md), [PYR6-D](2026-12-06-pyr6-nonlinear-storage-continuity.md), [local ISA](2026-12-05-pyr5-interstation-areas.md), [mixed ISA](2026-12-05-pyr5-interstation-controls.md), [compiled ISA](2026-12-05-pyr5-compiled-interstation.md), [coefficient rounding](2026-12-05-pyr5-isa-coefficient-rounding.md), [observed gauges](2026-12-05-pyr5-observed-interstation-events.md) |
-| ARR native controls and remaining selection | [PYR6-F](2026-12-06-pyr6-f-native-rainfall.md), [S6 native timing and precision](2026-11-14-s6-r0-r1-local-verification.md), [ARR2019 ARF qualification](2026-11-25-issue192-arr2019-arf-qualification.md), [preburst controls](2026-12-03-rorbwin-preburst-323.md) |
-| MC science, frozen research and native evidence | [Ownership separation](2026-11-24-mc-science-software-ownership.md), [conditional/reference study](2026-11-29-issue148-independent-rorbwin-comparison.md), [independent native qualification](2026-11-15-mc150-independent-qualification.md), [native observation receipt](2026-11-16-issue150-windows-native-receipt.md), [rainfall tail/annual applicability](2026-11-25-issue228-rainfall-tail-applicability.md), [bounded #329 numerical completion](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7447244187) |
-| Software/performance qualification | [PYR6-A integration audit](2026-12-06-pyr6-a-integration.md), [#258](2026-11-29-issue258-integration.md), [#265 accepted target-host result](2026-12-01-issue265-performance.md), [test efficiency #316](2026-12-02-issue316-test-suite-audit.md) |
-
-The immutable historical index contains the remaining subject-specific links. Current method,
-workflow and feature guides also link directly to their evidence. Material not appearing above is
-not thereby retired or scientifically superseded.
+- [2026-11-11-s0-native.md](2026-11-11-s0-native.md)
+- [2026-11-15-independent-native-closeout.md](2026-11-15-independent-native-closeout.md)
+- [2026-11-16-issue143-native-acceptance.md](2026-11-16-issue143-native-acceptance.md)
+- [2026-11-16-issue150-windows-native-receipt.md](2026-11-16-issue150-windows-native-receipt.md)
+- [2026-11-19-anonymised-site-cases.md](2026-11-19-anonymised-site-cases.md)
+- [2026-11-25-issue148-physical-source-protocol.md](2026-11-25-issue148-physical-source-protocol.md)
+- [2026-11-25-issue228-rainfall-tail-applicability.md](2026-11-25-issue228-rainfall-tail-applicability.md)
+- [2026-11-28-issue148-python-only-conditional-study.md](2026-11-28-issue148-python-only-conditional-study.md)
+- [2026-11-28-issue148-synthetic-qualification.md](2026-11-28-issue148-synthetic-qualification.md)
+- [2026-11-28-issue232-native-mc-reader.md](2026-11-28-issue232-native-mc-reader.md)
+- [2026-11-29-issue148-independent-rorbwin-comparison.md](2026-11-29-issue148-independent-rorbwin-comparison.md)
+- [2026-12-03-rorbwin-preburst-323.md](2026-12-03-rorbwin-preburst-323.md)
+- [2026-12-06-issue407-datapack-arr-patterns.md](2026-12-06-issue407-datapack-arr-patterns.md)
+- [2026-12-06-issue413-saved-monte-carlo-expanded.md](2026-12-06-issue413-saved-monte-carlo-expanded.md)
+- [2026-12-06-original-catg-combined.md](2026-12-06-original-catg-combined.md)
+- [2026-12-06-pyr6-f-native-rainfall.md](2026-12-06-pyr6-f-native-rainfall.md)
+- [2026-12-06-pyr6-nonlinear-storage-continuity.md](2026-12-06-pyr6-nonlinear-storage-continuity.md)
+- [2026-12-09-issue436-mixed-translated-links.md](2026-12-09-issue436-mixed-translated-links.md)
+- [2026-12-20-pyr7-local.md](2026-12-20-pyr7-local.md)
+- [2026-12-27-eng5-adaptive-performance.md](2026-12-27-eng5-adaptive-performance.md)
+- [2026-12-27-eng6-conservative-transfers.md](2026-12-27-eng6-conservative-transfers.md)
+- [2026-12-27-eng6-transfer-qualification.md](2026-12-27-eng6-transfer-qualification.md)
+- [2026-12-27-eng8-formula-divergence.md](2026-12-27-eng8-formula-divergence.md)
+- [2026-12-27-eng9-adaptive-flux-shape.md](2026-12-27-eng9-adaptive-flux-shape.md)
 
 ## PYR13-A/B/C historical retirement (27 December 2026)
 
 The following records are superseded *planning, integration or software-only* handoffs. Their exact
 historical Git objects remain available via these links. No original native or independent
 scientific evidence, native fixtures, production source, scientific reference or tolerance was
-deleted. Retained observations with unique evidence are deliberately left in the active tree.
+deleted. The source register above covers subsequent consolidation.
 No extra archive folder is created.
 
 | Retired historical note | Replacement or reason |

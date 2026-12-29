@@ -38,7 +38,7 @@ For a PR requiring the optional compiled backend qualification, include `[compil
 
 The owner selected reuse of the existing PyPI Trusted Publisher
 (`Chain-Frost` / `pyrorb` / `publish.yml` / `pypi`) and Australia/Perth
-YY.M.D.N calendar version allocator. A successful publisher workflow may intentionally skip every build/upload step; verify the eligibility result and actual tag/artifacts, not its green conclusion alone. #400 is such an opt-out; the [candidate acceptance record](work/2026-12-06-pyr6-mvp-acceptance.md) distinguishes this from the preceding published release. Routine eligible releases no longer require
+YY.M.D.N calendar version allocator. A successful publisher workflow may intentionally skip every build/upload step; verify the eligibility result and actual tag/artifacts, not its green conclusion alone. #400 is such an opt-out; the [candidate acceptance record](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-06-pyr6-mvp-acceptance.md) distinguishes this from the preceding published release. Routine eligible releases no longer require
 a deployment reviewer under the owner-approved unattended policy. The existing
 `pypi` environment must have no required-reviewer rule, exactly one deployment
 branch policy (`main`, type branch), and administrator bypass disabled. Both

@@ -44,7 +44,7 @@ The reports retain `storm_sha256` and add `forcing_sha256` for the effective for
 
 ## Inspect selected candidates in Python
 
-Given a [multi-event report](work/2026-12-20-pyr8-multi-event.md) and its original project paths, inspect all candidates within a declared margin before choosing a replay.
+Given a [multi-event report](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-20-pyr8-multi-event.md) and its original project paths, inspect all candidates within a declared margin before choosing a replay.
 
 ```python
 from pyrorb.calibration_diagnostics import near_best, replay
@@ -56,4 +56,4 @@ for diagnostic in replay(fit, "kc0.5_shift0", projects):
     print(diagnostic.to_csv())
 ```
 
-The margin uses the weighted objective's own units, here m³/s. Zero retains all exact ties. Undefined objectives and failures stay in the original report and cannot rank. Validation reports permit replay only. The replay uses the original physical clocks, verifies project and effective model identities and checks every score before returning the diagnostic series. A shortlist conveys neither parameter uncertainty nor a recommendation to adopt the minimum. The procedure keeps the historical FIT/TEST loss-balancing workflow separate from [fixed-loss trials](work/2026-12-20-pyr7-c-calibration.md).
+The margin uses the weighted objective's own units, here m³/s. Zero retains all exact ties. Undefined objectives and failures stay in the original report and cannot rank. Validation reports permit replay only. The replay uses the original physical clocks, verifies project and effective model identities and checks every score before returning the diagnostic series. A shortlist conveys neither parameter uncertainty nor a recommendation to adopt the minimum. The procedure keeps the historical FIT/TEST loss-balancing workflow separate from [fixed-loss trials](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-20-pyr7-c-calibration.md).

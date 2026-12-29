@@ -50,4 +50,4 @@ This output is structural only and carries no mapping to the original project fi
 - Recognised-but-unsupported storage sections, control codes 8 / 7.1 / 7.2, multiple physical print/excess modes, saved RORBwin PAR, embedded rainfall filtering and spatially varied preparation retain their own explicit gates under #5/#91/#144/#8. Do not coerce unsupported inputs to a recognised subset.
 - Native numerical qualification also requires matched original effective inputs, physical sites, native profile and full hydrographs; a header inspection or synthetic source change is not a routing pass.
 
-See [the five-set existing-project receipt](work/2026-11-19-anonymised-site-e-validation.md), [current compatibility contract](COMPATIBILITY.md) and [the single CMD feature matrix](CMD_FEATURE_MATRIX.md).
+See [the five-set existing-project receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-19-anonymised-site-e-validation.md), [current compatibility contract](COMPATIBILITY.md) and [the single CMD feature matrix](CMD_FEATURE_MATRIX.md).

@@ -1,5 +1,39 @@
 # Developing PyRORB
 
+## Plan a change
+
+Use [roadmap #1](https://github.com/Chain-Frost/pyrorb/issues/1) and the
+[backlog](BACKLOG.md) to select an existing assignment. Check [delivery status](STATUS.md)
+and [dated evidence](work/README.md) before opening new work.
+
+### Define the scope
+
+Identify the user workflow, engine, numerical profile, source formats and expected
+outputs. Keep CLI, Python API and text-file behaviour consistent. Distinguish
+source recognition, exact preservation, editable round trips, computation and
+numerical qualification in the [CMD feature matrix](CMD_FEATURE_MATRIX.md).
+
+### Plan verification before implementation
+
+1. Freeze the input identities, effective settings, comparison sites, clocks,
+   tolerances and reference revision. Record unsupported cases and exclusions.
+2. Use the [regression dataset](REGRESSION_DATASET.md). Add evidence under the [regression policy](REGRESSION.md).
+   Include refusal paths. Preserve stored selections and [protocol identifiers](NAMING.md).
+3. Coordinate overlapping branches and verify the final candidate.
+   Link the evidence and remaining limitations in the owning issue.
+4. Separate software delivery from native comparison, scientific acceptance and
+   [publication](PUBLISHING.md). Keep deferred Windows work in the
+   [existing handoff](https://github.com/Chain-Frost/pyrorb/issues/451).
+
+### Monte Carlo study constraints
+
+Prespecify independent draws, practical margins, uncertainty in both populations,
+physical sites, effective settings, zero-flow mass, peaks and distribution tails.
+Distinguish conditional results from annual flood probabilities. Retain unsupported
+probability mass and failed events. See the [method](MONTE_CARLO.md).
+
+[Scoped private-use permission and constructed-study freeze](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7242295445) and [250/250 retained intake results](https://github.com/Chain-Frost/pyrorb/issues/148#issuecomment-7243328632) are complete. Preserve the original runtime, seven frozen manifests, roots, 35-row prefix, prior failed/partial attempts and complete ledger. Intake is excluded from inference; all 830,000 later planned slots were unstarted at intake closeout. Accelerated-runtime adoption requires independently reviewed exact source/wheel equivalence and a separately frozen study-stage identity; no repinning the intake or launching a later stage solely because software merged. Original physical admission remains false; constructed conditional reliability, matched native statistical comparison, physical-catchment and annual design-flood acceptance are distinct.
+
 ## Set up a checkout
 
 Use Python 3.11–3.14 on Windows or Linux. Prefer 3.14 for development and
@@ -93,3 +127,14 @@ Use no-clobber defaults; no silent destructive cleans or baseline regeneration. 
 [docs/work/README.md](work/README.md) indexes useful evidence. Current state belongs in STATUS/BACKLOG and the selected GitHub issue; completed prose handoffs may be retired to Git history after replacement/link checks. Preserve unique hashes, source observations, frozen policies and independent numerical results. Keep at most one working record per active work front; stage issues hold detailed task scope. Record status, owner (Unassigned unless accepted), update/review date, branch/revision, exact validation, blockers and one concrete next action. Do not imply an agent is running in the background. Review dates are session-driven, not scheduled tasks.
 
 Distinguish implemented, validated, committed, pushed, reviewed, merged and released. Link limitations rather than closing them implicitly. The selected licence and notices are recorded in the repository LICENSE and package metadata. Changes to release policy and final scientific MVP designation remain separate owner decisions; eligible routine releases follow the authorised automatic policy. Preserve the accepted reader ownership transfer and reuse/licence decision.
+
+### Maintain the evidence index
+
+Update the relevant [validation report](work/README.md) for repeat work.
+Use a dated file for an active handoff or when a protocol, fixture or
+independent receipt needs a stable path. Link it directly from the work
+index. Keep the original population, precision, failures and exclusions.
+Before retiring a file, check incoming references including non-Markdown
+consumers, link its exact Git revision and run `python repo-scripts/check_repository.py`.
+The original consolidation register is frozen. Add later retirements
+separately so its population remains reproducible.

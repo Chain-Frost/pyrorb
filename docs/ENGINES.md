@@ -17,8 +17,8 @@ interpreting numerical agreement.
 The independent engine also offers the explicit `python/conservative-adaptive-v1`
 profile for bounded ordinary reaches. Select it deliberately; neither the default
 nor existing saved selections change. Internal subdivisions are invisible in
-the hydrograph reporting clock. See the [adaptive qualification receipt](work/2026-12-27-adaptive-conservative-routing.md)
-for its initial limitations and measured performance, and the [ENG4 optimisation receipt](work/2026-12-27-eng4-adaptive-performance.md) for optional compiled routing and adverse timing cases.
+the hydrograph reporting clock. See the [adaptive qualification receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-27-adaptive-conservative-routing.md)
+for its initial limitations and measured performance, and the [ENG4 optimisation receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-27-eng4-adaptive-performance.md) for optional compiled routing and adverse timing cases.
 
 ## Formula-controlled channel exchanges
 
@@ -91,14 +91,14 @@ For exact configuration keys, accepted source profiles and preparation limits, s
 
 For numerical feature-by-feature status use the [CMD feature matrix](CMD_FEATURE_MATRIX.md).
 For the downstream contracts see [engineering routing](ENGINEERING_METHOD.md),
-[native package export](NATIVE_CMD_EXPORT.md), [reporting clocks and volumes](S2_REPORTING_CONVENTIONS.md),
+[native package export](NATIVE_CMD_EXPORT.md), [reporting clocks and volumes](RECORDED_PRINT_REVIEW.md#interpret-volumes),
 [deterministic result selection](ARR_DETERMINISTIC_RESULTS.md),
 [MC execution](MONTE_CARLO_EXECUTION.md), [frequency and incomplete mass](MONTE_CARLO_FREQUENCY.md)
 and [TUFLOW rainfall export](TUFLOW_RAINFALL_EXPORT.md).
 
 ## Generated rainfall preparation and engine binding
 
-Select `python/conservative-theta-64-v1` explicitly for the bounded conservative candidate. It preserves the original forcing/output clocks with 64 internal subdivisions, and is not a replacement for the existing CMD-compatible or independent engineering-v1 numerical meanings. [Candidate workflow evidence](work/2026-12-03-issue4-explicit-conservative-workflows.md). The separate [native areal sampling](MONTE_CARLO.md) and [imported-IFD result convention](MONTE_CARLO_EXECUTION.md#opt-in-imported-ifd-rorbwin-frequency-convention) apply only to their stated input and reporting domains. The existing default remains unchanged.
+Select `python/conservative-theta-64-v1` explicitly for the bounded conservative candidate. It preserves the original forcing/output clocks with 64 internal subdivisions, and is not a replacement for the existing CMD-compatible or independent engineering-v1 numerical meanings. [Candidate workflow evidence](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-03-issue4-explicit-conservative-workflows.md). The separate [native areal sampling](MONTE_CARLO.md) and [imported-IFD result convention](MONTE_CARLO_EXECUTION.md#opt-in-imported-ifd-rorbwin-frequency-convention) apply only to their stated input and reporting domains. The existing default remains unchanged.
 
 Supported generated engineering events use `python/engineering-v1`, `float64/1` and `direct-gross-bins/1`; see [deterministic schema 2](ARR_DESIGN_BATCH.md#bounded-independent-engineering-preparation-design-schema-2) and [MC effective schema 5](MONTE_CARLO_EXECUTION.md#api-and-cli). These pass actual gross bins through the existing loss and routing kernel once. The initially admitted domain is published ARR2019, uniform fully pervious single-ISA/burst IL/CL; deterministic schema 2 supports project IL/CL or declared uniform complete storms, while saved-plan MC supports the evidenced no-preburst and fixed/ratio complete-storm cases. Other methods explicitly refuse. New CMD-compatible generation retains its applicable Decimal contract; the existing deterministic v1, MC effective v3 and isolated research v4 identities are not migrated. The temporary default remains `python-cmd/cmd-6.44`. Software acceptance is not native or hydrological qualification.
 
@@ -182,18 +182,18 @@ Low-level `route_reach(..., implementation="numba")`, `calculate_storm`,
 `calculate_prepared_storm` and `run_model` expose the bounded option as well
 (the latter three use the `reach_implementation` keyword).
 
-See the [ENG-03 receipt](work/2026-12-26-eng03-compiled-reach.md) for bounded
+See the [ENG-03 receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-26-eng03-compiled-reach.md) for bounded
 implementation agreement and measured, warmed synthetic speed. Neither
 implementation agreement nor speed establishes new native/physical/Monte
-Carlo acceptance. See the [three-size benchmark](work/2026-12-26-eng05-matched-performance.md)
-for workloads where compiled CMD remains faster. The [ENG2 performance receipt](work/2026-12-26-eng2-bc-performance.md)
+Carlo acceptance. See the [three-size benchmark](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-26-eng05-matched-performance.md)
+for workloads where compiled CMD remains faster. The [ENG2 performance receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-26-eng2-bc-performance.md)
 records before/after matched timing including adverse short-run and cold
 results. Reference execution remains supported in
 [restricted environments](QUICKSTART.md#restricted-corporate-environments)
 with no optional binary dependencies or generated bytecode.
 
-The bounded independent [linear fixed-storage profile](work/2026-12-26-engineering-linear-storage.md)
-and [ENG2 nonlinear storage/formula exchange](work/2026-12-26-eng2-independent-storage-exchange.md)
+The bounded independent [linear fixed-storage profile](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-26-engineering-linear-storage.md)
+and [ENG2 nonlinear storage/formula exchange](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-26-eng2-independent-storage-exchange.md)
 are reference only. One concentrated prescribed or formula exchange is
 supplied individual rainfall-fed ordinary DESIGN only (not compiled,
 generated or ordered batch). These bounded software admissions are not

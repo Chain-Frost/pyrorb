@@ -32,16 +32,16 @@ Only bounded ordinary reaches are supported; translations, storage structures
 and external channel exchanges are explicitly refused. The adaptive profile is
 source Python by default, with optional explicit `reach_implementation="numba"`
 acceleration. An unavailable compiled implementation does not silently fall back.
-See the [initial qualification receipt](work/2026-12-27-adaptive-conservative-routing.md)
-and [ENG4 optimisation and review](work/2026-12-27-eng4-adaptive-performance.md).
+See the [initial qualification receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-27-adaptive-conservative-routing.md)
+and [ENG4 optimisation and review](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-27-eng4-adaptive-performance.md).
 The fixed conservative and engineering-v1 profiles retain their existing
 meaning; no CMD compatibility or native acceptance is inferred.
 
 ## Fixed subdivisions
 
-Select `python/conservative-theta-64-v1` explicitly for the 64-subdivision profile. See [engine selection](ENGINES.md) for scope and [workflow evidence](work/2026-12-03-issue4-explicit-conservative-workflows.md) for the later integration.
+Select `python/conservative-theta-64-v1` explicitly for the 64-subdivision profile. See [engine selection](ENGINES.md) for scope and [workflow evidence](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-03-issue4-explicit-conservative-workflows.md) for the later integration.
 
-[#321](https://github.com/Chain-Frost/pyrorb/pull/321) exposes `run_conservative_model(..., routing_substeps=...)` and `calculate_prepared_conservative_storm` for a declared routing subdivision without changing rainfall/output clocks. The theta method transfers actual integrated interval flux through the existing topology, with separate reach storage and unprinted physical-terminal diagnostics. Use the [method and adverse-evidence receipt](work/2026-12-02-issue4-conservative-routing.md); 64 subdivisions are not a universal recommendation. The existing engineering-v1 and CMD contracts, stored selections and default are unchanged. Explicit candidate-specific matched CMD and real-project comparisons remain necessary before production method admission. Integrated gross rainfall, source flux, reported volume and sampled-Q trapezoids are different quantities. See the [held integration receipt](work/2026-12-03-practical-engineering-integration.md).
+[#321](https://github.com/Chain-Frost/pyrorb/pull/321) exposes `run_conservative_model(..., routing_substeps=...)` and `calculate_prepared_conservative_storm` for a declared routing subdivision without changing rainfall/output clocks. The theta method transfers actual integrated interval flux through the existing topology, with separate reach storage and unprinted physical-terminal diagnostics. Use the [method and adverse-evidence receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-02-issue4-conservative-routing.md); 64 subdivisions are not a universal recommendation. The existing engineering-v1 and CMD contracts, stored selections and default are unchanged. Explicit candidate-specific matched CMD and real-project comparisons remain necessary before production method admission. Integrated gross rainfall, source flux, reported volume and sampled-Q trapezoids are different quantities. See the [held integration receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-03-practical-engineering-integration.md).
 
 ## 1 December 2026 performance continuation
 
@@ -50,7 +50,7 @@ bounded #6 stage is not reopened. The current public register contains 50
 selected original CMD printed references, all still marked
 `physical_evidence_unavailable` for the independent engine, and 10 selected
 independent analytic controls. The historic 36-case audit below is not today's
-engineering applicability denominator. See the [bounded routing pilot](work/2026-12-01-issue4-engineering-routing.md)
+engineering applicability denominator. See the [bounded routing pilot](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-01-issue4-engineering-routing.md)
 for exact reference identities, measured software-only results and outstanding
 full-event, native-diagnostic and wheel gates.
 
@@ -278,7 +278,7 @@ printed comparator. The generated project, effective model SHA, ordered
 controls, print IDs, complete horizons and *Python model-elapsed* clocks were
 matched before comparing output arrays. Original CMD raw one-based timestamps
 were retained **without pretending to be the same physical time axis**.
-See the [issue #6 work record](work/2026-11-15-issue6-engineering.md) for exact
+See the [issue #6 work record](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-15-issue6-engineering.md) for exact
 revision and the individual diagnostic evidence fingerprint.
 
 - 36 models computed by both engines, **16,836 full indexed ordinates**;

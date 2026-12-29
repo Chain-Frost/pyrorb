@@ -17,7 +17,7 @@ and revision-specific verification behind those decisions.
 | Inspect a catchment | [CATG network](CATG_NETWORK.md) · [Inspect source files](S1-INSPECTION.md) · [GE 6.52 profiles](GE_652_SOURCE_PROFILE.md) |
 | Change model inputs | [Project JSON](PROJECT_JSON.md) · [Typed edits](TYPED_PROJECT_EDITING.md) · [CATG authoring](RORB_GE_AUTHORING.md) |
 | Exchange files with RORB | [Read and write sources](RORB_BIDIRECTIONAL.md) · [Native CMD export](NATIVE_CMD_EXPORT.md) · [Standard project handoff](STANDARD_RORB_PROJECT.md) |
-| Interpret a run | [Warnings](BEHAVIOUR_AND_WARNINGS.md) · [Printed quantities and clocks](S2_REPORTING_CONVENTIONS.md) · [Review recorded outputs](RECORDED_PRINT_REVIEW.md) |
+| Interpret a run | [Warnings](BEHAVIOUR_AND_WARNINGS.md) · [Review printed quantities, clocks and volumes](RECORDED_PRINT_REVIEW.md) |
 | Share results | [Plots](RESULT_PLOTS.md) · [TUFLOW rainfall](TUFLOW_RAINFALL_EXPORT.md) · [GIS feature peaks](MCP.md#export-saved-peaks-for-a-spatial-workflow) |
 
 ## Prepare design rainfall
@@ -54,19 +54,18 @@ probabilities for a catchment.
 ## Check methods and support
 
 - [CMD feature matrix](CMD_FEATURE_MATRIX.md) · [Compatibility](COMPATIBILITY.md) · [Current limitations](STATUS.md)
-- [Independent routing method](ENGINEERING_METHOD.md) · [Prepared batches](ENGINEERING_BATCHES.md) · [Onset diagnostics](S2_ONSET_AUDIT.md)
+- [Independent routing method](ENGINEERING_METHOD.md) · [Prepared batches](ENGINEERING_BATCHES.md) · [Onset diagnostics](RECORDED_PRINT_REVIEW.md#locate-the-first-discrepancy)
 - [Sources](SOURCES.md) · [Manual examples](RORB_MANUAL_EXAMPLES.md) · [Regression dataset](REGRESSION_DATASET.md)
 
 ## Develop and maintain PyRORB
 
 - [Development](DEVELOPMENT.md) · [Naming](NAMING.md) · [Regression policy](REGRESSION.md) · [Publishing](PUBLISHING.md)
 - [Agent instructions](../AGENTS.md) · [Local MCP server](MCP.md) · [Pull request template](../.github/pull_request_template.md)
-- [Implementation plan](IMPLEMENTATION_PLAN.md) · [Backlog](BACKLOG.md) · [Open issues](https://github.com/Chain-Frost/pyrorb/issues)
+- [Implementation plan](DEVELOPMENT.md#plan-a-change) · [Backlog](BACKLOG.md) · [Open issues](https://github.com/Chain-Frost/pyrorb/issues)
 
 ## Find historical evidence
 
-Start at the [evidence index](work/README.md) for dated records, the topic
-index for earlier work and the tracked Markdown inventory. For specific
-methods see [model integration](S1_S2_INTEGRATION.md),
-[interoperability](S5_INTEROPERABILITY.md), [recorded native review](S5_RECORDED_NATIVE_REVIEW.md)
-or [reference capture](REFERENCE_CAPTURE.md).
+The [evidence index](work/README.md) groups validation reports by question.
+Use the [source register](work/RECORD_REVIEW.md) for revision-specific
+results and the [capture guide](REFERENCE_CAPTURE.md) to collect new
+observations. See [interoperability](S5_INTEROPERABILITY.md) for exchange formats.
