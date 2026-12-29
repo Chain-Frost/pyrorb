@@ -26,6 +26,7 @@ from typing import Any, cast
 from . import _printed, regression_metrics, regression_scalar_adapter, rorb_documents, rorb_out
 from ._output import write_new_file
 from ._printed import half_print_unit, print_interval, report_number
+from ._vendor.ryan_core.file_verification import hash_file
 from .engine_types import EngineOutcome
 from .integration import parse_run_bytes
 from .regression_metrics import ScalarField, SiteMetrics
@@ -122,11 +123,8 @@ def _path(root: Path, relative: object) -> Path:
 
 
 def _hash(path: Path) -> tuple[int, str]:
-    sha = hashlib.sha256()
-    with path.open("rb") as file:
-        for block in iter(lambda: file.read(1024 * 1024), b""):
-            sha.update(block)
-    return path.stat().st_size, sha.hexdigest()
+    digest = hash_file(path, chunk_size=1024 * 1024)
+    return path.stat().st_size, digest.hex()
 
 
 def _comparison_module_hashes(*, scalar_evaluation: bool) -> dict[str, str]:

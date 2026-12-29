@@ -24,6 +24,7 @@ from typing import Literal, Never, cast
 
 from ._json import decode_json
 from ._output import NewFiles
+from ._vendor.ryan_core.file_verification import hash_file
 from .arr_arf import (
     ARF_POLICY_VERSION,
     CMD_DIVISION_ARF_POLICY,
@@ -1537,11 +1538,8 @@ def iter_effective_events(
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    """Fingerprint one verified source, retaining the original 1 MiB read size."""
+    return hash_file(path, chunk_size=1024 * 1024).hex()
 
 
 def is_contained_mc_source(candidate: Path, directory: Path) -> bool:
