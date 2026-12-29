@@ -45,3 +45,6 @@ max-complexity = 10
 "repo-scripts/**/*.py" = [
     "INP001", # Developer entry points are standalone scripts.
 ]
+
+[lint.pydocstyle]
+convention = "numpy"

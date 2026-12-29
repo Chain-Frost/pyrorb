@@ -1,7 +1,9 @@
 """Independent reference numerics for one nonlinear RORB-style reach.
 
-This module is a mathematical prototype, not a validated RORB-compatible solver.
-No file parsing, random draws, network traversal or process behaviour belongs here.
+The ordinary, conservative and adaptive methods use the same storage law.
+The PyRORB docs describe engine selection (ENGINES.md), the independent
+engineering method (ENGINEERING_METHOD.md) and native qualification
+(COMPATIBILITY.md and CMD_FEATURE_MATRIX.md).
 """
 
 import math
@@ -28,7 +30,24 @@ class ReachImplementationUnavailableError(RuntimeError):
 
 
 def reach_implementation_identity(implementation: ReachImplementation) -> dict[str, str]:
-    """Record explicit runtime identity without importing optional packages."""
+    """Record the selected reach runtime using distribution metadata.
+
+    Parameters
+    ----------
+    implementation : {"reference", "numba"}
+        Selected implementation of the independent reach solver.
+
+    Returns
+    -------
+    dict of str to str
+        Empty for the reference implementation. For Numba, contains the
+        implementation name and versions of Numba, NumPy and llvmlite.
+        Missing distribution metadata is recorded as "unavailable".
+
+    See Also
+    --------
+    validate_reach_implementation : Check whether the selected runtime can be imported.
+    """
     if implementation == "reference":
         return {}
     identity = {"reach_implementation": implementation}
@@ -42,17 +61,51 @@ def reach_implementation_identity(implementation: ReachImplementation) -> dict[s
 
 @dataclass(frozen=True, slots=True)
 class ReachRuntimeIdentity:
-    """Immutable distribution identity captured for one prepared execution context."""
+    """Capture immutable runtime metadata for a prepared execution context.
+
+    Parameters
+    ----------
+    implementation : {"reference", "numba"}
+        Selected reach implementation.
+
+    Attributes
+    ----------
+    entries : tuple of tuple of str
+        Implementation and dependency version key-value pairs. Empty for the
+        reference implementation.
+    """
 
     implementation: ReachImplementation
     entries: tuple[tuple[str, str], ...] = field(init=False)
 
     def __post_init__(self) -> None:
+        """Capture distribution metadata for the selected implementation."""
         object.__setattr__(self, "entries", tuple(reach_implementation_identity(self.implementation).items()))
 
 
 def validate_reach_implementation(implementation: ReachImplementation, *, adaptive: bool = False) -> None:
-    """Check the explicit selection before routing, including no-storage inputs."""
+    """Check that the explicitly selected reach runtime can be used.
+
+    Parameters
+    ----------
+    implementation : {"reference", "numba"}
+        Requested independent reach implementation.
+    adaptive : bool, default=False
+        Check the compiled adaptive routing and confluence modules when true.
+        Otherwise check the compiled ordinary routing module.
+
+    Raises
+    ------
+    RoutingDomainError
+        If the implementation name is unknown.
+    ReachImplementationUnavailableError
+        If the requested compiled modules cannot be imported.
+
+    Notes
+    -----
+    The selection is checked even for zero-storage routing. The reference
+    implementation needs no compiled runtime.
+    """
     if implementation == "reference":
         return
     if implementation != "numba":
@@ -68,7 +121,28 @@ def validate_reach_implementation(implementation: ReachImplementation, *, adapti
 
 
 def translate_hydrograph(incoming: tuple[float, ...], increments: int) -> tuple[float, ...]:
-    """Apply the observed fixed-horizon CMD operation without recalculating discharge."""
+    """Shift a sampled hydrograph using the observed CMD boundary operation.
+
+    Parameters
+    ----------
+    incoming : tuple of float
+        Discharge ordinates in cubic metres per second on a fixed uniform grid.
+    increments : int
+        Shift in grid increments. A positive value delays the series and a
+        negative value advances it.
+
+    Returns
+    -------
+    tuple of float
+        Discharge on the original grid, with the same length as the input.
+
+    Notes
+    -----
+    A zero shift or a shift without overlap leaves the input unchanged. Where
+    overlap exists but is shorter than the shift, the boundary retains some
+    original ordinates alongside zero padding. The finite horizon can change
+    the volume represented by the returned ordinates.
+    """
     distance = abs(increments)
     overlap = len(incoming) - distance
     if not distance or overlap <= 0:
@@ -80,10 +154,48 @@ def translate_hydrograph(incoming: tuple[float, ...], increments: int) -> tuple[
 
 
 def storage_volume(discharge_m3_s: float, *, coefficient_k: float, exponent_m: float) -> float:
-    """Return reach storage in m³ under S = 3600 k Q**m.
+    """Evaluate the nonlinear reach storage relation.
 
-    k is RORB's *combined* kc * kr, with dimensional units that depend on m.
-    Only nonnegative, finite discharges and valid parameters are accepted.
+    Parameters
+    ----------
+    discharge_m3_s : float
+        Finite nonnegative discharge in cubic metres per second.
+    coefficient_k : float
+        Finite nonnegative combined reach coefficient, equal to ``kc * kr``.
+        Its units depend on ``exponent_m``.
+    exponent_m : float
+        Finite positive dimensionless storage exponent.
+
+    Returns
+    -------
+    float
+        Stored water volume in cubic metres.
+
+    Raises
+    ------
+    RoutingDomainError
+        If the discharge or a storage parameter lies outside its domain.
+    RoutingNumericalError
+        If the evaluated storage is non-finite.
+
+    Notes
+    -----
+    The relation is ``S = 3600 * k * Q**m``. The factor 3600 converts the
+    hour-based coefficient to the time basis used by discharge. For the
+    linear case ``m = 1``, ``k`` is measured in hours.
+
+    References
+    ----------
+    .. [1] RORB Version 6 User Manual, January 2010, sections 2.2 and 2.4
+           (R1 in docs/SOURCES.md).
+
+    Examples
+    --------
+    At 4 cubic metres per second, a linear reach with a half-hour coefficient
+    stores 7200 cubic metres.
+
+    >>> storage_volume(4.0, coefficient_k=0.5, exponent_m=1.0)
+    7200.0
     """
     _check_parameters(coefficient_k, exponent_m)
     _check_nonnegative_finite(discharge_m3_s, "Discharge")
@@ -359,13 +471,49 @@ def route_reach(
     recession_floor: bool = False,
     implementation: ReachImplementation = "reference",
 ) -> tuple[float, ...]:
-    """Route one prescribed hydrograph with trapezoidal storage continuity.
+    """Route one reach using trapezoidal storage continuity.
 
-    The time grid is uniform, and RORB's documented convention Qout[0] = Qin[0]
-    is used. A zero-storage reach passes the complete input through unchanged.
+    Parameters
+    ----------
+    inflow_m3_s : sequence of float
+        Nonempty instantaneous inflow ordinates in cubic metres per second.
+        Values must be finite and nonnegative. The first sample sets the
+        initial outflow and storage.
+    coefficient_k : float
+        Finite nonnegative combined reach coefficient, ``kc * kr``.
+        A zero coefficient passes all input ordinates through.
+    exponent_m : float
+        Finite positive dimensionless storage exponent.
+    time_step_hours : float
+        Finite positive interval between adjacent ordinates, in hours.
+    recession_floor : bool, default=False
+        Floor a finite negative trapezoidal target at zero to reproduce the
+        ordinary CMD reach recession operation. This can change continuity.
+    implementation : {"reference", "numba"}, default="reference"
+        Explicit reach implementation. The compiled implementation requires
+        the optional compiled dependencies.
 
-    This solves the *documented* relationship, but the exact RORB time-step,
-    convergence and reporting conventions still require native acceptance.
+    Returns
+    -------
+    tuple of float
+        Instantaneous outflow ordinates in cubic metres per second, one per
+        input sample at its original time. No recession tail is appended.
+
+    Raises
+    ------
+    RoutingDomainError
+        If the grid, coefficients, inflow or implementation name is invalid.
+    RoutingNumericalError
+        If continuity produces a negative or non-finite target or the
+        nonlinear solve fails.
+    ReachImplementationUnavailableError
+        If the selected compiled runtime cannot be loaded.
+
+    Notes
+    -----
+    This independent solver uses the storage relation in
+    `storage_volume` and integrates net inflow with the trapezoidal rule.
+    Native CMD agreement is assessed separately for specific configurations.
     """
     _validate_reach_shape(inflow_m3_s, coefficient_k, exponent_m, time_step_hours)
     for index, value in enumerate(inflow_m3_s):
@@ -409,7 +557,21 @@ def route_reach(
 
 @dataclass(frozen=True, slots=True)
 class ConservativeFlow:
-    """Instantaneous samples and conservative interval-average fluxes on one grid."""
+    """Represent instantaneous discharge and conservative flux on one grid.
+
+    Parameters
+    ----------
+    samples_m3_s : tuple of float
+        Instantaneous discharge in cubic metres per second at grid points,
+        including the initial sample.
+    interval_means_m3_s : tuple of float
+        Average flux in cubic metres per second over each interval. There is
+        one fewer interval mean than sample. Multiply a mean by the interval
+        duration in seconds to obtain the volume.
+    interval_fluxes_m3_s : tuple of tuple of float, optional
+        Left and right fluxes for each interval in cubic metres per second.
+        Empty if the caller does not need the within-interval representation.
+    """
 
     samples_m3_s: tuple[float, ...]
     interval_means_m3_s: tuple[float, ...]
@@ -418,7 +580,31 @@ class ConservativeFlow:
 
 
 def linear_source_flow(inflow: Sequence[float], *, substeps: int, retain_flux: bool = False) -> ConservativeFlow:
-    """Explicitly subdivide linearly interpolated source ordinates without changing their integral."""
+    """Subdivide linearly interpolated inflow without changing its integral.
+
+    Parameters
+    ----------
+    inflow : sequence of float
+        Nonempty base-grid inflow ordinates in cubic metres per second,
+        including the initial sample. Values must be finite and nonnegative.
+    substeps : int
+        Number of equal subdivisions per base interval, from 1 through 256.
+    retain_flux : bool, default=False
+        Include left and right fluxes for each subdivision when true.
+
+    Returns
+    -------
+    ConservativeFlow
+        Interpolated samples and interval means on the subdivided grid. For
+        ``N`` input ordinates there are ``(N - 1) * substeps`` interval means
+        and one additional sample.
+
+    Raises
+    ------
+    RoutingDomainError
+        If the inflow or subdivision count is invalid or the subdivided grid
+        exceeds one million increments.
+    """
     if type(substeps) is not int or not 1 <= substeps <= 256:
         message = "Routing substeps must be an explicit integer in [1, 256]."
         raise RoutingDomainError(message)
@@ -524,9 +710,42 @@ def route_conservative_reach(
 ) -> tuple[ConservativeFlow, int]:
     """Route interval-average forcing with a conservative monotonic theta method.
 
-    The supplied timestep is the explicit routing grid, not a rainfall grid.
-    Return the actual downstream interval means and number of implicit-Euler
-    steps. Never infer these means from output endpoint samples.
+    Parameters
+    ----------
+    inflow : ConservativeFlow
+        Upstream discharge samples and interval means in cubic metres per
+        second on the explicit routing grid. The first sample sets the
+        initial outflow.
+    coefficient_k : float
+        Finite nonnegative combined reach coefficient, ``kc * kr``.
+        Zero bypasses routing.
+    exponent_m : float
+        Finite positive dimensionless storage exponent.
+    time_step_hours : float
+        Finite positive duration of one routing interval in hours. If a
+        source grid was subdivided, use the duration after subdivision.
+
+    Returns
+    -------
+    flow : ConservativeFlow
+        Downstream samples and actual interval-average fluxes on the same
+        routing grid. The interval means are the values to use for volume.
+    implicit_steps : int
+        Number of intervals using an implicit Euler step. Zero for a
+        zero-storage reach.
+
+    Raises
+    ------
+    RoutingDomainError
+        If grid size, timestep, parameters or forcing are invalid.
+    RoutingNumericalError
+        If a continuity step fails or produces non-finite values.
+
+    Notes
+    -----
+    The method uses trapezoidal flux when the step stays on the same side of
+    equilibrium and implicit Euler when needed for monotonicity. Endpoint
+    sample trapezoids can differ from actual flux on implicit steps.
     """
     _check_parameters(coefficient_k, exponent_m)
     if not math.isfinite(time_step_hours) or time_step_hours <= 0.0:
@@ -564,7 +783,18 @@ ADAPTIVE_NEGLIGIBLE_FLOW_RATIO = 1e-10
 
 @dataclass(frozen=True, slots=True)
 class FluxSegment:
-    """Linear flux over the interval ending at an integer dyadic tick."""
+    """Represent a linear flux segment within a reporting interval.
+
+    Parameters
+    ----------
+    end : int
+        End tick measured from the start of the reporting interval. The full
+        interval spans 64 ticks.
+    left : float
+        Flux at the start of the segment in cubic metres per second.
+    right : float
+        Flux at the end of the segment in cubic metres per second.
+    """
 
     end: int
     left: float
@@ -573,7 +803,28 @@ class FluxSegment:
 
 @dataclass(frozen=True, slots=True)
 class AdaptiveFlow:
-    """Reporting samples plus a piecewise-linear flux on each base interval."""
+    """Represent reporting ordinates and the flux between them.
+
+    Parameters
+    ----------
+    samples_m3_s : tuple of float
+        Instantaneous discharge in cubic metres per second at each
+        reporting time, including the initial sample.
+    intervals : tuple of tuple of FluxSegment
+        One partition into dyadic flux segments between each adjacent
+        pair of samples. Segment endpoint fluxes give the actual
+        integrated volume, including when implicit steps use constant flux.
+
+    Raises
+    ------
+    RoutingDomainError
+        If the samples or interval partitions are invalid or the reporting
+        horizon exceeds the bounded grid.
+
+    See Also
+    --------
+    adaptive_interval_volumes : Integrate the piecewise-linear flux on this grid.
+    """
 
     samples_m3_s: tuple[float, ...]
     intervals: tuple[tuple[FluxSegment, ...], ...]
@@ -582,6 +833,7 @@ class AdaptiveFlow:
     _integrated_ticks: tuple[float, ...] | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        """Validate the reporting grid and the dyadic flux intervals."""
         if type(self.samples_m3_s) is not tuple or type(self.intervals) is not tuple:
             message = "Adaptive forcing requires immutable tuples."
             raise RoutingDomainError(message)
@@ -625,7 +877,7 @@ class AdaptiveFlow:
 
     @property
     def integrated_ticks(self) -> tuple[float, ...]:
-        """Memoise the scale-independent sum of the flux weights."""
+        """Return each interval integral in tick units before timestep scaling."""
         weights = self._integrated_ticks
         if weights is None:
             weights = tuple(_integrated_interval_ticks(interval) for interval in self.intervals)
@@ -636,6 +888,25 @@ class AdaptiveFlow:
 
 @dataclass(frozen=True, slots=True)
 class AdaptiveSteps:
+    """Report step counts and interval refinement for an adaptive reach.
+
+    Parameters
+    ----------
+    accepted : int
+        Number of accepted routing substeps, including implicit steps and
+        precision-boundary steps.
+    splits : int
+        Number of trial segments recursively bisected.
+    implicit : int
+        Number of accepted implicit Euler steps excluding precision-boundary
+        steps.
+    max_segments : int
+        Largest number of flux segments in any reporting interval.
+    precision_steps : int, default=0
+        Number of accepted steps that represent a precision-boundary flux
+        separately from the routed endpoint state.
+    """
+
     accepted: int
     splits: int
     implicit: int
@@ -644,7 +915,26 @@ class AdaptiveSteps:
 
 
 def adaptive_source_flow(inflow: tuple[float, ...]) -> AdaptiveFlow:
-    """Represent the original sampled source linearly, without changing volume."""
+    """Represent source ordinates by linear interpolation.
+
+    Parameters
+    ----------
+    inflow : tuple of float
+        Nonempty finite nonnegative discharge ordinates in cubic metres per
+        second, including the initial sample.
+
+    Returns
+    -------
+    AdaptiveFlow
+        The original reporting samples and one linear flux segment per
+        reporting interval.
+
+    Raises
+    ------
+    RoutingDomainError
+        If the inflow is invalid or the reporting grid exceeds the bounded
+        adaptive horizon.
+    """
     if not inflow or (len(inflow) - 1) * MAX_ADAPTIVE_SUBSTEPS > MAX_ADAPTIVE_TICKS:
         message = "Adaptive routing requires a nonempty reporting grid within the bounded horizon."
         raise RoutingDomainError(message)
@@ -665,7 +955,34 @@ def _integrated_interval_ticks(interval: tuple[FluxSegment, ...]) -> float:
 
 
 def adaptive_interval_volumes(flow: AdaptiveFlow, hours: float) -> tuple[float, ...]:
-    """Integrate actual routed flux, not reporting-sample trapezoids."""
+    """Integrate the actual piecewise-linear adaptive flux.
+
+    Parameters
+    ----------
+    flow : AdaptiveFlow
+        Reporting samples with the accepted flux segments in each interval.
+    hours : float
+        Finite positive reporting interval duration in hours.
+
+    Returns
+    -------
+    tuple of float
+        Water volume in cubic metres for each reporting interval, giving one
+        fewer volume than there are reporting samples.
+
+    Raises
+    ------
+    RoutingDomainError
+        If the interval duration is invalid.
+    RoutingNumericalError
+        If a flux volume overflows.
+
+    Notes
+    -----
+    Each segment contributes its mean endpoint flux times its duration in
+    seconds. Trapezoids using only reporting samples can give different
+    volumes.
+    """
     if not math.isfinite(hours) or hours <= 0.0:
         message = "Adaptive flux timestep must be finite and positive."
         raise RoutingDomainError(message)
@@ -719,7 +1036,31 @@ def _join_interval(a: tuple[FluxSegment, ...], b: tuple[FluxSegment, ...]) -> tu
 
 
 def combine_adaptive_flows(left: AdaptiveFlow, right: AdaptiveFlow, message: str) -> AdaptiveFlow:
-    """Sum actual piecewise fluxes on the union of their dyadic grids."""
+    """Sum two adaptive hydrographs on a common reporting grid.
+
+    Parameters
+    ----------
+    left : AdaptiveFlow
+        First contribution in cubic metres per second.
+    right : AdaptiveFlow
+        Second contribution in cubic metres per second on the same reporting
+        clock and horizon. Its dyadic segments may differ.
+    message : str
+        Error text to use if summing the reporting samples overflows.
+
+    Returns
+    -------
+    AdaptiveFlow
+        Summed reporting samples and fluxes joined on the union of both
+        sets of dyadic boundaries in each interval.
+
+    Raises
+    ------
+    ValueError
+        If the reporting grids contain different numbers of samples.
+    RoutingNumericalError
+        If the summed reporting discharge or segment flux overflows.
+    """
     samples = tuple(a + b for a, b in zip(left.samples_m3_s, right.samples_m3_s, strict=True))
     if any(not math.isfinite(value) for value in samples):
         raise RoutingNumericalError(message)
@@ -779,13 +1120,56 @@ def route_adaptive_reach(
     time_step_hours: float,
     implementation: ReachImplementation = "reference",
 ) -> tuple[AdaptiveFlow, AdaptiveSteps]:
-    """Refine unstable or locally inaccurate trapezoidal steps.
+    """Refine unstable or locally inaccurate storage-continuity steps.
 
-    Compare a trial with two half steps against the local discharge scale.
-    At the minimum step or when all discharges are negligible relative to
-    the incoming reporting peak, use the conservative theta rule without
-    further refinement. Never clip storage or discharge. The local check
-    is not a guarantee of a global hydrograph accuracy tolerance.
+    Parameters
+    ----------
+    inflow : AdaptiveFlow
+        Upstream forcing in cubic metres per second on the reporting grid,
+        with the piecewise-linear flux within each interval. The first sample
+        sets the initial outflow.
+    coefficient_k : float
+        Finite nonnegative combined reach coefficient, ``kc * kr``.
+        A zero coefficient passes the inflow through.
+    exponent_m : float
+        Finite positive dimensionless storage exponent.
+    time_step_hours : float
+        Duration of the reporting interval in hours. It must be finite and
+        yield a positive representable duration at the minimum substep.
+    implementation : {"reference", "numba"}, default="reference"
+        Explicit adaptive reach implementation.
+
+    Returns
+    -------
+    flow : AdaptiveFlow
+        Downstream reporting samples on the input clock and accepted flux
+        segments within those intervals, in cubic metres per second.
+    steps : AdaptiveSteps
+        Counts of refinements and accepted numerical steps within the reach.
+
+    Raises
+    ------
+    RoutingDomainError
+        If a parameter, timestep or implementation name is invalid.
+    RoutingNumericalError
+        If a continuity step fails or produces non-finite values.
+    ReachImplementationUnavailableError
+        If the selected compiled runtime cannot be loaded.
+
+    Notes
+    -----
+    The method compares one trial step with two half steps against the
+    local discharge scale. At the minimum step or when all discharges are
+    negligible relative to the incoming reporting peak, it uses the
+    conservative theta rule without further refinement. It retains storage
+    and discharge through the recession. The local comparison does not
+    guarantee a global hydrograph accuracy tolerance. This calculation is
+    part of the independent Python engine. Native CMD agreement is assessed
+    separately for specific configurations.
+
+    See Also
+    --------
+    adaptive_interval_volumes : Integrate accepted flux for a continuity audit.
     """
     _check_parameters(coefficient_k, exponent_m)
     if not math.isfinite(time_step_hours) or time_step_hours / MAX_ADAPTIVE_SUBSTEPS <= 0.0:
