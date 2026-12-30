@@ -257,3 +257,42 @@ def test_conservative_transfer_refusal_preserves_explicit_routing_mode(
     else:
         with pytest.raises(RoutingDomainError, match="Prescribed transfer definitions must match"):
             calculate_prepared_adaptive_storm(prepared, storm, losses=Losses(0, 0), reach_implementation=implementation)
+
+
+def test_triangular_inflow_through_two_linear_reaches() -> None:
+    """Compare the outlet to the continuous cascade and close each interval."""
+    prepared = prepare_catchment(
+        Catchment((Control(19, channel_io_type=1), Control(5, 1), Control(7), Control(5, 1), Control(7)), ()),
+        kc=1,
+        m=1,
+    )
+
+    # For two unit-hour reservoirs in series the unit ramp response at
+    # the terminal is t - 2 + (t + 2) exp(-t). Three ramps give a triangle.
+    def ramp(t: float) -> float:
+        return t - 2 + (t + 2) * math.exp(-t) if t > 0 else 0.0
+
+    errors: list[float] = []
+    for steps in (4, 8, 16, 32):
+        dt = 1 / steps
+        times = tuple(i * dt for i in range(6 * steps + 1))
+        source = tuple(max(0.0, 1 - abs(t - 1)) for t in times)
+        result = calculate_prepared_storm(
+            prepared, Storm(dt, 6 * steps, (), ()), losses=Losses(0, 0), prescribed_transfers=((0, 0, source),)
+        )
+        gauge, terminal = result.outlets_m3_s
+        exact = tuple(ramp(t) - 2 * ramp(t - 1) + ramp(t - 2) for t in times)
+        errors.append(max(abs(q - ref) for q, ref in zip(terminal, exact, strict=True)))
+        # The intermediate gauge is internal. Include both reach storages and only the terminal discharge.
+        storage = tuple(3600 * (a + b) for a, b in zip(gauge, terminal, strict=True))
+        residuals = [
+            1800 * dt * (i0 + i1 - q0 - q1) - (s1 - s0)
+            for (i0, i1), (q0, q1), (s0, s1) in zip(
+                pairwise(source), pairwise(terminal), pairwise(storage), strict=True
+            )
+        ]
+        assert max(map(abs, residuals)) < 1e-9
+        assert dt * _volume(terminal) + storage[-1] == pytest.approx(3600, rel=0, abs=1e-9)
+        assert terminal.index(max(terminal)) == exact.index(max(exact))
+    assert errors[-1] < 4e-5
+    assert all(0.23 < fine / coarse < 0.27 for coarse, fine in pairwise(errors))

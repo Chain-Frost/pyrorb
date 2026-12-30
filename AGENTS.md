@@ -37,8 +37,10 @@
   schema-1 projects as `python/engineering-v1` and honour every saved selection.
   Keep `rorb-cmd`, conservative profiles and compiled backends explicit. Reject unsupported
   behaviour without fallback. Retain reference implementations and avoid silent fast-math.
-- Use authenticated matched CMD observations as the primary reference for both Python engines.
-  Departures require a specific independently reviewed native defect and engineering justification.
+- Require `python-cmd` to match authenticated `rorb-cmd` observations for supported cases.
+  Qualify independent `python` against analytical or independent numerical references,
+  timestep convergence and physical water balance. CMD comparisons are diagnostic for
+  this engine. Preserve the evidence and investigate unexplained differences.
   Only independently matched `python-cmd` profiles can serve as labelled offline proxies.
   Keep recognition, computation, native agreement and physical correctness distinct.
 - Follow [regression policy](docs/REGRESSION.md) and the [existing dataset and comparator](docs/REGRESSION_DATASET.md).

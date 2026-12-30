@@ -1,6 +1,8 @@
 """Analytic and independent synthetic checks, not RORB equivalence fixtures."""
 
 import math
+from collections.abc import Callable
+from itertools import pairwise
 
 import pytest
 
@@ -119,3 +121,57 @@ def test_dry_interval_preserves_signed_initial_zero_and_restarts(exponent: float
     assert padded[0].hex() == "-0x0.0p+0"
     assert padded[1].hex() == "0x0.0p+0"
     assert padded[2:] == expected
+
+
+def _reach_errors(
+    inflow: Callable[[float], float],
+    reference: Callable[[float], float],
+    coefficient: float,
+    exponent: float,
+    increments: int,
+) -> tuple[float, float, float]:
+    """Return peak-normalised maximum error and local/global volume errors."""
+    step = 1 / increments
+    times = tuple(i * step for i in range(increments + 1))
+    source = tuple(map(inflow, times))
+    expected = tuple(map(reference, times))
+    computed = route_reach(
+        source,
+        coefficient_k=coefficient,
+        exponent_m=exponent,
+        time_step_hours=step,
+    )
+    assert computed[0] == expected[0]
+    assert all(value >= 0.0 for value in computed)
+    assert computed.index(max(computed)) == expected.index(max(expected))
+    error = max(abs(actual - exact) for actual, exact in zip(computed, expected, strict=True))
+    storage = tuple(3600 * coefficient * value**exponent for value in computed)
+    interval_residuals = [
+        math.fsum((next_storage, -previous_storage, -1800 * step * (i0 + i1 - q0 - q1)))
+        for (previous_storage, next_storage), (i0, i1), (q0, q1) in zip(
+            pairwise(storage), pairwise(source), pairwise(computed), strict=True
+        )
+    ]
+    return error / max(expected), max(map(abs, interval_residuals)), abs(math.fsum(interval_residuals))
+
+
+@pytest.mark.parametrize(("exponent", "initial_storage_term"), [(1.0, 1.0), (0.8, 0.0), (0.8, 1.0)])
+def test_ordinary_reach_second_order_against_exact_solution(exponent: float, initial_storage_term: float) -> None:
+    """With time in hours set Q**m = C + t³ and derive I = Q + 3kt² independently."""
+    coefficient = 0.4
+
+    def discharge(hours: float) -> float:
+        return (initial_storage_term + hours**3) ** (1 / exponent)
+
+    def inflow(hours: float) -> float:
+        return discharge(hours) + 3 * coefficient * hours**2
+
+    measurements = [
+        _reach_errors(inflow, discharge, coefficient, exponent, increments) for increments in (4, 8, 16, 32, 64)
+    ]
+    errors, local, event = zip(*measurements, strict=True)
+    for coarse, fine in pairwise(errors):
+        assert 3.8 < coarse / fine < 4.2
+    assert errors[-1] < 1e-4
+    assert max(local) < 1e-8
+    assert max(event) < 1e-7

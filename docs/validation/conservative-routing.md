@@ -32,3 +32,48 @@ control refused while adaptive closed below 1e−6 m³.
 | ENG7 retained interval weights | Synthetic warm improvement 6.0–48.9%; M17 time change +7.3%, −32.8%, −25.6% respectively. Reuse the unchanged ENG5 vectors and source/wheel equivalence evidence. |
 
 #494 exact linear prescribed external input covers six authored cases on fixed and adaptive grids, including clipped reach counts, distributed transfers and the ISA crossing. Integrated source volumes include 2,700 m³, 5,400 m³ at the crossing and 68,400 m³ in the area-free nonlinear case. Applicable adaptive compiled/reference outputs are exact. Differences vs compatible CMD remain, including 18.7305%/18.5643% max-Q for the lateral prescribed control on fixed/adaptive grids, both with a one-step peak shift. Subsequent supported transfers account for clipped withdrawals, table and formula exchanges, diversion/recovery, parametric storage and positive transport delay. Integrated balance, sampled volume, peak error and first-peak shift retain independent figures. General generated, observed and native comparison claims remain outside this evidence.
+
+## Independent reach and network checks
+
+At [9af268f](https://github.com/Chain-Frost/pyrorb/commit/9af268f74eddce1999255541de8fb3496c5455ed),
+halving the step reduced maximum discharge error by about four on smooth
+ordinary reaches. The [analytical controls](../../tests/test_reach_routing.py)
+set Qᵐ = C + t³ and I = Q + 3kt² with t in hours and k = 0.4. Errors below
+use the exact peak on the same grid. The maximum absolute event balance
+residual was 1.60 × 10⁻⁹ m³. These cases did not require recession clipping.
+
+| Exponent and initial state | 15 min | 56.25 s |
+| --- | ---: | ---: |
+| 1, wet | 0.57795% | 0.00224% |
+| 0.8, dry | 1.46397% | 0.00570% |
+| 0.8, wet | 0.54944% | 0.00213% |
+
+A [two-reach cascade](../../tests/test_engineering_transfer_network.py) with
+a triangular 3,600 m³ input gave a maximum terminal error of 0.0025042 m³/s
+at 15 minutes and 0.00003831 m³/s at 1.875 minutes. The intermediate gauge
+is internal. Both reaches still held water at six hours, totalling 153.75 m³
+on the finest grid. Counting this storage closed the event within 10⁻⁹ m³.
+
+### Sharp recession in the lateral inflow cases
+
+In the [12 transfer cases and reproducible checks](https://github.com/Chain-Frost/pyrorb/issues/103#issuecomment-8213509193),
+two count declarations describe the same physical lateral network. In each,
+`engineering-v1` produced **488.864 m³ excess (0.712% of 68,700 m³)**.
+The first reach received no flow from 1.25 to 1.50 h. Its initial discharge
+over that interval was 29.217 m³/s. A trapezoid ending at zero would drain
+more water than the available storage. Flooring the negative target to zero
+leaves the excess in the integrated outflow. Extending the recession by
+192 intervals preserved the discrepancy. Local transfers balanced.
+
+For that first reach, a separate DOP853 integration of dS/dt = I − Q used
+the same piecewise linear forcing. Maximum error on the 17 original reporting
+times fell from 22.676% of reference peak to 2.317% after one timestep
+halving and 0.002062% at 64 subdivisions. The first halving removed the
+floor. Closing the balance alone did not establish hydrograph accuracy.
+
+Across both horizons the other ten ordinary cases closed within 3.75 × 10⁻⁷ m³.
+For all twelve cases the maximum absolute event residual was 5.864 × 10⁻⁶ m³
+with fixed 64 subdivisions and 1.091 × 10⁻⁶ m³ with adaptive routing.
+Use actual interval volumes for these conservative profiles. Trapezoids
+through the sampled terminal flows differed by up to 318.056 m³.
+These observations apply to the tested events only.
