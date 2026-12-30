@@ -1,12 +1,11 @@
 # PyRORB
 
-PyRORB routes rainfall through a catchment to estimate discharge over time at
-selected locations. Use the command line or Python API to run a storm, compare
-design events, calibrate a model or read existing RORB reports.
+PyRORB is a Python rainfall–runoff model for RORB catchments. Route a storm
+through a catchment network, extract discharge hydrographs at selected sites
+and compare peak flows across design events. Both Python engines run without
+a RORB installation.
 
-Both Python engines run without a RORB installation. PyRORB supports a subset
-of RORB features. Check the [engine guide](https://github.com/Chain-Frost/pyrorb/blob/main/docs/ENGINES.md)
-before relying on a model for design.
+[Documentation](https://github.com/Chain-Frost/pyrorb/blob/main/docs/README.md) · [Supported RORB features](https://github.com/Chain-Frost/pyrorb/blob/main/docs/CMD_FEATURE_MATRIX.md) · [Releases](https://github.com/Chain-Frost/pyrorb/releases) · [Report an issue](https://github.com/Chain-Frost/pyrorb/issues)
 
 ## Install
 
@@ -14,70 +13,115 @@ Use Python 3.11–3.14 on Windows or Linux.
 
 ```sh
 python -m pip install pyrorb
+python -m pip show pyrorb
 ```
 
-## Run a storm
+## Import an existing RORB project
 
-Already have a PyRORB JSON project? Replace `project.json` with its path and
-choose an unused filename for the result.
+You can start from files saved by RORBwin or RORB CMD. For a single event
+with a supplied storm, you need the parameter file (`.par`), the catchment
+(`.catg`) and the storm (`.stm`). You do not need to recreate the model in Python.
+
+Open a terminal in the folder containing the PAR file. Replace `model.par`
+with its filename. Inspect the saved settings and file references first.
 
 ```sh
-python -m pyrorb.project_json validate project.json
-python -m pyrorb.project_json run project.json result.json
+python -m pyrorb.project_json inspect-par model.par
 ```
 
-Starting from scratch? The [quickstart](https://github.com/Chain-Frost/pyrorb/blob/main/docs/QUICKSTART.md)
-walks through a synthetic catchment and shows how to check its peak discharge.
-For existing RORB files, start with the [PAR import guide](https://github.com/Chain-Frost/pyrorb/blob/main/docs/PAR_PROJECTS.md).
+Check `supported` and the diagnostics. Inspection reads only the PAR.
+For a supported project, import the files, validate the project and run it.
 
-### Read the result in Python
+```sh
+python -m pyrorb.project_json import-rorb creek legacy-rorb model.par creek.json
+python -m pyrorb.project_json validate creek.json
+python -m pyrorb.project_json run creek.json result.json
+```
 
-The API can run the same project directly. This example prints the peak of
-each output hydrograph in cubic metres per second.
+Here `creek` is a project ID you choose and `legacy-rorb` is the rainfall
+profile for this example. Keep `creek.json` and `sources/creek/` together
+when moving the project. The `sources` folder holds copies of your inputs.
+
+**Moved files?** PyRORB resolves relative paths from the PAR folder.
+If the PAR points to an old drive or folder, use this import command
+instead, substituting your local filenames. Then validate and run as above.
+
+```sh
+python -m pyrorb.project_json import-rorb creek legacy-rorb model.par creek.json --catchment "catchment.catg" --storm "storm.stm"
+```
+
+**Generating rainfall?** Saved ARR2016 ensembles and Monte Carlo projects
+use [separate RORBwin workflows](https://github.com/Chain-Frost/pyrorb/blob/main/docs/PAR_PROJECTS.md#run-an-original-saved-rorbwin-project)
+with their own rainfall inputs.
+
+## Try a synthetic storm
+
+Download and extract the [source archive](https://github.com/Chain-Frost/pyrorb/releases) for the version shown by
+`pip show`. The archive includes the example catchment and storm. The pip
+package contains the software only.
+
+From the folder containing `examples`, create a project, check its structure
+and route the storm with the default `python-cmd` engine.
+
+```sh
+python examples/create_cmd_project.py
+python -m pyrorb.project_json validate cmd-example-project.json
+python -m pyrorb.project_json run cmd-example-project.json cmd-example-result.json
+```
+
+On repeat runs, reuse the project and choose a new result filename.
+PyRORB refuses to overwrite either file.
+
+## Find the peak discharge
+
+Read the example result in Python from the same folder. For the imported
+project above, change the filename to `result.json`. Use the time of the
+first maximum to identify when the peak occurred.
 
 ```python
 import json
 from pathlib import Path
 
-from pyrorb.engine_execution import run_engine_project
-
-result = json.loads(run_engine_project(Path("project.json")).to_json())
-for series in result["hydrographs"]:
-    print(series["label"], max(series["discharge_m3_s"]), "m³/s")
+result = json.loads(Path("cmd-example-result.json").read_text(encoding="utf-8"))
+site = result["hydrographs"][0]
+flows = site["discharge_m3_s"]
+peak = max(flows)
+hour = result["physical_time_hours"][flows.index(peak)]
+print(f"{site['label']}: {peak:.3f} m³/s at {hour} h")
 ```
 
-Check the calculation status and diagnostics before interpreting the peaks.
-`structural_only` means validation checked the project structure.
-`computed_unvalidated` means the calculation ran without establishing agreement
-with native RORB.
+```text
+Print A: 8.352 m³/s at 1.0 h
+```
+
+The synthetic storm produces six discharge values at half-hour intervals.
+The peak occurs one hour after the start of the simulation.
+
+Validation reports `structural_only` when the project passes the structural
+checks. The result reports `computed_unvalidated` because the run completed
+without a comparison against native RORB. Review the [warnings](https://github.com/Chain-Frost/pyrorb/blob/main/docs/BEHAVIOUR_AND_WARNINGS.md)
+and [engine limits](https://github.com/Chain-Frost/pyrorb/blob/main/docs/ENGINES.md) before using results for design.
 
 ## Choose an engine
 
 | Engine | When to use it |
 | --- | --- |
-| `python-cmd` | Run supported models using RORB CMD 6.44 conventions. This is the default for new projects. |
-| `python` | Use the independent routing methods and their numerical diagnostics. |
-| `rorb-cmd` | Run a supported file-based project with your own configured RORB CMD executable on Windows. |
+| `python-cmd` | Reproduce RORB CMD 6.44 conventions for supported cases. Default for new schema-2 projects. |
+| `python` | Investigate routing and water balance with independent numerical methods. Results can differ from CMD. |
+| `rorb-cmd` | Run supported file-based models on Windows with your own configured RORB CMD executable. |
 
-Saved projects keep their engine selection. If a feature is unsupported,
-PyRORB reports the problem without switching engines.
+PyRORB honours saved engine selections. Unsupported features produce an
+error without switching engines.
 
-## Explore the workflows
+## Beyond a single storm
 
-- [Inspect a catchment network](https://github.com/Chain-Frost/pyrorb/blob/main/docs/CATG_NETWORK.md) or [edit a project](https://github.com/Chain-Frost/pyrorb/blob/main/docs/TYPED_PROJECT_EDITING.md).
-- [Prepare ARR design storms](https://github.com/Chain-Frost/pyrorb/blob/main/docs/ARR_DESIGN_BATCH.md) and [compare results](https://github.com/Chain-Frost/pyrorb/blob/main/docs/ARR_DETERMINISTIC_RESULTS.md).
+- [Inspect a CATG network](https://github.com/Chain-Frost/pyrorb/blob/main/docs/CATG_NETWORK.md) or [route a catchment built with PyRomb](https://github.com/Chain-Frost/pyromb/blob/main/documentation/catg-workflow.md).
+- [Prepare ARR design storms](https://github.com/Chain-Frost/pyrorb/blob/main/docs/ARR_DESIGN_BATCH.md) and [compare peak flows](https://github.com/Chain-Frost/pyrorb/blob/main/docs/ARR_DETERMINISTIC_RESULTS.md).
 - [Calibrate against observed events](https://github.com/Chain-Frost/pyrorb/blob/main/docs/CALIBRATION_WORKFLOW.md) or [run Monte Carlo simulations](https://github.com/Chain-Frost/pyrorb/blob/main/docs/MONTE_CARLO_EXECUTION.md).
-- [Browse all guides](https://github.com/Chain-Frost/pyrorb/blob/main/docs/README.md) or [report a problem](https://github.com/Chain-Frost/pyrorb/issues).
+- [Plot results](https://github.com/Chain-Frost/pyrorb/blob/main/docs/RESULT_PLOTS.md) or [export rainfall for TUFLOW](https://github.com/Chain-Frost/pyrorb/blob/main/docs/TUFLOW_RAINFALL_EXPORT.md).
 
-To build a catchment from GIS or Python, start with
-[PyRomb](https://github.com/Chain-Frost/pyromb) and its
-[worked CATG-to-routing example](https://github.com/Chain-Frost/pyromb/blob/main/documentation/catg-workflow.md).
-The [documentation index](https://github.com/Chain-Frost/pyrorb/blob/main/docs/README.md#related-tools)
-also points to rainfall inputs, shared hydrology methods and independent
-flood frequency analysis.
-
-These links follow the development branch. For examples matching an installed
-version, use the corresponding [release](https://github.com/Chain-Frost/pyrorb/releases).
+The [guides](https://github.com/Chain-Frost/pyrorb/blob/main/docs/README.md) follow `main`. For version-specific instructions,
+use the guides in your release archive.
 
 PyRORB is independent of RORB's authors and custodians and carries no endorsement
 from them. [Sustainable Use License 1.0](https://github.com/Chain-Frost/pyrorb/blob/main/LICENSE)
