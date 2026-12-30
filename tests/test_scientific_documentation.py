@@ -19,6 +19,7 @@ CHECKS = frozenset(
     {
         "GL06",
         "GL07",
+        "GL08",
         "PR01",
         "PR02",
         "PR03",
@@ -100,9 +101,14 @@ def _side_effect() -> None:
     return
 
 
-@pytest.mark.parametrize("name", ["_value", "_values", "_side_effect"])
-def test_docstring_check_accepts_applicable_sections(name: str) -> None:
-    assert not _validation_errors(f"{__name__}.{name}")
+@pytest.mark.parametrize("function", [_value, _values, _side_effect])
+def test_docstring_check_accepts_applicable_sections(function: Callable[..., object]) -> None:
+    assert not _validation_errors(f"{__name__}.{function.__name__}")
+
+
+def test_docstring_check_reports_missing_docstring(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_value, "__doc__", None)
+    assert [code for code, _ in _validation_errors(f"{__name__}._value")] == ["GL08"]
 
 
 @pytest.mark.filterwarnings("ignore:^Unknown section Results in the docstring of _value:UserWarning")
