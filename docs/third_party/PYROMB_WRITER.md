@@ -2,9 +2,15 @@
 
 The [Chain-Frost/pyromb fork](https://github.com/Chain-Frost/pyromb) is the
 canonical writer development repository. PyRORB temporarily bundles its
-previously qualified external writer dependency from
-[PR #46, exact revision 704180abd4a4b10f746f413ad4b6f74db2f964d8](https://github.com/Chain-Frost/pyromb/tree/704180abd4a4b10f746f413ad4b6f74db2f964d8)
+ordered writer from
+[PR #69, exact revision 262de75ee65eaf26d824754c420e6df1481e5ffb](https://github.com/Chain-Frost/pyromb/tree/262de75ee65eaf26d824754c420e6df1481e5ffb)
 rather than importing a moving fork or an unrelated installed PyRomb version.
+
+The [GE 6.52 correction](https://github.com/Chain-Frost/pyromb/pull/69) restores
+both version notices for T F and T T. PyRORB's public drawing exporter selects
+002 or 6.45. Updating the formatter does not enable 6.52 authoring, rewrite
+preserved source documents or qualify a new native case. The original 704180a
+output hashes remain the regression reference for the public writer.
 
 The snapshot resides under `pyrorb._vendor.pyromb` and is not a public API or
 a new PyRomb distribution. Its [MIT terms](PYROMB_LICENSE.txt) remain separate

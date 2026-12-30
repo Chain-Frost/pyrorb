@@ -527,3 +527,12 @@ def test_graphical_node_name_overwidth_fails_without_truncation() -> None:
     edited = replace(drawing, nodes=(*drawing.nodes[:-1], explicit_name))
     with pytest.raises(ValueError, match="Graphical node name"):
         serialize_catg_with_drawing(model, edited)
+
+
+def test_bundled_ge652_preamble_matches_retained_editor_records() -> None:
+    """Hash records 2-5 of PyRomb #69's parametric-native.catg after removing padding and CRLF."""
+    formatter = importlib.import_module("pyrorb._vendor.pyromb.models.ge_format")
+    for profile, reference in (("GE_652_TF", None), ("GE_652_TT", r"C:\Example\background.wmf")):
+        header: str = formatter.graphical_header("Model", formatter.CatgProfile[profile], reference=reference)
+        records = "\n".join(line.rstrip() for line in header.splitlines()[1:5])
+        assert hashlib.sha256(records.encode("ascii")).hexdigest() == "979ca22678dfc87d024163cf8d38509fe2f72834f0c30810551944e4e3284e13"
