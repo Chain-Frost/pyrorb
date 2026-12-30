@@ -535,4 +535,7 @@ def test_bundled_ge652_preamble_matches_retained_editor_records() -> None:
     for profile, reference in (("GE_652_TF", None), ("GE_652_TT", r"C:\Example\background.wmf")):
         header: str = formatter.graphical_header("Model", formatter.CatgProfile[profile], reference=reference)
         records = "\n".join(line.rstrip() for line in header.splitlines()[1:5])
-        assert hashlib.sha256(records.encode("ascii")).hexdigest() == "979ca22678dfc87d024163cf8d38509fe2f72834f0c30810551944e4e3284e13"
+        assert (
+            hashlib.sha256(records.encode("ascii")).hexdigest()
+            == "979ca22678dfc87d024163cf8d38509fe2f72834f0c30810551944e4e3284e13"
+        )

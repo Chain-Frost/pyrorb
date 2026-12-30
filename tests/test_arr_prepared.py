@@ -48,7 +48,9 @@ def _pin(path: Path, resource_id: str) -> dict[str, object]:
     }
 
 
-def _fixture(root: Path, kind: PatternKind, *, count: int = 10) -> tuple[Path, Path, dict[str, object]]:
+def _fixture(
+    root: Path, kind: PatternKind, *, count: int = 10, fractions: tuple[float, ...] = (12.5, 87.5)
+) -> tuple[Path, Path, dict[str, object]]:
     family = "Point" if kind == "point" else "Areal"
     increment_name = "FLT_Increments .csv"
     stats_name = "FLT_AllStats.csv"
@@ -59,7 +61,9 @@ def _fixture(root: Path, kind: PatternKind, *, count: int = 10) -> tuple[Path, P
         else "EventID,Duration,TimeStep,Region,Area,Increments"
     )
     group = "rare" if kind == "point" else "100"
-    values = [f"{n},60,30,Component,{group},12.5,87.5" for n in range(1, count + 1)]
+    step = 60 // len(fractions)
+    fields = ",".join(map(str, fractions))
+    values = [f"{n},60,{step},Component,{group},{fields}" for n in range(1, count + 1)]
     source_csv.write_text("\n".join((header, *values)) + "\n", encoding="utf-8")
     rows: list[dict[str, object]] = []
     stats: list[dict[str, object]] = []
@@ -76,11 +80,11 @@ def _fixture(root: Path, kind: PatternKind, *, count: int = 10) -> tuple[Path, P
                 "source_row": n + 1,
                 "event_id": n,
                 "duration_minutes": 60,
-                "timestep_minutes": 30,
+                "timestep_minutes": step,
                 "region": region,
                 "aep_category": group if kind == "point" else None,
                 "area_km2": 100.0 if kind == "areal" else None,
-                "increments_percent": [12.5, 87.5],
+                "increments_percent": list(fractions),
             }
             for n in range(1, count + 1)
         )
@@ -406,3 +410,46 @@ def test_prepared_saved_mc_replay_binds_both_payloads(tmp_path: Path) -> None:
             validate_effective_request(request)
         resource.write_bytes(raw)
     assert validate_effective_request(request)[0] == header
+
+
+@pytest.mark.parametrize("kind", ["point", "areal"])
+def test_prepared_dry_interval_and_source_residual(tmp_path: Path, kind: PatternKind) -> None:
+    bom = read_bom_ifd_csv(EXAMPLES / "arr-design-synthetic-ifd.csv")
+    for final in (60.0, 59.99):
+        reference, csv, _ = _fixture(tmp_path, kind, fractions=(40.0, 0.0, final))
+        budget = Decimal(100) - Decimal(40) - Decimal(str(final))
+        if budget:
+            with pytest.raises(ARRFormatError, match="declared budget"):
+                read_pattern_file(reference, kind=kind)
+        prepared = read_pattern_file(reference, kind=kind, rounding_budget_percent=budget)
+        assert prepared.patterns == read_pattern_file(csv, kind=kind, rounding_budget_percent=budget).patterns
+        event = prepared.patterns[0]
+        assert event.increments_percent == (Decimal(40), Decimal(0), Decimal(str(final)))
+        assert event.area_bin == ("100" if kind == "areal" else None)
+        if final == 60.0:
+            rain = storm_from_bom(bom, bom.probability("1%"), prepared, event)
+            assert rain.end_times_min == (20, 40, 60)
+            assert rain.increments_mm == (rain.total_mm * Decimal("0.4"), Decimal(0), rain.total_mm * Decimal("0.6"))
+        else:
+            with pytest.raises(ARRFormatError, match="exactly 100%"):
+                storm_from_bom(bom, bom.probability("1%"), prepared, event)
+
+
+@pytest.mark.parametrize(
+    ("field", "wrong"),
+    [
+        ("duration_minutes", "duration_hours"),
+        ("timestep_minutes", "timestep_seconds"),
+        ("area_km2", "area_m2"),
+        ("increments_percent", "cumulative_percent"),
+    ],
+)
+def test_prepared_incompatible_field_contract(tmp_path: Path, field: str, wrong: str) -> None:
+    reference, _, data = _fixture(tmp_path, "areal")
+    path = tmp_path / "patterns.parquet"
+    table = pq.read_table(path)
+    pq.write_table(table.rename_columns([wrong if col == field else col for col in table.column_names]), path)
+    data["patterns"] = _pin(path, "arr.tp.areal.patterns")
+    reference.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ARRFormatError, match="increments schema"):
+        read_pattern_file(reference, kind="areal")

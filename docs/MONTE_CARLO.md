@@ -388,6 +388,26 @@ Use prepared catchment geometry with fresh loss/routing state for each event. Th
 
 The [rerunnable convergence research under #148](research/MONTE_CARLO_CONVERGENCE.md) includes both a high-variability counterexample for which 1,000 simulations are inadequate and a low-variability nondegenerate synthetic population where 1,000 meets a proposed whole-run precision criterion. This does not establish a universal minimum, RORBwin compatibility or real-catchment statistical acceptance.
 
+## Reading a sampling budget
+
+Read `scientific_sampling_diagnostic` for each target. For two complete
+strata of masses 0.75 and 0.25 with equal counts per stratum, the existing
+95% simultaneous probability screen gives the following bounds under
+independent draws within each stratum.
+
+| Draws per stratum | Largest single weight | Absolute probability margin | Margin / 50% target | Margin / 1% target |
+| ---: | ---: | ---: | ---: | ---: |
+| 128 | 0.005859375 | 0.13083 | 26.17% | 1,308% |
+| 512 | 0.00146484375 | 0.06542 | 13.08% | 654% |
+
+The bound is `sqrt(log(80) / (2 n))`. Quadrupling the allocation halves
+the margin. At the default 20% relative screen only the 512-draw median
+falls below the threshold. The rare target still needs review. These
+bounds describe probability error conditional on the specified event model.
+They give no discharge interval, independent-seed convergence result or
+annual flood-frequency interpretation. Unresolved probability mass leaves
+the sampling diagnostic unassessed. See [the synthetic check](../tests/test_monte_carlo_frequency.py).
+
 ## Research question: is 1,000 enough?
 
 There is no accepted universal simulation count. ARR Book 4 section 4.3.3.3 gives indicative guidance of about 50 probability intervals and 50–200 simulations per interval, depending on input variability. This corresponds to 2,500–10,000 event evaluations per duration, not a guarantee and not proof of a current RORBwin default.

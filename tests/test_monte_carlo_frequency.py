@@ -731,3 +731,26 @@ def test_target_coverage_decisions_are_exact_at_decimal_mass_boundaries() -> Non
     assert (
         incomplete.rainfall_coverage_diagnostic(math.nextafter(0.3, 0), threshold_m3_s=0).disposition == "indeterminate"
     )
+
+
+def test_stratified_budget_refinement_keeps_distribution_and_distinguishes_tail_resolution() -> None:
+    """Replicating support points exercises the budget diagnostic, without claiming independent draws."""
+    scope = _scope()
+    for n in (128, 512):
+        population = CurvePopulation(scope, (StratumWeight("common", 0.75, n), StratumWeight("rare", 0.25, n)))
+        records = (
+            _record(scope, name, f"{name}-{i}", peak, weight=mass / n)
+            for name, mass, peak in (("common", 0.75, 10.0), ("rare", 0.25, 50.0))
+            for i in range(n)
+        )
+        curve = build_frequency_curve(population, records)
+        median, tail = curve.estimate_many((0.5, 0.01))
+        assert (median.peak_m3_s, tail.peak_m3_s) == (10, 50)
+        for estimate in (median, tail):
+            diagnostic = estimate.scientific_sampling_diagnostic
+            assert diagnostic is not None
+            assert diagnostic.simultaneous_absolute_aep_margin == pytest.approx(math.sqrt(math.log(80) / (2 * n)))
+            assert diagnostic.maximum_single_sample_probability_weight == 0.75 / n
+            assert diagnostic.status == ("below_screen" if n == 512 and estimate is median else "review")
+            assert diagnostic.independent_seed_convergence == "not_assessed"
+            assert estimate.statistical_qualification == "not_assessed"

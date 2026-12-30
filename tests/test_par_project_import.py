@@ -2202,3 +2202,42 @@ def test_generated_mc_unresolved_dependency_and_failed_import(tmp_path: Path) ->
     with pytest.raises(ValueError, match=r"(?i)pattern|header|csv"):
         import_saved_monte_carlo(par, staged, seed=1, samples_per_division=1, division_count=2)
     assert not staged.exists()
+
+
+def test_both_missing_references_report_search_paths_and_recover(tmp_path: Path) -> None:
+    par, cat, stm, run = _inputs(tmp_path / "old", cat_reference="gone.catg", storm_reference="gone.stm")
+    target = tmp_path / "model.json"
+    base = tmp_path / "moved inputs"
+    base.mkdir()
+    with pytest.raises(ProjectError) as failure:
+        _import(target, par, base_directory=base)
+    for role, name in (("catchment", "gone.catg"), ("storm", "gone.stm")):
+        assert repr(str(base / name)) in str(failure.value)
+        assert f"--{role} FILE" in str(failure.value)
+    assert not target.exists()
+    assert not (tmp_path / "sources").exists()
+    _import(target, par, catchment=cat, storm=stm)
+    assert load_project(target).run == run
+
+
+def test_relocated_reach_edit_matches_reimported_catg(tmp_path: Path) -> None:
+    par, cat, _, run = _inputs(tmp_path / "inputs")
+    source = tmp_path / "original.json"
+    _import(source, par)
+    original = cat.read_bytes()
+    edited = replace(run.catchment, reaches=(replace(run.catchment.reaches[0], length_km=Decimal("4.125")),))
+    moved = tmp_path / "relocated"
+    moved.mkdir()
+    target = moved / "edited.json"
+    save_project_as(source, target, effective_run=replace(run, catchment=edited))
+    exported = tmp_path / "edited.catg"
+    exported.write_bytes(serialize_catg(edited, source=parse_catg(original)))
+    restored = tmp_path / "restored.json"
+    _import(restored, par, catchment=exported)
+    assert cat.read_bytes() == original
+    shutil.rmtree(par.parent)
+    assert load_project(target).run == load_project(restored).run == replace(run, catchment=edited)
+    left, right = run_engine_project(target), run_engine_project(restored)
+    assert left.status == right.status == "computed_unvalidated"
+    assert left.hydrographs == right.hydrographs
+    assert left.physical_time_hours == right.physical_time_hours
