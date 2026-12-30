@@ -218,3 +218,66 @@ routing, with native CMD qualification and owner merge approval separate.
 ENG7 subsequently qualified compiled interval-weight generation against the integrated ENG5
 baseline. Its later shared-host timing sessions and distinct result serialization give a separate
 measurement from the ENG5 A/B above. [ENG7 receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-27-eng7-compiled-interval-weights.md)
+
+## Independent reach and network checks
+
+At [9af268f](https://github.com/Chain-Frost/pyrorb/commit/9af268f74eddce1999255541de8fb3496c5455ed),
+halving the step reduced maximum discharge error by about four on smooth
+ordinary reaches. The [analytical controls](../../tests/test_reach_routing.py)
+set Qᵐ = C + t³ and I = Q + 3kt² with t in hours and k = 0.4. Errors below
+use the exact peak on the same grid. The maximum absolute event balance
+residual was 1.60 × 10⁻⁹ m³. These cases did not require recession clipping.
+
+| Exponent and initial state | 15 min | 56.25 s |
+| --- | ---: | ---: |
+| 1, wet | 0.57795% | 0.00224% |
+| 0.8, dry | 1.46397% | 0.00570% |
+| 0.8, wet | 0.54944% | 0.00213% |
+
+A [two-reach cascade](../../tests/test_engineering_transfer_network.py) with
+a triangular 3,600 m³ input gave a maximum terminal error of 0.0025042 m³/s
+at 15 minutes and 0.00003831 m³/s at 1.875 minutes. The intermediate gauge
+is internal. Both reaches still held water at six hours, totalling 153.75 m³
+on the finest grid. Counting this storage closed the event within 10⁻⁹ m³.
+
+### Sharp recession in the lateral inflow cases
+
+In the [12 transfer cases and reproducible checks](https://github.com/Chain-Frost/pyrorb/issues/103#issuecomment-8213509193),
+two count declarations describe the same physical lateral network. In each,
+`engineering-v1` produced **488.864 m³ excess (0.712% of 68,700 m³)**.
+The first reach received no flow from 1.25 to 1.50 h. Its initial discharge
+over that interval was 29.217 m³/s. A trapezoid ending at zero would drain
+more water than the available storage. Flooring the negative target to zero
+leaves the excess in the integrated outflow. Extending the recession by
+192 intervals preserved the discrepancy. Local transfers balanced.
+
+For that first reach, a separate DOP853 integration of dS/dt = I − Q used
+the same piecewise linear forcing. Maximum error on the 17 original reporting
+times fell from 22.676% of reference peak to 2.317% after one timestep
+halving and 0.002062% at 64 subdivisions. The first halving removed the
+floor. Closing the balance alone did not establish hydrograph accuracy.
+
+Across both horizons the other ten ordinary cases closed within 3.75 × 10⁻⁷ m³.
+For all twelve cases the maximum absolute event residual was 5.864 × 10⁻⁶ m³
+with fixed 64 subdivisions and 1.091 × 10⁻⁶ m³ with adaptive routing.
+Use actual interval volumes for these conservative profiles. Trapezoids
+through the sampled terminal flows differed by up to 318.056 m³.
+These observations apply to the tested events only.
+
+### Outlet accuracy on the same lateral network
+
+An [independent three-reach integration](https://github.com/Chain-Frost/pyrorb/issues/103#issuecomment-8213584590)
+used the same forcing and evaluated all 17 reporting times. Its sampled
+terminal peak was 25.58851 m³/s at 1.25 h. The table scales the largest
+absolute ordinate error by this peak. Volume error compares terminal
+outflow with the independent estimate of 68,383.805 m³.
+
+| Python profile | Peak time (h) | Maximum error | RMS (m³/s) | Volume error (m³) |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary | 1.50 | 16.6082% | 1.44354 | +579.591 |
+| Fixed 64 | 1.25 | 0.002771% | 0.000233 | +0.0121 |
+| Adaptive | 1.25 | 0.15071% | 0.01261 | +2.4247 |
+
+The ordinary profile also retained 90.727 m³ less water than the reference.
+Subtracting this storage difference from its excess terminal discharge
+volume gives the 488.864 m³ balance error above.

@@ -10,6 +10,12 @@ returns an error. See the [quickstart](QUICKSTART.md) for a worked example.
 | `python/engineering-v1` | Independent routing with elapsed model time and Python diagnostics. | Check the [method limits](ENGINEERING_METHOD.md) for storage, transfers and generated rainfall. |
 | `rorb-cmd/cmd-6.44` | Local native execution with original report clocks and discharge tokens. | Supply a verified Windows executable and original PAR, CATG and STM files. Native internal states are unavailable. |
 
+Require `python-cmd` to reproduce supported `rorb-cmd` results exactly at
+native reporting precision. Assess
+`python` independently. Its ordinary profile can add water during a sharp
+recession if a timestep is too large. Check [convergence and water balance](validation/conservative-routing.md#independent-reach-and-network-checks)
+before interpreting the result.
+
 For [event batches](PROJECT_BATCH_MVP.md), verify each event's status and
 output sites. Check the [compatibility contract](COMPATIBILITY.md) before
 interpreting numerical agreement.

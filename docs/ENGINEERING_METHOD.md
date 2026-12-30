@@ -1,11 +1,19 @@
 # Independent Python engineering method and qualification boundaries
 
+**Current qualification criteria (30 December 2026).** Use authenticated
+`rorb-cmd` observations to qualify `python-cmd` compatibility. Judge the
+independent `python` engine by its equations, convergence and physical
+conservation. CMD agreement is diagnostic for this engine. A difference
+alone establishes no defect in either implementation. See the
+[reach and network checks](validation/conservative-routing.md#independent-reach-and-network-checks)
+for a measured limitation of the ordinary profile.
+
 **Historical comparison (15 November 2026).** The bounded improved method, explicit-event batches and CMD-referenced deviation audit are delivered through merged #97/#99/#101/#102, and [#6](https://github.com/Chain-Frost/pyrorb/issues/6) is **closed**. The owner accepts approximately 0.3% differences for this stage, not a strict metric-specific limit: maximum peak **0.186%**, maximum ordinate relative to CMD peak **0.334%**, and trapezoidal volume **0.805%** (the last is outside 0.3%). The wider volume/continuity questions remain under [deferred #103](https://github.com/Chain-Frost/pyrorb/issues/103), and source/feature completeness under [#5](https://github.com/Chain-Frost/pyrorb/issues/5). Prospective criteria and numerical discussion below are retained as method context, not grounds to reopen accepted bounded work.
 
 
 Historical stage status: **RORB CMD-referenced engineering calibration**, with independent
 analytic/conservation safeguards and a bounded 36-case post-correction
-comparison. Closer CMD agreement is the owner's accuracy objective, except
+comparison. Closer CMD agreement was the historical accuracy objective, except
 for separately established CMD defects. This is not bit-exact parity,
 unrestricted hydrological acceptance or a substitute for original physical
 print-site/time attribution. The earlier prospective controls were recorded
@@ -28,8 +36,9 @@ These local criteria do not guarantee a global error bound. Accepted integrated 
 the network without reconstructing it from sampled discharges. The output
 hydrograph retains the original model clock, including time zero.
 
-Only bounded ordinary reaches are supported; translations, storage structures
-and external channel exchanges are explicitly refused. The adaptive profile is
+The original adaptive study covered ordinary reaches. See the
+[current control limits](validation/conservative-routing.md) for transfers,
+fixed storage and translation. The adaptive profile is
 source Python by default, with optional explicit `reach_implementation="numba"`
 acceleration. An unavailable compiled implementation does not silently fall back.
 See the [initial qualification receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-27-adaptive-conservative-routing.md)
@@ -103,22 +112,20 @@ full-event, native-diagnostic and wheel gates.
   units, **not** `1e-12 * max(1, target)`. Bracketing starts at
   the endpoint-flow scale and expands if required: trapezoidal discretisation
   may overshoot the inflow endpoints. This is a computational convergence
-  choice, not a native iteration/stopping claim. A nonrepresentable target,
-  negative target, residual overflow or nonconvergence is a failure; no
-  silent negative-flow clipping, artificial water or last-iterate success.
+  choice, not a native iteration/stopping claim. A non-finite target,
+  residual overflow or nonconvergence fails. The strict reach solver also
+  rejects a negative target. Ordinary storm routing enables the recession
+  floor for steps up to 0.5 h. If the target is negative the step returns
+  zero discharge, which can violate the continuity equation above.
 - At each confluence the complete sampled branch hydrographs are summed
   pointwise; a non-finite sum fails. `S(Q)` is applied **per reach**, not
   to the combined catchment outlet as a substitute for internal storages.
 
 ## Engineering loss policy — RORB CMD reference
 
-**Owner acceptance direction (15 November 2026): RORB CMD is the primary
-numerical reference for the improved default Python engine.** Match the
-original CMD computation as closely as defensible, without requiring
-bit-exact Python floating-point evaluation. Analytic, manufactured and
-conservation controls remain guards against implementation mistakes and
-evidence for any *specific demonstrated* CMD defect; they do not replace
-CMD as the selected overall accuracy reference.
+The November 2026 comparison used CMD as its numerical reference.
+The independent engine retains the loss convention adopted in that study.
+New qualification uses the physical criteria above.
 
 The initial engineering-v1 candidate treated the IL-crossing bin as
 constant-intensity rainfall, charging continuing loss (CL) for only the
@@ -159,7 +166,7 @@ implicitly add the separately tracked 102.10%-weight CMD dialect.
 | One zero-length reach with `d_av>0` | `kr=0`, hence pass-through for that reach; source/control order and other reach storages remain intact. |
 | Entire geometry with `d_av=0` | **Rejected**: `length/d_av` is indeterminate, even when all lengths are zero; no guessed normalisation. |
 | Zero timestep, non-finite values, negative rain/flow/area, missing source, unsupported controls, incomplete rainfall horizon | Explicit failure; no output padded beyond the requested time grid. |
-| Trapezoidal negative target during steep recession | Explicit numerical/domain failure suggesting timestep refinement; never clip or claim stability. |
+| Trapezoidal negative target during steep recession | The strict route refuses. When the recession floor is enabled, check the resulting water imbalance and refine the timestep. |
 | Last source sample still nonzero | The requested sample horizon is returned, but trapezoidal event-volume accounting remains **open-ended**; add at least one zero-source sample, and extend further if the recession/storage balance is needed. |
 
 The existing S1 source converter restricts some **zero-length imported reach**
@@ -167,16 +174,12 @@ records before the pure S2 solver; its capability is narrower than the pure
 zero-length numerical case. This is a declared input-support difference, not
 permission to bypass parser/native rules in the shared adapter.
 
-## Owner CMD-reference comparison and percentage reporting policy
+## CMD comparison and percentage reporting
 
-**Current policy supersedes any earlier text characterising native CMD as
-merely optional contextual evidence for overall engineering-v1 acceptance.**
-CMD output is the primary accuracy target for the default engine where
-matched effective input, site and clock identities are available. Differences
-need a causal explanation; an exception requires a **known, demonstrated**
-CMD defect and a specific independently reviewed justification. The native
-CMD-compatible Python engine remains separately strict to its frozen printed
-policy; no comparison budget or fixture is loosened to favour the default.
+Match effective inputs, sites and clocks before comparing an engineering
+result with CMD. Investigate differences and retain the frozen
+`python-cmd` compatibility checks. An independent solution can be accurate
+without reproducing CMD rounding or iteration decisions.
 
 Report both absolute and percentage discrepancies:
 - Peak discharge: `100*(Qpeak_python-Qpeak_CMD)/Qpeak_CMD`
@@ -199,11 +202,9 @@ reviewed tolerance; preserve the native original one-based report labels.
 
 ## Independent accuracy and conservation gates (frozen prospectively)
 
-These are mathematical and physical *guardrail tests*, not a separate
-approved accuracy reference. Overall default-engine accuracy is evaluated
-against matched CMD cases unless an independently evidenced CMD defect
-justifies a named exception. These thresholds were originally set without
-access to the CMD residuals and are retained as supplemental safeguards.
+Use these predeclared mathematical and physical checks for their stated
+cases. Keep the original thresholds. Broader qualification requires
+evidence for the intended forcing, timestep, profile and network.
 
 1. **Analytic controls:** zero-source and zero-storage events are exact;
    constant-inflow equilibrium is preserved; `m=1` agrees with its
@@ -309,7 +310,7 @@ a known CMD defect. No alternative overall validation reference is proposed. No 
 reference data, new regression schema, baseline updates or native process
 execution were used for this audit.
 
-## Fresh CMD alignment — current evidence (15 November 2026)
+## Historical CMD alignment (15 November 2026)
 
 The earlier 50-case diagnostic below was captured **before** adopting
 CMD's full-bin continuing-loss and near-100% weight normalisation. Its
@@ -328,7 +329,7 @@ helper and its tests.
 ordinates; 14 original-source profiles were unsupported at the existing
 S1 typed-reader boundary.** The compatible `python-cmd` output passes
 36/36 independently frozen native printed-policy case comparisons.
-RORB CMD remains the accuracy reference; all original native time labels,
+The audit used CMD as its reference. All original native time labels,
 input/source identities and model/print-site mappings were retained.
 These comparisons align array indices under the existing verified
 single-terminal-source policy; independent native physical time/site
@@ -378,11 +379,6 @@ require B's separate confirmation. Do not modify the default's
 mass-conserving routing to mimic a potential numerical error just to
 lower the comparison percentage.
 
-**Current disposition:** the code/analytic/batch and corrected
-source-preparation work is complete. Native-reference error statistics
-are quantified, and all computed CMD cases have peak-index agreement.
-No universal acceptance percentage is authorised yet; accept a
-remaining departure **only with a reviewed, specific CMD-defect record**
-or correct any newly found default calculation mistake. The 14
-unsupported original source records remain C/B capability work, not
-numerical passes.
+The historical audit found agreement in peak index for every computed
+case. It established no universal acceptance percentage. Its 14 unsupported
+original source records were outside the numerical comparison.
