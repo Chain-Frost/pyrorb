@@ -11,6 +11,7 @@ from pyrorb.reach_routing import (
     AdaptiveFlow,
     FluxSegment,
     adaptive_interval_volumes,
+    adaptive_source_flow,
     route_adaptive_reach,
 )
 
@@ -132,3 +133,34 @@ def test_selective_nonlinear_recession(m: float, ratio: float) -> None:
     assert base_work < work <= fine_work
     if m >= 0.8:
         assert work < fine_work
+
+
+def test_dry_ramp_needs_a_forcing_check() -> None:
+    """A recession indicator vanishes at a dry start even for a stiff inflow ramp."""
+    k, m = 0.005, 0.8
+    # I(t) = t for one hour. Compare the tick with twice the shortest
+    # response time over the forcing range, where trapezoidal decay flips sign.
+    fastest = k * m
+    blocks = 4 if 1.0 / MAX_ADAPTIVE_SUBSTEPS > 2.0 * fastest else 1
+    assert blocks == 4
+
+    def lag(count: int) -> float:
+        dt = 1.0 / count
+        forcing = adaptive_source_flow(tuple(i * dt for i in range(count + 1)))
+        out, _ = route_adaptive_reach(forcing, coefficient_k=k, exponent_m=m, time_step_hours=dt, flux_shape=True)
+        assert all(0.0 <= q <= t for q, t in zip(out.samples_m3_s, forcing.samples_m3_s, strict=True))
+        q_end = out.samples_m3_s[-1]
+        release = math.fsum(adaptive_interval_volumes(out, dt))
+        assert release + 3600.0 * k * q_end**m == pytest.approx(1800.0, rel=1e-9)
+        return 1.0 - q_end
+
+    # On the final tenth of an hour Q >= 0.8 by monotonicity and storage
+    # balance over the preceding 0.1 h. Bound L' = 1 - L / tau for L = t - Q.
+    slowest = fastest * 0.8 ** (m - 1.0)
+    lower = fastest * (1.0 - math.exp(-0.1 / fastest))
+    upper = slowest + (0.9 - slowest) * math.exp(-0.1 / slowest)
+    coarse = lag(1)
+    selected = lag(blocks)
+    assert lower <= selected <= upper
+    # Keep the adverse v2 control visible until that profile is requalified.
+    assert coarse - upper > upper - lower

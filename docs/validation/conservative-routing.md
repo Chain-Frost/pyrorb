@@ -659,3 +659,23 @@ trials and orchestration costs. They cannot establish a runtime gain.
 The derivation assumes zero inflow and decreasing discharge. Rising
 limbs, changing forcing, downstream flux breakpoints and mixed networks
 need separate qualification before considering a production selector.
+
+### A dry start needs the incoming ramp
+
+For the hourly ramp I(t) = t from zero to 1 m³/s with k = 0.005 and
+m = 0.8, the recession estimate vanishes at the dry start. The shortest
+response time over the forcing range is 0.004 h. A 1/64 h tick exceeds
+twice that time, where the linearised trapezoidal decay factor becomes
+negative. The test therefore tries four blocks for this ramp.
+
+An independent bound follows from the monotone exact solution 0 ≤ Q ≤ t.
+At any t from 0.9 to 1 hour the preceding 0.1 hour has mean input at
+least 0.85 m³/s. Storage increases by at most 0.005 discharge-hours,
+so mean release is at least 0.8 m³/s. Monotonicity gives Q(t) ≥ 0.8.
+Consequently τ lies between 0.004 and 0.004 × 0.8^(-0.2) hours there.
+Bound the final lag L = t − Q by solving L′ = 1 − L/τ at those constant
+limits, starting from 0 and 0.9 respectively at t = 0.9. The refined
+endpoint must fall in that interval and the routed volume plus storage
+must equal 1800 m³ within the test tolerance. The original v2 lag
+is predicted to exceed the upper bound by more than the bound width. This is a single rising
+limb control. It does not qualify a general forcing rule.
