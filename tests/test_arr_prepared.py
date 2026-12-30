@@ -34,8 +34,14 @@ from pyrorb.rorb_model import RunModel, from_json
 EXAMPLES = Path(__file__).parents[1] / "examples"
 
 
-def _write_table(path: Path, rows: list[dict[str, object]], schema: pa.Schema) -> None:
-    pq.write_table(pa.Table.from_pylist(rows, schema=schema), path)  # pyright: ignore[reportUnknownMemberType]
+def _write_table(
+    path: Path, rows: list[dict[str, object]], schema: pa.Schema, *, rename: tuple[str, str] | None = None
+) -> None:
+    table = pa.Table.from_pylist(rows, schema=schema)
+    if rename is not None:
+        field, wrong = rename
+        table = table.rename_columns([wrong if col == field else col for col in table.column_names])
+    pq.write_table(table, path)  # pyright: ignore[reportUnknownMemberType]
 
 
 def _pin(path: Path, resource_id: str) -> dict[str, object]:
@@ -49,7 +55,12 @@ def _pin(path: Path, resource_id: str) -> dict[str, object]:
 
 
 def _fixture(
-    root: Path, kind: PatternKind, *, count: int = 10, fractions: tuple[float, ...] = (12.5, 87.5)
+    root: Path,
+    kind: PatternKind,
+    *,
+    count: int = 10,
+    fractions: tuple[float, ...] = (12.5, 87.5),
+    rename: tuple[str, str] | None = None,
 ) -> tuple[Path, Path, dict[str, object]]:
     family = "Point" if kind == "point" else "Areal"
     increment_name = "FLT_Increments .csv"
@@ -119,6 +130,7 @@ def _fixture(
                 ("increments_percent", pa.list_(pa.field("element", pa.float64()))),
             ]
         ),
+        rename=rename,
     )
     _write_table(
         allstats,
@@ -445,11 +457,6 @@ def test_prepared_dry_interval_and_source_residual(tmp_path: Path, kind: Pattern
     ],
 )
 def test_prepared_incompatible_field_contract(tmp_path: Path, field: str, wrong: str) -> None:
-    reference, _, data = _fixture(tmp_path, "areal")
-    path = tmp_path / "patterns.parquet"
-    table = pq.read_table(path)
-    pq.write_table(table.rename_columns([wrong if col == field else col for col in table.column_names]), path)
-    data["patterns"] = _pin(path, "arr.tp.areal.patterns")
-    reference.write_text(json.dumps(data), encoding="utf-8")
+    reference, _, _ = _fixture(tmp_path, "areal", rename=(field, wrong))
     with pytest.raises(ARRFormatError, match="increments schema"):
         read_pattern_file(reference, kind="areal")
