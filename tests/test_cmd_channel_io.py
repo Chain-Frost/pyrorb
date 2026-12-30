@@ -23,6 +23,7 @@ from pyrorb.cmd_engine import run_cmd_model
 from pyrorb.engine_execution import run_cli, run_engine_project
 from pyrorb.engine_types import (
     CONSERVATIVE_ADAPTIVE_PROFILE,
+    CONSERVATIVE_ADAPTIVE_V2_PROFILE,
     CONSERVATIVE_THETA_PROFILE,
     EngineDiagnosticFlow,
     EngineOutcome,
@@ -691,7 +692,9 @@ def test_supplied_transfer_batch_opt_in_does_not_admit_direct_rainfall(tmp_path:
         )
 
 
-@pytest.mark.parametrize("profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE])
+@pytest.mark.parametrize(
+    "profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE, CONSERVATIVE_ADAPTIVE_V2_PROFILE]
+)
 def test_conservative_supplied_transfer_batch_matches_individual(tmp_path: Path, profile: str) -> None:
     model = _parsed_transfer_case(NATIVE["inflow"])
     source = tmp_path / "transfer.json"
@@ -727,7 +730,9 @@ def test_supplied_transfer_batch_cli_requires_deliberate_opt_in(tmp_path: Path) 
 
 
 @pytest.mark.parametrize("case_id", ["inflow", "silent-9", "lateral-prescribed", "lateral-count-exceeds-remaining"])
-@pytest.mark.parametrize("profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE])
+@pytest.mark.parametrize(
+    "profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE, CONSERVATIVE_ADAPTIVE_V2_PROFILE]
+)
 def test_conservative_prescribed_source_actual_volumes_and_reporting(
     case_id: str, profile: str, tmp_path: Path
 ) -> None:
@@ -771,6 +776,7 @@ def test_conservative_prescribed_source_actual_volumes_and_reporting(
         ("python", "engineering-v1"),
         ("python", CONSERVATIVE_THETA_PROFILE),
         ("python", CONSERVATIVE_ADAPTIVE_PROFILE),
+        ("python", CONSERVATIVE_ADAPTIVE_V2_PROFILE),
     ],
 )
 def test_formula_transfer_warning_is_nonfatal_and_scoped(
@@ -930,6 +936,122 @@ def test_formula_calibration_model_warnings(case_id: str, tmp_path: Path) -> Non
         else:
             assert "warnings" not in replay_data
             assert "warning_codes" not in replay_rows[0]
+
+
+# Independent DOP853 reference (rtol=1e-12, atol=1e-14, max step 0.25/64 h).
+# Integrate from dry storage over each 0.25 h interval with piecewise-linear rainfall
+# runoff [0, 20/9, 40/9, 60/9, 60] followed by 12 zeros. With time in hours and
+# storage divided by 3600, the derivatives are Q_source - Q1 and D(Q1) - Q2,
+# where Qi = (Si / ki)**1.25 and (k1, k2) = (13/27, 14/27).
+# D(q) is max(0, q - 0.5 - 2*max(q - 2, 0)) for the formula, or q plus the
+# interpolated addition over table pairs (2, 0), (4, 1), (40, 50), zero below 2.
+@pytest.mark.parametrize(
+    ("case_id", "downstream_reference", "outlet_reference"),
+    [
+        pytest.param(
+            "formula",
+            (
+                0.0,
+                0.0,
+                1.403424120,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.166400416,
+                1.052390655,
+                0.300128692,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ),
+            (
+                0.0,
+                0.0,
+                0.188584950,
+                0.324708337,
+                0.205087596,
+                0.134645067,
+                0.091334468,
+                0.065419113,
+                0.425641369,
+                0.493912266,
+                0.336083682,
+                0.211629528,
+                0.138587300,
+                0.093805681,
+                0.065314890,
+                0.046602958,
+                0.033969489,
+            ),
+            id="formula",
+        ),
+        pytest.param(
+            "table-valid-in",
+            (
+                0.0,
+                0.430986383,
+                1.903424120,
+                5.030352938,
+                59.497987497,
+                53.986049020,
+                14.964060794,
+                4.000399377,
+                1.552390655,
+                0.800128692,
+                0.445703896,
+                0.263984993,
+                0.164322345,
+                0.106574894,
+                0.071549586,
+                0.049469521,
+                0.035082340,
+            ),
+            (
+                0.0,
+                0.029320993,
+                0.423286350,
+                1.861563472,
+                18.339061011,
+                54.808870554,
+                34.387943320,
+                16.044078779,
+                7.519676427,
+                3.853158258,
+                2.138095133,
+                1.262994887,
+                0.784672835,
+                0.508198447,
+                0.340816501,
+                0.235445987,
+                0.166862367,
+            ),
+            id="table-valid-in",
+        ),
+    ],
+)
+def test_adaptive_flux_shape_transfers_against_storage_ode(
+    case_id: str,
+    downstream_reference: tuple[float, ...],
+    outlet_reference: tuple[float, ...],
+) -> None:
+    model = _parsed_transfer_case(NATIVE[case_id])
+    result = run_conservative_model(model, routing_substeps=None, adaptive="flux-shape").numerical
+    assert isinstance(result, ConservativeStormResult)
+    assert result.routing_method == "conservative-adaptive/2"
+    assert result.dt_hours == 0.25
+    (record,) = result.channel_transfers
+    (outlet,) = result.outlets_m3_s
+    for site, actual, reference in (
+        ("transfer downstream", record.downstream, downstream_reference),
+        ("outlet", outlet, outlet_reference),
+    ):
+        max_error_ratio = max(abs(q - expected) for q, expected in zip(actual, reference, strict=True)) / max(reference)
+        assert max_error_ratio < 0.0005, (site, max_error_ratio)
 
 
 @pytest.mark.parametrize("case_id", ["lateral-prescribed", "lateral-count-exceeds-remaining"])

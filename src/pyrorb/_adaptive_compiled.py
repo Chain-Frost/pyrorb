@@ -52,6 +52,7 @@ def _route(
     m: float,
     tick_hours: float,
     negligible: float,
+    flux_shape: bool,
 ) -> tuple[int, int, int, int]:
     """Traverse each dyadic tree left first. At most six right siblings wait on the stack."""
     previous = samples[0]
@@ -72,7 +73,7 @@ def _route(
                 and not precision
                 and not (previous == left == right)
                 and max(previous, left, right, current) > negligible
-                and _adaptive_trials(previous, left, right, k, m, step, current, implicit)[0]
+                and _adaptive_trials(previous, left, right, k, m, step, current, implicit, flux_shape)[0]
             ):
                 middle = begin + width // 2
                 stack.append((middle, stop, mean, right))
@@ -220,7 +221,9 @@ class PackedWorkspace:
             raise RoutingDomainError(message)
         self._scratch = array("d", [0.0]) * (3 * ticks)
 
-    def route(self, inflow: PackedFlow, k: float, m: float, hours: float) -> tuple[PackedFlow, AdaptiveSteps]:
+    def route(
+        self, inflow: PackedFlow, k: float, m: float, hours: float, flux_shape: bool = False
+    ) -> tuple[PackedFlow, AdaptiveSteps]:
         _check_parameters(k, m)
         if not math.isfinite(hours) or hours / MAX_ADAPTIVE_SUBSTEPS <= 0.0:
             message = "Adaptive routing timestep is not representable."
@@ -237,6 +240,7 @@ class PackedWorkspace:
                 float(m),
                 hours / MAX_ADAPTIVE_SUBSTEPS,
                 max(samples) * ADAPTIVE_NEGLIGIBLE_FLOW_RATIO,
+                flux_shape,
             )
         except _NUMBA_ERROR as exc:
             message = "Numba adaptive reach compilation or execution failed"
@@ -254,7 +258,9 @@ class PackedWorkspace:
         return PackedFlow(samples, self._scratch[: 3 * count], max_segments)
 
 
-def route(inflow: AdaptiveFlow, k: float, m: float, hours: float) -> tuple[AdaptiveFlow, AdaptiveSteps]:
+def route(
+    inflow: AdaptiveFlow, k: float, m: float, hours: float, flux_shape: bool
+) -> tuple[AdaptiveFlow, AdaptiveSteps]:
     """The public reach API reconstructs immutable fluxes only at its API boundary."""
-    packed, work = PackedWorkspace(len(inflow.samples_m3_s)).route(PackedFlow.pack(inflow), k, m, hours)
+    packed, work = PackedWorkspace(len(inflow.samples_m3_s)).route(PackedFlow.pack(inflow), k, m, hours, flux_shape)
     return packed.unpack(), work

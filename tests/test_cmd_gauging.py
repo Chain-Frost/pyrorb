@@ -14,6 +14,7 @@ from pyrorb.cmd_deviation import assess_cmd_deviation
 from pyrorb.engine_execution import run_engine_project
 from pyrorb.engine_types import (
     CONSERVATIVE_ADAPTIVE_PROFILE,
+    CONSERVATIVE_ADAPTIVE_V2_PROFILE,
     CONSERVATIVE_THETA_PROFILE,
     EngineHydrograph,
     EngineSelection,
@@ -928,7 +929,9 @@ def test_independent_cross_boundary_inflow_once_per_reach(tmp_path: Path) -> Non
     assert tuple(a + b for a, b in zip(transfer_a, transfer_b, strict=True)) == pytest.approx(external)
 
 
-@pytest.mark.parametrize("profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE])
+@pytest.mark.parametrize(
+    "profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE, CONSERVATIVE_ADAPTIVE_V2_PROFILE]
+)
 def test_conservative_cross_isa_inflows_actual_volumes_and_sites(profile: str, tmp_path: Path) -> None:
     model = _interstation_control_model(_ISA_CONTROLS["isa-cross-boundary-inflow"])
     path = tmp_path / "cross-boundary-conservative-transfer.json"

@@ -6,7 +6,7 @@ import pytest
 
 from pyrorb import reach_routing
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import CONSERVATIVE_ADAPTIVE_PROFILE, EngineSelection
+from pyrorb.engine_types import CONSERVATIVE_ADAPTIVE_PROFILE, CONSERVATIVE_ADAPTIVE_V2_PROFILE, EngineSelection
 from pyrorb.project_batch import PreparedProjectEvent, run_project_events
 from pyrorb.project_json import EmbeddedRun, Project, write_project
 from pyrorb.reach_routing import (
@@ -22,11 +22,11 @@ from pyrorb.reach_routing import (
 from pyrorb.rorb_model import RunModel, from_json
 
 
-def _project(root: Path) -> Path:
+def _project(root: Path, profile: str = CONSERVATIVE_ADAPTIVE_PROFILE) -> Path:
     model = from_json((Path(__file__).parents[1] / "examples/synthetic-run.json").read_text(encoding="utf-8"))
     assert isinstance(model, RunModel)
     target = root / "adaptive.json"
-    selected = EngineSelection.for_engine("python", CONSERVATIVE_ADAPTIVE_PROFILE)
+    selected = EngineSelection.for_engine("python", profile)
     write_project(target, Project("adaptive", "explicit", EmbeddedRun(model), engine=selected))
     return target
 
@@ -110,9 +110,10 @@ def test_compiled_overflow_is_a_numerical_refusal() -> None:
         )
 
 
-def test_project_and_prepared_rainfall_preserve_clock_flux_and_identity(tmp_path: Path) -> None:
+@pytest.mark.parametrize("profile", [CONSERVATIVE_ADAPTIVE_PROFILE, CONSERVATIVE_ADAPTIVE_V2_PROFILE])
+def test_project_and_prepared_rainfall_preserve_clock_flux_and_identity(tmp_path: Path, profile: str) -> None:
     pytest.importorskip("numba")
-    project = _project(tmp_path)
+    project = _project(tmp_path, profile)
     reference = run_engine_project(project)
     assert reference.model_sha256 is not None
     direct = PreparedProjectEvent("direct", reference.model_sha256, "0" * 64, 30, 5, 1, (12.0, 8.0), 1.0, 0.1)

@@ -12,7 +12,12 @@ import pytest
 from pyrorb.arr_design_batch import run_design_batch
 from pyrorb.arr_result_summary import summarize_deterministic_results
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import CONSERVATIVE_ADAPTIVE_PROFILE, CONSERVATIVE_THETA_PROFILE, EngineSelection
+from pyrorb.engine_types import (
+    CONSERVATIVE_ADAPTIVE_PROFILE,
+    CONSERVATIVE_ADAPTIVE_V2_PROFILE,
+    CONSERVATIVE_THETA_PROFILE,
+    EngineSelection,
+)
 from pyrorb.integration import run_conservative_model
 from pyrorb.project_batch import load_event_request, run_project_events
 from pyrorb.project_execution import run_project
@@ -189,6 +194,38 @@ def test_reach_balance_refuses_unqualified_continuity() -> None:
         ConservativeReachBalance((1.0,), (0.5,), (0.0, 0.4), 0)
 
 
+def test_fixed_256_step_recession_closes_reporting_interval() -> None:
+    # Reduced form of the nonlinear cross-ISA reach 3 recession. A storage-scaled
+    # solve alone accepted substep defects of one sign across the whole interval.
+    substeps = 256
+    step = 0.5 / substeps
+    k, m = 4.8, 0.9
+    initial_outflow, inflow = 35.0, 9.0
+    forcing = ConservativeFlow((initial_outflow,) + (inflow,) * substeps, (inflow,) * substeps)
+    out, implicit_steps = route_conservative_reach(forcing, coefficient_k=k, exponent_m=m, time_step_hours=step)
+    assert implicit_steps == 0
+    assert all(inflow < current < previous for previous, current in pairwise(out.samples_m3_s))
+
+    seconds = step * 3600
+    incoming = math.fsum(forcing.interval_means_m3_s) * seconds
+    outgoing = math.fsum(out.interval_means_m3_s) * seconds
+    storage = tuple(storage_volume(q, coefficient_k=k, exponent_m=m) for q in out.samples_m3_s[::substeps])
+    ConservativeReachBalance((incoming,), (outgoing,), storage, implicit_steps)
+
+
+def test_fixed_root_retains_binary64_roundoff_budget_for_steep_storage_law() -> None:
+    # This steep power makes adjacent representable discharges farther apart
+    # in storage than the flux-scaled residual budget.
+    flow = ConservativeFlow((1.0, 0.25), (0.25,))
+    k, m, step = 0.5, 32.0, 1e-4
+    out, implicit_steps = route_conservative_reach(flow, coefficient_k=k, exponent_m=m, time_step_hours=step)
+    assert implicit_steps == 0
+    assert 0.25 < out.samples_m3_s[-1] < 1.0
+    seconds = step * 3600
+    storage = tuple(storage_volume(q, coefficient_k=k, exponent_m=m) for q in out.samples_m3_s)
+    ConservativeReachBalance((0.25 * seconds,), (out.interval_means_m3_s[0] * seconds,), storage, implicit_steps)
+
+
 def test_explicit_workflow_profile_does_not_fallback_on_wet_refusal(tmp_path: Path) -> None:
     example = Path(__file__).parents[1] / "examples" / "synthetic-run.json"
     template = from_json(example.read_text(encoding="utf-8"))
@@ -247,7 +284,9 @@ def test_explicit_workflow_profile_does_not_fallback_on_wet_refusal(tmp_path: Pa
     assert EngineSelection().engine == "python-cmd"
 
 
-@pytest.mark.parametrize("profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE])
+@pytest.mark.parametrize(
+    "profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE, CONSERVATIVE_ADAPTIVE_V2_PROFILE]
+)
 def test_conservative_design_dispatch_and_prepared_event_replay(tmp_path: Path, profile: str) -> None:
     examples = Path(__file__).parents[1] / "examples"
     model = from_json((examples / "synthetic-run.json").read_text(encoding="utf-8"))
@@ -285,9 +324,14 @@ def test_conservative_design_dispatch_and_prepared_event_replay(tmp_path: Path, 
         assert outcome.status == "computed_unvalidated"
         assert outcome.effective_selection == selected
         assert outcome.python_diagnostics is not None
-        if profile == CONSERVATIVE_ADAPTIVE_PROFILE:
+        if selected.adaptive_routing:
             assert outcome.effective_inputs["max_routing_substeps"] == 64
-            assert outcome.python_diagnostics["routing_method"] == "conservative-adaptive/1"
+            version = 2 if profile == CONSERVATIVE_ADAPTIVE_V2_PROFILE else 1
+            assert outcome.python_diagnostics["routing_method"] == f"conservative-adaptive/{version}"
+            assert outcome.effective_inputs["routing_method"] == outcome.python_diagnostics["routing_method"]
+            assert outcome.effective_inputs["routing_local_relative_tolerance"] == (
+                "0.00025" if version == 2 else "0.001"
+            )
         else:
             assert outcome.effective_inputs["routing_substeps"] == 64
             assert outcome.python_diagnostics["routing_method"] == "conservative-theta/1"
