@@ -23,6 +23,7 @@ from pyrorb.engine_provenance import identify_implementation
 from pyrorb.reach_routing import RoutingDomainError
 from pyrorb.single_storm import (
     AdaptiveReachBalance,
+    AdaptiveStormResult,
     Catchment,
     ConservativeStormResult,
     Control,
@@ -98,6 +99,30 @@ def _compare(candidate: ConservativeStormResult, reference: ConservativeStormRes
     return {"sites": rows}
 
 
+def _fixed_comparisons(
+    prepared: PreparedCatchment, storm: Storm, losses: Losses, initial: AdaptiveStormResult
+) -> dict[str, object]:
+    comparisons: dict[str, object] = {}
+    previous: ConservativeStormResult | None = None
+    for subdivisions in (16, 32, 64, 128, 256):
+        try:
+            reference = calculate_prepared_conservative_storm(
+                prepared, storm, losses=losses, routing_substeps=subdivisions
+            )
+        except (RoutingDomainError, ArithmeticError) as exc:
+            comparisons[str(subdivisions)] = {"status": "refused", "reason": str(exc)}
+            previous = None
+            continue
+        comparisons[str(subdivisions)] = {
+            "status": "computed_unvalidated",
+            "closure_m3": _closure(reference),
+            "adaptive_vs_fixed": _compare(initial, reference),
+            "previous_fixed_vs_fixed": None if previous is None else _compare(previous, reference),
+        }
+        previous = reference
+    return comparisons
+
+
 def _case(
     sources: int,
     reaches: int,
@@ -107,25 +132,42 @@ def _case(
     repetitions: int,
     implementation: Literal["reference", "numba"],
     flux_shape: bool,
+    compare_backends: bool = False,
 ) -> dict[str, object]:
     prepared, storm, losses = _workload(sources, reaches, wet, horizon, m)
 
-    def execute() -> ConservativeStormResult:
+    other: Literal["reference", "numba"] = "reference" if implementation == "numba" else "numba"
+
+    def execute(backend: Literal["reference", "numba"]) -> AdaptiveStormResult:
         return calculate_prepared_adaptive_storm(
-            prepared, storm, losses=losses, reach_implementation=implementation, flux_shape=flux_shape
+            prepared, storm, losses=losses, reach_implementation=backend, flux_shape=flux_shape
         )
 
     first_start = perf_counter()
-    initial = execute()
+    initial = execute(implementation)
     first_s = perf_counter() - first_start
-    times: list[float] = []
-    for _ in range(repetitions):
+    backends = (implementation, other) if compare_backends else (implementation,)
+    elapsed: dict[str, list[float]] = {name: [] for name in backends}
+    other_first_s: float | None = None
+    if compare_backends:
         start = perf_counter()
-        current = execute()
-        times.append(perf_counter() - start)
-        if current != initial:
-            message = "Adaptive result changed across identical repetitions."
+        alternate = execute(other)
+        other_first_s = perf_counter() - start
+        if alternate != initial:
+            message = "Reference and Numba adaptive results differ."
             raise RuntimeError(message)
+        del alternate
+    for index in range(repetitions):
+        for backend in backends if index % 2 == 0 else backends[::-1]:
+            start = perf_counter()
+            current = execute(backend)
+            elapsed[backend].append(perf_counter() - start)
+            if current != initial:
+                message = f"{backend} adaptive result changed across identical repetitions."
+                raise RuntimeError(message)
+            del current
+    times = elapsed[implementation]
+    balances = tuple(b for b in initial.reach_balances if isinstance(b, AdaptiveReachBalance))
     record: dict[str, object] = {
         "sources": sources,
         "reaches": reaches,
@@ -137,29 +179,23 @@ def _case(
         "times_s": times,
         "closure_m3": _closure(initial),
         "complete_result_sha256": hashlib.sha256(json.dumps(asdict(initial), allow_nan=False).encode()).hexdigest(),
-        "steps": sum(b.accepted_steps for b in initial.reach_balances if isinstance(b, AdaptiveReachBalance)),
+        "steps": sum(b.accepted_steps for b in balances),
+        "subdivision_limit": initial.max_routing_substeps,
+        "max_segments_by_reach": tuple(b.max_segments for b in balances),
+        "fully_subdivided_reaches": sum(b.max_segments == initial.max_routing_substeps for b in balances),
+        "first_peak_indices": tuple(q.index(max(q)) for q in initial.outlets_m3_s),
         "peak_m3_s": tuple(max(q) for q in initial.outlets_m3_s),
     }
+    if compare_backends:
+        record["paired_backend"] = {
+            "implementation": other,
+            "first_s": other_first_s,
+            "times_s": elapsed[other],
+            "median_s": median(elapsed[other]),
+            "complete_results_equal": True,
+        }
     if reaches == 3:
-        comparisons: dict[str, object] = {}
-        previous: ConservativeStormResult | None = None
-        for subdivisions in (16, 32, 64, 128, 256):
-            try:
-                reference = calculate_prepared_conservative_storm(
-                    prepared, storm, losses=losses, routing_substeps=subdivisions
-                )
-            except (RoutingDomainError, ArithmeticError) as exc:
-                comparisons[str(subdivisions)] = {"status": "refused", "reason": str(exc)}
-                previous = None
-                continue
-            comparisons[str(subdivisions)] = {
-                "status": "computed_unvalidated",
-                "closure_m3": _closure(reference),
-                "adaptive_vs_fixed": _compare(initial, reference),
-                "previous_fixed_vs_fixed": None if previous is None else _compare(previous, reference),
-            }
-            previous = reference
-        record["convergence"] = comparisons
+        record["convergence"] = _fixed_comparisons(prepared, storm, losses, initial)
     return record
 
 
@@ -168,6 +204,11 @@ def main() -> None:
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--implementation", choices=("reference", "numba"), default="reference")
     parser.add_argument("--flux-shape", action="store_true", help="Select the adaptive v2 profile")
+    parser.add_argument(
+        "--compare-backends",
+        action="store_true",
+        help="Alternate reference and Numba calls and require complete result equality before comparing cost",
+    )
     parser.add_argument("--host-label", default=None, help="CPU and allocation description for the receipt")
     options = parser.parse_args()
     if options.repetitions < 1:
@@ -191,7 +232,9 @@ def main() -> None:
                 "implementation": implementation,
                 "flux_shape": options.flux_shape,
                 "results": [
-                    _case(s, r, w, t, m, options.repetitions, implementation, options.flux_shape)
+                    _case(
+                        s, r, w, t, m, options.repetitions, implementation, options.flux_shape, options.compare_backends
+                    )
                     for s, r, w, t in ((2, 3, 4, 48), (11, 17, 20, 200), (60, 90, 40, 384))
                     for m in (0.8, 1.0)
                 ],

@@ -378,3 +378,27 @@ def test_ordinary_recession_exhaustion_and_delay_refuse_instead_of_clipping() ->
     delayed = Catchment((source, Control(8, translation_increments=1), Control(7)), (1.0,))
     with pytest.raises(RoutingNumericalError, match="storage or translation"):
         calculate_prepared_storm(prepare_catchment(delayed, kc=0.04, m=1), storm, losses=Losses(0, 0))
+
+
+@pytest.mark.parametrize(
+    ("k", "step", "incoming"),
+    [
+        (1.0, 1.0, math.ulp(0.0)),
+        (0.0044632230421328255, 0.03125, 2.9949093861663356e-265),
+        (0.017852892168531302, 0.015625, 5.870263264676715e-253),
+    ],
+)
+def test_fixed_dry_front_transfers_unrepresentable_storage(k: float, step: float, incoming: float) -> None:
+    """Retain both adjacent-root failures from the 90-reach nonlinear benchmark."""
+    endpoints = (0.0, 2.0 * incoming)
+    flow, _ = route_conservative_reach(
+        ConservativeFlow(endpoints, (incoming,), (endpoints,)), coefficient_k=k, exponent_m=0.8, time_step_hours=step
+    )
+    q = flow.samples_m3_s[-1]
+    mean = flow.interval_means_m3_s[0]
+    assert 0.0 <= q < float.fromhex("0x1p-1022")
+    assert k * q**0.8 + step * mean == pytest.approx(step * incoming, rel=1e-12, abs=0.0)
+    if q == 0.0:
+        assert mean == incoming
+    if mean != 0.5 * q:
+        assert flow.interval_fluxes_m3_s == ((mean, mean),)

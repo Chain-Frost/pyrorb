@@ -7,6 +7,7 @@ engineering method (ENGINEERING_METHOD.md) and native qualification
 """
 
 import math
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from importlib import import_module
@@ -367,7 +368,7 @@ def _adaptive_nonlinear_root(
     """Adaptive root with safeguarded Newton and precision-boundary handling.
 
     Keep the JIT-compatible legacy root unchanged: binary64 ulp/adjacency
-    checks belong only to the independent adaptive candidate.
+    checks belong to the independent conservative methods.
     """
     lower = 0.0
     f_lower = -target
@@ -400,7 +401,7 @@ def _adaptive_nonlinear_root(
         candidate = lower + (upper - lower) * (-f_lower / (f_upper - f_lower))
         if not lower < candidate < upper:
             if target < 1e-150 and math.nextafter(lower, upper) == upper:
-                # No representable interior discharge. The adaptive caller
+                # No representable interior discharge. The conservative caller
                 # uses the actual flux from the lower stored state.
                 return lower
             candidate = 0.5 * (lower + upper)
@@ -632,6 +633,9 @@ def linear_source_flow(inflow: Sequence[float], *, substeps: int, retain_flux: b
     return ConservativeFlow(tuple(samples), means, tuple(pairwise(samples)) if retain_flux else ())
 
 
+_MIN_NORMAL_DISCHARGE = sys.float_info.min
+
+
 def _adaptive_tiny_step(
     previous: float,
     mean_inflow: float,
@@ -642,8 +646,9 @@ def _adaptive_tiny_step(
     weight: float,
     target: float,
     implicit: bool,
+    adaptive_precision: bool,
 ) -> tuple[float, float, bool]:
-    """Resolve a vanishing dry-tail root without losing unrepresentable water."""
+    """Resolve a vanishing root without losing unrepresentable water."""
     smallest = _positive_ulp(0.0)
     if m == 1.0:
         # The linear storage law needs neither the general power evaluation
@@ -657,7 +662,9 @@ def _adaptive_tiny_step(
             else _adaptive_nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow)
         )
         residual = _residual(outflow, k, m, weight, target)
-    if abs(residual) <= max(1e-12 * target, 8.0 * _positive_ulp(target)):
+    # A fixed dry front with no representable stored discharge must
+    # pass all inflow through, even when the target is only a few ulps.
+    if (adaptive_precision or outflow > 0.0) and abs(residual) <= max(1e-12 * target, 8.0 * _positive_ulp(target)):
         return outflow, outflow if implicit else 0.5 * previous + 0.5 * outflow, implicit
     # The lower representable state keeps storage within available volume.
     # Explicitly forward its actual interval flux, even if endpoint Q is zero.
@@ -694,8 +701,16 @@ def _conservative_step(
     if not math.isfinite(target) or target < 0.0:
         message = "Nonrepresentable conservative routing target."
         raise RoutingNumericalError(message)
-    if adaptive_precision and 0.0 < target < 1e-150:
-        return _adaptive_tiny_step(previous, mean_inflow, k, m, step, stored, weight, target, implicit)
+    # At a dry front the fixed-grid residual budget is also scaled by
+    # target = step * mean_inflow. If the endpoint must be subnormal,
+    # adjacent discharges can straddle the root. Retain the lower storage
+    # and forward the unresolved volume through the actual interval flux.
+    if 0.0 < target < 1e-150 and (
+        adaptive_precision or (previous == 0.0 and m < 1.0 and target < _storage_term(_MIN_NORMAL_DISCHARGE, k, m))
+    ):
+        return _adaptive_tiny_step(
+            previous, mean_inflow, k, m, step, stored, weight, target, implicit, adaptive_precision
+        )
     if target == 0.0:
         outflow = 0.0
     elif m == 1.0:
@@ -743,7 +758,7 @@ def route_conservative_reach(
         Downstream samples and actual interval-average fluxes on the same
         routing grid. The interval means are the values to use for volume.
     implicit_steps : int
-        Number of intervals using an implicit Euler step. Zero for a
+        Number of implicit Euler or precision-boundary flux steps. Zero for a
         zero-storage reach.
 
     Raises
