@@ -255,8 +255,29 @@ class Target:
 class Scores:
     """Report calculated minus observed errors and dimensionless efficiencies.
 
-    Missing or undefined metrics are None. RMSE uses m³/s, first-peak
-    time error uses hours and volume error uses m³.
+    Attributes
+    ----------
+    rmse_m3_s : float or None
+        Root mean square of aligned discharge residuals in m³/s.
+    peak_error_m3_s : float or None
+        Signed difference between simulated and observed peak flows in m³/s.
+    peak_error_pct : float or None
+        Signed peak error as a percentage of the observed peak. Undefined at
+        an observed peak of zero.
+    first_peak_error_h : float or None
+        Signed difference in first-peak time in physical hours. Undefined
+        if either hydrograph is entirely dry.
+    volume_error_m3 : float or None
+        Signed difference in physical trapezoidal volume in m³.
+    nse, kge : float or None
+        Dimensionless Nash-Sutcliffe and original Kling-Gupta efficiencies.
+        Undefined when required statistics are unavailable.
+
+    Notes
+    -----
+    Signed errors subtract the observation from the simulation. A scalar
+    target supplies only its corresponding errors. A hydrograph target
+    can supply all metrics where defined.
     """
 
     rmse_m3_s: float | None
@@ -375,6 +396,16 @@ def score(target: Target, hours: tuple[float, ...], discharge_m3_s: tuple[float,
        conceptual models, Part I, Journal of Hydrology 10, 282-290.
     .. [2] Gupta et al. (2009), Decomposition of the mean squared error
        and NSE performance criteria, Journal of Hydrology 377, 80-91.
+
+    Examples
+    --------
+    An observed peak of 2 m³/s and a simulated peak of 3 m³/s give a
+    positive peak error. The scalar observation supplies no volume.
+
+    >>> target = Target(event_id="event", print_id="outlet", peak_m3_s=2.0)
+    >>> result = score(target, (0.0, 0.5, 1.0), (0.0, 3.0, 0.0))
+    >>> result.peak_error_m3_s, result.peak_error_pct, result.volume_error_m3
+    (1.0, 50.0, None)
     """
     _series(hours, discharge_m3_s)
     predicted = max(discharge_m3_s)

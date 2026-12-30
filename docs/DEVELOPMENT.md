@@ -106,10 +106,13 @@ the [source register](SOURCES.md) and the implementation before editing examples
 
 `repo-scripts/check_local.py` scopes Ruff's NumPy rules and pytest
 `--doctest-modules` to the five paths in `DOCUMENTED`. The ordinary pytest run
-includes [six numpydoc checks](../tests/test_scientific_documentation.py)
-for missing, unknown or misordered parameters (PR01–PR03) and missing return
-descriptions (RT03). A missing Returns section is outside RT03. Review units,
-equations and engine limits manually. Keep numerical assertions in regression tests.
+uses [numpydoc on six calculations](../tests/test_scientific_documentation.py).
+It checks recognised sections and order (GL06–GL07), parameters (PR01–PR10),
+returns (RT01–RT05), yields for generators (YD01) and descriptions in existing
+See Also sections (SA02–SA04). RT01 uses the callable's source to detect a
+value-producing return. Test fixtures verify the diagnostics and show that a
+function returning only None can omit Returns. Review units, equations and
+engine limits manually. Keep numerical assertions in regression tests.
 
 ## Compare implementations
 
