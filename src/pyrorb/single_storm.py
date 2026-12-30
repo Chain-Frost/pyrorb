@@ -2321,22 +2321,24 @@ def calculate_prepared_adaptive_storm(
     Returns
     -------
     AdaptiveStormResult
-        Sampled discharges on the original reporting clock, actual interval
-        flux and sampled storage in cubic metres, and local routing work counts.
+        Discharge in m³/s on the original reporting clock, integrated interval
+        volumes and sampled storage in m³, and local routing work counts.
 
     Raises
     ------
     RoutingDomainError
         If the grid, forcing or requested control profile is unsupported.
     RoutingNumericalError
-        If subdivision cannot satisfy the numerical requirements within the bounds.
+        If a routing step fails numerically or a continuity check fails.
     ReachImplementationUnavailableError
         If the selected backend is unavailable.
 
     Notes
     -----
     The method refines the internal routing intervals when required and
-    passes actual flux downstream. Reporting times remain evenly spaced.
+    passes actual flux downstream. At the minimum step the solver accepts
+    a valid step without a further local error comparison. Reporting times
+    remain evenly spaced.
     Select this method explicitly for applicable control profiles.
     See the PyRORB engine and CMD feature matrix guides for the profile limits
     and separate native validation status.

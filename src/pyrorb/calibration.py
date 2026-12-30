@@ -291,6 +291,8 @@ def physical_volume_m3(hours: tuple[float, ...], discharge_m3_s: tuple[float, ..
     ------
     ValueError
         If lengths disagree, samples or clock are invalid, or volume is nonfinite.
+    OverflowError
+        If summing the trapezoid contributions overflows.
 
     Notes
     -----
@@ -354,6 +356,8 @@ def score(target: Target, hours: tuple[float, ...], discharge_m3_s: tuple[float,
     ------
     ValueError
         If samples are invalid, clocks differ or a computed score is nonfinite.
+    OverflowError
+        If an intermediate calculation such as squaring a residual overflows.
 
     Notes
     -----
