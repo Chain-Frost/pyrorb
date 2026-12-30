@@ -449,3 +449,53 @@ adaptive profiles on all 13 cases. The v1 result records matched the
 and Numba time from 14.3 to 36.8 ms. These shared-host measurements
 exclude compilation and do not predict Monte Carlo throughput. Keep
 v2 opt-in while evaluating wider workloads.
+
+## Adaptive v2 integration resolution on a fixed clock
+
+Reducing the report interval can leave the accepted integration mesh unchanged.
+Use [the manufactured recession regression](../../tests/test_adaptive_convergence.py)
+to separate those variables. Sixteen reporting intervals of 0.25 hours cover
+the same four-hour recession in each run. Each dry interval carries 8, 16, 32,
+or 64 equal incoming flux segments. Their endpoints are all zero, so inserting
+these dyadic breakpoints preserves both the forcing and the exact solution.
+The adaptive reach cannot step across an incoming breakpoint. The test counts
+accepted steps and verifies that no further splitting or implicit fallback
+occurs on this mesh. It compares every reported ordinate against the analytical
+storage recession and checks integrated release plus final storage. The
+convergence check covers smooth recession at four initial discharges for
+`m` values of 0.5, 0.8, 1.0 and 1.2. Finite-time extinction can activate
+a different step rule, as documented in [the #519 qualification](https://github.com/Chain-Frost/pyrorb/pull/519).
+
+The [mixed-network tests](../../tests/test_area_free_channel_routing.py) retain
+the public area-free prescribed pulse and combine one natural reach, parametric
+fixed storage, and a one-hour transport delay. On a one-hour clock the linear
+reference uses the closed-form ramp response of two cascaded reservoirs.
+The optional SciPy reference repeats the nonlinear storage-state integration
+at two DOP853 resolutions and uses a half-hour reporting clock. Both tests verify
+intermediate and terminal hydrographs, first reporting-peak indices, actual
+interval and event volumes, nonempty storage remaining at the finite horizon,
+and transfer of the exact modeled interval flux across the delay. Run the
+nonlinear reference with the existing `research` extra.
+
+### Scope and recommendation
+
+The conservative mixed path admits bounded ungauged parametric storage without
+drawdown or elevation state. The typed-model gate requires a reporting interval
+at most `2 ks` for `ms=1`, or at most 0.5 h with `ks >= 2` for `ms=0.8`.
+A positive translation delay must be an integer number of reporting intervals
+and at most half the sample horizon. Adaptive routing
+currently gates storage or translation without a channel transfer. The fixed
+conservative path applies the same mixed-control storage and delay checks
+without that adaptive admission gate. More general translation times, tabular
+storage, elevation/drawdown, generated mixed-event inputs and historical
+catchments require their own evidence.
+
+The established public benchmark can compare v2 with v1 using
+`python repo-scripts/benchmark_adaptive_routing.py --implementation numba --flux-shape`.
+Omit the flag for v1. Compare warmed medians, fixed-grid errors and accepted
+steps for matched workloads on the same interpreter and host. The existing
+#519 prepared-event measurements show an accuracy and runtime tradeoff. Retain
+v2 as an explicit profile while broader retained-case, equal-accuracy
+performance and mixed-control qualification is open. The private M17 replay
+above qualifies the earlier v1 profile. A v2 replay requires the original
+custody parts and the frozen plan in a private execution environment.

@@ -3,10 +3,11 @@
 import json
 import math
 import os
+from collections.abc import Callable
 from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import Protocol, TypedDict, cast
 
 import pytest
 
@@ -18,7 +19,14 @@ from pyrorb.engine_types import (
     CONSERVATIVE_THETA_PROFILE,
     EngineSelection,
 )
-from pyrorb.integration import RunResult, parse_run_bytes, prepare_run_model, run_conservative_model, run_model
+from pyrorb.integration import (
+    RunInputError,
+    RunResult,
+    parse_run_bytes,
+    prepare_run_model,
+    run_conservative_model,
+    run_model,
+)
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_json import import_rorb_project, write_project
 from pyrorb.reach_routing import ReachImplementation, storage_volume
@@ -507,3 +515,131 @@ def test_area_free_transfer_storage_and_delay_public_dispatch(tmp_path: Path, pr
         assert packed.hydrographs == result.hydrographs
         assert packed.diagnostic_flows == result.diagnostic_flows
         assert packed.python_diagnostics == result.python_diagnostics
+
+
+_MIXED_CATG = CATG.replace(b"7\nOutlet", b"16\nBasin\n0,0,2,1,-99\n0,-99\n18,1,-99\n7\nOutlet")
+_MIXED_STM = STM.replace(b"1,48,-99", b"1,8,-99")
+_MIXED_INLET = (0.0, 8.0, 16.0, 8.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+def _assert_mixed_storage_delay(
+    numerical: ConservativeStormResult,
+    inlet_q: tuple[float, ...],
+    reach_q: tuple[float, ...],
+    basin_q: tuple[float, ...],
+    basin_cumulative_volume: tuple[float, ...],
+) -> None:
+    shift = round(1 / numerical.dt_hours)
+    inlet, terminal = numerical.outlets_m3_s
+    assert inlet == inlet_q
+    (reach,) = numerical.reach_balances
+    (basin,) = numerical.fixed_storage_balances
+    (delay,) = numerical.translation_balances
+    assert reach.outflow_volume_m3 == basin.continuity.inflow_volume_m3
+    assert basin.continuity.outflow_volume_m3 == delay.inflow_volume_m3
+    assert delay.outflow_volume_m3 == (0.0,) * shift + delay.inflow_volume_m3[:-shift]
+    assert delay.storage_m3 == tuple(
+        math.fsum(delay.inflow_volume_m3[max(0, i - shift) : i]) for i in range(len(inlet))
+    )
+    assert numerical.outlet_interval_volumes_m3[-1] == delay.outflow_volume_m3
+
+    for actual, exact in (
+        (basin.inflow_m3_s, reach_q),
+        (basin.outflow_m3_s, basin_q),
+        (terminal, (0.0,) * shift + basin_q[:-shift]),
+    ):
+        assert actual.index(max(actual)) == exact.index(max(exact))
+        assert actual == pytest.approx(exact, rel=0, abs=5e-4 * max(exact))
+
+    reference_volume = (0.0,) * shift + tuple(b - a for a, b in pairwise(basin_cumulative_volume[:-shift]))
+    physical_volume = math.fsum(delay.outflow_volume_m3)
+    assert delay.outflow_volume_m3 == pytest.approx(reference_volume, rel=0, abs=5e-4 * max(reference_volume))
+    assert physical_volume == pytest.approx(basin_cumulative_volume[-shift - 1], rel=5e-4)
+    stored = reach.storage_m3[-1] + basin.continuity.storage_m3[-1] + delay.storage_m3[-1]
+    assert stored > 0.0
+    assert physical_volume + stored == pytest.approx(115200.0, rel=1e-9)
+
+
+def test_adaptive_v2_mixed_storage_and_delay_against_linear_solution() -> None:
+    model = parse_run_bytes(PAR, _MIXED_CATG, _MIXED_STM).model
+    result = run_conservative_model(model, routing_substeps=None, adaptive="flux-shape").numerical
+    assert isinstance(result, ConservativeStormResult)
+    assert result.dt_hours == 1.0
+
+    def ramp_response(t: int) -> tuple[float, float, float]:
+        # Unit-ramp responses of the reach and two-reservoir cascade, and the
+        # integral of the cascade response. Both reservoir time constants are 2 h.
+        if t <= 0:
+            return 0.0, 0.0, 0.0
+        decay = math.exp(-t / 2)
+        return t - 2 + 2 * decay, t - 4 + (t + 4) * decay, t * t / 2 - 4 * t + 12 - 2 * (t + 6) * decay
+
+    reach_q: list[float] = []
+    basin_q: list[float] = []
+    cumulative: list[float] = []
+    for t in range(len(_MIXED_INLET)):
+        a, b, c = (
+            8 * x - 16 * y + 8 * z
+            for x, y, z in zip(ramp_response(t), ramp_response(t - 2), ramp_response(t - 4), strict=True)
+        )
+        reach_q.append(a)
+        basin_q.append(b)
+        cumulative.append(3600 * c)
+    _assert_mixed_storage_delay(result, _MIXED_INLET, tuple(reach_q), tuple(basin_q), tuple(cumulative))
+
+
+def test_conservative_mixed_nonlinear_storage_reporting_limit() -> None:
+    catg = _MIXED_CATG.replace(b"0,0,2,1,-99", b"0,0,2,0.8,-99")
+    model = parse_run_bytes(PAR, catg, _MIXED_STM).model
+    with pytest.raises(RunInputError, match=r"ms=0\.8 with ks >= 2 and timestep <= 0\.5 h"):
+        run_conservative_model(model, routing_substeps=None, adaptive="flux-shape")
+
+
+class _Dop853Result(Protocol):
+    success: bool
+    y: list[list[float]]
+
+
+def test_adaptive_v2_mixed_nonlinear_storage_and_delay_against_dop853() -> None:
+    scipy_integrate = pytest.importorskip("scipy.integrate")
+    solve_ivp = cast("Callable[..., _Dop853Result]", scipy_integrate.solve_ivp)
+    par = PAR.replace(b"0.5,1", b"0.5,0.8")
+    catg = _MIXED_CATG.replace(b"0,0,2,1,-99", b"0,0,2,0.8,-99").replace(b"18,1,-99", b"18,2,-99")
+    stm = b"Test hydrograph\nDESIGN\n0.5,16,-99\n0,8,-99\nInlet pulse\n0,4,8,12,16,12,8,4,0,-99\n"
+    model = parse_run_bytes(par, catg, stm).model
+    result = run_conservative_model(model, routing_substeps=None, adaptive="flux-shape").numerical
+    assert isinstance(result, ConservativeStormResult)
+    dt = 0.5
+    assert result.dt_hours == dt
+    inlet = (0.0, 4.0, 8.0, 12.0, 16.0, 12.0, 8.0, 4.0, 0.0) + (0.0,) * 8
+
+    def reference(rtol: float, atol: float, max_step: float) -> tuple[tuple[float, ...], ...]:
+        # Work in discharge-hours. Integrate each linear forcing interval
+        # separately. The third state integrates the basin outflow.
+        state = (0.0, 0.0, 0.0)
+        states = [state]
+
+        def rhs(t: float, y: tuple[float, ...], left: float, right: float) -> tuple[float, float, float]:
+            q1 = (max(y[0], 0.0) / 2) ** 1.25
+            q2 = (max(y[1], 0.0) / 2) ** 1.25
+            return left + (right - left) * t / dt - q1, q1 - q2, q2
+
+        for left, right in pairwise(inlet):
+            finished = solve_ivp(
+                rhs, (0, dt), state, args=(left, right), method="DOP853", rtol=rtol, atol=atol, max_step=max_step
+            )
+            assert finished.success
+            state = finished.y[0][-1], finished.y[1][-1], finished.y[2][-1]
+            states.append(state)
+        return (
+            tuple((max(s1, 0.0) / 2) ** 1.25 for s1, _, _ in states),
+            tuple((max(s2, 0.0) / 2) ** 1.25 for _, s2, _ in states),
+            tuple(3600 * volume for _, _, volume in states),
+        )
+
+    coarse = reference(1e-10, 1e-12, 1 / 32)
+    fine = reference(1e-12, 1e-14, 1 / 64)
+    for series, refined in zip(coarse, fine, strict=True):
+        assert series == pytest.approx(refined, rel=1e-9, abs=1e-9)
+    reach_q, basin_q, cumulative = fine
+    _assert_mixed_storage_delay(result, inlet, reach_q, basin_q, cumulative)
