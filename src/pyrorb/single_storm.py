@@ -21,6 +21,7 @@ from typing import Generic, Literal, TypeVar
 from pyrorb.reach_routing import (
     ADAPTIVE_LOCAL_RELATIVE_TOLERANCE,
     ADAPTIVE_NEGLIGIBLE_FLOW_RATIO,
+    ADAPTIVE_SHAPE_TOLERANCE,
     MAX_ADAPTIVE_SUBSTEPS,
     MAX_ADAPTIVE_TICKS,
     AdaptiveFlow,
@@ -521,9 +522,9 @@ class ConservativeStormResult(StormResult):
     channel_transfer_balances: tuple[ConservativeChannelTransferBalance, ...] = ()
     translation_balances: tuple[ConservativeReachBalance, ...] = ()
     fixed_storage_balances: tuple[ConservativeFixedStorageBalance, ...] = ()
-    routing_method: Literal["conservative-theta/1", "conservative-adaptive/1", "engineering-v1"] = (
-        "conservative-theta/1"
-    )
+    routing_method: Literal[
+        "conservative-theta/1", "conservative-adaptive/1", "conservative-adaptive/2", "engineering-v1"
+    ] = "conservative-theta/1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -2437,8 +2438,9 @@ def calculate_prepared_adaptive_storm(
     losses: Losses,
     reach_implementation: ReachImplementation = "reference",
     prescribed_transfers: tuple[tuple[int, int, tuple[float, ...]], ...] = (),
+    flux_shape: bool = False,
 ) -> AdaptiveStormResult:
-    """Route the conservative-adaptive/1 method with local dyadic subdivision.
+    """Route the selected adaptive method with local dyadic subdivision.
 
     Parameters
     ----------
@@ -2450,6 +2452,8 @@ def calculate_prepared_adaptive_storm(
         Catchment losses, subject to overrides for interstation parameter areas.
     reach_implementation : ReachImplementation, optional
         Explicit adaptive reach backend.
+    flux_shape : bool, default=False
+        Select v2 endpoint and midpoint refinement.
     prescribed_transfers : tuple of tuple, optional
         Prescribed channel input on the reporting grid. See
         `calculate_prepared_storm` for the indices and units.
@@ -2510,10 +2514,11 @@ def calculate_prepared_adaptive_storm(
             packed,
             transfer_grid=transfer_grid,
             horizon=storm.calculation_increments + 1,
+            flux_shape=flux_shape,
             unpack=PackedFlow.unpack,
             pack=PackedFlow.pack,
             lift=PackedFlow.source,
-            route_reach=lambda flow, k, m: workspace.route(flow, k, m, hours),
+            route_reach=lambda flow, k, m: workspace.route(flow, k, m, hours, flux_shape),
             combine=workspace.combine,
             samples=lambda flow: tuple(flow.samples_m3_s),
             volumes=lambda flow: flow.volumes(hours),
@@ -2526,10 +2531,13 @@ def calculate_prepared_adaptive_storm(
         tuple(adaptive_source_flow(source) for source in sources),
         transfer_grid=transfer_grid,
         horizon=storm.calculation_increments + 1,
+        flux_shape=flux_shape,
         unpack=lambda flow: flow,
         pack=lambda flow: flow,
         lift=adaptive_source_flow,
-        route_reach=lambda flow, k, m: route_adaptive_reach(flow, coefficient_k=k, exponent_m=m, time_step_hours=hours),
+        route_reach=lambda flow, k, m: route_adaptive_reach(
+            flow, coefficient_k=k, exponent_m=m, time_step_hours=hours, flux_shape=flux_shape
+        ),
         combine=combine_adaptive_flows,
         samples=lambda flow: flow.samples_m3_s,
         volumes=lambda flow: adaptive_interval_volumes(flow, hours),
@@ -2546,6 +2554,7 @@ def _adaptive_network_result(
     transfer_grid: dict[int, tuple[float, ...]],
     horizon: int,
     pack: Callable[[AdaptiveFlow], _Flow],
+    flux_shape: bool,
     unpack: Callable[[_Flow], AdaptiveFlow],
     lift: Callable[[tuple[float, ...]], _Flow],
     route_reach: Callable[[_Flow, float, float], tuple[_Flow, AdaptiveSteps]],
@@ -2646,7 +2655,8 @@ def _adaptive_network_result(
         translations=tuple(controls.translations),
         translation_balances=tuple(controls.translation_balances),
         fixed_storage_balances=tuple(controls.storage_balances),
-        routing_method="conservative-adaptive/1",
+        routing_method="conservative-adaptive/2" if flux_shape else "conservative-adaptive/1",
+        local_relative_tolerance=ADAPTIVE_SHAPE_TOLERANCE if flux_shape else ADAPTIVE_LOCAL_RELATIVE_TOLERANCE,
     )
 
 

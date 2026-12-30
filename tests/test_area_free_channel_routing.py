@@ -12,7 +12,12 @@ import pytest
 
 from pyrorb.cmd_engine import CmdImplementation
 from pyrorb.engine_execution import run_engine_project
-from pyrorb.engine_types import CONSERVATIVE_ADAPTIVE_PROFILE, CONSERVATIVE_THETA_PROFILE, EngineSelection
+from pyrorb.engine_types import (
+    CONSERVATIVE_ADAPTIVE_PROFILE,
+    CONSERVATIVE_ADAPTIVE_V2_PROFILE,
+    CONSERVATIVE_THETA_PROFILE,
+    EngineSelection,
+)
 from pyrorb.integration import RunResult, parse_run_bytes, prepare_run_model, run_conservative_model, run_model
 from pyrorb.parity_metrics import assess_printed_parity
 from pyrorb.project_json import import_rorb_project, write_project
@@ -281,7 +286,9 @@ def _assert_independent_area_free_branches(result: RunResult) -> None:
     assert residual == pytest.approx(5400 * routed_a[-1] + storage.volume[-1] + 7200 * terminal[-1], abs=1e-7)
 
 
-@pytest.mark.parametrize("profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE])
+@pytest.mark.parametrize(
+    "profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE, CONSERVATIVE_ADAPTIVE_V2_PROFILE]
+)
 def test_conservative_area_free_nonlinear_actual_volume_and_sites(profile: str, tmp_path: Path) -> None:
     name = "area-free-nonlinear"
     case = _NATIVE_NETWORKS[name]
@@ -315,12 +322,141 @@ def test_conservative_area_free_nonlinear_actual_volume_and_sites(profile: str, 
         assert compiled.python_diagnostics == output.python_diagnostics
 
 
+def test_adaptive_flux_shape_area_free_against_storage_ode() -> None:
+    case = _NATIVE_NETWORKS["area-free-nonlinear"]
+    par = PAR.replace(b"0.5,1", f"0.5,{case['m']}".encode())
+    model = parse_run_bytes(par, case["catchment"].encode(), case["storm"].encode()).model
+    result = run_conservative_model(model, routing_substeps=None, adaptive="flux-shape").numerical
+    assert isinstance(result, ConservativeStormResult)
+    assert result.routing_method == "conservative-adaptive/2"
+    assert result.dt_hours == 0.5
+    inlet, first, outlet = result.outlets_m3_s
+    assert inlet == (0.0, 1.0, 3.0, 8.0, 10.0, 8.0, 4.0, 1.0, 0.0, 0.0, 3.0, 0.0) + (0.0,) * 37
+
+    # Independent DOP853 reference (rtol=1e-12, atol=1e-14, max step 0.5/64 h).
+    # Start both reaches dry and integrate each 0.5 h interval with the inlet above
+    # interpolated linearly. With time in hours and storage divided by 3600, the
+    # derivatives are Q_inlet - Q1 and Q1 - Q2, where Qi = (Si / ki)**1.25
+    # and (k1, k2) = (2, 3.5).
+    first_reference = (
+        0.0,
+        0.070541196,
+        0.485602541,
+        1.897607099,
+        4.213895957,
+        5.868838219,
+        5.862667531,
+        4.639546337,
+        3.237056984,
+        2.212786388,
+        2.023260482,
+        1.839670379,
+        1.307965026,
+        0.950422642,
+        0.703987415,
+        0.530391789,
+        0.405714577,
+        0.314604858,
+        0.246977728,
+        0.196066657,
+        0.157244240,
+        0.127290687,
+        0.103929960,
+        0.085529698,
+        0.070903495,
+        0.059178409,
+        0.049704798,
+        0.041994071,
+        0.035675134,
+        0.030463538,
+        0.026139372,
+        0.022531248,
+        0.019504581,
+        0.016952935,
+        0.014791568,
+        0.012952582,
+        0.011381249,
+        0.010033205,
+        0.008872296,
+        0.007868905,
+        0.006998651,
+        0.006241375,
+        0.005580329,
+        0.005001544,
+        0.004493324,
+        0.004045830,
+        0.003650766,
+        0.003301101,
+        0.002990865,
+    )
+    outlet_reference = (
+        0.0,
+        0.000674823,
+        0.015538753,
+        0.117730422,
+        0.500262402,
+        1.244312552,
+        2.099872277,
+        2.711369163,
+        2.944130048,
+        2.889194827,
+        2.717717511,
+        2.580003926,
+        2.380793567,
+        2.140270530,
+        1.894352278,
+        1.661190715,
+        1.448924594,
+        1.260213531,
+        1.094841853,
+        0.951191783,
+        0.827061755,
+        0.720108292,
+        0.628073271,
+        0.548890285,
+        0.480724256,
+        0.421975409,
+        0.371265366,
+        0.327415347,
+        0.289421940,
+        0.256433335,
+        0.227727405,
+        0.202692198,
+        0.180808972,
+        0.161637628,
+        0.144804338,
+        0.129991093,
+        0.116926912,
+        0.105380461,
+        0.095153866,
+        0.086077539,
+        0.078005829,
+        0.070813384,
+        0.064392097,
+        0.058648538,
+        0.053501792,
+        0.048881641,
+        0.044727021,
+        0.040984725,
+        0.037608300,
+    )
+    for site, actual, reference, peak_hours in (
+        ("first reach", first, first_reference, 2.5),
+        ("outlet", outlet, outlet_reference, 4.0),
+    ):
+        max_error_ratio = max(abs(q - expected) for q, expected in zip(actual, reference, strict=True)) / max(reference)
+        assert max_error_ratio < 0.0005, (site, max_error_ratio)
+        assert actual.index(max(actual)) * result.dt_hours == peak_hours, site
+
+
 @pytest.mark.parametrize(
     ("profile", "implementation"),
     [
         (CONSERVATIVE_THETA_PROFILE, "reference"),
         (CONSERVATIVE_ADAPTIVE_PROFILE, "reference"),
         (CONSERVATIVE_ADAPTIVE_PROFILE, "numba"),
+        (CONSERVATIVE_ADAPTIVE_V2_PROFILE, "reference"),
+        (CONSERVATIVE_ADAPTIVE_V2_PROFILE, "numba"),
         ("engineering-v1", "numba"),
     ],
 )
@@ -349,7 +485,9 @@ def test_area_free_transfer_storage_public_diagnostics(
         assert "fixed_storage_balances" in result.python_diagnostics
 
 
-@pytest.mark.parametrize("profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE])
+@pytest.mark.parametrize(
+    "profile", [CONSERVATIVE_THETA_PROFILE, CONSERVATIVE_ADAPTIVE_PROFILE, CONSERVATIVE_ADAPTIVE_V2_PROFILE]
+)
 def test_area_free_transfer_storage_and_delay_public_dispatch(tmp_path: Path, profile: str) -> None:
     catchment = CATG.replace(b"7\nOutlet", b"16\nBasin\n0,0,2,1,-99\n0,-99\n18,1,-99\n7\nOutlet")
     path = _project(tmp_path, PAR, STM, catchment)

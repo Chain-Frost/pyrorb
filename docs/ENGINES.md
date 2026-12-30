@@ -21,9 +21,11 @@ For [event batches](PROJECT_BATCH_MVP.md), verify each event's status and
 output sites. Check the [compatibility contract](COMPATIBILITY.md) before
 interpreting numerical agreement.
 
-The independent engine also offers the explicit `python/conservative-adaptive-v1`
-profile for bounded ordinary reaches. Select it deliberately; neither the default
-nor existing saved selections change. Internal subdivisions are invisible in
+Select `python/conservative-adaptive-v2` to check both the endpoint and the
+shape of flow passed downstream. [Independent reference tests](validation/conservative-routing.md#adaptive-v2-and-fixed-grid-continuity)
+show the effect on transfer accuracy, peak timing and cost.
+`python/conservative-adaptive-v1` retains its original endpoint check.
+Neither profile changes the default or migrates saved selections. Internal subdivisions are invisible in
 the hydrograph reporting clock. See the [adaptive qualification receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-27-adaptive-conservative-routing.md)
 for its initial limitations and measured performance, and the [ENG4 optimisation receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-27-eng4-adaptive-performance.md) for optional compiled routing and adverse timing cases.
 

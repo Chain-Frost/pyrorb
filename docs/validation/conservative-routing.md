@@ -361,7 +361,7 @@ The physical ledger used rainfall excess, actual external transfers, physical te
 
 A separate DOP853 check of the lateral-prescribed witness integrated the three storage equations on the published piecewise-linear forcing. Two tight solver tolerances agreed within 3.84 × 10⁻¹⁵ m³/s at the outlet grid. The outlet max error and event volume difference were 0.0001772 m³/s and +0.003024 m³ at fixed128, compared with 0.038564 m³/s and +2.42471 m³ for adaptive. This supports the fixed refinement for that witness. The adaptive output closes the physical ledger across the cohort but differs materially from the fixed-step limit at some sites. Acceptance thresholds and independent numerical references for the remaining cases are still required for broader scientific qualification.
 
-### Replacement decision
+### Replacement decision for adaptive v1
 
 Keep adaptive opt-in. [Reproduction scripts and independent ODEs](https://github.com/Chain-Frost/pyrorb/issues/103#issuecomment-8214273500)
 confirm the intermediate first-reach peak at 2.5 h for the area-free
@@ -373,6 +373,79 @@ of the formula withdrawal. These are case-specific measurements.
 Adaptive is a promising choice for networks within its tested scope.
 Standalone storage and translation, tabulated free-weir storage, some
 delay layouts, legacy entry points and compiled Monte Carlo lack equivalent
-coverage. Long horizons also face the adaptive tick limit. Qualify those
-controls, investigate the peak shift and cross-ISA refusal, and verify
-generated-event replay and throughput before changing defaults.
+coverage. Long horizons also face the adaptive tick limit. The follow-up below addresses the peak shift and cross-ISA refusal.
+Wider control coverage and workload qualification remain open.
+
+### Adaptive v2 and fixed-grid continuity
+
+The v1 endpoint test can accept a step whose linear interpolation misses
+the curvature of the hydrograph. Clipping a withdrawal can amplify that
+error in the remaining discharge. Following the [flux-shape study](../work/2026-12-27-eng9-adaptive-flux-shape.md),
+v2 checks the midpoint using the existing half-step trial. The two local
+checks share a relative threshold of 0.00025. This is one quarter of the
+v1 threshold and gave an accuracy margin on the three affected models.
+The minimum step, reporting clock, volume integration, implicit and
+precision safeguards are unchanged. Saved v1 selections retain their
+previous behaviour, including the documented limitations.
+
+The fixed-grid failure had a different cause. At reach 3, interval 7 of
+the cross-ISA inflow case, all 256 nonlinear substep residuals had the
+same sign. The original solve scaled its stopping criterion by the whole
+storage target. This allowed an accumulated 8.57444e-5 m³ discrepancy
+against a 6.06852e-5 m³ interval limit. The fixed solver now also caps the
+residual by the substep flux scale, allowing for binary64 spacing and the
+storage exponent within the original tolerance. The reporting residual
+fell to −2.62e-10 m³. The continuity gate is unchanged. Fixed results can
+differ slightly at any resolution.
+
+#### Independent storage equations
+
+Maximum absolute ordinate errors below are percentages of each DOP853
+reference peak. Terminal volume differences integrate actual routed flux
+and subtract the independent volume. The regression tests check both
+series in each of the first three cases against a case-specific 0.05%
+limit. This is an empirical test budget, not a global error guarantee.
+
+| Case | Internal v1 → v2 (%) | Outlet v1 → v2 (%) | v2 terminal difference (m³) |
+| --- | ---: | ---: | ---: |
+| Area-free nonlinear | 0.28742 → 0.00792 | 0.40929 → 0.00526 | +0.14558 |
+| Table inflow | 0.42041 → 0.01073 | 0.15770 → 0.00536 | +0.18146 |
+| Formula withdrawal | 1.44123 → 0.02617 | 0.37676 → 0.00715 | −0.02712 |
+| Prescribed lateral | — | 0.15071 → 0.00603 | +0.05970 |
+
+The nonlinear first reach now peaks at sample 5 (2.5 h), matching
+the independent solution. Its outlet still peaks at 4 h.
+
+#### Convergence, conservation and cost
+
+Use the same inputs, hashes, accounting and seven rotated repetitions
+as the [13-case study](https://github.com/Chain-Frost/pyrorb/issues/103#issuecomment-8214273500).
+Use this revision as the engine and set the recorded revision accordingly.
+In the study scripts and [lateral check](https://github.com/Chain-Frost/pyrorb/issues/103#issuecomment-8213584590)
+pass `adaptive="flux-shape" if n is None else False` using the local
+substep variable (`substeps` in `run.py`). Run the fixed cases unchanged.
+Linux x86-64, AMD EPYC 7763, CPython 3.12.16, NumPy 2.3.5, SciPy 1.17.0,
+Numba 0.65.1, ryan-core 26.12.29.29 and ryan-hydrology 26.12.29.44.
+
+| Method | Computed | Max absolute event / interval imbalance (m³) | Sum of median reference times (ms) |
+| --- | ---: | ---: | ---: |
+| Fixed64 | 13/13 | 4.01e-8 / 1.81e-8 | 239.7 |
+| Fixed128 | 13/13 | 5.24e-8 / 2.13e-8 | 466.3 |
+| Fixed256 | 13/13 | 6.34e-8 / 2.84e-8 | 896.3 |
+| Adaptive v2 | 13/13 | 2.44e-6 / 1.32e-6 | 204.4 |
+
+The largest absolute discharge change fell from 0.001274 to 0.0003184 m³/s
+between successive fixed-grid refinements. Across 80 series and 2,136
+ordinates, v2 and fixed256 agreed on every sampled first-peak time.
+Maximum peak-normalised absolute and RMS differences were 0.02585% and
+0.00825%. The largest interval volume difference was 20.019 m³ and the
+largest event terminal difference was 2.822 m³, both in the cross-ISA case.
+These are differences between methods, separate from conservation residuals.
+
+A separate prepared-input comparison used one warm-up and seven timed
+calls per case and backend. Reference and Numba agreed exactly for both
+adaptive profiles on all 13 cases. The v1 result records matched the
+#518 baseline. Summed median reference time rose from 43.7 to 199.0 ms
+and Numba time from 14.3 to 36.8 ms. These shared-host measurements
+exclude compilation and do not predict Monte Carlo throughput. Keep
+v2 opt-in while evaluating wider workloads.

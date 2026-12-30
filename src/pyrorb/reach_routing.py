@@ -274,11 +274,13 @@ def _nonlinear_root(
     previous_outflow: float,
     previous_inflow: float,
     current_inflow: float,
+    maximum_residual: float = math.inf,
 ) -> float:
     """Solve the monotone storage-continuity residual by bracketed false position.
 
     Illinois endpoint damping avoids false-position stagnation. The residual
-    budget scales with target storage/time, including sub-unit hydrographs.
+    budget scales with target storage/time, including sub-unit hydrographs,
+    and callers can cap it when a stricter residual is needed.
     The algorithm and its strict tolerance are *not* claimed to reproduce RORB's
     historical iteration stopping/convergence decisions.
     """
@@ -294,7 +296,7 @@ def _nonlinear_root(
         current_inflow=current_inflow,
     )
     side = 0
-    tolerance = 1e-12 * target
+    tolerance = min(1e-12 * target, maximum_residual)
     for _ in range(256):
         candidate = (lower * f_upper - upper * f_lower) / (f_upper - f_lower)
         if not lower < candidate < upper:
@@ -698,12 +700,16 @@ def _conservative_step(
         outflow = 0.0
     elif m == 1.0:
         outflow = target / (k + weight)
+    elif adaptive_precision:
+        outflow = _adaptive_nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow)
     else:
-        outflow = (
-            _adaptive_nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow)
-            if adaptive_precision
-            else _nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow)
-        )
+        # The reporting balance is scaled by interval flux and storage change.
+        # Limit accumulated substep defects even when stored volume is much larger.
+        flux_budget = 1e-12 * (step * max(previous, mean_inflow))
+        # The storage power can amplify rounding in the discharge by m.
+        roundoff = (8.0 * _positive_ulp(target)) * max(1.0, m)
+        maximum_residual = max(flux_budget, roundoff)
+        outflow = _nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow, maximum_residual)
     mean_outflow = outflow if implicit else 0.5 * previous + 0.5 * outflow
     if not math.isfinite(outflow) or outflow < 0.0:
         message = "Nonrepresentable conservative routed discharge."
@@ -784,6 +790,7 @@ def route_conservative_reach(
 MAX_ADAPTIVE_SUBSTEPS = 64
 MAX_ADAPTIVE_TICKS = 1_000_000
 ADAPTIVE_LOCAL_RELATIVE_TOLERANCE = 0.001
+ADAPTIVE_SHAPE_TOLERANCE = 0.00025
 ADAPTIVE_NEGLIGIBLE_FLOW_RATIO = 1e-10
 
 
@@ -1106,7 +1113,15 @@ _Trial = tuple[float, float, bool]
 
 
 def _adaptive_trials(
-    previous: float, left: float, right: float, k: float, m: float, step: float, current: float, implicit: bool
+    previous: float,
+    left: float,
+    right: float,
+    k: float,
+    m: float,
+    step: float,
+    current: float,
+    implicit: bool,
+    flux_shape: bool,
 ) -> tuple[bool, _Trial | None, _Trial | None]:
     """Compare the accepted candidate against two half steps, retaining reusable states."""
     if implicit:
@@ -1116,7 +1131,12 @@ def _adaptive_trials(
     first = _conservative_step(previous, 0.5 * left + 0.5 * middle, k, m, half, True)
     second = _conservative_step(first[0], 0.5 * middle + 0.5 * right, k, m, half, True)
     scale = max(previous, left, right, current, first[0], second[0])
-    split = first[2] or second[2] or abs(current - second[0]) > ADAPTIVE_LOCAL_RELATIVE_TOLERANCE * scale
+    # A nearly exact endpoint can still send a poor linear approximation to
+    # the next reach. Reuse the first half-step to check that chord in v2.
+    limit = (ADAPTIVE_SHAPE_TOLERANCE if flux_shape else ADAPTIVE_LOCAL_RELATIVE_TOLERANCE) * scale
+    split = first[2] or second[2] or abs(current - second[0]) > limit
+    if flux_shape and not split:
+        split = abs(0.5 * previous + 0.5 * current - first[0]) > limit
     return split, first, second
 
 
@@ -1127,6 +1147,7 @@ def route_adaptive_reach(
     exponent_m: float,
     time_step_hours: float,
     implementation: ReachImplementation = "reference",
+    flux_shape: bool = False,
 ) -> tuple[AdaptiveFlow, AdaptiveSteps]:
     """Refine unstable or locally inaccurate storage-continuity steps.
 
@@ -1146,6 +1167,8 @@ def route_adaptive_reach(
         yield a positive representable duration at the minimum substep.
     implementation : {"reference", "numba"}, default="reference"
         Explicit adaptive reach implementation.
+    flux_shape : bool, default=False
+        Select v2 endpoint and midpoint refinement for the outgoing flux.
 
     Returns
     -------
@@ -1191,7 +1214,7 @@ def route_adaptive_reach(
     if implementation == "numba":
         from ._adaptive_compiled import route  # noqa: PLC0415 -- load only on explicit selection
 
-        return route(inflow, coefficient_k, exponent_m, time_step_hours)
+        return route(inflow, coefficient_k, exponent_m, time_step_hours, flux_shape)
     k, m = coefficient_k, exponent_m
     samples = [inflow.samples_m3_s[0]]
     intervals: list[tuple[FluxSegment, ...]] = []
@@ -1218,7 +1241,9 @@ def route_adaptive_reach(
             and not (previous == left == right)
             and max(previous, left, right, current) > negligible_flow
         ):
-            split, left_trial, right_trial = _adaptive_trials(previous, left, right, k, m, step, current, implicit)
+            split, left_trial, right_trial = _adaptive_trials(
+                previous, left, right, k, m, step, current, implicit, flux_shape
+            )
             if split:
                 splits += 1
                 middle = start + width // 2

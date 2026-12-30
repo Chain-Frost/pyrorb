@@ -575,20 +575,29 @@ def _require_conservative_system_balance(numerical: ConservativeStormResult) -> 
         raise RoutingNumericalError(message)
 
 
+def _check_adaptive_mode(adaptive: bool | Literal["flux-shape"]) -> None:
+    if not isinstance(adaptive, bool) and adaptive != "flux-shape":
+        message = "Adaptive routing requires a Boolean or 'flux-shape'."
+        error = RunInputError("invalid", "routing_profile", message)
+        raise error
+
+
 def run_conservative_model(
     model: RunModel,
     *,
     routing_substeps: int | None,
     prepared: PreparedCatchment | None = None,
-    adaptive: bool = False,
+    adaptive: bool | Literal["flux-shape"] = False,
     reach_implementation: ReachImplementation = "reference",
 ) -> RunResult:
     """Explicit candidate routing on a declared subgrid, retaining source and print identities.
 
     This API does not change persisted engineering-v1 or CMD engine selections.
     The returned numerical diagnostics contain actual interval volumes and storage.
+    Use ``adaptive=True`` for v1 or ``adaptive="flux-shape"`` for v2.
     """
-    if adaptive == (routing_substeps is not None):
+    _check_adaptive_mode(adaptive)
+    if bool(adaptive) == (routing_substeps is not None):
         error = RunInputError("invalid", "routing_profile", "Select either fixed substeps or adaptive routing")
         raise error
     if routing_substeps is not None and reach_implementation != "reference":
@@ -608,6 +617,7 @@ def run_conservative_model(
             numerical = calculate_prepared_adaptive_storm(
                 prepared,
                 storm,
+                flux_shape=adaptive == "flux-shape",
                 losses=losses,
                 reach_implementation=reach_implementation,
                 prescribed_transfers=transfers,
@@ -666,7 +676,7 @@ def run_prepared_rainfall(
     timestep_min: int | None = None,
     transfer_source: PreparedRoutingSource | None = None,
     routing_substeps: int | None = None,
-    adaptive: bool = False,
+    adaptive: bool | Literal["flux-shape"] = False,
     reach_implementation: ReachImplementation = "reference",
 ) -> RunResult:
     """Route admitted direct forcing against its verified prepared source geometry.
@@ -675,8 +685,10 @@ def run_prepared_rainfall(
     subset before constructing the prepared catchment. Do not rebuild an STM
     or revalidate the original supplied storm for each generated event.
     A declared subdivision selects the explicit conservative candidate;
-    the historical default remains engineering-v1.
+    the historical default remains engineering-v1. Adaptive routing accepts
+    ``True`` for v1 or ``"flux-shape"`` for v2.
     """
+    _check_adaptive_mode(adaptive)
     if adaptive and routing_substeps is not None:
         error = RunInputError("invalid", "routing_profile", "Select either fixed substeps or adaptive routing")
         raise error
@@ -692,6 +704,7 @@ def run_prepared_rainfall(
             adaptive_result = calculate_prepared_adaptive_storm(
                 prepared,
                 storm,
+                flux_shape=adaptive == "flux-shape",
                 losses=losses,
                 prescribed_transfers=transfers,
                 reach_implementation=reach_implementation,

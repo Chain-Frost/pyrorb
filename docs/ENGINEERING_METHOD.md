@@ -22,11 +22,19 @@ the historical candidate snapshot is not a fresh current computation.
 
 ## Adaptive conservative candidate
 
-Select `python/conservative-adaptive-v1` or use
-`run_conservative_model(..., routing_substeps=None, adaptive=True)`. The adaptive solver compares a
-coarse conservative step with two half steps and subdivides intervals requiring
-additional accuracy or stability. A local relative difference target of 0.001
-and a maximum of 64 dyadic subdivisions bound the work. Intervals whose
+For accuracy-sensitive adaptive routing select `python/conservative-adaptive-v2`
+or use `run_conservative_model(model, routing_substeps=None, adaptive="flux-shape")`.
+The solver compares a full step with two half steps. It also compares the
+first half-step discharge with the midpoint of the straight line between
+the original endpoints. This tests the shape passed to downstream reaches
+and transfer laws. Either discrepancy above 0.00025 times the maximum local
+inflow or outflow sample triggers refinement where possible. The
+[qualification results](validation/conservative-routing.md#adaptive-v2-and-fixed-grid-continuity)
+describe the accuracy and runtime tradeoff.
+
+Saved `python/conservative-adaptive-v1` and `adaptive=True` retain the
+endpoint-only error estimate at 0.001. Both profiles allow up to 64 dyadic
+substeps per reporting interval. Intervals whose
 incoming endpoints and previous/trial outflows are all no greater than
 `1e-10` times the peak incoming reporting discharge need no further
 subdivision. This is a reach-relative refinement budget, not a discharge

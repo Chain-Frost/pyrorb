@@ -43,6 +43,7 @@ EngineStatus = Literal[
 ]
 CONSERVATIVE_THETA_PROFILE = "conservative-theta-64-v1"
 CONSERVATIVE_ADAPTIVE_PROFILE = "conservative-adaptive-v1"
+CONSERVATIVE_ADAPTIVE_V2_PROFILE = "conservative-adaptive-v2"
 
 _DEFAULT_PROFILES: dict[EngineKind, str] = {
     EngineKind.PYTHON: "engineering-v1",
@@ -72,10 +73,11 @@ class EngineSelection:
             _DEFAULT_PROFILES[EngineKind.PYTHON],
             CONSERVATIVE_THETA_PROFILE,
             CONSERVATIVE_ADAPTIVE_PROFILE,
+            CONSERVATIVE_ADAPTIVE_V2_PROFILE,
         ):
             message = (
-                f"The current python backend implements engineering-v1, {CONSERVATIVE_THETA_PROFILE} "
-                f"or {CONSERVATIVE_ADAPTIVE_PROFILE}"
+                f"The current python backend implements engineering-v1, {CONSERVATIVE_THETA_PROFILE}, "
+                f"{CONSERVATIVE_ADAPTIVE_PROFILE} or {CONSERVATIVE_ADAPTIVE_V2_PROFILE}"
             )
             raise ValueError(message)
         if self.engine != "python" and not self.numerical_profile.startswith("cmd-"):
@@ -88,12 +90,15 @@ class EngineSelection:
         return 64 if self.numerical_profile == CONSERVATIVE_THETA_PROFILE else None
 
     @property
-    def adaptive_routing(self) -> bool:
+    def adaptive_routing(self) -> bool | Literal["flux-shape"]:
+        """Return the adaptive argument for direct integration, preserving v1 Boolean selections."""
+        if self.numerical_profile == CONSERVATIVE_ADAPTIVE_V2_PROFILE:
+            return "flux-shape"
         return self.numerical_profile == CONSERVATIVE_ADAPTIVE_PROFILE
 
     @property
     def conservative_routing(self) -> bool:
-        return self.adaptive_routing or self.conservative_substeps is not None
+        return bool(self.adaptive_routing) or self.conservative_substeps is not None
 
     @classmethod
     def for_engine(cls, engine: str, numerical_profile: str | None = None) -> EngineSelection:
