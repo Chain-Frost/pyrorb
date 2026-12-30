@@ -209,6 +209,9 @@ def main() -> None:
         action="store_true",
         help="Alternate reference and Numba calls and require complete result equality before comparing cost",
     )
+    parser.add_argument(
+        "--nonlinear-only", action="store_true", help="Time only the nonlinear (m=0.8) prepared workloads"
+    )
     parser.add_argument("--host-label", default=None, help="CPU and allocation description for the receipt")
     options = parser.parse_args()
     if options.repetitions < 1:
@@ -220,6 +223,7 @@ def main() -> None:
         except PackageNotFoundError:
             dependencies[package] = "unavailable"
     implementation: Literal["reference", "numba"] = options.implementation
+    exponents = (0.8,) if options.nonlinear_only else (0.8, 1.0)
     print(
         json.dumps(
             {
@@ -236,7 +240,7 @@ def main() -> None:
                         s, r, w, t, m, options.repetitions, implementation, options.flux_shape, options.compare_backends
                     )
                     for s, r, w, t in ((2, 3, 4, 48), (11, 17, 20, 200), (60, 90, 40, 384))
-                    for m in (0.8, 1.0)
+                    for m in exponents
                 ],
             },
             allow_nan=False,
