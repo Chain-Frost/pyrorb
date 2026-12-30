@@ -372,7 +372,7 @@ class ConservativeReachBalance:
         Storage in cubic metres at reporting times, including time zero.
         There is one more storage sample than interval volume.
     implicit_steps : int
-        Number of implicit routing steps.
+        Number of implicit Euler or precision-boundary flux steps.
 
     Notes
     -----

@@ -551,3 +551,77 @@ forcing and reporting clock when relying on a discrete comparison. Assess
 the nonlinear M17 sites at the subdivision limit before treating the current
 fixed-grid comparison as converged. Comparable-accuracy workload timing and
 wider mixed-control qualification are still open.
+
+## ENG11 subdivision limits and equal-result timing
+
+The six synthetic workloads in
+[the adaptive benchmark](../../repo-scripts/benchmark_adaptive_routing.py)
+use 30-minute forcing and reporting intervals. Starting at
+`67330038c512b3875b485fd34f898b37097757c8`, run each cap in a fresh
+process and isolated source copy, changing only `MAX_ADAPTIVE_SUBSTEPS`
+in `reach_routing.py`. Changing this constant also changes the tick grid
+and the maximum permitted horizon. No production setting changed.
+
+For an independent reference, integrate each reach in discharge-hours,
+starting dry, with dS/dt = I − Q and Q = (max(S, 0)/k)^(1/m). Interpolate
+each source linearly within each interval. The two chains meet immediately
+before the first shared reach. Integrate discharge at the first chain's
+end and the final outlet as two extra states. Convert storage and volumes to
+m³ by multiplying by 3600. Restart SciPy DOP853 at every forcing breakpoint
+with relative and absolute tolerances 2e−12 and 2e−14 and step at most
+1/8 interval. Against 2e−10, 2e−12 and 1/4 interval, maximum nonlinear
+changes were below 1.23e−7 m³/s and 8.2e−8 m³. For linear chains use a
+matrix exponential with source rates and constant slopes in the state.
+The three-reach linear DOP853 check agreed with that solution within
+8.3e−13 m³/s. These are synthetic continuous references.
+
+Each cell gives the larger of the two site maximum absolute errors over
+all reported ordinates, as a percentage of that site's reference peak.
+All six peaks were positive at both sites. The final column counts reaches
+that used 64 segments in at least one interval at the production limit.
+
+| Reaches | m | v2 at 32 | 64 | 128 | 256 | Reaches at 64 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | 0.8 | 0.011445 | 0.011413 | 0.011414 | 0.011414 | 3 |
+| 3 | 1.0 | 0.015695 | 0.015695 | 0.015695 | 0.015695 | 3 |
+| 17 | 0.8 | 0.023600 | 0.009501 | 0.007006 | 0.006763 | 17 |
+| 17 | 1.0 | 0.011963 | 0.011671 | 0.011659 | 0.011659 | 16 |
+| 90 | 0.8 | 2.08020 | 0.929564 | 0.010049 | 0.000298 | 90 |
+| 90 | 1.0 | 0.22783 | 0.001031 | 0.004421 | 0.004769 | 88 |
+
+On the 90-reach nonlinear case, increasing the limit from 64 to 256
+raised accepted steps from about 291,000 to 814,000. Worst site RMS
+error fell from 0.05942% to 0.0000180% of peak and maximum storage error
+from 10.52 to 0.00895 m³. Absolute event closure stayed below 3e−6 m³.
+At 256 the outlet first maximum was at index 7 (3.5 h) versus 20 (10 h)
+in the continuous reference. The reference at index 7 was within
+2.4e−12 of its maximum as a fraction of peak. Retain this timing
+difference even on such a flat crest. Peak magnitude and closure alone
+would miss substantial errors on the limbs.
+
+The fixed-grid nonlinear comparison originally refused at 16, 32, 64,
+128 and 256 subdivisions. At a dry front, adjacent binary64 discharges
+can straddle a root with no representable interior value. The fixed method
+now shares the precision-boundary treatment for tiny subnormal roots
+including a positive previous discharge. When the lower state cannot meet the residual budget,
+it transfers the remaining volume as actual interval flux. The
+[regressions](../../tests/test_conservative_routing.py) include zero and
+positive subnormal endpoints. At those five resolutions the maximum
+errors were 4.702%, 2.080%, 0.9296%, 0.01005% and 0.000195% respectively.
+A completed grid still needs a convergence check.
+
+For comparable timing, run
+`python repo-scripts/benchmark_adaptive_routing.py --implementation numba --flux-shape --compare-backends --repetitions 4`.
+This checks complete adaptive results before and during alternating warm
+pairs and records first calls separately. On shared Linux x86-64
+(AMD EPYC 9V74, one process, Python 3.12.16, NumPy 2.4.6, SciPy 1.17.0,
+Numba 0.65.1, llvmlite 0.47.0), all six v2 pairs matched on the baseline.
+Warm 90-reach medians were 301 ms compiled and 6013 ms reference for
+m = 0.8, and 195 ms and 3334 ms for m = 1. These timings cover prepared
+events, exclude first-call compilation and are sensitive to host load.
+
+Keep 64 and explicit v2 selection. Reaching the limit alone does not
+identify inaccurate sites. Evaluate selective refinement against the
+whole hydrograph and work count, including linear cases where a higher
+limit increased error. This study does not establish native equivalence,
+mixed-control acceptance or Monte Carlo throughput.

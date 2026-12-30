@@ -7,6 +7,7 @@ engineering method (ENGINEERING_METHOD.md) and native qualification
 """
 
 import math
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from importlib import import_module
@@ -363,11 +364,12 @@ def _adaptive_nonlinear_root(
     previous_outflow: float,
     previous_inflow: float,
     current_inflow: float,
+    maximum_residual: float = math.inf,
 ) -> float:
     """Adaptive root with safeguarded Newton and precision-boundary handling.
 
     Keep the JIT-compatible legacy root unchanged: binary64 ulp/adjacency
-    checks belong only to the independent adaptive candidate.
+    checks belong to the independent conservative methods.
     """
     lower = 0.0
     f_lower = -target
@@ -380,7 +382,7 @@ def _adaptive_nonlinear_root(
         previous_inflow=previous_inflow,
         current_inflow=current_inflow,
     )
-    tolerance = max(1e-12 * target, 8.0 * _positive_ulp(target))
+    tolerance = min(maximum_residual, max(1e-12 * target, 8.0 * _positive_ulp(target)))
     # The Newton trial is for powers near one and stays away from the
     # precision boundary. Near equilibrium, retain Illinois: reaching exact
     # equality earlier can alter the downstream adaptive grid. The 1e-6
@@ -400,7 +402,7 @@ def _adaptive_nonlinear_root(
         candidate = lower + (upper - lower) * (-f_lower / (f_upper - f_lower))
         if not lower < candidate < upper:
             if target < 1e-150 and math.nextafter(lower, upper) == upper:
-                # No representable interior discharge. The adaptive caller
+                # No representable interior discharge. The conservative caller
                 # uses the actual flux from the lower stored state.
                 return lower
             candidate = 0.5 * (lower + upper)
@@ -632,6 +634,18 @@ def linear_source_flow(inflow: Sequence[float], *, substeps: int, retain_flux: b
     return ConservativeFlow(tuple(samples), means, tuple(pairwise(samples)) if retain_flux else ())
 
 
+_MIN_NORMAL_DISCHARGE = sys.float_info.min
+
+
+def _fixed_residual_budget(previous: float, mean_inflow: float, step: float, m: float, target: float) -> float:
+    # The reporting balance is scaled by interval flux and storage change.
+    # Limit accumulated substep defects even when stored volume is much larger.
+    flux_budget = 1e-12 * (step * max(previous, mean_inflow))
+    # The storage power can amplify rounding in the discharge by m.
+    roundoff = (8.0 * _positive_ulp(target)) * max(1.0, m)
+    return max(flux_budget, roundoff)
+
+
 def _adaptive_tiny_step(
     previous: float,
     mean_inflow: float,
@@ -642,8 +656,9 @@ def _adaptive_tiny_step(
     weight: float,
     target: float,
     implicit: bool,
+    maximum_residual: float,
 ) -> tuple[float, float, bool]:
-    """Resolve a vanishing dry-tail root without losing unrepresentable water."""
+    """Resolve a vanishing root without losing unrepresentable water."""
     smallest = _positive_ulp(0.0)
     if m == 1.0:
         # The linear storage law needs neither the general power evaluation
@@ -654,10 +669,10 @@ def _adaptive_tiny_step(
         outflow = (
             0.0
             if _storage_term(smallest, k, m) + weight * smallest > target
-            else _adaptive_nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow)
+            else _adaptive_nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow, maximum_residual)
         )
         residual = _residual(outflow, k, m, weight, target)
-    if abs(residual) <= max(1e-12 * target, 8.0 * _positive_ulp(target)):
+    if abs(residual) <= min(maximum_residual, max(1e-12 * target, 8.0 * _positive_ulp(target))):
         return outflow, outflow if implicit else 0.5 * previous + 0.5 * outflow, implicit
     # The lower representable state keeps storage within available volume.
     # Explicitly forward its actual interval flux, even if endpoint Q is zero.
@@ -694,8 +709,18 @@ def _conservative_step(
     if not math.isfinite(target) or target < 0.0:
         message = "Nonrepresentable conservative routing target."
         raise RoutingNumericalError(message)
-    if adaptive_precision and 0.0 < target < 1e-150:
-        return _adaptive_tiny_step(previous, mean_inflow, k, m, step, stored, weight, target, implicit)
+    # At a dry front adjacent subnormal discharges can straddle the
+    # root. Keep the fixed-grid residual budget even after the first
+    # nonzero sample and transfer unresolved volume as interval flux.
+    if 0.0 < target < 1e-150 and (
+        adaptive_precision or (m < 1.0 and target < _storage_term(_MIN_NORMAL_DISCHARGE, k, m))
+    ):
+        limit = (
+            math.inf
+            if adaptive_precision
+            else min(1e-12 * target, _fixed_residual_budget(previous, mean_inflow, step, m, target))
+        )
+        return _adaptive_tiny_step(previous, mean_inflow, k, m, step, stored, weight, target, implicit, limit)
     if target == 0.0:
         outflow = 0.0
     elif m == 1.0:
@@ -703,12 +728,7 @@ def _conservative_step(
     elif adaptive_precision:
         outflow = _adaptive_nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow)
     else:
-        # The reporting balance is scaled by interval flux and storage change.
-        # Limit accumulated substep defects even when stored volume is much larger.
-        flux_budget = 1e-12 * (step * max(previous, mean_inflow))
-        # The storage power can amplify rounding in the discharge by m.
-        roundoff = (8.0 * _positive_ulp(target)) * max(1.0, m)
-        maximum_residual = max(flux_budget, roundoff)
+        maximum_residual = _fixed_residual_budget(previous, mean_inflow, step, m, target)
         outflow = _nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow, maximum_residual)
     mean_outflow = outflow if implicit else 0.5 * previous + 0.5 * outflow
     if not math.isfinite(outflow) or outflow < 0.0:
@@ -743,7 +763,7 @@ def route_conservative_reach(
         Downstream samples and actual interval-average fluxes on the same
         routing grid. The interval means are the values to use for volume.
     implicit_steps : int
-        Number of intervals using an implicit Euler step. Zero for a
+        Number of implicit Euler or precision-boundary flux steps. Zero for a
         zero-storage reach.
 
     Raises
