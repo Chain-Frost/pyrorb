@@ -29,10 +29,12 @@ from .reach_routing import (
     _check_nonnegative_finite,  # pyright: ignore[reportPrivateUsage] -- shared input validation
     _check_parameters,  # pyright: ignore[reportPrivateUsage] -- shared input validation
     _conservative_step,  # pyright: ignore[reportPrivateUsage] -- compile shared equations
+    _fixed_residual_budget,  # pyright: ignore[reportPrivateUsage] -- compile shared equations
     _positive_ulp,  # pyright: ignore[reportPrivateUsage] -- compile shared equations
 )
 
 for _function in (
+    _fixed_residual_budget,
     _positive_ulp,
     _adaptive_newton_root,
     _adaptive_nonlinear_root,

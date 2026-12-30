@@ -603,7 +603,7 @@ The fixed-grid nonlinear comparison originally refused at 16, 32, 64,
 128 and 256 subdivisions. At a dry front, adjacent binary64 discharges
 can straddle a root with no representable interior value. The fixed method
 now shares the precision-boundary treatment for tiny subnormal roots
-starting from zero. When the lower state cannot meet the residual budget,
+including a positive previous discharge. When the lower state cannot meet the residual budget,
 it transfers the remaining volume as actual interval flux. The
 [regressions](../../tests/test_conservative_routing.py) include zero and
 positive subnormal endpoints. At those five resolutions the maximum

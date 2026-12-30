@@ -402,3 +402,20 @@ def test_fixed_dry_front_transfers_unrepresentable_storage(k: float, step: float
         assert mean == incoming
     if mean != 0.5 * q:
         assert flow.interval_fluxes_m3_s == ((mean, mean),)
+
+
+def test_fixed_front_preserves_inflow_between_adjacent_positive_states() -> None:
+    """The 256-subdivision front starts this interval one ulp above zero."""
+    previous = math.ulp(0.0)
+    incoming = 2.8662511600877754e-269
+    endpoints = (previous, 2.0 * incoming)
+    flow, count = route_conservative_reach(
+        ConservativeFlow(endpoints, (incoming,), (endpoints,)),
+        coefficient_k=0.0044632230421328255,
+        exponent_m=0.8,
+        time_step_hours=0.001953125,
+    )
+    assert flow.samples_m3_s == (previous, previous)
+    assert flow.interval_means_m3_s == (incoming,)
+    assert flow.interval_fluxes_m3_s == ((incoming, incoming),)
+    assert count == 1

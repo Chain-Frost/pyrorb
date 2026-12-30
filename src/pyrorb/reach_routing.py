@@ -364,6 +364,7 @@ def _adaptive_nonlinear_root(
     previous_outflow: float,
     previous_inflow: float,
     current_inflow: float,
+    maximum_residual: float = math.inf,
 ) -> float:
     """Adaptive root with safeguarded Newton and precision-boundary handling.
 
@@ -381,7 +382,7 @@ def _adaptive_nonlinear_root(
         previous_inflow=previous_inflow,
         current_inflow=current_inflow,
     )
-    tolerance = max(1e-12 * target, 8.0 * _positive_ulp(target))
+    tolerance = min(maximum_residual, max(1e-12 * target, 8.0 * _positive_ulp(target)))
     # The Newton trial is for powers near one and stays away from the
     # precision boundary. Near equilibrium, retain Illinois: reaching exact
     # equality earlier can alter the downstream adaptive grid. The 1e-6
@@ -636,6 +637,15 @@ def linear_source_flow(inflow: Sequence[float], *, substeps: int, retain_flux: b
 _MIN_NORMAL_DISCHARGE = sys.float_info.min
 
 
+def _fixed_residual_budget(previous: float, mean_inflow: float, step: float, m: float, target: float) -> float:
+    # The reporting balance is scaled by interval flux and storage change.
+    # Limit accumulated substep defects even when stored volume is much larger.
+    flux_budget = 1e-12 * (step * max(previous, mean_inflow))
+    # The storage power can amplify rounding in the discharge by m.
+    roundoff = (8.0 * _positive_ulp(target)) * max(1.0, m)
+    return max(flux_budget, roundoff)
+
+
 def _adaptive_tiny_step(
     previous: float,
     mean_inflow: float,
@@ -646,7 +656,7 @@ def _adaptive_tiny_step(
     weight: float,
     target: float,
     implicit: bool,
-    adaptive_precision: bool,
+    maximum_residual: float,
 ) -> tuple[float, float, bool]:
     """Resolve a vanishing root without losing unrepresentable water."""
     smallest = _positive_ulp(0.0)
@@ -659,12 +669,10 @@ def _adaptive_tiny_step(
         outflow = (
             0.0
             if _storage_term(smallest, k, m) + weight * smallest > target
-            else _adaptive_nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow)
+            else _adaptive_nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow, maximum_residual)
         )
         residual = _residual(outflow, k, m, weight, target)
-    # A fixed dry front with no representable stored discharge must
-    # pass all inflow through, even when the target is only a few ulps.
-    if (adaptive_precision or outflow > 0.0) and abs(residual) <= max(1e-12 * target, 8.0 * _positive_ulp(target)):
+    if abs(residual) <= min(maximum_residual, max(1e-12 * target, 8.0 * _positive_ulp(target))):
         return outflow, outflow if implicit else 0.5 * previous + 0.5 * outflow, implicit
     # The lower representable state keeps storage within available volume.
     # Explicitly forward its actual interval flux, even if endpoint Q is zero.
@@ -701,16 +709,18 @@ def _conservative_step(
     if not math.isfinite(target) or target < 0.0:
         message = "Nonrepresentable conservative routing target."
         raise RoutingNumericalError(message)
-    # At a dry front the fixed-grid residual budget is also scaled by
-    # target = step * mean_inflow. If the endpoint must be subnormal,
-    # adjacent discharges can straddle the root. Retain the lower storage
-    # and forward the unresolved volume through the actual interval flux.
+    # At a dry front adjacent subnormal discharges can straddle the
+    # root. Keep the fixed-grid residual budget even after the first
+    # nonzero sample and transfer unresolved volume as interval flux.
     if 0.0 < target < 1e-150 and (
-        adaptive_precision or (previous == 0.0 and m < 1.0 and target < _storage_term(_MIN_NORMAL_DISCHARGE, k, m))
+        adaptive_precision or (m < 1.0 and target < _storage_term(_MIN_NORMAL_DISCHARGE, k, m))
     ):
-        return _adaptive_tiny_step(
-            previous, mean_inflow, k, m, step, stored, weight, target, implicit, adaptive_precision
+        limit = (
+            math.inf
+            if adaptive_precision
+            else min(1e-12 * target, _fixed_residual_budget(previous, mean_inflow, step, m, target))
         )
+        return _adaptive_tiny_step(previous, mean_inflow, k, m, step, stored, weight, target, implicit, limit)
     if target == 0.0:
         outflow = 0.0
     elif m == 1.0:
@@ -718,12 +728,7 @@ def _conservative_step(
     elif adaptive_precision:
         outflow = _adaptive_nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow)
     else:
-        # The reporting balance is scaled by interval flux and storage change.
-        # Limit accumulated substep defects even when stored volume is much larger.
-        flux_budget = 1e-12 * (step * max(previous, mean_inflow))
-        # The storage power can amplify rounding in the discharge by m.
-        roundoff = (8.0 * _positive_ulp(target)) * max(1.0, m)
-        maximum_residual = max(flux_budget, roundoff)
+        maximum_residual = _fixed_residual_budget(previous, mean_inflow, step, m, target)
         outflow = _nonlinear_root(k, m, weight, target, previous, mean_inflow, mean_inflow, maximum_residual)
     mean_outflow = outflow if implicit else 0.5 * previous + 0.5 * outflow
     if not math.isfinite(outflow) or outflow < 0.0:
