@@ -29,6 +29,15 @@ for ordinary comparison. All 19,550 ordinates across those 50 matched.
 Reporting scalars passed in 48 cases. Two all-zero series have no unique
 physical peak time. Neither was counted as a scalar failure.
 
+The [#75 evidence directory](../work/evidence/issue75/) retains the
+[historical installed-wheel replay](../work/evidence/issue75/public_cmd_fresh_50_replay_20261115.json)
+against retained native reports. That revision admitted 36 printed cases
+and left 14 unsupported. The [#81 evidence directory](../work/evidence/issue81/)
+records the [85-case reference preflight](../work/evidence/issue81/all.json),
+[50-case ordinate comparison](../work/evidence/issue81/full-ordinates.json),
+[retained scalar comparison](../work/evidence/issue81/full-scalars.json) and
+[source and wheel verification receipt](../work/evidence/issue81/verification.json).
+
 For scalar replay store hours in binary32, multiply by 3600.0 in binary64
 once and store seconds in binary32 before comparison. The 0.3 h and 0.2 h
 checks yield 1,080 and 720 s.

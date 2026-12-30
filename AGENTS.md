@@ -37,7 +37,7 @@
   schema-1 projects as `python/engineering-v1` and honour every saved selection.
   Keep `rorb-cmd`, conservative profiles and compiled backends explicit. Reject unsupported
   behaviour without fallback. Retain reference implementations and avoid silent fast-math.
-- Require `python-cmd` to match authenticated `rorb-cmd` observations for supported cases.
+- Require `python-cmd` to reproduce supported `rorb-cmd` results exactly at native reporting precision.
   Qualify independent `python` against analytical or independent numerical references,
   timestep convergence and physical water balance. CMD comparisons are diagnostic for
   this engine. Preserve the evidence and investigate unexplained differences.

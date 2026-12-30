@@ -69,16 +69,38 @@ originals remain available through the frozen register.
 - [2026-12-03-rorbwin-preburst-323.md](2026-12-03-rorbwin-preburst-323.md)
 - [2026-12-06-issue407-datapack-arr-patterns.md](2026-12-06-issue407-datapack-arr-patterns.md)
 - [2026-12-06-issue413-saved-monte-carlo-expanded.md](2026-12-06-issue413-saved-monte-carlo-expanded.md)
-- [2026-12-06-original-catg-combined.md](2026-12-06-original-catg-combined.md)
 - [2026-12-06-pyr6-f-native-rainfall.md](2026-12-06-pyr6-f-native-rainfall.md)
 - [2026-12-06-pyr6-nonlinear-storage-continuity.md](2026-12-06-pyr6-nonlinear-storage-continuity.md)
 - [2026-12-09-issue436-mixed-translated-links.md](2026-12-09-issue436-mixed-translated-links.md)
 - [2026-12-20-pyr7-local.md](2026-12-20-pyr7-local.md)
-- [2026-12-27-eng5-adaptive-performance.md](2026-12-27-eng5-adaptive-performance.md)
 - [2026-12-27-eng6-conservative-transfers.md](2026-12-27-eng6-conservative-transfers.md)
 - [2026-12-27-eng6-transfer-qualification.md](2026-12-27-eng6-transfer-qualification.md)
 - [2026-12-27-eng8-formula-divergence.md](2026-12-27-eng8-formula-divergence.md)
 - [2026-12-27-eng9-adaptive-flux-shape.md](2026-12-27-eng9-adaptive-flux-shape.md)
+
+## Subsequent retirements
+
+The two original receipts below are pinned to the last main revision before
+consolidation. The [source register](RECORD_REVIEW.md) still lists the same
+258 original records.
+
+| Original receipt | Where to find the evidence |
+| --- | --- |
+| [Combined CATG qualification](https://github.com/Chain-Frost/pyrorb/blob/9af268f74eddce1999255541de8fb3496c5455ed/docs/work/2026-12-06-original-catg-combined.md) | [Original project results, test command and coverage](../validation/original-project-catchments.md#combined-original-catg-qualification) |
+| [ENG5 adaptive performance](https://github.com/Chain-Frost/pyrorb/blob/9af268f74eddce1999255541de8fb3496c5455ed/docs/work/2026-12-27-eng5-adaptive-performance.md) | [Adaptive network benchmark, raw timings and M17 comparisons](../validation/conservative-routing.md#eng5-packed-adaptive-network-benchmark) |
+
+## Evidence cited in historical comments
+
+These discussions link to files that moved or to former topic branches.
+Use the pinned copies to read the evidence in context.
+
+| Original comment | Pinned document |
+| --- | --- |
+| [#4](https://github.com/Chain-Frost/pyrorb/issues/4#issuecomment-6759657763) | [2026-11-10-s2-reach-kernel.md](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-10-s2-reach-kernel.md) |
+| [#5](https://github.com/Chain-Frost/pyrorb/issues/5#issuecomment-6885081013) | [2026-11-15-cmd-phase-a-completion.md](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-15-cmd-phase-a-completion.md) |
+| [#8](https://github.com/Chain-Frost/pyrorb/issues/8#issuecomment-6870614191) | [2026-11-14-pr-backlog-disposition.md](https://github.com/Chain-Frost/pyrorb/blob/d84a428537a92393ece54645987461ba3fbba4a7/docs/work/2026-11-14-pr-backlog-disposition.md) |
+| [#9](https://github.com/Chain-Frost/pyrorb/issues/9#issuecomment-7120958180) | [2026-11-24-mc-science-software-ownership.md](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-24-mc-science-software-ownership.md) |
+| [#150](https://github.com/Chain-Frost/pyrorb/issues/150#issuecomment-6904318483) | [2026-11-16-issue150-local-windows-native-handoff.md](https://github.com/Chain-Frost/pyrorb/blob/cb6a82856c1f09c70df49b2d843bde34150d5809/docs/work/2026-11-16-issue150-local-windows-native-handoff.md) |
 
 ## PYR13-A/B/C historical retirement (27 December 2026)
 
