@@ -29,6 +29,39 @@ Neither profile changes the default or migrates saved selections. Internal subdi
 the hydrograph reporting clock. See the [adaptive qualification receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-27-adaptive-conservative-routing.md)
 for its initial limitations and measured performance, and the [ENG4 optimisation receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-27-eng4-adaptive-performance.md) for optional compiled routing and adverse timing cases.
 
+## Audit an engine choice and its water balance
+
+Record the project schema, stored and effective selections, selection source,
+reporting step and any internal subdivisions. The following tests separate
+software decisions from an independently calculated physical quantity.
+
+| Decision | Evidence and limit |
+| --- | --- |
+| Omitted engine | V1. [Engine contract](../tests/test_engine_contract.py), `test_v1_engine_less_preserves_python_and_new_schema2_defaults_to_python_cmd`, keeps legacy schema-1 behaviour distinct from the schema-2 default. |
+| Explicit selection | V1. `test_explicit_persisted_engine_and_override_precedence` preserves the stored choice while applying the API override. `test_native_without_explicit_config_is_unavailable_and_does_not_fallback` requires no hydrographs and an unavailable status. Compare identifiers and status exactly. |
+| Internal refinement | V2 for the linear pulse below. [Conservative routing tests](../tests/test_conservative_routing.py), `test_ordinary_recession_restarts_from_source_on_original_clock` and `test_ordinary_recession_exhaustion_and_delay_refuse_instead_of_clipping`, check the refined solution and rejection limits. |
+| CMD reporting | V3 only for the [matched native cases](REGRESSION_DATASET.md) at their printed precision. Independent conservation remains a separate [deferred question](https://github.com/Chain-Frost/pyrorb/issues/103). |
+
+### Reproduce the linear pulse check
+
+In the ordinary engineering fixture a triangular inflow rises from zero
+to 1 m³/s at 0.25 h, then returns to zero at 0.5 h. Initial storage
+is zero. The input volume is 0.5 × 1800 s × 1 m³/s = 900 m³.
+For storage coefficient k in hours and final discharge Q in m³/s, the
+remaining linear storage is 3600 k Q m³. Sum the eight outlet interval
+volumes and add that storage. The total must recover 900 m³ for all
+three tested coefficients, including when the tail has not drained.
+
+The [ordinary recession method](validation/conservative-routing.md#ordinary-recession-refinement)
+uses 16, 64 and 256 subdivisions respectively for k = 0.04, 0.005 and
+0.001 h in this test. Nine output samples remain on the original clock.
+The analytical check solves k dQ/dt + Q = I separately on each linear
+segment, with time in hours. The fixture allows 0.0001 m³/s absolute
+discharge error for time discretisation and 1e-9 m³ absolute closure
+error for accumulated numerical roundoff, both with zero relative tolerance.
+These limits are specific to this linear fixture. Use the original interval
+fluxes for continuity even when sampled discharges agree with the analytical curve.
+
 ## Formula-controlled channel exchanges
 
 Both Python engines report a numerical caution when the effective CATG uses a
