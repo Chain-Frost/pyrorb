@@ -141,7 +141,7 @@ def test_dry_ramp_needs_a_forcing_check() -> None:
     # I(t) = t for one hour. Compare the tick with twice the shortest
     # response time over the forcing range, where trapezoidal decay flips sign.
     fastest = k * m
-    blocks = 4 if 1.0 / MAX_ADAPTIVE_SUBSTEPS > 2.0 * fastest else 1
+    blocks = 4 if 2.0 * fastest < 1.0 / MAX_ADAPTIVE_SUBSTEPS else 1
     assert blocks == 4
 
     def lag(count: int) -> float:
