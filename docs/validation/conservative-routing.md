@@ -449,3 +449,105 @@ adaptive profiles on all 13 cases. The v1 result records matched the
 and Numba time from 14.3 to 36.8 ms. These shared-host measurements
 exclude compilation and do not predict Monte Carlo throughput. Keep
 v2 opt-in while evaluating wider workloads.
+
+## Adaptive v2 integration resolution on a fixed clock
+
+Reducing the report interval can leave the accepted integration mesh unchanged.
+Use [the manufactured recession regression](../../tests/test_adaptive_convergence.py)
+to separate those variables. Sixteen reporting intervals of 0.25 hours cover
+the same four-hour recession in each run. Each dry interval carries 8, 16, 32,
+or 64 equal incoming flux segments. Their endpoints are all zero, so inserting
+these dyadic breakpoints preserves both the forcing and the exact solution.
+The adaptive reach cannot step across an incoming breakpoint. The test counts
+accepted steps and verifies that no further splitting or implicit fallback
+occurs on this mesh. It compares every reported ordinate against the analytical
+storage recession and checks integrated release plus final storage. The
+convergence check covers smooth recession at four initial discharges for
+`m` values of 0.5, 0.8, 1.0 and 1.2. Across the 16 controls, halving the
+accepted step reduced maximum discharge error to 0.249977–0.250001 of its
+former value. The finest maximum error was 4.003 × 10⁻⁷ of initial discharge.
+Finite-time extinction can activate
+a different step rule, as documented in [the #519 qualification](https://github.com/Chain-Frost/pyrorb/pull/519).
+
+The [mixed-network tests](../../tests/test_area_free_channel_routing.py) retain
+the public area-free prescribed pulse and combine one natural reach, parametric
+fixed storage, and a one-hour transport delay. On a one-hour clock the linear
+reference uses the closed-form ramp response of two cascaded reservoirs.
+The optional SciPy reference repeats the nonlinear storage-state integration
+at two DOP853 resolutions and uses a half-hour reporting clock. Both tests verify
+intermediate and terminal hydrographs, first reporting-peak indices, actual
+interval and event volumes, nonempty storage remaining at the finite horizon,
+and transfer of the exact modeled interval flux across the delay. Run the
+nonlinear reference with the existing `research` extra.
+
+| Mixed storage law | Maximum terminal error (% of reference peak) | RMS terminal error (% of reference peak) | First sampled outlet peak (h) | Terminal volume difference (m³) |
+| --- | ---: | ---: | ---: | ---: |
+| Linear, closed form | 0.008898 | 0.004979 | 5.0 | −1.3372 |
+| Nonlinear, DOP853 | 0.004975 | 0.002765 | 4.5 | +0.3846 |
+
+Fresh reference-backend replay at [the #519 merge](https://github.com/Chain-Frost/pyrorb/commit/2c5cc1cacf61aba7cafc49a01e2abdfe6be8436c)
+authenticated the public inputs for all 13 retained transfer and reservoir
+cases. The v1, v2 and fixed 64/128/256 modes computed on the original grids.
+Across 80 diagnostic and printed series and 2,136 samples, v2 and fixed256
+selected the same first peak at every site. Maximum v2 differences from
+fixed256 were 0.025854% of the reference peak, 0.008249% RMS of the reference
+peak, and 2.8223 m³ integrated volume at a single site. V2's largest absolute
+whole-system balance residual was 2.441 × 10⁻⁶ m³. The maximum ordinate
+difference between fixed128 and fixed256 was 0.000962% of the fixed256 peak.
+The reference-backend medians summed to 632 ms for v2 and 649 ms for fixed64
+on the shared host. These are different numerical accuracy levels and an
+offline comparison, with no new CMD observation.
+
+### Scope and recommendation
+
+The conservative mixed path admits bounded ungauged parametric storage without
+drawdown or elevation state. The typed-model gate requires a reporting interval
+at most `2 ks` for `ms=1`, or at most 0.5 h with `ks >= 2` for `ms=0.8`.
+A positive translation delay must be an integer number of reporting intervals
+and at most half the sample count, rounded down. Both conservative paths
+computed the mixed pulse with a four-increment delay on a nine-sample grid
+and refused a five-increment delay. Both conservative paths refused the
+standalone linear-storage rainfall case. Adaptive refuses at the initial
+control gate. Fixed routing reaches the storage control without its
+transfer-enabled storage handler. Table-based storage, elevation or drawdown
+state, and more general translation and generated mixed-event inputs require
+their own qualification.
+
+The established public benchmark can compare v2 with v1 using
+`python repo-scripts/benchmark_adaptive_routing.py --implementation numba --flux-shape`.
+Omit the flag for v1. Compare warmed medians, fixed-grid errors and accepted
+steps for matched workloads on the same interpreter and host.
+
+The frozen M17 Python replay used the same three hash-verified events and
+reporting clocks as the earlier private study. Both adaptive profiles matched
+between reference and Numba on their complete results. All 150 printed series
+and 9,750 ordinates were compared against fixed256, with no first-peak shifts.
+The largest whole-event v2 residual was 0.002590 m³.
+
+| Frozen event | V2 max / RMS (% of fixed256 peak) | Fixed128→256 max (% of fixed256 peak) | V2 worst site integrated-volume difference (m³) | V1 → v2 Numba median (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Nonlinear, 30 min | 0.451906 / 0.098575 | 0.089813 | 8.3385 | 102.2 → 205.5 |
+| Linear, 30 min | 0.014708 / 0.002655 | 0.000191 | 69.4526 | 114.1 → 194.8 |
+| Nonlinear, 15 min | 0.182207 / 0.044559 | 0.091439 | 7.7712 | 215.2 → 555.3 |
+
+Each warmed timing is the median of five calls with prepared geometry on a
+shared AMD EPYC 9V74 host under Linux CPython 3.12.16 and Numba 0.65.1.
+Many reaches used all 64 segments in a reporting interval. The nonlinear
+fixed-grid comparisons were still changing at 256 subdivisions. The v2
+error estimate and whole-event closure do not settle the discharge at those
+sites. [Private frozen evidence](https://github.com/Chain-Frost/runoff-routing-investigations/pull/113)
+
+On the public 90-reach nonlinear benchmark, a warmed v2 profile attributed
+about 28% of instrumented event time to interval volume processing, 18% to
+storage evaluation and 23% to the compiled routing call and wrapper. A
+scratch trial-reuse variant preserved complete numerical results on six
+prepared benchmarks in both profiles. With nine interleaved warm repetitions
+per case, the 90-reach v2 nonlinear and linear medians increased by 7.8% and
+9.2%. The trial-reuse variant was discarded.
+
+Retain v2 as an explicit profile. Use the independent reference for case
+qualification where available, and check successive refinements on the same
+forcing and reporting clock when relying on a discrete comparison. Assess
+the nonlinear M17 sites at the subdivision limit before treating the current
+fixed-grid comparison as converged. Comparable-accuracy workload timing and
+wider mixed-control qualification are still open.

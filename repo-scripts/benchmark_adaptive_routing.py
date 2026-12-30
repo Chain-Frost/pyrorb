@@ -106,13 +106,14 @@ def _case(
     m: float,
     repetitions: int,
     implementation: Literal["reference", "numba"],
+    flux_shape: bool,
 ) -> dict[str, object]:
     prepared, storm, losses = _workload(sources, reaches, wet, horizon, m)
 
     def execute() -> ConservativeStormResult:
-        if implementation == "reference":
-            return calculate_prepared_adaptive_storm(prepared, storm, losses=losses)
-        return calculate_prepared_adaptive_storm(prepared, storm, losses=losses, reach_implementation=implementation)
+        return calculate_prepared_adaptive_storm(
+            prepared, storm, losses=losses, reach_implementation=implementation, flux_shape=flux_shape
+        )
 
     first_start = perf_counter()
     initial = execute()
@@ -166,6 +167,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--implementation", choices=("reference", "numba"), default="reference")
+    parser.add_argument("--flux-shape", action="store_true", help="Select the adaptive v2 profile")
     parser.add_argument("--host-label", default=None, help="CPU and allocation description for the receipt")
     options = parser.parse_args()
     if options.repetitions < 1:
@@ -187,8 +189,9 @@ def main() -> None:
                 "platform": platform.platform(),
                 "dependencies": dependencies,
                 "implementation": implementation,
+                "flux_shape": options.flux_shape,
                 "results": [
-                    _case(s, r, w, t, m, options.repetitions, implementation)
+                    _case(s, r, w, t, m, options.repetitions, implementation, options.flux_shape)
                     for s, r, w, t in ((2, 3, 4, 48), (11, 17, 20, 200), (60, 90, 40, 384))
                     for m in (0.8, 1.0)
                 ],
