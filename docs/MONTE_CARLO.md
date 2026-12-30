@@ -2,7 +2,27 @@
 
 ## Status and purpose
 
-**Current ownership — 24 November 2026:** The provisional B/E/C CLI/API/text software from [#151](https://github.com/Chain-Frost/pyrorb/pull/151), source-neutral native record evidence contract from [#223](https://github.com/Chain-Frost/pyrorb/pull/223), and no-simulation preflight from [#225](https://github.com/Chain-Frost/pyrorb/pull/225) are delivered on `main`. **Scientific qualification is a separate programme**: [#9](https://github.com/Chain-Frost/pyrorb/issues/9) parent, [#150](https://github.com/Chain-Frost/pyrorb/issues/150) authentic native F1–F6, [#228](https://github.com/Chain-Frost/pyrorb/issues/228) rainfall probability tails/engineering flood-AEP interpretation, [#148](https://github.com/Chain-Frost/pyrorb/issues/148) real-catchment convergence/1,000-run reliability. **Software follow-ups** are [#189](https://github.com/Chain-Frost/pyrorb/issues/189) native sampling, [#190](https://github.com/Chain-Frost/pyrorb/issues/190) frequency/result policy, [#191](https://github.com/Chain-Frost/pyrorb/issues/191) canonical adapter and PyRORB [#232](https://github.com/Chain-Frost/pyrorb/issues/232) (supersedes ryan-tools #334) native report grammar. Their bounded code/test/unsupported-lane completion does not require the scientific research issues to be closed. No RORBwin native equivalence, complete annual flood-frequency or engineering design acceptance is claimed. [Owner split receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-24-mc-science-software-ownership.md).
+The provisional B/E/C CLI/API/text software, source-neutral native record
+evidence contract and no-simulation physical-study preflight are delivered on
+`main`. [#151](https://github.com/Chain-Frost/pyrorb/pull/151) ·
+[#223](https://github.com/Chain-Frost/pyrorb/pull/223) ·
+[#225](https://github.com/Chain-Frost/pyrorb/pull/225)
+
+The bounded software follow-ups are closed. They cover native-style sampling
+and preparation, frequency and result policy, the canonical comparison adapter
+and PyRORB's native report reader. [#189](https://github.com/Chain-Frost/pyrorb/issues/189) ·
+[#190](https://github.com/Chain-Frost/pyrorb/issues/190) ·
+[#191](https://github.com/Chain-Frost/pyrorb/issues/191) ·
+[#232](https://github.com/Chain-Frost/pyrorb/issues/232)
+
+[Current status](STATUS.md) records implemented scope. [#9](https://github.com/Chain-Frost/pyrorb/issues/9)
+tracks overarching scientific qualification, [#148](https://github.com/Chain-Frost/pyrorb/issues/148)
+tracks physical-catchment comparison and simulation-budget reliability, and
+[#150](https://github.com/Chain-Frost/pyrorb/issues/150) remains open and parked
+for exact RORBwin 6.52 effective state and F1–F6 methods. The
+[24 November owner decision](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-24-mc-science-software-ownership.md)
+records the original allocation. Software delivery alone does not establish
+RORBwin equivalence, annual flood frequencies or suitability for design.
 
 The [#228 rainfall-tail applicability assessment](work/2026-11-25-issue228-rainfall-tail-applicability.md) separates restricted-domain research from full annual flood-frequency claims; its scientific disposition remains open pending independent review and physical evidence. It does not alter v1.
 
@@ -420,15 +440,18 @@ Fresh native observations require a finite experiment plan under existing local 
 | Scope | Tracker | Current disposition |
 | --- | --- | --- |
 | A — statistical specification | [#145](https://github.com/Chain-Frost/pyrorb/issues/145) | Completed project-method specification; retain its identity. |
-| B — persisted plans and sampler | [#146](https://github.com/Chain-Frost/pyrorb/issues/146) | Completed staged software; new native-profile sampling/preparation is #189. |
-| C — weighted frequency/results | [#147](https://github.com/Chain-Frost/pyrorb/issues/147) | Completed project estimator; native probability/result-policy work is #190. |
+| B — persisted plans and sampler | [#146](https://github.com/Chain-Frost/pyrorb/issues/146) | Completed staged software. #189 delivered bounded native-style sampling and preparation. |
+| C — weighted frequency/results | [#147](https://github.com/Chain-Frost/pyrorb/issues/147) | Completed project estimator. #190 delivered the bounded native-style frequency and result policy. |
 | D — simulation-budget research | [#148](https://github.com/Chain-Frost/pyrorb/issues/148) | Analytical studies completed; physical-catchment/native comparison and production stability remain open. |
-| E — execution/CLI | [#149](https://github.com/Chain-Frost/pyrorb/issues/149) | Completed staged execution; reuse it in #189/#191 without another runner. |
-| F — native/statistical qualification | [#150](https://github.com/Chain-Frost/pyrorb/issues/150) | Open: native method specification, bounded observations and independent final assessment. |
+| E — execution/CLI | [#149](https://github.com/Chain-Frost/pyrorb/issues/149) | Completed staged execution. |
+| F — authentic native effective state and methods | [#150](https://github.com/Chain-Frost/pyrorb/issues/150) | Open and parked on evidence grounds. |
 | Reporting | [#187](https://github.com/Chain-Frost/pyrorb/issues/187) | Completed selected-AEP reporting; native warning remains not assessed. |
-| Comparison adapter | [#191](https://github.com/Chain-Frost/pyrorb/issues/191) | New canonical native-record and comparison interface; reuse canonical PyRORB readers; source-admitted grammar #232. |
+| Comparison adapter | [#191](https://github.com/Chain-Frost/pyrorb/issues/191) | Completed bounded native-record and comparison interface using the canonical PyRORB readers. |
 
-The [17 November work plan](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-17-issue9-rorb-statistical-method-scopes.md) defines the current five packs, dependency order, conditional Ghidra decision and larger-sample experimental requirements.
+The [17 November plan](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-11-17-issue9-rorb-statistical-method-scopes.md)
+preserves the original study design, allocation and comparison criteria. See
+[current status](STATUS.md) and the linked issues for implemented scope and
+outstanding scientific decisions.
 
 The issue bodies contain the authoritative handoff prompts and acceptance criteria. This is not a second capability matrix. Keep [#9](https://github.com/Chain-Frost/pyrorb/issues/9) open until the selected implementation, statistical, effective-input, native and reproducibility gates are supported by independent evidence. Software implementation and source documentation may finish earlier and must be labelled accordingly.
 

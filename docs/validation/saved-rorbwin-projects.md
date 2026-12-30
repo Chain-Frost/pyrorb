@@ -30,6 +30,19 @@ The final strict RORBwin printed discharge count in these receipts is 96/128 nat
 
 The remaining source-generation residual for the 64.30 km² uniform point save affects 34/36 long-duration depth cells, although original IFD point depths and storm identifiers agree. None of the ten published regional vectors reproduces more than two cells. A related MC save supplies an independent cross-mode check. Bounds from six deterministic 24-hour depths fit all 5,000 archived draws there, versus 2,179 with the saved-file coefficients. The native effective coefficients remain unbound. Tested interpolation, mixed storm/catchment areas and coefficient alternatives leave the captured long storms necessary. [Long-duration depth discrimination](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-06-issue413-regenerate-short-point-storms.md#long-duration-capture-identity-and-rainfall-depth-diagnosis)
 
+### Historical compiled RORBwin replay
+
+The 6 December original-project review used the optional compiled `python-cmd`
+backend against RORBwin 6.52. It matched 34,003 deterministic event hydrographs
+at native printed precision. Ninety-six reports with comparable discharge
+series differed. The maximum absolute ordinate difference was 0.013091 m³/s
+and the maximum peak-normalised ordinate difference was 0.002206%. A further
+429 deterministic reports with hydrographs were blocked by profile, input,
+implementation or output-site limitations. These are event hydrograph and
+report counts. The later 128 of 174 result counts original saved PAR locators.
+[Original project MVP review](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-06-original-project-mvp-review.md) ·
+[Current saved-project status](../STATUS.md#engineering-workflows)
+
 ## Saved Monte Carlo archive and seeded execution
 
 The canonical report reader recovered 25 original reports, 133 duration blocks and 665,000 event rows, with 277 duration-local output descriptions, 1,022 routing non-convergence messages, 2,402 duration/site peak targets and 446 critical-duration rows. The reader retains exact tokens, source lines, ordered divisions and target ordinals. Integer reciprocal-AEP labels sometimes repeat, and warnings lack reliable run assignments. Archive frequency replay uses printed peaks and keeps successful zeros and reliability flags. It does not regenerate the original draw, rainfall or hydrograph. [Native tables](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-06-issue413-monte-carlo-native-tables.md)

@@ -37,3 +37,36 @@ The independent ARR control computed .057161 versus reported .0572 for D2 Table 
 #190's `rorbwin-6.52-imported-ifd-frequency/1` binds one complete duration/outlet, source anchors, targets, finite divisions and common count in a verified sidecar. It evaluates nonlinear outer contributions at log-midpoint thresholds, uses normal-score interpolation and applies strict 20% reliability tests. In the retained 2,200-event evidence, 49/49 markers agreed and 49/49 printed intervals intersected scenario spans, versus 31/49 nominal half-unit matches. This sensitivity result has no recovered joint unrounded peak population. A separate weighted estimator on the same ledger answers a finite-draw accounting question. The #331/#328 integration takes shared metadata from the verified request, with dedicated checks for checkpoint and in-memory use. [Frequency admission and interface](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-03-issue190-native-frequency.md)
 
 Native generation, frequency, records, and statistical population comparison remain distinct. The #148 Gate 0 comparison stayed descriptive with the available observations. A matched inferential population needs effective counts, physical site/time-window, common TP/rainfall/loss support and masses, independently justified randomisation and precision against predefined margins. Exact RNG reconstruction remains parked. See [current status](../STATUS.md) and the [conditional studies](monte-carlo-conditional-research.md).
+
+## K4 24-hour areal comparisons
+
+The initial comparison used one input-matched RORBwin 6.52 cohort and one
+PyRORB cohort with 1,000 events each. The earlier Kc-mismatched cohort was
+excluded and the original two-cohort execution scope breach remained on
+record. Five primary positive-discharge targets met the ±10% pointwise screen
+and the empirical CDF gap was 0.031 against 0.10. With common frequency
+arithmetic, the additional 0.5 EY target differed by +49.2% (30.73 m³/s
+for RORBwin, 45.85 m³/s for PyRORB). The native 50% target was unavailable.
+Unestablished native RNG independence left the simultaneous interval and
+per-arm precision criteria unevaluated. [Initial retained comparison](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7397314654) ·
+[Common-policy diagnosis](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7437515389)
+
+The later confirmation used 126 held-out 1,000-event cohorts per arm with
+the pilot excluded, common validated routing and frequency arithmetic, and
+uniform effective startup states in the recovered generator family for the
+native-model arm. All six joint 95% intervals for mean-discharge differences
+were within ±10%. At 0.5 EY the mean difference was +1.40%, with a joint
+interval of −2.18% to +4.99%. The joint CDF upper bound was 0.03855 against
+0.10 and the largest per-arm mean-discharge precision half-width was 2.67%
+against 5%. At 0.5 EY, 82/126 individual pairs differed by more than 10%.
+[Held-out confirmation](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7437926168) ·
+[Independent review](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7443794014)
+
+Acceptance covers recovered-state replay and the 24-hour areal numerical
+method under the declared seed design. Bootstrap coverage is approximate
+over the observed support, and the original dependency and runtime
+provenance limits remain. Site applicability, calibration, annual
+flood-frequency interpretation, broader native RNG behaviour, point patterns
+and other modes remain outside the accepted scope.
+[Bounded assessment and closure](https://github.com/Chain-Frost/pyrorb/issues/329#issuecomment-7447244187) ·
+[PYR6-A integration receipt](https://github.com/Chain-Frost/pyrorb/blob/0803f2320816e552b772ec046790419e91dc2213/docs/work/2026-12-06-pyr6-a-integration.md)
