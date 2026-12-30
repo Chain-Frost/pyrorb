@@ -415,3 +415,21 @@ Source precision follows the verified float64 Parquet conversion; Decimal
 values are reconstructed via their shortest round-trip string without rainfall
 normalisation. The 32-archive installed production comparison remains a
 separate acceptance gate.
+
+## Temporal pattern interchange
+
+Keep the original Increments CSV or a verified Datapack reference. Preserve
+the event identifier as text, duration and step in minutes, area in km² and
+ordered interval percentages. A 60-minute burst with 20-minute increments
+of 40, 0 and 60 percent gives 8, 0 and 12 mm for a 20 mm depth. Removing the
+dry interval changes the storm. A declared rounding budget may admit a source
+residual for inspection. Direct storm generation still requires exactly 100%.
+
+A [PyTUFLOW comparison](https://github.com/Chain-Frost/pyrorb/issues/63)
+used version 1.4.1's point and areal CSV parsers on ten synthetic events per
+family. Ordinary records agreed on event order, identity, timing, region,
+band or area and increments. Two boundary cases prevent direct substitution.
+Both parsers converted event ID `001` to integer `1` and ignored a fourth
+increment after the three expected fields. PyRORB retained `001` and refused
+the additional increment. A converted table alone cannot recover those
+distinctions. Keep selection, source authentication and validation in PyRORB.

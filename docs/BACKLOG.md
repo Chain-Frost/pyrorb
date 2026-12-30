@@ -6,11 +6,11 @@
 
 | Area | Next action | Tracking issues |
 | --- | --- | --- |
-| Project workflow | Define consistent project folders and native CATG/PAR handoff for ensembles, climate ensembles and Monte Carlo. Retain original inputs and dependencies. | [#459](https://github.com/Chain-Frost/pyrorb/issues/459), #3, #7, #144, #197 |
-| Deferred evidence | Use the [single test-machine handoff](https://github.com/Chain-Frost/pyrorb/issues/451) for outstanding Windows observations and offline ARR donor replay. | #451, #407 |
+| Project workflow | [Portable input export](https://github.com/Chain-Frost/pyrorb/pull/499) is delivered. Preserve edited model and dependency identities during relocation. Keep full saved RORBwin MC configuration export outside the supported subset. | #3, #7, #144, #197 |
+| Deferred evidence | Keep the [Windows handoff](https://github.com/Chain-Frost/pyrorb/issues/451) for outstanding native observations. The [32-archive cloud replay](https://github.com/Chain-Frost/pyrorb/issues/407) is separate from the original workstation environment. | #451, #407 |
 | Deterministic rainfall | Qualify native representative selection, preburst pattern selection and sampled losses below preburst. Keep engineering rankings separately identified. | #8, #152, #273, #323 |
-| Rainfall interoperability | Assess optional PyTUFLOW inputs independently of the verified Datapack resource path. | #63, #407 |
-| Routing | Qualify remaining loss, reporting, linear reach, PyRomb import and continuity boundaries against supported native cases. [ENG9](work/2026-12-27-eng9-adaptive-flux-shape.md) identifies prospective flux-shape refinement; wider comparable-accuracy and throughput qualification before an opt-in profile. | #4, #5, #90–#92, #96, #103 |
+| Rainfall interoperability | Require source-event identity and complete increment validation before admitting an optional [PyTUFLOW conversion](ARR_DESIGN_BATCH.md#temporal-pattern-interchange). | #63, #407 |
+| Routing | Qualify remaining loss, reporting, linear reach, PyRomb import and continuity boundaries against supported native cases. [Adaptive v2](validation/conservative-routing.md#adaptive-v2-and-fixed-grid-continuity) is opt-in. Assess convergence and cost before any change of method. | #4, #5, #90–#92, #96, #103 |
 | Advanced controls | Preserve explicit refusals pending evidence for spatial inputs, storage design, unqualified transfer combinations (observed events, tabulated/weir conservative storage, negative translations, #494), native FIT, impervious methods and raw excess flags. | #114–#118, #353, #398 |
 | Monte Carlo | Assess physical catchment comparisons, simulation budgets, native effective state, rainfall tails and annual applicability. | #9, #148, #150, #228 |
 | Release | Review the final MVP designation separately from software delivery. | #10, [#213](https://github.com/Chain-Frost/pyrorb/issues/213) |

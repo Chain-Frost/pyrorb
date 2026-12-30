@@ -69,7 +69,7 @@ def _selected_input(
     if not path.is_file():
         message = (
             f"Missing {role} input: declared {declared!r}, selected {selected!r}. "
-            f"Provide {flag} FILE to override the PAR reference."
+            f"Checked {str(path)!r}. Provide {flag} FILE to override the PAR reference."
         )
         raise ProjectError(message)
     try:
@@ -241,11 +241,19 @@ def import_from_par(
     if not base.is_dir():
         message = f"PAR reference base directory does not exist: {base}"
         raise ProjectError(message)
-    selected: list[SelectedSource] = [
-        ("parameters", str(parameters), str(parameters), "explicit", par_path, par_data),
-        _selected_input("catchment", params.catchment_reference, catchment, base),
-        _selected_input("storm", params.storm_reference, storm, base),
-    ]
+    selected: list[SelectedSource] = [("parameters", str(parameters), str(parameters), "explicit", par_path, par_data)]
+    problems: list[str] = []
+    dependencies: tuple[tuple[Literal["catchment", "storm"], str, Path | None], ...] = (
+        ("catchment", params.catchment_reference, catchment),
+        ("storm", params.storm_reference, storm),
+    )
+    for role, declared, override in dependencies:
+        try:
+            selected.append(_selected_input(role, declared, override, base))
+        except ProjectError as exc:
+            problems.append(str(exc))
+    if problems:
+        raise ProjectError("\n".join(problems))
     try:
         bind_project_inputs_with_dialect(
             params, source_kind, selected[1][-1], selected[2][-1], saved_spatial_subareas=saved_spatial_subareas

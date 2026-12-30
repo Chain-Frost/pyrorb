@@ -139,7 +139,8 @@ def native_slope_percent(slope_m_per_m: Decimal) -> Decimal:
     if not valid_quantity(slope_m_per_m):
         raise ValueError("Reach slope must be a finite nonnegative Decimal in m/m")
     sign, digits, exponent = slope_m_per_m.as_tuple()
-    assert isinstance(exponent, int)
+    if not isinstance(exponent, int):
+        raise ValueError("Reach slope must be a finite nonnegative Decimal in m/m")
     try:
         return Decimal((sign, digits, exponent + 2))
     except DecimalException as exc:
@@ -185,10 +186,6 @@ def _reach_operands(
     return (length,)
 
 
-
-
-
-
 def _ordered_number(value: Decimal, what: str, *, places: int | None = None) -> str:
     if not valid_quantity(value):
         raise ValueError(f"{what} must be a finite nonnegative Decimal")
@@ -214,19 +211,21 @@ def _ordered_print_location(value: str, *, dummy: bool = False) -> str:
     return label
 
 
-class VectorBlock():
+def _table_value(value: Decimal, what: str, *, connected: bool, spec: str | None) -> str:
+    """The original Python API formats float tables independently of drawing precision."""
+    if connected:
+        return format(float(value), ".5f")
+    if spec is not None:
+        return checked_field(value, spec, what).strip()
+    return _ordered_number(value, what)
+
+
+class VectorBlock:
     """Builds the vector block for the RORB control file.
     """
 
     def __init__(self) -> None:
-        self._storedHydro: list[int] = []
-        self._runningHydro: bool = False
-        self._stateVector = []
-        self._controlVector = []
-
         self._formattingOptions = json.loads(FORMATTING_JSON)
-
-
 
     def build_ordered(
         self,
@@ -240,6 +239,7 @@ class VectorBlock():
         _annotated_routes: tuple[_AnnotatedRoute, ...] = (),
         _unprinted_outlet: bool = False,
         graphical_translation: bool = False,
+        connected: bool = False,
     ) -> str:
         """Render ordered records without reconstructing their order from drawing XY."""
         if len(areas_km2) != len(impervious_fractions):
@@ -411,7 +411,8 @@ class VectorBlock():
                     if record.physical_print:
                         raise ValueError("Code 7.1 has no CATG location record; the station name belongs to STM")
                 else:
-                    lines.append(_ordered_print_location(record.physical_print, dummy=code == "7.2"))
+                    location = _ordered_print_location(record.physical_print, dummy=code == "7.2")
+                    lines.append("" if connected else location)
                 prints += 1
         if stack_depth:
             raise ValueError("Ordered controls leave unjoined stored hydrographs")
@@ -434,10 +435,10 @@ class VectorBlock():
                 raise ValueError("Area-free ordered controls cannot carry a per-source impervious table")
             return "\n".join((*lines, "0")) + "\n"
         lines.extend(("0", resources.rorb.AREA_TABLE_HEADER.rstrip("\n")))
-        area_tokens = [*(
-            checked_field(a, ">33.5f", "Source area").strip() if annotated else _ordered_number(a, "Source area")
+        area_tokens = [
+            _table_value(a, "Source area", connected=connected, spec=">33.5f" if annotated else None)
             for a in areas_km2
-        ), "-99"]
+        ] + ["-99"]
         lines.append(self._makeTable(area_tokens, "area_table"))
         lines.append(resources.rorb.FI_TABLE_HEADER.rstrip("\n"))
         for fraction in impervious_fractions:
@@ -455,18 +456,15 @@ class VectorBlock():
             if not (explicit_fi or station_fi):
                 raise ValueError("Per-source impervious tables require the characterised explicit reach profile")
             fraction_tokens = [
-                checked_field(f, ">13.5f", "Impervious fraction").strip() if station_fi else str(f)
+                _table_value(f, "Impervious fraction", connected=connected, spec=">13.5f" if station_fi else None)
                 for f in impervious_fractions
-            ] + ["-99"]
-            lines.extend(("1", self._makeTable(fraction_tokens, "fi_table")))
+            ] + [" -99" if connected else "-99"]
+            lines.extend((" 1 ," if connected else "1", self._makeTable(fraction_tokens, "fi_table")))
         else:
             if any(f != 0 for f in impervious_fractions):
                 raise ValueError("Zero impervious table flag cannot discard nonzero per-source fractions")
             lines.append("0, -99")
         return "\n".join(lines) + "\n"
-
-
-
 
     def _makeTable(self, value: list, table: str) -> str:
         """Format a table string according to the RORB manual.
@@ -494,7 +492,6 @@ class VectorBlock():
         return formatted_values
 
 
-
 @dataclass(frozen=True)
 class _StorageDrawing:
     """Native ordinal references resolved by the ordered control walk."""
@@ -505,19 +502,15 @@ class _StorageDrawing:
     outlet: int
 
 
-class GraphicsBlock():
+class GraphicsBlock:
     """Builds the graphics block for the RORB control file.
     """
 
     def __init__(self) -> None:
-        self._idMap = {}
         self._nodeVector = []
         self._reachVector = []
-        self._nodeID = self._idGenerator()
-        self._reachID = self._idGenerator()
 
         self._formattingOptions = json.loads(FORMATTING_JSON)
-
 
     def build(
         self,
@@ -548,8 +541,6 @@ class GraphicsBlock():
         drawing = copy(self)
         drawing._nodeVector = [dict(row) for row in self._nodeVector]
         drawing._reachVector = [dict(row) for row in self._reachVector]
-        drawing._replaceIDTags(drawing._nodeVector)
-        drawing._replaceIDTags(drawing._reachVector)
         drawing._validate_references()
         rows = drawing._normalizeCoordinates(preserve_aspect=preserve_aspect, transfer_rows=transfer_rows)
         transfer_section = graphical_transfer_section(
@@ -558,7 +549,7 @@ class GraphicsBlock():
         return (
             graphical_header(title, profile, reference=background_reference)
             + drawing._generateNodeString()
-            + f"{resources.rorb.LEADING_TOKEN}\n"
+            + f"{resources.rorb.COMMENT_MARKER}\n"
             + drawing._generateReachString(profile)
             + drawing._graphical_tail(_storage_edges, transfer_section)
         )
@@ -581,18 +572,6 @@ class GraphicsBlock():
                 x=(start["x"] + end["x"]) / 2, y=(start["y"] + end["y"]) / 2, code=edge.code,
             ))
         return "\n".join((*lines, "C", "C #INFLOW/OUTFLOW", "C      0", "C", "C END RORB_GE", "C", ""))
-
-    def _replaceIDTags(self, vector: list) -> None:
-        """Resolve only typed legacy identity tags, never unrelated display values."""
-        for row in vector:
-            for key in ("id", "us", "ds"):
-                if key not in row:
-                    continue
-                value = row[key]
-                if isinstance(value, tuple):
-                    if value not in self._idMap:
-                        raise ValueError(f"Unknown graphical identity {value!r}")
-                    row[key] = self._idMap[value]
 
     def _normalizeCoordinates(
         self, scale: float = 90.0, shift: float = 2.5, *, preserve_aspect: bool = False,
@@ -662,16 +641,17 @@ class GraphicsBlock():
         return "".join(parts)
 
 
+@dataclass(frozen=True)
+class _ConnectedLayout:
+    """Presentation only for the original connected-catchment API.
+
+    The old GE drawing stored the final input vertex ordinal in the unused
+    outlet downstream column. It never represents a physical outgoing link.
+    """
+    outlet_reference: int
+    inactive_slopes: tuple[float, ...]
 
 
-    @staticmethod
-    def _idGenerator():
-        """Generate a unique ID for each node and reach in the catchment.
-        """
-        i = 0
-        while True:
-            i += 1
-            yield i
 
 
 def _effective_print_flag(node: OrderedNode) -> int:
@@ -781,6 +761,13 @@ def _validate_ordered_print_nodes(
                 raise ValueError("Code-7 location does not match the graphical print node label")
     if points or stack or current != next(node.identifier for node in nodes if node.outlet):
         raise ValueError("Graphical control vector does not close at its outlet")
+    if annotated:
+        # The control walk visits every edge and finishes at the outlet.
+        # Require coverage as well: a repeated trunk can hide an unused node.
+        upstream = {reach.upstream for reach in reaches}
+        upstream.update(edge.inlet for edge in edges)
+        if upstream != {node.identifier for node in nodes if not node.outlet}:
+            raise ValueError("Every non-terminal graphical node requires one downstream edge")
     validate_unique_names(tuple(edge.storage.name for edge in edges), "storage")
     if len(edges) == 2 and (
         [(edge.storage.discharge_flag, edge.code) for edge in edges] != [(0, 16), (1, 6)]
@@ -805,6 +792,7 @@ def render_ordered_catg(
     background_reference: str | None = None,
     unprinted_outlet: bool = False,
     _transfer_rows: tuple[GraphicalTransferFields, ...] = (),
+    _connected: _ConnectedLayout | None = None,
 ) -> str:
     """Public ordered RORB_GE writer, independent of GIS traversal.
 
@@ -878,6 +866,7 @@ def render_ordered_catg(
             controls, areas_km2, impervious_fractions, explicit_reach_types=explicit_reach_types,
             reach_header=reach_header, impervious_table=impervious_table, _annotated_routes=annotations,
             _unprinted_outlet=unprinted_outlet, graphical_translation=graphical_translation,
+            connected=_connected is not None,
         )
 
     # Preserve established legacy diagnostic ordering; annotated records need the
@@ -995,8 +984,9 @@ def render_ordered_catg(
             or (node.downstream != 0 and node.downstream not in ids)
         ):
             raise ValueError(f"Graphical node {node.identifier} has invalid XY or downstream reference")
-        _ordered_number(node.area_km2, "Graphical node area", places=6)
-        _ordered_number(node.impervious_fraction, "Graphical node impervious fraction", places=6)
+        places = 6 if _connected is None else None
+        _ordered_number(node.area_km2, "Graphical node area", places=places)
+        _ordered_number(node.impervious_fraction, "Graphical node impervious fraction", places=places)
         if node.impervious_fraction > 1:
             raise ValueError("Graphical node impervious fraction exceeds 1")
         node_names.append(graphical_name(node.name, "Graphical node name", 3))
@@ -1053,6 +1043,15 @@ def render_ordered_catg(
         "npoints": 1 + len(r.additional_midpoints), "comment": 0,
         "x": r.x, "y": r.y, "additional_midpoints": r.additional_midpoints,
     } for r, name in zip(reaches, reach_names, strict=True)]
-    return graphics.build(title=title, profile=profile, preserve_aspect=True,
+    if _connected is not None:
+        # Apply only cosmetic legacy fields after validating the actual graph.
+        graphics._nodeVector[-1]["ds"] = _connected.outlet_reference
+        for node_row in graphics._nodeVector:
+            node_row["area"] = float(node_row["area"])
+            node_row["fi"] = float(node_row["fi"])
+        for row, slope in zip(graphics._reachVector, _connected.inactive_slopes, strict=True):
+            if row["type"] in (ReachType.NATURAL.value, ReachType.DROWNED.value):
+                row["slope"] = slope
+    return graphics.build(title=title, profile=profile, preserve_aspect=_connected is None,
                           background_reference=background_reference, _storage_edges=storage_edges,
                           transfer_rows=_transfer_rows) + vector

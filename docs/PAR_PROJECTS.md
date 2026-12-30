@@ -34,6 +34,46 @@ python -m pyrorb.project_json import-rorb example legacy-rorb "/existing/inputs/
 
 Existing destination directories must exist. Imports never overwrite the project JSON or an occupied staged asset directory. `sources/<project-stem>/parameters.par`, `catchment.catg` (or supported graphical `.cat`) and `storm.stm` store **original exact bytes** and role-distinct SHA-256 identities. Preserve the entire project directory when relocating it.
 
+## Repair a moved project and verify an edit
+
+If both dependencies are missing, the importer reports both selected paths
+and override flags before staging. Check the paths against the intended event.
+Use a common base for intact relative paths or specify each file explicitly.
+
+```sh
+python -m pyrorb.project_json import-rorb creek legacy-rorb old/model.par creek.json --base inputs --catchment basin.catg --storm wet.stm
+```
+
+For a supported simple routing reach, save a revised length in a new project
+directory and compare the original and relocated calculations. Run this
+example once in a directory where `revision` does not exist.
+
+```python
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+
+from pyrorb.engine_execution import run_engine_project
+from pyrorb.project_json import load_project, save_project_as
+
+source = Path("creek.json")
+run = load_project(source).run
+first, *rest = run.catchment.reaches
+updated = replace(first, length_km=Decimal("4.125"))
+catchment = replace(run.catchment, reaches=(updated, *rest))
+target = Path("revision/creek.json")
+target.parent.mkdir()
+save_project_as(source, target, effective_run=replace(run, catchment=catchment))
+for path in (source, target):
+    result = run_engine_project(path)
+    print(path, result.status, result.physical_time_hours, result.hydrographs)
+```
+
+The edited length is a project overlay. The staged CATG remains byte-identical.
+For a separate editable file use the [source-backed CATG workflow](RORB_GE_AUTHORING.md#editing-an-existing-catg).
+If inspection rejects a saved PAR dialect, moving the files cannot add the
+missing parser or solver support.
+
 ## Uniform direct interval-depth DESIGN rainfall
 
 The importer recognises the single-burst, single-pluviograph DESIGN layout with
