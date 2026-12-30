@@ -25,6 +25,10 @@ class RoutingNumericalError(RoutingDomainError):
     """A finite input reached an unstable/nonconvergent numerical operation."""
 
 
+class NegativeRoutingTargetError(RoutingNumericalError):
+    """A finite trapezoidal target has no nonnegative outflow solution."""
+
+
 class ReachImplementationUnavailableError(RuntimeError):
     """The explicitly selected optional compiled reach implementation is unavailable."""
 
@@ -434,6 +438,8 @@ def _next_outflow(
         return 0.0
     if not math.isfinite(target) or target < 0.0:
         message = "The timestep produces an invalid negative/non-finite routing target; reduce the timestep."
+        if math.isfinite(target):
+            raise NegativeRoutingTargetError(message)
         raise RoutingNumericalError(message)
     if target == 0.0:
         return 0.0
