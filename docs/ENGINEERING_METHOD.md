@@ -114,9 +114,11 @@ full-event, native-diagnostic and wheel gates.
   may overshoot the inflow endpoints. This is a computational convergence
   choice, not a native iteration/stopping claim. A non-finite target,
   residual overflow or nonconvergence fails. The strict reach solver also
-  rejects a negative target. Ordinary storm routing enables the recession
-  floor for steps up to 0.5 h. If the target is negative the step returns
-  zero discharge, which can violate the continuity equation above.
+  rejects a negative target. For reporting steps up to 0.5 h, a
+  finite negative target triggers [bounded network refinement](validation/conservative-routing.md#ordinary-recession-refinement)
+  on supported ordinary layouts. An unresolved target is a numerical failure.
+  The explicit low-level `route_reach(recession_floor=True)` option remains
+  available to reproduce historical clipping for diagnostics only.
 - At each confluence the complete sampled branch hydrographs are summed
   pointwise; a non-finite sum fails. `S(Q)` is applied **per reach**, not
   to the combined catchment outlet as a substitute for internal storages.
@@ -166,7 +168,7 @@ implicitly add the separately tracked 102.10%-weight CMD dialect.
 | One zero-length reach with `d_av>0` | `kr=0`, hence pass-through for that reach; source/control order and other reach storages remain intact. |
 | Entire geometry with `d_av=0` | **Rejected**: `length/d_av` is indeterminate, even when all lengths are zero; no guessed normalisation. |
 | Zero timestep, non-finite values, negative rain/flow/area, missing source, unsupported controls, incomplete rainfall horizon | Explicit failure; no output padded beyond the requested time grid. |
-| Trapezoidal negative target during steep recession | The strict route refuses. When the recession floor is enabled, check the resulting water imbalance and refine the timestep. |
+| Trapezoidal negative target during steep recession | The strict kernel refuses. Eligible storms restart from their prepared sources at finer resolution. No production storm floors the target in the independent engine. |
 | Last source sample still nonzero | The requested sample horizon is returned, but trapezoidal event-volume accounting remains **open-ended**; add at least one zero-source sample, and extend further if the recession/storage balance is needed. |
 
 The existing S1 source converter restricts some **zero-length imported reach**

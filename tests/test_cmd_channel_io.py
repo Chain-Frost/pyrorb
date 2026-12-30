@@ -930,3 +930,50 @@ def test_formula_calibration_model_warnings(case_id: str, tmp_path: Path) -> Non
         else:
             assert "warnings" not in replay_data
             assert "warning_codes" not in replay_rows[0]
+
+
+@pytest.mark.parametrize("case_id", ["lateral-prescribed", "lateral-count-exceeds-remaining"])
+@pytest.mark.parametrize("extra", [0, 192])
+def test_ordinary_lateral_recession_against_storage_ode(case_id: str, extra: int) -> None:
+    model = _parsed_transfer_case(LATERAL[case_id])
+    if extra:
+        model = replace(
+            model, storm=replace(model.storm, calculation_increments=model.storm.calculation_increments + extra)
+        )
+    result = run_model(model).numerical
+    assert isinstance(result, ConservativeStormResult)
+    assert result.routing_method == "engineering-v1"
+    assert result.routing_substeps == 16
+    (q,) = result.outlets_m3_s
+    (volumes,) = result.outlet_interval_volumes_m3
+    assert len(q) == 17 + extra
+    assert len(volumes) == 16 + extra
+    # Independent DOP853 integration of the coupled storage equations, #103
+    # https://github.com/Chain-Frost/pyrorb/issues/103#issuecomment-8213584590
+    reference = (
+        0.0,
+        0.005783877,
+        0.247221778,
+        2.323036461,
+        7.636843666,
+        25.588511154,
+        19.349535597,
+        9.858607120,
+        4.910397144,
+        2.561790671,
+        1.414042493,
+        0.822980628,
+        0.501907586,
+        0.318766896,
+        0.209684571,
+        0.142198237,
+        0.099031727,
+    )
+    assert q.index(max(q)) == reference.index(max(reference)) == 5
+    assert max(abs(a - b) for a, b in zip(q[:17], reference, strict=True)) < 0.001 * max(reference)
+    assert math.fsum(volumes[:16]) == pytest.approx(68383.804758, rel=0, abs=0.25)
+    # 66,000 m³ from rain plus 2,700 m³ distributed at four reach ends.
+    stored = math.fsum(b.storage_m3[-1] - b.storage_m3[0] for b in result.reach_balances)
+    assert math.fsum(volumes) + stored == pytest.approx(68700, rel=0, abs=1e-6)
+    assert len(result.channel_transfer_balances) == 4
+    assert math.fsum(v for b in result.channel_transfer_balances for v in b.transfer_volume_m3) == pytest.approx(2700)

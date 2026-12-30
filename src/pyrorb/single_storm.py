@@ -27,6 +27,7 @@ from pyrorb.reach_routing import (
     AdaptiveSteps,
     ConservativeFlow,
     FluxSegment,
+    NegativeRoutingTargetError,
     ReachImplementation,
     RoutingDomainError,
     RoutingNumericalError,
@@ -503,7 +504,7 @@ class ConservativeStormResult(StormResult):
     fixed_storage_balances : tuple of ConservativeFixedStorageBalance
         Sampled inflow and outflow, and interval continuity for fixed storages.
     routing_method : str
-        Identifier of the selected conservative numerical method.
+        Selected method, including `engineering-v1` for a refined ordinary storm.
 
     Notes
     -----
@@ -520,7 +521,9 @@ class ConservativeStormResult(StormResult):
     channel_transfer_balances: tuple[ConservativeChannelTransferBalance, ...] = ()
     translation_balances: tuple[ConservativeReachBalance, ...] = ()
     fixed_storage_balances: tuple[ConservativeFixedStorageBalance, ...] = ()
-    routing_method: Literal["conservative-theta/1", "conservative-adaptive/1"] = "conservative-theta/1"
+    routing_method: Literal["conservative-theta/1", "conservative-adaptive/1", "engineering-v1"] = (
+        "conservative-theta/1"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1429,6 +1432,12 @@ def _requested_channel_transfer(
         except KeyError as exc:
             message = "Unresolved channel I/O hydrograph ID."
             raise RoutingDomainError(message) from exc
+    if command.channel_io_formula is None and not command.channel_io_table:
+        return transfer_grid[position]
+    return _sampled_demand(incoming, command)
+
+
+def _sampled_demand(incoming: tuple[float, ...], command: Control) -> tuple[float, ...]:
     if (formula := command.channel_io_formula) is not None:
         a, b, c, d = formula
         try:
@@ -1456,7 +1465,8 @@ def _requested_channel_transfer(
             fraction = (q - q0) / (q1 - q0)
             requested_list.append(y0 + fraction * (y1 - y0))
         return tuple(requested_list)
-    return transfer_grid[position]
+    message = "Expected a formula or table for discharge-dependent channel demand."
+    raise RoutingDomainError(message)
 
 
 def _concentrated_channel_transfer(
@@ -1607,11 +1617,51 @@ def calculate_prepared_storm(
     the interval of duration dt hours. Use the conservative methods for
     actual routed interval volumes and storage continuity records. See
     the PyRORB engine and CMD feature matrix guides for applicability.
+
+    For a finite negative trapezoidal target on an eligible short grid,
+    repeat the event with finer ordinary steps. A refined result includes
+    `routing_substeps` and actual interval volumes on the reporting grid.
+    Fixed storage, translation, or exhaustion of the refinement budget
+    causes explicit refusal when the original step cannot be solved.
     """
     has_transfers = _validate_engineering_reach_backend(prepared, reach_implementation)
     transfer_grid = _prescribed_transfer_grid(prepared, storm, prescribed_transfers)
     _validate_area_free_event(prepared, storm, losses, transfer_grid)
     excesses, sources = _prepare_sources(prepared, storm, losses)
+    try:
+        return _ordinary_network(
+            prepared, storm, excesses, sources, transfer_grid, route_storage, reach_implementation, has_transfers
+        )
+    except NegativeRoutingTargetError:
+        # Never replay a stateful storage callback or reinterpret a transport delay.
+        # Preserve the existing strict refusal for coarser event grids.
+        if storm.timestep_hours > 0.5:
+            raise
+        if any(c.code in (6, 16, 8, 18) for c in prepared.catchment.controls):
+            message = (
+                "Negative routing target. Ordinary recession refinement cannot replay storage or translation. "
+                "Reduce the reporting timestep."
+            )
+            raise RoutingNumericalError(message) from None
+
+    # With a negative target, even zero endpoint outflow would discharge more
+    # than the available water. Restart from the original event, not a clipped
+    # state. Keep every confluence and transfer on the same internal clock.
+    return _refine_ordinary_network(
+        prepared, storm, excesses, sources, transfer_grid, reach_implementation, has_transfers
+    )
+
+
+def _ordinary_network(
+    prepared: PreparedCatchment,
+    storm: Storm | PreparedRainfallStorm,
+    excesses: tuple[tuple[float, ...], ...],
+    sources: tuple[tuple[float, ...], ...],
+    transfer_grid: dict[int, tuple[float, ...]],
+    route_storage: Callable[[Storage, tuple[float, ...], int], tuple[float, ...]] | None,
+    reach_implementation: ReachImplementation,
+    has_transfers: bool,
+) -> StormResult:
     if reach_implementation == "numba" and not has_transfers:
         outputs, terminal = _route_compiled_network(prepared, sources, storm.timestep_hours)
         return StormResult(
@@ -1633,8 +1683,6 @@ def calculate_prepared_storm(
             coefficient_k=coefficient,
             exponent_m=exponent,
             time_step_hours=storm.timestep_hours,
-            # Use the witnessed CMD target bound at half-hour and finer horizons.
-            recession_floor=storm.timestep_hours <= 0.5,
             implementation=reach_implementation,
         )
 
@@ -1713,7 +1761,7 @@ def _route_compiled_network(
             coefficient_k=coefficient,
             exponent_m=exponent,
             time_step_hours=timestep_hours,
-            recession_floor=timestep_hours <= 0.5,
+            recession_floor=False,
         )
 
     outputs, terminal = _route_network(
@@ -1878,7 +1926,9 @@ class _ConservativeTransfers(_ConservativeInflows[_Flow]):
         volumes: Callable[[_Flow], tuple[float, ...]],
         partition: Callable[[_Flow, _Flow | FormulaFlux | TableFlux, ChannelTransferDiagnostic], tuple[_Flow, _Flow]],
         scale: Callable[[_Flow, float], _Flow],
+        sampled_law: Callable[[_Flow, Control, float], _Flow] | None = None,
     ) -> None:
+        self._sampled_law = sampled_law
         super().__init__(transfer_grid, hours=hours, lift=lift, combine=combine, samples=samples, volumes=volumes)
         self._controls = prepared.catchment.controls
         self._horizon = horizon
@@ -1927,7 +1977,10 @@ class _ConservativeTransfers(_ConservativeInflows[_Flow]):
         reach: int | None = None,
         at_outlet: bool | None = None,
     ) -> _Flow:
-        forcing, recovered = self._forcing(command, position, share)
+        if self._sampled_law is not None and (command.channel_io_formula is not None or command.channel_io_table):
+            forcing, recovered = self._sampled_law(incoming, command, share), False
+        else:
+            forcing, recovered = self._forcing(command, position, share)
         inflow = command.channel_io_type == 1
         upstream = self._samples(incoming)
         if isinstance(forcing, (FormulaFlux, TableFlux)):
@@ -2091,6 +2144,47 @@ def calculate_prepared_conservative_storm(
     )
 
 
+def _refine_ordinary_network(
+    prepared: PreparedCatchment,
+    storm: Storm | PreparedRainfallStorm,
+    excesses: tuple[tuple[float, ...], ...],
+    sources: tuple[tuple[float, ...], ...],
+    transfer_grid: dict[int, tuple[float, ...]],
+    implementation: ReachImplementation,
+    has_transfers: bool,
+) -> ConservativeStormResult:
+    """Repeat the ordinary recurrence, retaining its chosen backend and actual volumes."""
+    subdivisions = 16
+    while True:
+        step = storm.timestep_hours / subdivisions
+        if step <= 0 or storm.calculation_increments * subdivisions > 1_000_000:
+            message = "Ordinary recession refinement exceeds the representable or supported routing grid."
+            raise RoutingNumericalError(message)
+
+        def lift(source: tuple[float, ...], count: int = subdivisions) -> ConservativeFlow:
+            return linear_source_flow(source, substeps=count)
+
+        try:
+            return _fixed_network_result(
+                prepared,
+                storm.timestep_hours,
+                storm.calculation_increments + 1,
+                excesses,
+                sources,
+                tuple(lift(source) for source in sources),
+                routing_substeps=subdivisions,
+                step=step,
+                transfer_grid=transfer_grid,
+                lift=lift,
+                has_transfers=has_transfers,
+                ordinary_backend=implementation,
+            )
+        except NegativeRoutingTargetError:
+            if subdivisions == 256:
+                raise
+            subdivisions *= 4
+
+
 def _fixed_network_result(
     prepared: PreparedCatchment,
     hours: float,
@@ -2104,6 +2198,7 @@ def _fixed_network_result(
     transfer_grid: dict[int, tuple[float, ...]],
     lift: Callable[[tuple[float, ...]], ConservativeFlow],
     has_transfers: bool,
+    ordinary_backend: ReachImplementation | None = None,
 ) -> ConservativeStormResult:
     balances: list[ConservativeReachBalance] = []
 
@@ -2116,9 +2211,20 @@ def _fixed_network_result(
     def route_with_balance(
         incoming: ConservativeFlow, coefficient: float, exponent: float
     ) -> tuple[ConservativeFlow, ConservativeReachBalance]:
-        outgoing, implicit_steps = route_conservative_reach(
-            incoming, coefficient_k=coefficient, exponent_m=exponent, time_step_hours=step
-        )
+        if ordinary_backend is None:
+            outgoing, implicit_steps = route_conservative_reach(
+                incoming, coefficient_k=coefficient, exponent_m=exponent, time_step_hours=step
+            )
+        else:
+            routed = route_reach(
+                incoming.samples_m3_s,
+                coefficient_k=coefficient,
+                exponent_m=exponent,
+                time_step_hours=step,
+                implementation=ordinary_backend,
+            )
+            outgoing = linear_source_flow(routed, substeps=1)
+            implicit_steps = 0
         storage = tuple(storage_volume(q, coefficient_k=coefficient, exponent_m=exponent) for q in samples(outgoing))
         return outgoing, ConservativeReachBalance(volumes(incoming), volumes(outgoing), storage, implicit_steps)
 
@@ -2147,8 +2253,9 @@ def _fixed_network_result(
             combine=_combine_conservative,
             samples=samples,
             volumes=volumes,
-            partition=partition,
-            scale=scale_fixed_flux,
+            partition=partition if ordinary_backend is None else _partition_ordinary_flow,
+            scale=scale_fixed_flux if ordinary_backend is None else _scale_ordinary_flow,
+            sampled_law=_sampled_ordinary_law if ordinary_backend is not None else None,
         )
         if has_transfers
         else None
@@ -2187,12 +2294,41 @@ def _fixed_network_result(
         translation_balances=tuple(controls.translation_balances),
         fixed_storage_balances=tuple(controls.storage_balances),
         routing_substeps=routing_substeps,
+        routing_method="engineering-v1" if ordinary_backend is not None else "conservative-theta/1",
         outlet_interval_volumes_m3=tuple(_interval_volumes(flow, routing_substeps, step) for flow in outputs),
         reach_balances=tuple(balances),
         unprinted_outlet_interval_volumes_m3=(
             None if unprinted is None else _interval_volumes(unprinted, routing_substeps, step)
         ),
     )
+
+
+def _sampled_ordinary_law(incoming: ConservativeFlow, command: Control, share: float) -> ConservativeFlow:
+    # Evaluate the full ordinary demand first, including at internal
+    # extrema. Scaling a law before applying it can mask overflow.
+    requested = _sampled_demand(incoming.samples_m3_s, command)
+    return linear_source_flow(tuple(q * share for q in requested), substeps=1)
+
+
+def _partition_ordinary_flow(
+    incoming: ConservativeFlow,
+    forcing: ConservativeFlow | FormulaFlux | TableFlux,
+    record: ChannelTransferDiagnostic,
+) -> tuple[ConservativeFlow, ConservativeFlow]:
+    # Ordinary exchanges are sampled, including threshold and availability
+    # clipping. Apply them at every refined knot before integrating.
+    q = incoming.samples_m3_s
+    if not isinstance(forcing, ConservativeFlow):
+        message = "Refined ordinary exchange requires sampled forcing."
+        raise RoutingDomainError(message)
+    fine = _apply_channel_transfer(
+        q, forcing.samples_m3_s, inflow=record.inflow_to_channel, position=record.control_index_one_based
+    )
+    return linear_source_flow(fine.transfer, substeps=1), linear_source_flow(fine.downstream, substeps=1)
+
+
+def _scale_ordinary_flow(flow: ConservativeFlow, share: float) -> ConservativeFlow:
+    return linear_source_flow(tuple(scale_transfer(q, share) for q in flow.samples_m3_s), substeps=1)
 
 
 def _delay_fixed_flux(flow: ConservativeFlow, shift: int) -> ConservativeFlow:

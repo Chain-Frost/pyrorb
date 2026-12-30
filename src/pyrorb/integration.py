@@ -482,6 +482,8 @@ def run_model(
             reach_implementation=reach_implementation,
             prescribed_transfers=transfers,
         )
+        if isinstance(numerical, ConservativeStormResult):
+            _require_conservative_system_balance(numerical)
     except (RoutingNumericalError, ArithmeticError, CmdBoundaryError, UnsupportedNumericPath) as exc:
         error = RunInputError("unsupported", "solver_numerical", str(exc))
         raise error from exc
@@ -704,6 +706,8 @@ def run_prepared_rainfall(
                 prescribed_transfers=transfers,
                 reach_implementation=reach_implementation,
             )
+            if isinstance(numerical, ConservativeStormResult):
+                _require_conservative_system_balance(numerical)
         else:
             conservative = calculate_prepared_conservative_storm(
                 prepared, storm, losses=losses, prescribed_transfers=transfers, routing_substeps=routing_substeps

@@ -353,3 +353,14 @@ def test_network_buffer_validation_preserves_refusals() -> None:
         combine_arrays(array("d", [1e308]), array("d", [1e308]), "Confluence discharge overflowed.")
     with pytest.raises(ValueError, match=r"zip\(\) argument 2 is shorter"):
         combine_arrays(array("d", [1e308, 0.0]), array("d", [1e308]), "Confluence discharge overflowed.")
+
+
+def test_packed_ordinary_network_refines_without_changing_backend() -> None:
+    _require_compiled()
+    catchment = Catchment((Control(1, 1), Control(7)), (1.0,))
+    storm = Storm(0.25, 16, (100.0,), (10.0,))
+    expected = calculate_storm(catchment, storm, kc=0.01, m=0.8, losses=Losses(0, 0))
+    compiled = calculate_storm(catchment, storm, kc=0.01, m=0.8, losses=Losses(0, 0), reach_implementation="numba")
+    assert compiled == expected
+    assert compiled.to_diagnostics()["routing_substeps"] == 16
+    assert len(compiled.outlets_m3_s[0]) == storm.calculation_increments + 1

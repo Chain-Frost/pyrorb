@@ -11,10 +11,11 @@ returns an error. See the [quickstart](QUICKSTART.md) for a worked example.
 | `rorb-cmd/cmd-6.44` | Local native execution with original report clocks and discharge tokens. | Supply a verified Windows executable and original PAR, CATG and STM files. Native internal states are unavailable. |
 
 Require `python-cmd` to reproduce supported `rorb-cmd` results exactly at
-native reporting precision. Assess
-`python` independently. Its ordinary profile can add water during a sharp
-recession if a timestep is too large. Check [convergence and water balance](validation/conservative-routing.md#independent-reach-and-network-checks)
-before interpreting the result.
+native reporting precision. Assess `python` independently using
+[convergence and water balance](validation/conservative-routing.md#ordinary-recession-refinement).
+On a sharp recession, `engineering-v1` may repeat the network on a finer
+internal grid. When diagnostics report `routing_substeps`, use the recorded
+interval volumes for water balance. The output clock stays unchanged.
 
 For [event batches](PROJECT_BATCH_MVP.md), verify each event's status and
 output sites. Check the [compatibility contract](COMPATIBILITY.md) before

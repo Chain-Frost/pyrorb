@@ -221,6 +221,9 @@ measurement from the ENG5 A/B above. [ENG7 receipt](https://github.com/Chain-Fro
 
 ## Independent reach and network checks
 
+The ordinary results below describe the [pre-correction baseline](https://github.com/Chain-Frost/pyrorb/pull/516).
+See [ordinary recession refinement](#ordinary-recession-refinement) for the corrected behaviour.
+
 At [9af268f](https://github.com/Chain-Frost/pyrorb/commit/9af268f74eddce1999255541de8fb3496c5455ed),
 halving the step reduced maximum discharge error by about four on smooth
 ordinary reaches. The [analytical controls](../../tests/test_reach_routing.py)
@@ -281,3 +284,95 @@ outflow with the independent estimate of 68,383.805 m³.
 The ordinary profile also retained 90.727 m³ less water than the reference.
 Subtracting this storage difference from its excess terminal discharge
 volume gives the 488.864 m³ balance error above.
+
+## Ordinary recession refinement
+
+When the trapezoidal target becomes negative, even a zero right endpoint
+would discharge more water than the reach holds. For ordinary storms at
+steps up to 30 minutes, repeat the network from its original prepared
+sources with 16 subdivisions per reporting interval. Use 64 and then 256
+only if a finite negative target recurs. This is the same ordinary
+trapezoidal method and selected reach backend throughout. Losses are
+calculated once. Source and prescribed ordinates are interpolated linearly.
+Apply exchange laws, clipping and confluences at the internal knots.
+The event-local restart discards partial routing and diversion state.
+
+A refined result keeps `routing_method="engineering-v1"`, records
+`routing_substeps`, and exposes interval volumes, reach storages and
+transfer balances. Use `outlet_interval_volumes_m3` for the printed sites or
+`unprinted_outlet_interval_volumes_m3` for a separate terminal. Summing
+trapezoids on the coarser reporting grid can miss the internal flux.
+Unrefined results retain their original representation.
+
+The first grid was chosen to resolve the demonstrated sharp recession
+while limiting rerouting cost. Admissibility does not bound global error.
+A negative target on a coarser reporting grid, a storage or translation
+layout, an unrepresentable step, more than one million internal intervals
+or failure at 256 subdivisions causes refusal. Refine the input timestep
+or explicitly select an applicable conservative profile. Overflow and
+unrelated solver errors do not trigger a retry.
+
+Both lateral count declarations preserved the 17 reporting samples,
+four diagnostics and site identities. The [independent storage ODE](https://github.com/Chain-Frost/pyrorb/issues/103#issuecomment-8213584590)
+gives a sampled peak of 25.58851 m³/s at 1.25 h.
+
+| Metric | Previous ordinary | Refined ordinary |
+| --- | ---: | ---: |
+| Sampled peak (m³/s) | 22.84661 | 25.57896 |
+| Peak time (h) | 1.50 | 1.25 |
+| Maximum error / ODE peak | 16.6082% | 0.04442% |
+| RMS error (m³/s) | 1.44354 | 0.003739 |
+| Terminal volume minus ODE (m³) | +579.591 | +0.194 |
+| Absolute water balance error (m³) | 488.864 | 4.71 × 10⁻⁸ or less |
+
+Both cases closed within 5.35 × 10⁻⁸ m³ with 192 additional dry steps.
+The other ten supplied events retained their original results. Reference
+and Numba outputs matched on all 54 series and 1,294 samples.
+Warmed single-worker routing on Linux x86-64, CPython 3.12.16, Numba 0.65.1
+took 4.22–4.43 ms per affected case in reference mode and 1.88–2.11 ms
+compiled, up from 0.28–0.36 and 0.19–0.23 ms respectively (51 repetitions
+per case, median, shared host). This includes the failed coarse attempt.
+## Adaptive conservative routing and fixed-step refinement
+
+PyRORB `ceb922d666eedcd734bf395b8fbfd8fafd3fda0b`, PyRomb writer `33a719463666e72573a94ed2895340f1007dbe49`, public donor tree `4ba15ad53a242f31cd04372263d955354389e2f1`. The cohort used the 12 supplied DESIGN inputs from PyRomb #37 and the separate retained area-free reservoir. Every CATG, PAR and STM hash matched the applicable receipts. The reporting increments, horizon and inputs were unchanged. The comparison used the reference reach implementation through `run_conservative_model` with 64, 128 and 256 fixed substeps or explicit adaptive routing. No native engine or python-cmd ran.
+
+| Candidate / reference | Cases | Series / ordinates | Max absolute / RMS Q difference (m³/s) | Max abs. peak difference (m³/s) | First-peak index differences | Max terminal event volume difference (m³) | Max single-interval volume difference (m³) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed64 / fixed128 | 13 | 80 / 2,136 | 0.001274 / 0.000399 | 0.001114 | 0 | 0.06937 | 1.670 |
+| Fixed128 / fixed256 | 12 | 70 / 1,926 | 0.0003184 / 0.00009972 | 0.0002785 | 0 | 0.01734 | 0.4174 |
+| Adaptive / fixed64 | 13 | 80 / 2,136 | 0.24876 / 0.06389 | 0.24876 | 1 | 73.744 | 397.422 |
+| Adaptive / fixed128 | 13 | 80 / 2,136 | 0.24979 / 0.06421 | 0.24979 | 1 | 73.774 | 397.723 |
+| Adaptive / fixed256 | 12 | 70 / 1,926 | 0.25005 / 0.06429 | 0.25005 | 1 | 21.357 | 227.182 |
+
+Full-series maxima cover prints, downstream and actual-transfer diagnostics, and fixed-storage inflow/outflow. Volume metrics use recorded interval fluxes. Terminal event volumes exclude intermediate prints and diagnostics. The case and site of each maximum may differ. Per-series percentages use the reference peak for maximum and RMS Q, the reference peak for peak error, and the reference volume for event volume error. Percentages are undefined for zero denominators. Equal repeated diagnostic series retain their distinct site identities.
+
+Each of the 12 complete three-level cases showed a ratio of 3.9997–4.0007 between the maximum 64→128 and 128→256 sampled Q changes, consistent with second-order fixed-grid convergence over this range. The cross-ISA case computed at 64 and 128. At 256 it refused with `solver_numerical` at reach 3, reporting interval 7. The natural-reach continuity residual was 8.57444 × 10⁻⁵ m³ against the existing 6.06852 × 10⁻⁵ m³ local bound. The run was excluded from pairs requiring fixed256. No tolerance change or fallback was used.
+
+Against fixed256, the adaptive maximum absolute Q and RMS differences occurred at the table-inflow downstream diagnostic. The largest normalised maximum Q difference was 1.441% at the formula withdrawal downstream diagnostic. The area-free nonlinear intermediate Reach one print was the only first-peak shift. Adaptive selected index 6 (3.0 h), while each fixed grid selected index 5 (2.5 h). At those two samples adaptive had 5.868112 and 5.875379 m³/s; fixed256 had 5.868838 and 5.862668 m³/s. The retained reservoir’s adaptive terminal peak was 0.003272 m³/s lower and physical event volume was 2.96836 m³ higher than fixed256. In the cross-ISA case, the adaptive terminal volume was 73.774 m³ higher than fixed128.
+
+| Profile | Computed / refused | Worst absolute event / interval conservation residual (m³) | Sum of median per-case routing times (ms) |
+| --- | ---: | ---: | ---: |
+| Fixed64 | 13 / 0 | 5.8624 × 10⁻⁶ / 2.3050 × 10⁻⁶ | 290.0 |
+| Fixed128 | 13 / 0 | 1.8229 × 10⁻⁵ / 1.3035 × 10⁻⁵ | 582.2 |
+| Fixed256 | 12 / 1 | 3.2940 × 10⁻⁶ / 1.1628 × 10⁻⁶ | 1,051.8 |
+| Adaptive | 13 / 0 | 9.4075 × 10⁻⁷ / 1.2189 × 10⁻⁷ | 63.8 |
+
+The physical ledger used rainfall excess, actual external transfers, physical terminal volume, and changes in natural-reach, fixed-storage and retained diversion storage. The successful 12-case common subset took 57.4 / 258.5 / 514.4 / 1,051.8 ms summed medians for adaptive / fixed64 / fixed128 / fixed256. Times are seven warmed, rotated, serial calls per case/profile on a shared AMD EPYC 9V74 host with Linux x86_64 and CPython 3.12.16. Parsing, input checks, comparisons and serialization were outside the timer. These measurements do not establish CLI or Monte Carlo throughput.
+
+A separate DOP853 check of the lateral-prescribed witness integrated the three storage equations on the published piecewise-linear forcing. Two tight solver tolerances agreed within 3.84 × 10⁻¹⁵ m³/s at the outlet grid. The outlet max error and event volume difference were 0.0001772 m³/s and +0.003024 m³ at fixed128, compared with 0.038564 m³/s and +2.42471 m³ for adaptive. This supports the fixed refinement for that witness. The adaptive output closes the physical ledger across the cohort but differs materially from the fixed-step limit at some sites. Acceptance thresholds and independent numerical references for the remaining cases are still required for broader scientific qualification.
+
+### Replacement decision
+
+Keep adaptive opt-in. [Reproduction scripts and independent ODEs](https://github.com/Chain-Frost/pyrorb/issues/103#issuecomment-8214273500)
+confirm the intermediate first-reach peak at 2.5 h for the area-free
+nonlinear case. Adaptive peaks 30 minutes late there. The maximum
+adaptive error relative to the independent peak was 0.2874% at that site,
+0.4204% downstream of the table inflow and 1.4412% on the residual branch
+of the formula withdrawal. These are case-specific measurements.
+
+Adaptive is a promising choice for networks within its tested scope.
+Standalone storage and translation, tabulated free-weir storage, some
+delay layouts, legacy entry points and compiled Monte Carlo lack equivalent
+coverage. Long horizons also face the adaptive tick limit. Qualify those
+controls, investigate the peak shift and cross-ISA refusal, and verify
+generated-event replay and throughput before changing defaults.

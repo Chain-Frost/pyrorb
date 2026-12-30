@@ -300,3 +300,37 @@ def test_conservative_design_dispatch_and_prepared_event_replay(tmp_path: Path, 
     summary = summarize_deterministic_results(result.effective, json.loads(result.routed.to_json()))
     assert summary.data["engine"] == "python"
     assert summary.data["numerical_profile"] == profile
+
+
+@pytest.mark.parametrize(("coefficient", "substeps"), [(0.04, 16), (0.005, 64), (0.001, 256)])
+def test_ordinary_recession_restarts_from_source_on_original_clock(coefficient: float, substeps: int) -> None:
+    prepared = prepare_catchment(Catchment((Control(1, 1), Control(7)), (1.0,)), kc=coefficient, m=1)
+    storm = Storm(0.25, 8, (100.0,), (0.9,))
+    result = calculate_prepared_storm(prepared, storm, losses=Losses(0, 0))
+    assert isinstance(result, ConservativeStormResult)
+    assert result.routing_method == "engineering-v1"
+    assert result.routing_substeps == substeps
+    assert result.dt_hours == 0.25
+    assert result.source_hydrographs_m3_s == ((0.0, 1.0, *((0.0,) * 7)),)
+    (flow,) = result.outlets_m3_s
+    (volumes,) = result.outlet_interval_volumes_m3
+    assert len(flow) == 9
+    assert len(volumes) == 8
+    # Unit triangular pulse. Solve kQ' + Q = I on each linear segment.
+    decay = math.exp(-0.25 / coefficient)
+    peak_sample = 1 - 4 * coefficient * (1 - decay)
+    recession = 4 * coefficient * (1 - decay) ** 2
+    expected = (0.0, peak_sample, *(recession * decay**i for i in range(7)))
+    assert flow == pytest.approx(expected, rel=0, abs=1e-4)
+    assert math.fsum(volumes) + 3600 * coefficient * flow[-1] == pytest.approx(900, rel=0, abs=1e-9)
+
+
+def test_ordinary_recession_exhaustion_and_delay_refuse_instead_of_clipping() -> None:
+    source = Control(1, 1)
+    storm = Storm(0.25, 8, (100.0,), (0.9,))
+    stiff = prepare_catchment(Catchment((source, Control(7)), (1.0,)), kc=0.0001, m=1)
+    with pytest.raises(RoutingNumericalError, match="reduce the timestep"):
+        calculate_prepared_storm(stiff, storm, losses=Losses(0, 0))
+    delayed = Catchment((source, Control(8, translation_increments=1), Control(7)), (1.0,))
+    with pytest.raises(RoutingNumericalError, match="storage or translation"):
+        calculate_prepared_storm(prepare_catchment(delayed, kc=0.04, m=1), storm, losses=Losses(0, 0))
