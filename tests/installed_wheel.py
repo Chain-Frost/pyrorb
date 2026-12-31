@@ -60,12 +60,19 @@ def test_public_imports_and_selections() -> None:
     assert [item.engine for item in CAPABILITIES] == ["python", "python-cmd", "rorb-cmd"]
 
 
-def test_capability_example() -> None:
+@pytest.mark.parametrize(
+    ("capability_id", "module", "function"),
+    [
+        ("rorb.calculate_storm", "pyrorb.single_storm", "calculate_storm"),
+        ("rorb.read_rorb_file", "pyrorb.rorb_readers.readers", "read_rorb_file"),
+    ],
+)
+def test_capability_example(capability_id: str, module: str, function: str) -> None:
     manifest = files("pyrorb").joinpath("capabilities.json").read_text(encoding="utf-8")
     entries = cast("list[dict[str, object]]", json.loads(manifest))
-    (entry,) = (entry for entry in entries if entry["id"] == "rorb.calculate_storm")
-    assert entry["module"] == "pyrorb.single_storm"
-    assert entry["function"] == "calculate_storm"
+    (entry,) = (entry for entry in entries if entry["id"] == capability_id)
+    assert entry["module"] == module
+    assert entry["function"] == function
     assert entry["requires"] == []
     assert entry["native"] is False
     example = entry["example"]

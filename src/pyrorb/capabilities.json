@@ -30,5 +30,35 @@
     "expected": "A 4.6 mm storm on a fully pervious 1 km² catchment leaves 3.6 mm excess after initial loss. The outlet samples at 0, 1, 2, 3 and 4 h are 0, 0.25, 0.375, 0.1875 and 0.09375 m³/s. Peak discharge is 0.375 m³/s at 2 h.",
     "requires": [],
     "native": false
+  },
+  {
+    "id": "rorb.read_rorb_file",
+    "module": "pyrorb.rorb_readers.readers",
+    "function": "read_rorb_file",
+    "title": "Find the sampled peak discharge and printed time in an existing RORB output report",
+    "keywords": [
+      "RORB output",
+      "RORBWin hydrograph",
+      "CMD out file",
+      "Hyd001",
+      "peak discharge",
+      "printed time"
+    ],
+    "inputs": {
+      "path": "Local pathlib.Path to an existing standard RORB output report with one hydrograph summary, a named ordinary site and a reported calculation count.",
+      "encoding": "Optional explicit encoding. Default decoding tries UTF-8 with optional BOM, then CP1252 with a diagnostic.",
+      "max_bytes": "Positive maximum input size in bytes. The default is 32 MiB."
+    },
+    "result": {
+      "document": "RorbDocument with diagnostics, exact original bytes and SHA-256 of the source.",
+      "hydrographs_1": "Validate the table and its reported increment count before using the sampled discharge in m³/s and printed clocks in hours. source_decimal parses original tokens without binary rounding.",
+      "site": "Use bind_output_site_columns to map ordinary printed Hyd columns to named sites in the report legend.",
+      "sampled_peak": "In the example, select the first occurrence of the maximum sampled discharge and retain its original Time and Inc tokens."
+    },
+    "limits": "Use this workflow for a single structurally valid ordinary hydrograph summary. Review diagnostics even when the table is complete. Printed Time is the clock in the report; do not shift it to model elapsed time or assume a matching summary time-to-peak. Report-local site labels alone do not establish model-node identity. This does not run RORB or qualify numerical agreement.",
+    "example": "from decimal import Decimal\nfrom pathlib import Path\nfrom tempfile import TemporaryDirectory\n\nfrom pyrorb.rorb_readers.output_reader import bind_output_site_columns\nfrom pyrorb.rorb_readers.readers import read_rorb_file\n\nraw = (\n    \"RORBWin Output File\\nProgram version 6.44\\n\"\n    \"Time increment (hours)= 0.50\\nDuration of calculations: 3\\n\"\n    \"Peak discharge,m³/s 12.345000\\n\"\n    \"Hydrograph summary\\nSite Description\\n01 Synthetic outlet\\n\\n\"\n    \"Inc Time Hyd001\\n1 0.50 0.000000\\n2 1.00 12.345000\\n\"\n    \"3 1.50 1.2345000D+1\\n4 2.00 0.000000\\nEnd of hydrograph\\n\"\n).encode(\"utf-8\")\nwith TemporaryDirectory() as directory:\n    path = Path(directory) / \"synthetic.out\"\n    path.write_bytes(raw)\n    document = read_rorb_file(path)\n\nassert document.kind == \"standard_output\" and document.status in {\"ok\", \"partial\"}\nassert document.original_bytes == raw\ntable = document.section(\"hydrographs_1\")\nassert table.valid and table.completeness == \"reported_increment_count\"\n(site,) = bind_output_site_columns(document)\nassert site.physical_name == \"Synthetic outlet\" and site.column == \"Hyd001\"\nflows = [table.source_decimal(index, site.column) for index in range(len(table.rows))]\npeak_index = flows.index(max(flows))\nassert flows[peak_index] == Decimal(\"12.345000\")\nassert table.source_decimal(peak_index, \"Time\") == Decimal(\"1.00\")\nassert table.source_tokens[peak_index][\"Time\"] == \"1.00\"\nassert table.source_tokens[peak_index][\"Inc\"] == \"2\"",
+    "expected": "Hyd001 is the named Synthetic outlet. Its equal sampled maxima of 12.345000 m³/s give the first peak at printed Time 1.00 h and Inc 2, preserving the original clock and source bytes.",
+    "requires": [],
+    "native": false
   }
 ]
