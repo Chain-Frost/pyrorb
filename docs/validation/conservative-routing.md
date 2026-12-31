@@ -625,3 +625,57 @@ identify inaccurate sites. Evaluate selective refinement against the
 whole hydrograph and work count, including linear cases where a higher
 limit increased error. This study does not establish native equivalence,
 mixed-control acceptance or Monte Carlo throughput.
+
+## Selective refinement on nonlinear recessions
+
+Use `--nonlinear-only` with the paired benchmark above to time only m = 0.8.
+For the storage law S = k Qᵐ, m = 1 gives linear storage. Keep linear
+cases as correctness controls. Performance work targets nonlinear events.
+
+The [selective recession test](../../tests/test_adaptive_convergence.py)
+asks where a larger subdivision budget can improve accuracy. For zero
+inflow and positive discharge, the storage response time is
+τ = dS/dQ = km Qᵐ⁻¹ and Q″ = (2 − m) Q / τ². At each hourly boundary,
+estimate the midpoint error of a straight chord over h = 1/64 hour as
+Q″h²/8. If this exceeds the v2 shape tolerance times the initial peak,
+route that hour in four quarter-hour blocks. Otherwise use one hourly
+block. The same v2 solver handles each block. Only hourly samples and
+summed physical releases enter the comparison. Four blocks allow up to
+256 steps and impose quarter-hour boundaries even if v2 would skip them.
+
+Start at 1 m³/s with m = 0.6, 0.8 or 0.9. Choose k so that the ratio
+of one hour to initial τ is 1, 10 or 20. Compare all 17 samples against
+the exact recession, including the initial peak. Check the balance of
+every hour against the change in storage. The slow controls should keep
+the original grid. For the faster controls the predicted benefit is
+concentrated in the first hour. Test for at least a fivefold reduction
+in maximum error relative to hourly blocks, equal maximum error to
+four blocks throughout and RMS error within 1% of that finer schedule.
+Check accepted step savings for the faster m = 0.8 and 0.9 controls.
+At m = 0.6 both schedules may accept the same number of steps.
+
+These are case-specific predictions. Accepted steps exclude rejected
+trials and orchestration costs. They cannot establish a runtime gain.
+The derivation assumes zero inflow and decreasing discharge. Rising
+limbs, changing forcing, downstream flux breakpoints and mixed networks
+need separate qualification before considering a production selector.
+
+### A dry start needs the incoming ramp
+
+For the hourly ramp I(t) = t from zero to 1 m³/s with k = 0.005 and
+m = 0.8, the recession estimate vanishes at the dry start. The shortest
+response time over the forcing range is 0.004 h. A 1/64 h tick exceeds
+twice that time, where the linearised trapezoidal decay factor becomes
+negative. The test therefore tries four blocks for this ramp.
+
+An independent bound follows from the monotone exact solution 0 ≤ Q ≤ t.
+At any t from 0.9 to 1 hour the preceding 0.1 hour has mean input at
+least 0.85 m³/s. Storage increases by at most 0.005 discharge-hours,
+so mean release is at least 0.8 m³/s. Monotonicity gives Q(t) ≥ 0.8.
+Consequently τ lies between 0.004 and 0.004 × 0.8^(-0.2) hours there.
+Bound the final lag L = t − Q by solving L′ = 1 − L/τ at those constant
+limits, starting from 0 and 0.9 respectively at t = 0.9. The refined
+endpoint must fall in that interval and the routed volume plus storage
+must equal 1800 m³ within the test tolerance. The original v2 lag
+is predicted to exceed the upper bound by more than the bound width. This is a single rising
+limb control. It does not qualify a general forcing rule.
