@@ -244,7 +244,7 @@ comparator. For support/qualification consult [CMD feature matrix](CMD_FEATURE_M
 [current status](STATUS.md), [engine contract](ENGINES.md), [quickstart](QUICKSTART.md)
 and [backlog](BACKLOG.md).
 
-### Discover direct Python routing and report APIs
+### Discover direct Python modelling and report APIs
 
 The base PyRORB distribution ships
 [`pyrorb/capabilities.json`](../src/pyrorb/capabilities.json). Read it with
@@ -252,6 +252,12 @@ The base PyRORB distribution ships
 Each entry records inputs, result units, method limits and a synthetic
 example that runs in the base installation.
 
+- Inspect a CATG without writing outputs with `rorb.inspect_catg`. Check
+  the operation order, the outlet binding and diagnostics before choosing
+  an engine. See the [CMD feature matrix](CMD_FEATURE_MATRIX.md).
+- Apply initial and continuing loss or a runoff coefficient to interval
+  depths with `rorb.rainfall_excess`. The synthetic half-hour examples retain
+  dry bins and show excess depth in mm.
 - Route a supplied storm with `rorb.calculate_storm` using the independent
   `engineering-v1` reference backend. The example checks five discharge samples,
   including the peak of 0.375 m³/s at 2 h. See the [engine guide](ENGINES.md)
@@ -262,6 +268,11 @@ example that runs in the base installation.
   maximum of 12.345 m³/s at printed time 1.00 h and increment 2. Retain the
   printed clock when reporting the result. See the
   [printed results guide](RECORDED_PRINT_REVIEW.md) for clock conventions.
+
+- Plan, route and replay two synthetic samples with `rorb.monte_carlo_workflow`.
+  The example verifies a sampled hydrograph while checking that incomplete
+  probability coverage prevents reporting a 1% flood estimate. See the
+  [Monte Carlo execution guide](MONTE_CARLO_EXECUTION.md).
 
 ## Adding an MCP action
 

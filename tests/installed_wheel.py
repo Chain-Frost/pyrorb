@@ -61,14 +61,17 @@ def test_public_imports_and_selections() -> None:
 
 
 @pytest.mark.parametrize(
-    ("capability_id", "module", "function"),
+    ("capability_id", "module", "function", "axis"),
     [
-        ("rorb.select_engine", "pyrorb.engine_types", "EngineSelection"),
-        ("rorb.calculate_storm", "pyrorb.single_storm", "calculate_storm"),
-        ("rorb.read_rorb_file", "pyrorb.rorb_readers.readers", "read_rorb_file"),
+        ("rorb.select_engine", "pyrorb.engine_types", "EngineSelection", "source_reference"),
+        ("rorb.calculate_storm", "pyrorb.single_storm", "calculate_storm", "numerical_regression"),
+        ("rorb.read_rorb_file", "pyrorb.rorb_readers.readers", "read_rorb_file", "numerical_regression"),
+        ("rorb.inspect_catg", "pyrorb.catg_network", "inspect_network", "source_reference"),
+        ("rorb.rainfall_excess", "pyrorb.single_storm", "rainfall_excess", "numerical_regression"),
+        ("rorb.monte_carlo_workflow", "pyrorb.monte_carlo_execution", "main", "numerical_regression"),
     ],
 )
-def test_capability_example(capability_id: str, module: str, function: str) -> None:
+def test_capability_example(capability_id: str, module: str, function: str, axis: str) -> None:
     manifest = files("pyrorb").joinpath("capabilities.json").read_text(encoding="utf-8")
     entries = cast("list[dict[str, object]]", json.loads(manifest))
     (entry,) = (entry for entry in entries if entry["id"] == capability_id)
@@ -78,7 +81,6 @@ def test_capability_example(capability_id: str, module: str, function: str) -> N
     assert entry["native"] is False
     claims = cast("dict[str, dict[str, object]]", entry["qualification"])
     assert "native_comparison" not in claims
-    axis = "source_reference" if capability_id == "rorb.select_engine" else "numerical_regression"
     assert claims[axis]["status"] == "supported"
     assert claims[axis]["scope"]
     assert claims[axis]["references"]

@@ -126,5 +126,144 @@
         ]
       }
     }
+  },
+  {
+    "id": "rorb.inspect_catg",
+    "module": "pyrorb.catg_network",
+    "function": "inspect_network",
+    "scope": "recipe",
+    "title": "Inspect a RORB CATG catchment and trace its routing controls and outlet",
+    "keywords": [
+      "inspect RORB CATG",
+      "RORB catchment network",
+      "CATG routing controls",
+      "CATG input file",
+      "drawing and routing order",
+      "CATG outlet and subareas"
+    ],
+    "inputs": {
+      "path": "A local .catg pathlib.Path. Read-only inspection of a supported RORB_GE catchment file."
+    },
+    "result": {
+      "status": "Inspect status and diagnostics before using the view. sha256 identifies the exact source bytes.",
+      "operations": "Computational controls in execution order, with input operation references and source line numbers.",
+      "subareas": "Subarea sizes in km² and dimensionless impervious fractions.",
+      "routing_reaches": "Computational reach lengths in km when available and slopes in percent when applicable.",
+      "locations": "Print IDs and labels. Graphical nodes and reaches are independent and may be absent."
+    },
+    "limits": "This example inspects a supported headless GE 002 control table. Keep graphical coordinates in editor space and honor only explicit links between drawing and computation. Parsing verifies the readable representation. Engine admission, actual routing and numerical qualification are separate steps.",
+    "example": "from hashlib import sha256\nfrom pathlib import Path\nfrom tempfile import TemporaryDirectory\n\nfrom pyrorb.catg_network import inspect_network\n\nraw = (\n    b\"Synthetic outlet\\nC RORB_GE 002\\n\"\n    b\"C #NODES\\nC 0\\nC #REACHES\\nC 0\\nC #STORAGES\\nC 0\\nC #INFLOW/OUTFLOW\\nC 0\\n\"\n    b\"C END RORB_GE\\n1\\n1,3,-99\\n7\\nOutlet\\n0\\n2,-99\\n0,-99\\n\"\n)\nwith TemporaryDirectory() as directory:\n    path = Path(directory) / \"synthetic.catg\"\n    path.write_bytes(raw)\n    view = inspect_network(path)\n    assert path.read_bytes() == raw\n\nassert view[\"schema\"] == \"catg-network/1\" and view[\"status\"] == \"parsed\"\nassert view[\"sha256\"] == sha256(raw).hexdigest()\nassert view[\"nodes\"] == view[\"reaches\"] == []\nsource, outlet = view[\"operations\"]\nassert source[\"code\"] == \"1\" and source[\"routing_id\"] == \"reach_1\"\nassert outlet[\"code\"] == \"7\" and outlet[\"inputs\"] == [source[\"id\"]]\nassert outlet[\"location_id\"] == \"print_1\"\nassert view[\"locations\"] == [{\"id\": \"print_1\", \"label\": \"Outlet\"}]\nassert view[\"subareas\"][0][\"area_km2\"] == 2.0\nassert view[\"routing_reaches\"][0][\"length_km\"] == 3.0\n",
+    "expected": "A 2 km² subarea routes through a 3 km reach to print_1 (Outlet). The headless CATG has no drawing geometry and its source bytes are preserved.",
+    "requires": [],
+    "native": false,
+    "qualification": {
+      "source_reference": {
+        "status": "supported",
+        "scope": "CATG drawing and computational controls are separate views. Existing source tests check ordering, bindings and read-only retention.",
+        "references": [
+          "https://github.com/Chain-Frost/pyrorb/blob/a18169114a7188b4a2cca83e4056895c79b81485/src/pyrorb/catg_network.py",
+          "https://github.com/Chain-Frost/pyrorb/blob/a18169114a7188b4a2cca83e4056895c79b81485/tests/test_catg_network.py",
+          "https://github.com/Chain-Frost/pyrorb/blob/a18169114a7188b4a2cca83e4056895c79b81485/docs/CMD_FEATURE_MATRIX.md"
+        ]
+      }
+    }
+  },
+  {
+    "id": "rorb.rainfall_excess",
+    "module": "pyrorb.single_storm",
+    "function": "rainfall_excess",
+    "title": "Apply RORB initial and continuing losses or a runoff coefficient to interval rainfall",
+    "keywords": [
+      "RORB rainfall losses",
+      "rainfall excess",
+      "effective rainfall",
+      "initial continuing loss",
+      "IL CL",
+      "IL RoC",
+      "runoff coefficient",
+      "impervious fraction"
+    ],
+    "inputs": {
+      "rainfall_mm": "Gross rainfall depths in mm per interval, in chronological order.",
+      "losses": "Losses initial_mm in mm and continuing_mm_h in mm/h, or initial_mm and a runoff coefficient from 0 to 1 with zero continuing loss.",
+      "timestep_hours": "Uniform positive interval duration in hours.",
+      "impervious_fraction": "Dimensionless ordinary impervious fraction from 0 to 1. Defaults to fully pervious."
+    },
+    "result": {
+      "excess_mm": "One nonnegative effective rainfall depth in mm per input interval. Deliberate dry or fully lost intervals retain zero."
+    },
+    "limits": "Loss calculations apply the full per-interval continuing allowance to a wet bin with rainfall remaining after initial loss, including the crossing bin. In runoff-coefficient mode the dimensionless coefficient scales rainfall remaining after initial loss. This entry calculates depths before any catchment routing.",
+    "example": "from pyrorb.single_storm import Losses, rainfall_excess\n\ngross = (1.0, 0.0, 3.0, 4.0)\nwith_cl = rainfall_excess(gross, losses=Losses(2.0, 2.0), timestep_hours=0.5)\nwith_roc = rainfall_excess(\n    gross, losses=Losses(2.0, 0.0, runoff_coefficient=0.5), timestep_hours=0.5,\n)\nassert with_cl == (0.0, 0.0, 1.0, 3.0)\nassert with_roc == (0.0, 0.0, 1.0, 2.0)\n",
+    "expected": "Half-hour excess depths are (0, 0, 1, 3) mm with IL/CL and (0, 0, 1, 2) mm with IL/RoC. The dry bin preserves the remaining 1 mm of initial loss.",
+    "requires": [],
+    "native": false,
+    "qualification": {
+      "source_reference": {
+        "status": "supported",
+        "scope": "Public loss helper's interval conventions, bounds and units.",
+        "references": [
+          "https://github.com/Chain-Frost/pyrorb/blob/a18169114a7188b4a2cca83e4056895c79b81485/src/pyrorb/single_storm.py#L865-L922"
+        ]
+      },
+      "numerical_regression": {
+        "status": "supported",
+        "scope": "Synthetic crossing, dry carry and coefficient controls. Scope is interval rainfall, before routing or design acceptance.",
+        "references": [
+          "https://github.com/Chain-Frost/pyrorb/blob/a18169114a7188b4a2cca83e4056895c79b81485/tests/test_engineering_accuracy.py#L101-L118",
+          "https://github.com/Chain-Frost/pyrorb/blob/a18169114a7188b4a2cca83e4056895c79b81485/tests/test_engineering_loss_mode2.py"
+        ]
+      }
+    }
+  },
+  {
+    "id": "rorb.monte_carlo_workflow",
+    "module": "pyrorb.monte_carlo_execution",
+    "function": "main",
+    "scope": "recipe",
+    "title": "Run an offline RORB Monte Carlo plan, verify frequency coverage and replay a sampled hydrograph",
+    "keywords": [
+      "RORB Monte Carlo",
+      "sample plan",
+      "Monte Carlo ledger",
+      "frequency report",
+      "unmodelled probability mass",
+      "replay Monte Carlo event",
+      "sampled outlet hydrograph",
+      "ARR storm samples"
+    ],
+    "inputs": {
+      "project": "Local saved PyRORB project with an explicit engine selection. This example uses python-cmd/cmd-6.44.",
+      "sample_plan": "Saved deterministic sample plan and sample records. AEP bounds and weights use probability fractions (0.01 is 1%).",
+      "rainfall_sources": "Verified BoM IFD depths in mm and ARR temporal pattern percentages with duration and step in minutes.",
+      "effective_request": "Materialised events with one-time rainfall and loss treatment, effective parameters and a stated dry tail in minutes.",
+      "ledger": "Dedicated local output file for checkpointed event status and compact peak results. Use a fresh path or explicit resume with the same verified request."
+    },
+    "result": {
+      "frequency": "Population and target statuses, with a discharge estimate in m³/s only where the weighted probability domain supports it.",
+      "replay": "Physical sample clock in hours and sampled outlet discharge in m³/s for the requested retained sample ID.",
+      "status": "Computation success and complete frequency coverage have separate statuses."
+    },
+    "limits": "This constructed two-event case spans only AEP 0.01 to 0.02. The unmodelled tails are retained and the requested 1% frequency estimate is incomplete. A successful event replay does not validate a design-flood estimate or native RORBwin parity. Follow the execution guide for bounded production or research profiles.",
+    "example": "from decimal import Decimal\nfrom hashlib import sha256\nimport json\nfrom math import isclose\nfrom pathlib import Path\nfrom tempfile import TemporaryDirectory\n\nfrom ryan_hydrology.bom_ifd import read_bom_ifd_csv\n\nfrom pyrorb.engine_types import EngineSelection\nfrom pyrorb.monte_carlo_bridge import prepare_saved_sample_plan\nfrom pyrorb.monte_carlo_effective import iter_effective_events\nfrom pyrorb.monte_carlo_execution import main\nfrom pyrorb.monte_carlo_plan import SamplePlan, ifd_from_bom, write_sample_plan\nfrom pyrorb.project_json import EmbeddedRun, Project, write_project\nfrom pyrorb.rorb_model import (\n    CatchmentModel,\n    ControlStep,\n    LossValue,\n    ParameterSet,\n    PrintLocation,\n    Reach,\n    RoutingValue,\n    RunModel,\n    StormModel,\n    SubArea,\n)\n\nD = Decimal\nselection = EngineSelection.for_engine(\"python-cmd\")\ncatchment = CatchmentModel(\n    \"Synthetic catchment\",\n    (SubArea(\"area_1\", D(\"2\")),),\n    (Reach(\"reach_1\", D(\"3\")),),\n    (ControlStep(1, \"area_1\", \"reach_1\"), ControlStep(7, print_id=\"print_1\")),\n    (PrintLocation(\"print_1\", \"Outlet\"),),\n)\nstorm = StormModel(\n    \"Placeholder storm\",\n    D(\"0.5\"),\n    5,\n    0,\n    (D(\"60\"), D(\"40\")),\n    (D(\"20\"),),\n    (\"area_1\",),\n)\nparameters = ParameterSet(\n    \"catchment.catg\",\n    \"design.stm\",\n    True,\n    3,\n    1,\n    1,\n    1,\n    (RoutingValue(1, D(\"0.5\"), D(\"1\")),),\n    (LossValue(1, 1, D(\"1\"), D(\"0.1\")),),\n)\nwith TemporaryDirectory() as directory:\n    root = Path(directory)\n    project, ifd, patterns = (root / name for name in (\"project.json\", \"ifd.csv\", \"patterns.csv\"))\n    request, ledger = root / \"effective.jsonl\", root / \"results.jsonl\"\n    write_project(\n        project,\n        Project(\"synthetic\", \"explicit\", EmbeddedRun(RunModel(parameters, catchment, storm)), engine=selection),\n    )\n    ifd.write_bytes(\n        b\"IFD Design Rainfall Depth (mm)\\nIssued:,15 November 2026\\nLocation Label:,SYNTHETIC\\n\"\n        b\"Requested coordinate:,Latitude,-30.00500,Longitude,150.100\\n\"\n        b\"Nearest grid cell:,Latitude,30.00500 (S),Longitude,150.100 (E)\\n\\n\"\n        b\",,Annual Exceedance Probability (AEP)\\nDuration,Duration in min,1%,2%\\n1 hour,60,12,10\\n\"\n    )\n    patterns.write_bytes(\n        b\"EventID,Duration,TimeStep,Region,AEP,Increments\\n\"\n        b\"0001,60,30,SyntheticPoint,rare,10,90\\n0002,60,30,SyntheticPoint,rare,20,80\\n\"\n    )\n    plan = SamplePlan.create(\n        {\n            \"schema_version\": 1,\n            \"policy\": {\"id\": \"monte-carlo-statistics\", \"version\": \"1\", \"status\": \"reviewed\"},\n            \"scenario_id\": \"synthetic\",\n            \"duration_min\": 60,\n            \"sources\": {\n                \"ifd\": sha256(ifd.read_bytes()).hexdigest(),\n                \"temporal_patterns\": sha256(patterns.read_bytes()).hexdigest(),\n            },\n            \"rng\": {\n                \"algorithm\": \"hmac-sha256-53-v1\",\n                \"derivation\": \"canonical-json-domain-separated-v1\",\n                \"root_seed\": 42,\n            },\n            \"within_stratum\": \"uniform_aep_mass_v1\",\n            \"strata\": [{\"id\": \"h1\", \"aep_lower\": \"0.01\", \"aep_upper\": \"0.02\", \"probability_mass\": \"0.01\", \"count\": 2}],\n            \"ifd\": ifd_from_bom(read_bom_ifd_csv(ifd), 60),\n            \"tp_bins\": [\n                {\n                    \"id\": \"rare\",\n                    \"aep_lower\": \"0.01\",\n                    \"aep_upper\": \"0.02\",\n                    \"choices\": [\n                        {\"event_id\": \"0001\", \"source_order\": 1, \"probability\": \"0.5\"},\n                        {\"event_id\": \"0002\", \"source_order\": 2, \"probability\": \"0.5\"},\n                    ],\n                }\n            ],\n            \"loss\": {\"mode\": \"fixed_storm_il\", \"storm_il_mm\": \"1\"},\n            \"fixed_parameters\": [\n                {\"name\": \"kc\", \"value\": \"0.5\", \"unit\": \"RORB_coefficient\"},\n                {\"name\": \"m\", \"value\": \"1\", \"unit\": \"dimensionless\"},\n                {\"name\": \"continuing\", \"value\": \"0.1\", \"unit\": \"mm/h\"},\n            ],\n            \"arf_policy\": \"catchment-wide-once-after-sampling-by-event-owner\",\n            \"preburst_policy\": \"storm-IL-before-one-time-preburst-adjustment-by-event-owner\",\n            \"joint_policy\": \"conditional-tp-on-aep__independent-storm-il-v1\",\n        }\n    )\n    plan_path, samples_path = write_sample_plan(root / \"study\", plan)\n    header = prepare_saved_sample_plan(\n        project,\n        plan_path,\n        samples_path,\n        request,\n        ifd_path=ifd,\n        patterns_path=patterns,\n        arf_region=\"South-West Western Australia\",\n        dry_tail_min=120,\n    )\n    assert header.event_count == 2\n    assert header.populations[0].rare_unmodelled_mass == D(\"0.01\")\n    assert header.populations[0].frequent_unmodelled_mass == D(\"0.98\")\n    assert main([\"run\", str(project), str(request), str(ledger)]) == 0\n    report = root / \"frequency\"\n    assert main([\"frequency\", str(project), str(request), str(ledger), str(report), \"--aep\", \"0.01\"]) == 2\n    frequency = json.loads(report.with_suffix(\".json\").read_text(encoding=\"utf-8\"))\n    assert frequency[\"point_results_complete\"] is False\n    (site,) = frequency[\"frequency_scopes\"]\n    assert site[\"physical_site_id\"] == \"print_1\"\n    (target,) = site[\"targets\"]\n    assert target[\"status\"] == \"incomplete\" and target[\"peak_m3_s\"] is None\n    first, _ = iter_effective_events(request)\n    replay = root / \"selected\"\n    assert main([\"replay\", str(project), str(request), str(ledger), first.sample_id, str(replay)]) == 0\n    (outcome,) = json.loads(replay.with_suffix(\".json\").read_text(encoding=\"utf-8\"))[\"outcomes\"]\n    assert outcome[\"event_id\"] == first.event.event_id and outcome[\"status\"] == \"computed_unvalidated\"\n    (outlet,) = outcome[\"hydrographs\"]\n    assert outlet[\"print_id\"] == \"print_1\"\n    flows = outlet[\"discharge_m3_s\"]\n    assert len(flows) == len(outcome[\"physical_time_hours\"]) == 7\n    assert isclose(max(flows), 4.762925148010254)\n    assert outcome[\"physical_time_hours\"][flows.index(max(flows))] == \"1.5\"\n",
+    "expected": "Two events checkpoint successfully. The 1% target is incomplete and has null peak discharge. Replaying the first event gives seven samples at 0.5 h spacing, with a synthetic peak of approximately 4.763 m³/s at 1.5 h.",
+    "requires": [],
+    "native": false,
+    "qualification": {
+      "source_reference": {
+        "status": "supported",
+        "scope": "Supported saved-plan, effective request, compact ledger, weighted frequency and actual-event replay contracts.",
+        "references": [
+          "https://github.com/Chain-Frost/pyrorb/blob/a18169114a7188b4a2cca83e4056895c79b81485/docs/MONTE_CARLO_EXECUTION.md",
+          "https://github.com/Chain-Frost/pyrorb/blob/a18169114a7188b4a2cca83e4056895c79b81485/src/pyrorb/monte_carlo_execution.py"
+        ]
+      },
+      "numerical_regression": {
+        "status": "supported",
+        "scope": "Installed example checks a synthetic replay hydrograph and a withheld frequency estimate. Related integrated tests verify the same two-event probability domain, checkpoint/resume and actual-event identity.",
+        "references": [
+          "https://github.com/Chain-Frost/pyrorb/blob/a18169114a7188b4a2cca83e4056895c79b81485/tests/test_monte_carlo_integration.py#L347-L414"
+        ]
+      }
+    }
   }
 ]
