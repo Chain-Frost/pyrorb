@@ -679,3 +679,107 @@ endpoint must fall in that interval and the routed volume plus storage
 must equal 1800 m³ within the test tolerance. The original v2 lag
 is predicted to exceed the upper bound by more than the bound width. This is a single rising
 limb control. It does not qualify a general forcing rule.
+
+## ENG13 forcing-aware refinement across a network
+
+The [existing benchmark](../../repo-scripts/benchmark_adaptive_routing.py)
+offers an experimental schedule for dry-start ordinary networks with one
+common nonlinear exponent below one. It leaves production routing, the
+64-tick limit and saved profiles unchanged. Run with the compiled extra.
+
+```shell
+python repo-scripts/benchmark_adaptive_routing.py --implementation numba --flux-shape --nonlinear-only --compare-backends --repetitions 6
+python repo-scripts/benchmark_adaptive_routing.py --implementation numba --flux-shape --nonlinear-only --refinement-study --repetitions 9
+```
+
+### How the intervals are selected
+
+Let B be the sum of the individual source peaks and D the sum of absolute
+source changes over one reporting interval. Opposing changes count even
+when the combined inflow stays constant. For B > 0, evaluate each reach
+response time τ = km B^(m−1). Divide the reporting tick (Δt/64) by the
+shortest τ to obtain r. Where D > 0, select four blocks if r > 2 or
+(2 − m) r² D > 8 ε B, with ε the v2 flux shape tolerance. The first check
+screens for a possible sign change of the linearised trapezoidal response.
+The second uses the recession curvature estimate as a heuristic for the
+size of a forcing change.
+
+Extend each trigger by ceil(sum(τ)/Δt) reporting intervals. This estimate
+includes parallel branches and uses short response times at high flow.
+It cannot bound downstream arrival or settling time. All branches use the
+same schedule. The solver interpolates the original source ramps, carries
+each reach's last discharge into the next window, joins the actual flux
+segments, sums integrated releases and retains the original reporting
+clock. Each block can use 64 ticks. Window boundaries also reset the
+negligible-flow scale based on the window samples and carried state.
+The comparison therefore includes that effect.
+
+### Full-event comparison
+
+The baseline was [#525](https://github.com/Chain-Frost/pyrorb/commit/cdce26b1f4e6a89724c458115e62b96782d900b1).
+Linux x86-64 on a shared AMD EPYC 9V74, one process, CPython 3.12.16,
+NumPy 2.4.6, SciPy 1.18.1, Numba 0.65.1 and llvmlite 0.47.0.
+All three prepared m = 0.8 events matched exactly across both backends.
+First compiled call including startup took 4.54 s. Warm paired medians
+(compiled / reference) were 2.11 / 19.72 ms, 16.02 / 185.59 ms and
+117.71 / 1588.52 ms respectively.
+
+The separate study rotates three schedules over nine warm repetitions
+using prepared source series. Timing includes schedule selection for the
+selective run, routing and accounting. It excludes rainfall preparation,
+JIT startup, result comparison and JSON output. One block reproduced the
+ordinary v2 print ordinates, reach volumes, storage and accepted step counts.
+The table reports the worse of two print sites for each error, using all
+reported samples and each site's own continuous reference peak.
+
+| Reaches | Blocks | Accepted steps | Median ms | Max Q error (%) | RMS Q error (%) | Max interval volume error (m³) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 3 | One | 2,127 | 1.97 | 0.0114135 | 0.00219865 | 2.0842 |
+| 3 | Selective | 2,402 | 2.60 | 0.0114141 | 0.00218926 | 2.0476 |
+| 3 | Four | 2,406 | 2.72 | 0.0114141 | 0.00218926 | 2.0476 |
+| 17 | One | 23,818 | 16.53 | 0.00950118 | 0.00080222 | 0.8060 |
+| 17 | Selective | 29,072 | 20.69 | 0.00676281 | 0.00062067 | 0.3322 |
+| 17 | Four | 37,669 | 30.62 | 0.00676281 | 0.00062063 | 0.3322 |
+| 90 | One | 290,721 | 119.85 | 0.929564 | 0.0594204 | 161.1891 |
+| 90 | Selective | 358,351 | 158.87 | 0.00029764 | 0.00001819 | 0.1260 |
+| 90 | Four | 897,672 | 371.03 | 0.00029764 | 0.00001803 | 0.1260 |
+
+The independent reference follows the ENG11 branch layout. Integrate
+storage in m³ and the two print flux integrals in seconds using DOP853.
+Reset only the volume integrals at each half-hour source knot. Use
+Q = (max(S, 0)/(3600 k))^(1/m), with exact linear source interpolation.
+Tight settings (relative 1e−12, absolute 1e−11 m³, maximum step 112.5 s)
+versus coarse (1e−9, 1e−8 m³, 225 s) changed discharge by at most
+5.41e−7 m³/s, storage by 5.53e−6 m³ and interval release by 2.98e−6 m³.
+
+On the 90-reach event, four of 384 intervals were selected (zero-based
+4, 5, 40, 41). Maximum storage error fell from 10.519 to 0.00895 m³.
+Event closure was within 2.8e−6 m³ on every grid even when one interval
+missed by 161 m³. Selective routing still used 86,018 implicit steps,
+versus 1,915 for four blocks throughout. First peak indices at the two
+prints were (8, 10), (10, 12) and (6, 7) for one, selective and four
+blocks, versus (32, 16) for DOP853. On the 17-reach case they were
+(7, 14), (8, 10), (10, 20) versus (12, 20). Multiply indices by 0.5 h.
+Reference discharge at those selected peaks was within 6.4e−12 of its
+maximum as a fraction of peak. The crests are too flat to claim timing
+agreement. Both three-reach peaks stayed at 2 h.
+
+### Scope and limitations
+
+The [two-pulse controls](../../tests/test_adaptive_refinement.py) check
+opposing changes, a stiff tributary, true flux addition, storage and a
+material recession tail. Use the compiled and research extras together
+for all checks. The stiff case refined 16 of 17 intervals and accepted
+more steps than uniform refinement. A draft assertion on its coarse
+downstream interval 4 found a 1.83e−7 m³ residual against 108.676 m³
+net storage change. The existing reach continuity rule scales by the
+largest of gross inflow, gross outflow and absolute storage change, with
+its existing 1e−12 floor. That rule passed without changing the solver.
+
+Selective routing saved time against four blocks throughout on the large
+events. It cost more than one block on every workload. The three-reach
+maximum error increased slightly, and the 17-reach first print rose from
+0.00242249% to 0.00245115%. Keep this schedule experimental pending
+broader testing of forcing changes, long transit times and mixed controls.
+These measurements establish neither native agreement nor a production
+performance guarantee.
