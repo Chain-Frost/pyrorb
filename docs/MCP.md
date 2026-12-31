@@ -244,6 +244,21 @@ comparator. For support/qualification consult [CMD feature matrix](CMD_FEATURE_M
 [current status](STATUS.md), [engine contract](ENGINES.md), [quickstart](QUICKSTART.md)
 and [backlog](BACKLOG.md).
 
+### Discover the direct Python routing API
+
+The base PyRORB distribution ships
+[`pyrorb/capabilities.json`](../src/pyrorb/capabilities.json). Read it with
+`importlib.resources.files("pyrorb").joinpath("capabilities.json").read_text(encoding="utf-8")`
+to discover `rorb.calculate_storm`, which calls
+`pyrorb.single_storm.calculate_storm`. The entry records inputs, result units,
+method limits and a synthetic example with assertions. It runs offline with the
+reference backend and uses the independent `engineering-v1` method.
+
+The example routes one supplied storm through a natural reach with linear
+storage and compares all five discharge samples, including the peak of
+0.375 m³/s at 2 h. Consult the [engine guide](ENGINES.md) and
+[compatibility contract](COMPATIBILITY.md) for applicability and qualification.
+
 ## Adding an MCP action
 
 1. Implement and validate the business operation in its existing module, with established

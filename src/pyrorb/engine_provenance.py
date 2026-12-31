@@ -19,6 +19,7 @@ _MAX_MODULE_BYTES = 8 * 1024 * 1024
 _MAX_WHEEL_BYTES = 64 * 1024 * 1024
 _SOURCE_DOMAIN = b"python-runoff-routing:package-code-v1\x00"
 _PACKAGE_NAME = "pyrorb"
+_CAPABILITY_RESOURCE = "pyrorb/capabilities.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,11 +34,14 @@ def _source_file(name: str) -> bool:
     return name.endswith((".py", ".pyi")) or name == "py.typed"
 
 
-def _installed_sources() -> dict[str, bytes]:
+def _installed_sources(*, include_capabilities: bool = False) -> dict[str, bytes]:
     root = Path(__file__).absolute().parent
     entries: dict[str, bytes] = {}
     for path in sorted(root.rglob("*")):
-        if not path.is_file() or not _source_file(path.name):
+        name = f"pyrorb/{path.relative_to(root).as_posix()}"
+        if not path.is_file() or not (
+            _source_file(path.name) or (include_capabilities and name == _CAPABILITY_RESOURCE)
+        ):
             continue
         if path.is_symlink() or path.stat().st_size > _MAX_MODULE_BYTES:
             message = f"Package source is a symlink or exceeds the bounded size: {path.name}"
@@ -46,7 +50,7 @@ def _installed_sources() -> dict[str, bytes]:
         if len(contents) > _MAX_MODULE_BYTES:
             message = f"Package source exceeds the bounded size: {path.name}"
             raise ValueError(message)
-        entries[f"pyrorb/{path.relative_to(root).as_posix()}"] = contents
+        entries[name] = contents
     if not entries:
         message = "Cannot identify the installed pyrorb package source files"
         raise ValueError(message)
@@ -82,7 +86,9 @@ def _compare_wheel_sources(wheel_bytes: bytes, sources: dict[str, bytes]) -> Non
             item for item in archive.infolist() if item.filename.startswith("pyrorb/") and not item.is_dir()
         )
         names = tuple(item.filename for item in entries)
-        if len(names) != len(set(names)) or any(not _source_file(name.rsplit("/", maxsplit=1)[-1]) for name in names):
+        if len(names) != len(set(names)) or any(
+            name != _CAPABILITY_RESOURCE and not _source_file(name.rsplit("/", maxsplit=1)[-1]) for name in names
+        ):
             message = "Wheel has duplicate or unreviewed package source entries"
             raise ValueError(message)
         members = {item.filename: item for item in entries}
@@ -112,7 +118,12 @@ def verify_installed_wheel(wheel_path: Path) -> str:
     if len(wheel_bytes) > _MAX_WHEEL_BYTES:
         message = "Wheel evidence exceeds the bounded 64 MiB limit"
         raise ValueError(message)
-    sources = _installed_sources()
+    # Include discovery metadata in exact wheel verification without changing
+    # the file inventory of the package-code fingerprint.
+    sources = _installed_sources(include_capabilities=True)
+    if _CAPABILITY_RESOURCE not in sources:
+        message = "Installed package is missing its capability manifest"
+        raise ValueError(message)
     try:
         _compare_wheel_sources(wheel_bytes, sources)
     except (BadZipFile, RuntimeError, NotImplementedError) as exc:
