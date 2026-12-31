@@ -1,0 +1,34 @@
+[
+  {
+    "id": "rorb.calculate_storm",
+    "module": "pyrorb.single_storm",
+    "function": "calculate_storm",
+    "title": "Route a supplied storm through a RORB catchment and calculate discharge",
+    "keywords": [
+      "RORB",
+      "storm routing",
+      "rainfall-runoff simulation",
+      "outlet hydrograph",
+      "peak discharge"
+    ],
+    "inputs": {
+      "catchment": "Typed Catchment with ordered RORB Control operations, source areas in km² and optional dimensionless impervious fractions.",
+      "storm": "Typed Storm with a uniform reporting timestep in hours, total calculation intervals including dry recession, temporal percentages and total rainfall depth in mm per source. PreparedRainfallStorm also accepts supplied gross depths in mm per interval.",
+      "losses": "Losses with initial loss in mm and continuing loss in mm/h, or initial loss with a dimensionless runoff coefficient and zero continuing loss.",
+      "kc": "Nonnegative catchment routing coefficient in the RORB hourly convention. For m = 1 the combined reach coefficient is a storage time in hours.",
+      "m": "Positive dimensionless storage exponent.",
+      "reach_implementation": "The default reference backend runs offline with the base package. The optional numba backend requires pyrorb[compiled]."
+    },
+    "result": {
+      "outlets_m3_s": "Sampled discharge in m³/s by print control in execution order, then by reporting time. For N calculation intervals each series has N + 1 samples starting at 0 h.",
+      "rainfall_excess_mm": "Rainfall excess in mm by source and supplied rainfall interval.",
+      "source_hydrographs_m3_s": "Sampled source discharges in m³/s on the reporting clock.",
+      "dt_hours": "Uniform discharge sample spacing in hours."
+    },
+    "limits": "Uses the independent engineering-v1 method on a supported typed network and supplied rainfall. Rainfall in the first bin contributes at the end of that interval. The example assumes a fully pervious catchment with one natural reach, linear storage and zero continuing loss. Use a sufficient dry horizon for recession. Completion alone does not establish native RORB equivalence or design qualification.",
+    "example": "from math import isclose\n\nfrom pyrorb.single_storm import Catchment, Control, Losses, Storm, calculate_storm\n\ncatchment = Catchment((Control(1, 1.0), Control(7)), (1.0,))\nstorm = Storm(1.0, 4, (100.0,), (4.6,))\nresult = calculate_storm(catchment, storm, losses=Losses(1.0, 0.0), kc=1.5, m=1.0)\n(excess,) = result.rainfall_excess_mm\nassert len(excess) == 1 and isclose(excess[0], 3.6)\n(outlet,) = result.outlets_m3_s\nexpected = (0.0, 0.25, 0.375, 0.1875, 0.09375)\nassert all(isclose(q, target) for q, target in zip(outlet, expected, strict=True))\nassert result.dt_hours == 1.0\nassert outlet.index(max(outlet)) * result.dt_hours == 2.0",
+    "expected": "A 4.6 mm storm on a fully pervious 1 km² catchment leaves 3.6 mm excess after initial loss. The outlet samples at 0, 1, 2, 3 and 4 h are 0, 0.25, 0.375, 0.1875 and 0.09375 m³/s. Peak discharge is 0.375 m³/s at 2 h.",
+    "requires": [],
+    "native": false
+  }
+]

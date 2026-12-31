@@ -2,8 +2,11 @@
 
 import hashlib
 import importlib.util
+import json
 import os
+from importlib.resources import files
 from pathlib import Path
+from typing import cast
 
 import pytest
 from ryan_hydrology.bom_ifd import parse_bom_ifd_csv
@@ -55,6 +58,19 @@ def test_public_imports_and_selections() -> None:
     assert EngineSelection() == EngineSelection.for_engine("python-cmd")
     assert EngineSelection.for_engine("python").numerical_profile == "engineering-v1"
     assert [item.engine for item in CAPABILITIES] == ["python", "python-cmd", "rorb-cmd"]
+
+
+def test_capability_example() -> None:
+    manifest = files("pyrorb").joinpath("capabilities.json").read_text(encoding="utf-8")
+    entries = cast("list[dict[str, object]]", json.loads(manifest))
+    (entry,) = (entry for entry in entries if entry["id"] == "rorb.calculate_storm")
+    assert entry["module"] == "pyrorb.single_storm"
+    assert entry["function"] == "calculate_storm"
+    assert entry["requires"] == []
+    assert entry["native"] is False
+    example = entry["example"]
+    assert isinstance(example, str)
+    exec(compile(example, "pyrorb/capabilities.json", "exec"), {})  # noqa: S102 -- run our packaged example in tests only
 
 
 @pytest.mark.parametrize("engine", ["python-cmd", "python"])

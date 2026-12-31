@@ -443,17 +443,19 @@ def test_zero_exit_is_not_sufficient_for_native_success(
     assert Path(result.capture_manifest_path).exists()
 
 
-def _manufactured_wheel(root: Path, *, altered: bool = False) -> Path:
+def _manufactured_wheel(root: Path, *, altered: str | None = None) -> Path:
     """Source-matched ZIP fixture; actual CI separately verifies a built wheel."""
     package_root = Path(__file__).parents[1] / "src" / "pyrorb"
     wheel = root / "pyrorb-0.0.0.dev0-py3-none-any.whl"
     with ZipFile(wheel, mode="w") as archive:
         for path in sorted(package_root.rglob("*")):
-            if not path.is_file() or not (path.suffix in (".py", ".pyi") or path.name == "py.typed"):
+            if not path.is_file() or not (
+                path.suffix in (".py", ".pyi") or path.name == "py.typed" or path == package_root / "capabilities.json"
+            ):
                 continue
             contents = path.read_bytes()
-            if altered and path.name == "engine_execution.py":
-                contents += b"\n# manufactured mismatch\n"
+            if path.name == altered:
+                contents += b"\n"
             archive.writestr(f"pyrorb/{path.relative_to(package_root).as_posix()}", contents)
     return wheel
 
@@ -485,6 +487,12 @@ def test_wheel_refuses_retired_import_package(tmp_path: Path) -> None:
     with ZipFile(wheel, mode="a") as archive:
         archive.writestr("runoff_routing/__init__.py", b"")
     with pytest.raises(ValueError, match="retired runoff_routing import package"):
+        engine_provenance.verify_installed_wheel(wheel)
+
+
+def test_wheel_refuses_altered_capability_manifest(tmp_path: Path) -> None:
+    wheel = _manufactured_wheel(tmp_path, altered="capabilities.json")
+    with pytest.raises(ValueError, match=r"bytes disagree.*capabilities\.json"):
         engine_provenance.verify_installed_wheel(wheel)
 
 
@@ -524,7 +532,7 @@ def test_missing_or_mismatched_wheel_fails_before_native_launch(
 ) -> None:
     source = _legacy(tmp_path, EngineSelection.for_engine("rorb-cmd"))
     config = _native_config(tmp_path)
-    wheel = _manufactured_wheel(tmp_path, altered=True) if altered else tmp_path / "missing.whl"
+    wheel = _manufactured_wheel(tmp_path, altered="engine_execution.py") if altered else tmp_path / "missing.whl"
 
     def prohibited(*_args: object, **_kwargs: object) -> None:
         pytest.fail("Wrong wheel attribution must fail before starting native CMD")
