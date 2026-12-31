@@ -29,7 +29,25 @@
     "example": "from math import isclose\n\nfrom pyrorb.single_storm import Catchment, Control, Losses, Storm, calculate_storm\n\ncatchment = Catchment((Control(1, 1.0), Control(7)), (1.0,))\nstorm = Storm(1.0, 4, (100.0,), (4.6,))\nresult = calculate_storm(catchment, storm, losses=Losses(1.0, 0.0), kc=1.5, m=1.0)\n(excess,) = result.rainfall_excess_mm\nassert len(excess) == 1 and isclose(excess[0], 3.6)\n(outlet,) = result.outlets_m3_s\nexpected = (0.0, 0.25, 0.375, 0.1875, 0.09375)\nassert all(isclose(q, target) for q, target in zip(outlet, expected, strict=True))\nassert result.dt_hours == 1.0\nassert outlet.index(max(outlet)) * result.dt_hours == 2.0",
     "expected": "A 4.6 mm storm on a fully pervious 1 km² catchment leaves 3.6 mm excess after initial loss. The outlet samples at 0, 1, 2, 3 and 4 h are 0, 0.25, 0.375, 0.1875 and 0.09375 m³/s. Peak discharge is 0.375 m³/s at 2 h.",
     "requires": [],
-    "native": false
+    "native": false,
+    "qualification": {
+      "source_reference": {
+        "status": "supported",
+        "scope": "Independent engineering-v1 routing and engine boundaries. CMD arithmetic and native execution have separate contracts.",
+        "references": [
+          "https://github.com/Chain-Frost/pyrorb/blob/09f30823a76ac897899de8f72f2da8e17068ab41/docs/ENGINEERING_METHOD.md",
+          "https://github.com/Chain-Frost/pyrorb/blob/09f30823a76ac897899de8f72f2da8e17068ab41/docs/ENGINES.md"
+        ]
+      },
+      "numerical_regression": {
+        "status": "supported",
+        "scope": "Five outlet samples for the supplied one-reach synthetic linear-storage case. No general engine equivalence follows.",
+        "references": [
+          "https://github.com/Chain-Frost/pyrorb/blob/09f30823a76ac897899de8f72f2da8e17068ab41/tests/installed_wheel.py#L62-L80",
+          "https://github.com/Chain-Frost/pyrorb/blob/09f30823a76ac897899de8f72f2da8e17068ab41/src/pyrorb/capabilities.json"
+        ]
+      }
+    }
   },
   {
     "id": "rorb.read_rorb_file",
@@ -59,6 +77,54 @@
     "example": "from decimal import Decimal\nfrom pathlib import Path\nfrom tempfile import TemporaryDirectory\n\nfrom pyrorb.rorb_readers.output_reader import bind_output_site_columns\nfrom pyrorb.rorb_readers.readers import read_rorb_file\n\nraw = (\n    \"RORBWin Output File\\nProgram version 6.44\\n\"\n    \"Time increment (hours)= 0.50\\nDuration of calculations: 3\\n\"\n    \"Peak discharge,m³/s 12.345000\\n\"\n    \"Hydrograph summary\\nSite Description\\n01 Synthetic outlet\\n\\n\"\n    \"Inc Time Hyd001\\n1 0.50 0.000000\\n2 1.00 12.345000\\n\"\n    \"3 1.50 1.2345000D+1\\n4 2.00 0.000000\\nEnd of hydrograph\\n\"\n).encode(\"utf-8\")\nwith TemporaryDirectory() as directory:\n    path = Path(directory) / \"synthetic.out\"\n    path.write_bytes(raw)\n    document = read_rorb_file(path)\n\nassert document.kind == \"standard_output\" and document.status in {\"ok\", \"partial\"}\nassert document.original_bytes == raw\ntable = document.section(\"hydrographs_1\")\nassert table.valid and table.completeness == \"reported_increment_count\"\n(site,) = bind_output_site_columns(document)\nassert site.physical_name == \"Synthetic outlet\" and site.column == \"Hyd001\"\nflows = [table.source_decimal(index, site.column) for index in range(len(table.rows))]\npeak_index = flows.index(max(flows))\nassert flows[peak_index] == Decimal(\"12.345000\")\nassert table.source_decimal(peak_index, \"Time\") == Decimal(\"1.00\")\nassert table.source_tokens[peak_index][\"Time\"] == \"1.00\"\nassert table.source_tokens[peak_index][\"Inc\"] == \"2\"",
     "expected": "Hyd001 is the named Synthetic outlet. Its equal sampled maxima of 12.345000 m³/s give the first peak at printed Time 1.00 h and Inc 2, preserving the original clock and source bytes.",
     "requires": [],
-    "native": false
+    "native": false,
+    "qualification": {
+      "numerical_regression": {
+        "status": "supported",
+        "scope": "Synthetic printed times and first tied peak for one ordinary report. No node identity or hydraulic comparison is established.",
+        "references": [
+          "https://github.com/Chain-Frost/pyrorb/blob/09f30823a76ac897899de8f72f2da8e17068ab41/tests/installed_wheel.py#L62-L80",
+          "https://github.com/Chain-Frost/pyrorb/blob/09f30823a76ac897899de8f72f2da8e17068ab41/src/pyrorb/capabilities.json"
+        ]
+      }
+    }
+  },
+  {
+    "id": "rorb.select_engine",
+    "module": "pyrorb.engine_types",
+    "function": "EngineSelection",
+    "scope": "recipe",
+    "title": "Choose a RORB engine and inspect its numerical profile offline",
+    "keywords": [
+      "PyRORB engine selection",
+      "RORB engine selection",
+      "python-cmd",
+      "engineering-v1",
+      "cmd-6.44",
+      "saved project engine"
+    ],
+    "inputs": {
+      "engine": "Explicit engine identifier. Preserve an existing project selection unless overriding deliberately.",
+      "numerical_profile": "Versioned arithmetic profile. Omit it when calling for_engine to use that engine’s default."
+    },
+    "result": {
+      "engine": "Selected engine identifier.",
+      "numerical_profile": "Resolved profile. Selection has no hydraulic units and performs no routing."
+    },
+    "limits": "New schema-2 projects default to python-cmd. Engine-less schema-1 projects retain python/engineering-v1. Check supported controls before running. Selecting rorb-cmd does not supply a verified native Windows executable. Never substitute another engine after a failure.",
+    "example": "from pyrorb.engine_types import EngineSelection\n\ndefault = EngineSelection()\nassert default == EngineSelection.for_engine(\"python-cmd\")\nassert default.numerical_profile == \"cmd-6.44\"\nindependent = EngineSelection.for_engine(\"python\")\nassert independent.numerical_profile == \"engineering-v1\"\nnative = EngineSelection.for_engine(\"rorb-cmd\")\nassert native.numerical_profile == \"cmd-6.44\"\nassert native != default\ntry:\n    EngineSelection.for_engine(\"python\", \"cmd-6.44\")\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError(\"Mismatched engine profile accepted\")",
+    "expected": "The two CMD selections share the cmd-6.44 profile but have different identities. The independent default is engineering-v1. An incompatible override fails.",
+    "requires": [],
+    "native": false,
+    "qualification": {
+      "source_reference": {
+        "status": "supported",
+        "scope": "Stored selections, defaults and override precedence. These records describe dispatch, not numerical agreement.",
+        "references": [
+          "https://github.com/Chain-Frost/pyrorb/blob/09f30823a76ac897899de8f72f2da8e17068ab41/docs/ENGINES.md",
+          "https://github.com/Chain-Frost/pyrorb/blob/09f30823a76ac897899de8f72f2da8e17068ab41/tests/test_engine_contract.py#L157-L247"
+        ]
+      }
+    }
   }
 ]
