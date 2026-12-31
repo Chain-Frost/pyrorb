@@ -63,6 +63,7 @@ def test_public_imports_and_selections() -> None:
 @pytest.mark.parametrize(
     ("capability_id", "module", "function"),
     [
+        ("rorb.select_engine", "pyrorb.engine_types", "EngineSelection"),
         ("rorb.calculate_storm", "pyrorb.single_storm", "calculate_storm"),
         ("rorb.read_rorb_file", "pyrorb.rorb_readers.readers", "read_rorb_file"),
     ],
@@ -75,6 +76,12 @@ def test_capability_example(capability_id: str, module: str, function: str) -> N
     assert entry["function"] == function
     assert entry["requires"] == []
     assert entry["native"] is False
+    claims = cast("dict[str, dict[str, object]]", entry["qualification"])
+    assert "native_comparison" not in claims
+    axis = "source_reference" if capability_id == "rorb.select_engine" else "numerical_regression"
+    assert claims[axis]["status"] == "supported"
+    assert claims[axis]["scope"]
+    assert claims[axis]["references"]
     example = entry["example"]
     assert isinstance(example, str)
     exec(compile(example, "pyrorb/capabilities.json", "exec"), {})  # noqa: S102 -- run our packaged example in tests only
