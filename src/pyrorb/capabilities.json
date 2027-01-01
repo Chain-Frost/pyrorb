@@ -86,6 +86,16 @@
           "https://github.com/Chain-Frost/pyrorb/blob/09f30823a76ac897899de8f72f2da8e17068ab41/tests/installed_wheel.py#L62-L80",
           "https://github.com/Chain-Frost/pyrorb/blob/09f30823a76ac897899de8f72f2da8e17068ab41/src/pyrorb/capabilities.json"
         ]
+      },
+      "source_reference": {
+        "status": "supported",
+        "scope": "Standard output reader contract for a single ordinary hydrograph table. Bind Hyd columns to the printed site legend and check the increment count. The first tied sample in m³/s uses printed hours, without inferring model elapsed time, node identity or routing accuracy.",
+        "references": [
+          "https://github.com/Chain-Frost/pyrorb/blob/547e1fb25edefcd02a5c6e4b784c33687e8f0e11/src/pyrorb/rorb_readers/readers.py#L150-L162",
+          "https://github.com/Chain-Frost/pyrorb/blob/547e1fb25edefcd02a5c6e4b784c33687e8f0e11/src/pyrorb/rorb_readers/output_reader.py#L159-L165",
+          "https://github.com/Chain-Frost/pyrorb/blob/547e1fb25edefcd02a5c6e4b784c33687e8f0e11/src/pyrorb/rorb_readers/output_reader.py#L641-L667",
+          "https://github.com/Chain-Frost/pyrorb/blob/547e1fb25edefcd02a5c6e4b784c33687e8f0e11/tests/test_rorb_reader_contract.py#L353-L438"
+        ]
       }
     }
   },
